@@ -57,6 +57,12 @@ import {
   formatCurrency,
   normalizeCurrencyCode,
 } from '../../../utils/localePreferences';
+import { openSafeExternalUrl, triggerSafeFileDownload } from '../../../utils/financeExport';
+import {
+  normalizeScopeId,
+  readScopedStorageItem,
+  writeScopedStorageItem,
+} from '../../../utils/scopedStorage';
 
 export interface PromoterEventsModalProps {
   isOpen: boolean;
@@ -182,10 +188,15 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
   const [localCustomEvents, setLocalCustomEvents] = useState<PromoterEventItem[]>([]);
   const [mergedLiveShows, setMergedLiveShows] = useState<any[]>(Array.isArray(shows) ? shows : []);
 
-  // RSVP'd Shows State (stored in localStorage)
+  const viewerScopeId = normalizeScopeId(userProfile?.id);
+  const promoterCustomEventsScopeId = normalizeScopeId(
+    promoterProfile?.user_id || promoterProfile?.id || userProfile?.id
+  );
+
+  // RSVP'd Shows State (stored in scoped localStorage)
   const [rsvpedShowIds, setRsvpedShowIds] = useState<Set<string>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_rsvped_shows');
+      const saved = readScopedStorageItem('nexus_rsvped_shows', viewerScopeId);
       return saved ? new Set(JSON.parse(saved)) : new Set();
     } catch {
       return new Set();
@@ -195,22 +206,43 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
   // Reminders Set State
   const [remindedShowIds, setRemindedShowIds] = useState<Set<string>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_show_reminders');
+      const saved = readScopedStorageItem('nexus_show_reminders', viewerScopeId);
       return saved ? new Set(JSON.parse(saved)) : new Set();
     } catch {
       return new Set();
     }
   });
 
-  // Claimed Fan Passes State (stored in localStorage)
+  // Claimed Fan Passes State (stored in scoped localStorage)
   const [claimedPassShowIds, setClaimedPassShowIds] = useState<Set<string>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_claimed_passes');
+      const saved = readScopedStorageItem('nexus_claimed_passes', viewerScopeId);
       return saved ? new Set(JSON.parse(saved)) : new Set();
     } catch {
       return new Set();
     }
   });
+
+  useEffect(() => {
+    try {
+      const savedRsvps = readScopedStorageItem('nexus_rsvped_shows', viewerScopeId);
+      setRsvpedShowIds(savedRsvps ? new Set(JSON.parse(savedRsvps)) : new Set());
+    } catch {
+      setRsvpedShowIds(new Set());
+    }
+    try {
+      const savedReminders = readScopedStorageItem('nexus_show_reminders', viewerScopeId);
+      setRemindedShowIds(savedReminders ? new Set(JSON.parse(savedReminders)) : new Set());
+    } catch {
+      setRemindedShowIds(new Set());
+    }
+    try {
+      const savedPasses = readScopedStorageItem('nexus_claimed_passes', viewerScopeId);
+      setClaimedPassShowIds(savedPasses ? new Set(JSON.parse(savedPasses)) : new Set());
+    } catch {
+      setClaimedPassShowIds(new Set());
+    }
+  }, [viewerScopeId]);
 
   // Selected Pass Show for Digital Fan Pass Modal
   const [selectedPassShow, setSelectedPassShow] = useState<PromoterEventItem | null>(null);
@@ -245,7 +277,7 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
       const next = new Set(prev);
       next.add(event.id);
       try {
-        localStorage.setItem('nexus_claimed_passes', JSON.stringify(Array.from(next)));
+        writeScopedStorageItem('nexus_claimed_passes', viewerScopeId, JSON.stringify(Array.from(next)));
       } catch (_) {}
       return next;
     });
@@ -274,15 +306,19 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
   // Load custom stored promoter events
   useEffect(() => {
     try {
-      const stored = localStorage.getItem('nexus_promoter_custom_events');
+      const stored = readScopedStorageItem('nexus_promoter_custom_events', promoterCustomEventsScopeId);
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
           setLocalCustomEvents(parsed);
+          return;
         }
       }
-    } catch (_) {}
-  }, []);
+      setLocalCustomEvents([]);
+    } catch (_) {
+      setLocalCustomEvents([]);
+    }
+  }, [promoterCustomEventsScopeId]);
 
   // Fetch historic database archive shows involving this band or promoter
   useEffect(() => {
@@ -521,7 +557,7 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
         } catch (_) {}
       }
       try {
-        localStorage.setItem('nexus_rsvped_shows', JSON.stringify(Array.from(next)));
+        writeScopedStorageItem('nexus_rsvped_shows', viewerScopeId, JSON.stringify(Array.from(next)));
       } catch (_) {}
       return next;
     });
@@ -551,7 +587,7 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
         });
       }
       try {
-        localStorage.setItem('nexus_show_reminders', JSON.stringify(Array.from(next)));
+        writeScopedStorageItem('nexus_show_reminders', viewerScopeId, JSON.stringify(Array.from(next)));
       } catch (_) {}
       return next;
     });
@@ -580,8 +616,14 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
 
     const ctzParam = eventTz ? `&ctz=${encodeURIComponent(eventTz)}` : '';
     const googleUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${startIso}T200000/${endIso}T235900${ctzParam}&details=${details}&location=${location}`;
-    window.open(googleUrl, '_blank', 'noopener,noreferrer');
-    triggerNotification?.(`📅 Opening Calendar export for "${event.title}"...`);
+    void openSafeExternalUrl(googleUrl, {
+      triggerNotification,
+      label: 'Google Calendar event',
+    }).then((outcome) => {
+      if (outcome === 'opened') {
+        triggerNotification?.(`📅 Opening Calendar export for "${event.title}"...`);
+      }
+    });
   };
 
   // Download .ics file
@@ -634,16 +676,20 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
       'END:VCALENDAR'
     ].join('\r\n');
 
-    const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${event.title.toLowerCase().replace(/[^a-z0-9]/g, '_')}.ics`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    triggerNotification?.(`📅 Downloaded "${event.title}.ics" calendar invite!`);
+    const safeFilename = `${(event.title || 'event').toLowerCase().replace(/[^a-z0-9]/g, '_')}.ics`;
+    void triggerSafeFileDownload({
+      content: icsContent,
+      filename: safeFilename,
+      mimeType: 'text/calendar;charset=utf-8',
+      plainTextFallback: icsContent,
+      triggerNotification: (msg) => {
+        if (msg.includes('exported successfully')) {
+          triggerNotification?.(`📅 Downloaded "${event.title}.ics" calendar invite!`);
+        } else {
+          triggerNotification?.(msg);
+        }
+      },
+    });
   };
 
   const targetName = (
@@ -801,7 +847,7 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
     const updated = [created, ...localCustomEvents];
     setLocalCustomEvents(updated);
     try {
-      localStorage.setItem('nexus_promoter_custom_events', JSON.stringify(updated));
+      writeScopedStorageItem('nexus_promoter_custom_events', promoterCustomEventsScopeId, JSON.stringify(updated));
     } catch (_) {}
 
     triggerNotification?.(`⚡ Created upcoming event: ${created.title}!`);

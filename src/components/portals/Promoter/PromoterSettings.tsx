@@ -1,7 +1,8 @@
 import React from 'react';
-import { CreditCard, Globe, ExternalLink, Copy } from 'lucide-react';
+import { ExternalLink, Copy } from 'lucide-react';
 import { UserProfile } from '../../../types';
 import StripeConnectPayoutSection from '../../StripeConnectPayoutSection';
+import { openSafeExternalUrl } from '../../../utils/financeExport';
 
 interface PromoterSettingsProps {
   ticketingEventId?: string;
@@ -65,7 +66,10 @@ export default function PromoterSettings({
           <button
             type="button"
             onClick={() => {
-              window.open(shopLink, '_blank');
+              void openSafeExternalUrl(shopLink, {
+                triggerNotification,
+                label: 'storefront gateway URL',
+              });
               if (playLocalBeep) playLocalBeep(980, 'sine', 0.05);
             }}
             className="flex-1 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white text-[10px] font-mono uppercase font-black rounded-lg tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1.5"

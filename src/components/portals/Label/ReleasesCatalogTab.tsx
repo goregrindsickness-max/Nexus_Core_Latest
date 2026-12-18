@@ -19,7 +19,11 @@ import {
   fetchBandCommunityDiscography,
   importCommunityReleasesToLabelCatalog,
 } from '../../../services/labelService';
-import type { UserProfile } from '../../../types';
+import type { UserProfile, ReleaseVariant } from '../../../types';
+import {
+  getNormalizedReleaseVariants,
+  getItemPriceRange,
+} from '../../../services/shopCommerceService';
 import { DiscographyReleaseForm, IngestedWavTrack, TrackItem } from './DiscographyReleaseForm';
 import { VinylCrateCarousel, CarouselReleaseEntry } from './VinylCrateCarousel';
 import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
@@ -357,6 +361,12 @@ export default function ReleasesCatalogTab({
   const [newReleaseVinylQty, setNewReleaseVinylQty] = useState(0);
   const [newReleaseCdQty, setNewReleaseCdQty] = useState(0);
   const [newReleaseCassetteQty, setNewReleaseCassetteQty] = useState(0);
+  const [newReleaseVariants, setNewReleaseVariants] = useState<ReleaseVariant[]>([
+    { id: 'rel_var_digital_1', format: 'Digital', label: 'Lossless Digital', price: 10, stock: null, shipping_class: 'digital', enabled: true },
+    { id: 'rel_var_cd_1', format: 'CD', label: 'CD Digipak', price: 15, stock: 0, shipping_class: 'standard', enabled: true },
+    { id: 'rel_var_cassette_1', format: 'Cassette', label: 'Pro-Tape', price: 12, stock: 0, shipping_class: 'standard', enabled: true },
+    { id: 'rel_var_vinyl_1', format: 'Vinyl', label: 'Standard Black', price: 25, stock: 0, shipping_class: 'heavy', enabled: true },
+  ]);
   const [newReleaseColor, setNewReleaseColor] = useState('from-zinc-900 to-zinc-950 border-zinc-800');
   const [newReleaseDate, setNewReleaseDate] = useState('');
   const [newReleaseLabel, setNewReleaseLabel] = useState("");
@@ -395,6 +405,17 @@ export default function ReleasesCatalogTab({
     setNewReleaseBandcampUrl(release.bandcamp_url || release.bandcampUrl || '');
     setNewReleaseCoverImage(release.coverImage || release.cover_image || release.cover_url || release.coverUrl || null);
     setNewReleaseColor(release.coverColor || release.cover_color || 'from-zinc-900 to-zinc-950 border-zinc-800');
+    const normalizedLoadedVariants = getNormalizedReleaseVariants(release, { includeDisabled: true });
+    setNewReleaseVariants(
+      normalizedLoadedVariants.length > 0
+        ? normalizedLoadedVariants
+        : [
+            { id: 'rel_var_digital_1', format: 'Digital', label: 'Lossless Digital', price: 10, stock: null, shipping_class: 'digital', enabled: true },
+            { id: 'rel_var_cd_1', format: 'CD', label: 'CD Digipak', price: 15, stock: release.formats?.cd?.warehouse_qty ?? release.formats?.cd?.stock ?? 0, shipping_class: 'standard', enabled: true },
+            { id: 'rel_var_cassette_1', format: 'Cassette', label: 'Pro-Tape', price: 12, stock: release.formats?.cassette?.warehouse_qty ?? release.formats?.cassette?.stock ?? 0, shipping_class: 'standard', enabled: true },
+            { id: 'rel_var_vinyl_1', format: 'Vinyl', label: 'Standard Black', price: 25, stock: release.formats?.vinyl?.warehouse_qty ?? release.formats?.vinyl?.stock ?? 0, shipping_class: 'heavy', enabled: true },
+          ]
+    );
     setNewReleaseVinylQty(release.formats?.vinyl?.warehouse_qty ?? release.formats?.vinyl?.stock ?? 0);
     setNewReleaseCdQty(release.formats?.cd?.warehouse_qty ?? release.formats?.cd?.stock ?? 0);
     setNewReleaseCassetteQty(release.formats?.cassette?.warehouse_qty ?? release.formats?.cassette?.stock ?? 0);
@@ -512,6 +533,12 @@ export default function ReleasesCatalogTab({
     setNewReleaseVinylQty(0);
     setNewReleaseCdQty(0);
     setNewReleaseCassetteQty(0);
+    setNewReleaseVariants([
+      { id: 'rel_var_digital_1', format: 'Digital', label: 'Lossless Digital', price: 10, stock: null, shipping_class: 'digital', enabled: true },
+      { id: 'rel_var_cd_1', format: 'CD', label: 'CD Digipak', price: 15, stock: 0, shipping_class: 'standard', enabled: true },
+      { id: 'rel_var_cassette_1', format: 'Cassette', label: 'Pro-Tape', price: 12, stock: 0, shipping_class: 'standard', enabled: true },
+      { id: 'rel_var_vinyl_1', format: 'Vinyl', label: 'Standard Black', price: 25, stock: 0, shipping_class: 'heavy', enabled: true },
+    ]);
     setIngestedWavTracks([]);
     setWavUploadLogs([]);
     showLocalToast('SWITCHED TO NEW RELEASE CREATION MODE');
@@ -1005,6 +1032,52 @@ export default function ReleasesCatalogTab({
         })()
       : undefined;
 
+    const cleanVariants: ReleaseVariant[] = newReleaseVariants.map((v, idx) => {
+      const shipping_class =
+        v.shipping_class ||
+        (String(v.format).toLowerCase() === 'digital'
+          ? 'digital'
+          : String(v.format).toLowerCase() === 'vinyl'
+            ? 'heavy'
+            : 'standard');
+      const isDigitalFmt =
+        String(v.format).toLowerCase() === 'digital' || shipping_class === 'digital';
+      return {
+        id: v.id || `rel_var_${idx}_${Date.now()}`,
+        format: v.format,
+        ...(v.label?.trim() ? { label: v.label.trim() } : {}),
+        price: Math.max(0, Number(v.price) || 0),
+        stock: isDigitalFmt ? null : Math.max(0, Number(v.stock || 0)),
+        shipping_class,
+        enabled: v.enabled !== false,
+      };
+    });
+    const enabledVariants = cleanVariants.filter((v) => v.enabled !== false);
+    const sumFmtQty = (fmt: string) =>
+      enabledVariants
+        .filter((v) => String(v.format).toLowerCase() === fmt)
+        .reduce((acc, v) => acc + Math.max(0, Number(v.stock || 0)), 0);
+    const vinylFromVariants = enabledVariants.some((v) => String(v.format).toLowerCase() === 'vinyl')
+      ? sumFmtQty('vinyl')
+      : Number(newReleaseVinylQty) || 0;
+    const cdFromVariants = enabledVariants.some((v) => String(v.format).toLowerCase() === 'cd')
+      ? sumFmtQty('cd')
+      : Number(newReleaseCdQty) || 0;
+    const cassetteFromVariants = enabledVariants.some((v) => String(v.format).toLowerCase() === 'cassette')
+      ? sumFmtQty('cassette')
+      : Number(newReleaseCassetteQty) || 0;
+    const firstVariantPriceFor = (fmt: string, fallbackPrice?: number) => {
+      const match = enabledVariants.find((v) => String(v.format).toLowerCase() === fmt);
+      return match ? match.price : fallbackPrice;
+    };
+    const enabledPrices = enabledVariants
+      .map((v) => Number(v.price))
+      .filter((p) => Number.isFinite(p) && p >= 0);
+    const resolvedBasePrice =
+      enabledPrices.length > 0
+        ? Math.min(...enabledPrices)
+        : Number(existingRelease?.price) || 0;
+
     const newReleaseObj = {
       ...existingRelease,
       id: targetReleaseId,
@@ -1022,21 +1095,35 @@ export default function ReleasesCatalogTab({
       bandcamp_url: newReleaseBandcampUrl.trim() || undefined,
       coverImage: newReleaseCoverImage,
       coverUrl: newReleaseCoverImage,
+      price: resolvedBasePrice,
+      variants: cleanVariants,
       tracks: finalTracks,
       formats: {
         ...(existingRelease?.formats || {}),
+        meta: {
+          ...((existingRelease?.formats as any)?.meta || {}),
+          retailPrice: resolvedBasePrice,
+          variants: cleanVariants,
+        },
         vinyl: {
           ...(existingRelease?.formats?.vinyl || {}),
-          warehouse_qty: Number(newReleaseVinylQty) || 0,
+          warehouse_qty: vinylFromVariants,
+          price: firstVariantPriceFor('vinyl', existingRelease?.formats?.vinyl?.price),
           ...(updatedVinylVariants ? { variants: updatedVinylVariants } : {}),
         },
         cd: {
           ...(existingRelease?.formats?.cd || {}),
-          warehouse_qty: Number(newReleaseCdQty) || 0,
+          warehouse_qty: cdFromVariants,
+          price: firstVariantPriceFor('cd', existingRelease?.formats?.cd?.price),
         },
         cassette: {
           ...(existingRelease?.formats?.cassette || {}),
-          warehouse_qty: Number(newReleaseCassetteQty) || 0,
+          warehouse_qty: cassetteFromVariants,
+          price: firstVariantPriceFor('cassette', existingRelease?.formats?.cassette?.price),
+        },
+        digital: {
+          ...(existingRelease?.formats?.digital || {}),
+          price: firstVariantPriceFor('digital', existingRelease?.formats?.digital?.price),
         },
       },
       digital: digitalTracks,
@@ -1089,6 +1176,12 @@ export default function ReleasesCatalogTab({
     setNewReleaseVinylQty(0);
     setNewReleaseCdQty(0);
     setNewReleaseCassetteQty(0);
+    setNewReleaseVariants([
+      { id: 'rel_var_digital_1', format: 'Digital', label: 'Lossless Digital', price: 10, stock: null, shipping_class: 'digital', enabled: true },
+      { id: 'rel_var_cd_1', format: 'CD', label: 'CD Digipak', price: 15, stock: 0, shipping_class: 'standard', enabled: true },
+      { id: 'rel_var_cassette_1', format: 'Cassette', label: 'Pro-Tape', price: 12, stock: 0, shipping_class: 'standard', enabled: true },
+      { id: 'rel_var_vinyl_1', format: 'Vinyl', label: 'Standard Black', price: 25, stock: 0, shipping_class: 'heavy', enabled: true },
+    ]);
     setIngestedWavTracks([]);
     setWavUploadLogs([]);
 
@@ -1661,6 +1754,9 @@ export default function ReleasesCatalogTab({
                 isSavingRelease={isSavingRelease}
                 handleAddFullReleaseSubmit={handleAddFullReleaseSubmit}
                 selectedCatalogBandId={selectedCatalogBandId || effectiveBandId || ''}
+                newReleaseVariants={newReleaseVariants}
+                setNewReleaseVariants={setNewReleaseVariants}
+                activeCurrency={catalogCurrency}
               />
 
               {/* BAND-FILTERED SWIPEABLE VINYL CRATE CAROUSEL */}
@@ -2160,6 +2256,19 @@ export default function ReleasesCatalogTab({
                                   <span className="bg-[#FF9900]/10 text-[#FF9900] border border-[#FF9900]/20 px-2 py-0.5 rounded text-[8.5px] font-mono uppercase tracking-wider font-black whitespace-nowrap">
                                     BIN: {physicalShelfId}
                                   </span>
+                                  {(() => {
+                                    const pr = getItemPriceRange(release);
+                                    if (pr.enabledVariants.length > 0 && (pr.hasRange || pr.minPrice > 0)) {
+                                      return (
+                                        <span className="bg-emerald-950/50 text-emerald-300 border border-emerald-500/35 px-2 py-0.5 rounded text-[8.5px] font-mono font-bold tabular-nums whitespace-nowrap">
+                                          {pr.hasRange
+                                            ? `${formatCurrency(pr.minPrice, catalogCurrency)} – ${formatCurrency(pr.maxPrice, catalogCurrency)}`
+                                            : formatCurrency(pr.minPrice, catalogCurrency)}
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
                                 </div>
 
                                 {/* Quick Action Controls */}

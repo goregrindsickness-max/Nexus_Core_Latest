@@ -376,6 +376,8 @@ interface BillingCatalogEntry {
   tierName: string;
   mode: 'subscription' | 'payment';
   monthlyCents: number;
+  retailMonthlyCents?: number;
+  isFoundingRate?: boolean;
   annualTotalCents?: number;
   envPriceMonthly?: string;
   envPriceAnnual?: string;
@@ -504,46 +506,56 @@ const BILLING_PLAN_CATALOG: Record<string, BillingCatalogEntry> = {
   },
   local_booking_agent: {
     canonicalTier: 'local_booking_agent',
-    tierName: 'Local Booking Agent',
+    tierName: 'Local Booking Agent (Founding Promoter)',
     mode: 'subscription',
-    monthlyCents: 2999,
-    annualTotalCents: 28788,
+    monthlyCents: 1999, // Founding Promoter ($29.99 retail)
+    retailMonthlyCents: 2999,
+    isFoundingRate: true,
+    annualTotalCents: 19188, // $15.99/mo billed annually (20% savings)
     envPriceMonthly: 'STRIPE_PRICE_LOCAL_BOOKING_AGENT_MONTHLY',
     envPriceAnnual: 'STRIPE_PRICE_LOCAL_BOOKING_AGENT_ANNUAL',
   },
   regional_talent_buyer: {
     canonicalTier: 'promoter_power',
-    tierName: 'Promoter Power (Regional Talent Buyer)',
+    tierName: 'Regional Talent Buyer (Founding Promoter)',
     mode: 'subscription',
-    monthlyCents: 8900,
-    annualTotalCents: 85440, // $71.20/mo billed annually (20% savings)
+    monthlyCents: 4900, // Founding Promoter ($89.00 retail)
+    retailMonthlyCents: 8900,
+    isFoundingRate: true,
+    annualTotalCents: 47040, // $39.20/mo billed annually (20% savings)
     envPriceMonthly: 'STRIPE_PRICE_PROMOTER_POWER_MONTHLY',
     envPriceAnnual: 'STRIPE_PRICE_PROMOTER_POWER_ANNUAL',
   },
   promoter_power: {
     canonicalTier: 'promoter_power',
-    tierName: 'Promoter Power (Regional Talent Buyer)',
+    tierName: 'Regional Talent Buyer (Founding Promoter)',
     mode: 'subscription',
-    monthlyCents: 8900,
-    annualTotalCents: 85440,
+    monthlyCents: 4900, // Founding Promoter ($89.00 retail)
+    retailMonthlyCents: 8900,
+    isFoundingRate: true,
+    annualTotalCents: 47040,
     envPriceMonthly: 'STRIPE_PRICE_PROMOTER_POWER_MONTHLY',
     envPriceAnnual: 'STRIPE_PRICE_PROMOTER_POWER_ANNUAL',
   },
   enterprise_network: {
     canonicalTier: 'promoter_enterprise',
-    tierName: 'Promoter Enterprise Network',
+    tierName: 'Enterprise Network (Founding Promoter)',
     mode: 'subscription',
-    monthlyCents: 24900,
-    annualTotalCents: 239040, // $199.20/mo billed annually (20% savings)
+    monthlyCents: 9900, // Founding Promoter ($249.00 retail)
+    retailMonthlyCents: 24900,
+    isFoundingRate: true,
+    annualTotalCents: 95040, // $79.20/mo billed annually (20% savings)
     envPriceMonthly: 'STRIPE_PRICE_PROMOTER_ENTERPRISE_MONTHLY',
     envPriceAnnual: 'STRIPE_PRICE_PROMOTER_ENTERPRISE_ANNUAL',
   },
   promoter_enterprise: {
     canonicalTier: 'promoter_enterprise',
-    tierName: 'Promoter Enterprise Network',
+    tierName: 'Enterprise Network (Founding Promoter)',
     mode: 'subscription',
-    monthlyCents: 24900,
-    annualTotalCents: 239040,
+    monthlyCents: 9900, // Founding Promoter ($249.00 retail)
+    retailMonthlyCents: 24900,
+    isFoundingRate: true,
+    annualTotalCents: 95040,
     envPriceMonthly: 'STRIPE_PRICE_PROMOTER_ENTERPRISE_MONTHLY',
     envPriceAnnual: 'STRIPE_PRICE_PROMOTER_ENTERPRISE_ANNUAL',
   },
@@ -3165,6 +3177,7 @@ paymentsRouter.post(
           !itemLookupId.startsWith('m_') &&
           Boolean(supabase);
         if (shouldLookupCatalog && supabase) {
+          const rawVariantId = String(rawItem?.variantId || rawItem?.variant_id || '').trim().toLowerCase();
           const rawFormatLabel = String(rawItem?.selectedSize || rawItem?.size || '').trim().toLowerCase();
           const detectedFormatKey: 'vinyl' | 'cd' | 'cassette' | 'digital' | null =
             rawFormatLabel.includes('vinyl') || rawFormatLabel.includes('12"') || rawFormatLabel.includes('7"') || /\blp\b/.test(rawFormatLabel)
@@ -3182,19 +3195,40 @@ paymentsRouter.post(
             formatsObj: any,
             variantsArr?: any[]
           ): number => {
+            if (Array.isArray(variantsArr) && variantsArr.length > 0) {
+              const enabledVars = variantsArr.filter((v: any) => v && v.enabled !== false);
+              const matchById = rawVariantId
+                ? enabledVars.find((v: any) => String(v?.id || '').trim().toLowerCase() === rawVariantId)
+                : undefined;
+              const matchByLabel = rawFormatLabel
+                ? enabledVars.find((v: any) => {
+                    const fmt = String(v?.format || v?.size || '').trim();
+                    const lbl = String(v?.label || '').trim();
+                    const combo = lbl && lbl.toLowerCase() !== fmt.toLowerCase() ? `${fmt} · ${lbl}`.toLowerCase() : fmt.toLowerCase();
+                    return (
+                      combo === rawFormatLabel ||
+                      fmt.toLowerCase() === rawFormatLabel ||
+                      (lbl && lbl.toLowerCase() === rawFormatLabel) ||
+                      String(v?.size || '').trim().toLowerCase() === rawFormatLabel
+                    );
+                  })
+                : undefined;
+              const matchByFormatKey =
+                !matchById && !matchByLabel && detectedFormatKey
+                  ? enabledVars.find((v: any) =>
+                      String(v?.format || v?.size || '').trim().toLowerCase().includes(detectedFormatKey)
+                    )
+                  : undefined;
+              const matchedVar = matchById || matchByLabel || matchByFormatKey;
+              const varPrice = Number(matchedVar?.price);
+              if (Number.isFinite(varPrice) && varPrice >= 0) {
+                return varPrice;
+              }
+            }
             if (detectedFormatKey && formatsObj && typeof formatsObj === 'object') {
               const explicitFmt = Number(formatsObj?.[detectedFormatKey]?.price);
               if (Number.isFinite(explicitFmt) && explicitFmt >= 0) {
                 return explicitFmt;
-              }
-            }
-            if (Array.isArray(variantsArr) && rawFormatLabel) {
-              const matchedVar = variantsArr.find(
-                (v: any) => String(v?.size || v?.label || '').trim().toLowerCase() === rawFormatLabel
-              );
-              const varPrice = Number(matchedVar?.price);
-              if (Number.isFinite(varPrice) && varPrice >= 0) {
-                return varPrice;
               }
             }
             if (detectedFormatKey === 'cd') {
@@ -3243,16 +3277,19 @@ paymentsRouter.post(
                 invTypeStr.includes('cd') ||
                 invTypeStr.includes('cassette') ||
                 invTypeStr.includes('tape') ||
+                invTypeStr.includes('digital') ||
                 invTypeStr.includes('split') ||
                 invTypeStr.includes('single') ||
                 invTypeStr.includes('ep') ||
                 rawFormatLabel.includes('digipak') ||
                 rawFormatLabel.includes('cassette tape') ||
-                rawFormatLabel.includes('vinyl lp');
+                rawFormatLabel.includes('vinyl lp') ||
+                rawFormatLabel.includes('digital');
               const parsedVariants = Array.isArray((invRow as any).variants) ? (invRow as any).variants : undefined;
-              const finalInvPrice = isMediaInventory
-                ? resolveServerFormatPrice(validInvBase, null, parsedVariants)
-                : validInvBase ?? (Number.isFinite(Number(rawItem.price)) ? Math.max(0, Number(rawItem.price)) : 0);
+              const finalInvPrice =
+                isMediaInventory || (parsedVariants && parsedVariants.some((v: any) => v?.price !== undefined))
+                  ? resolveServerFormatPrice(validInvBase, null, parsedVariants)
+                  : validInvBase ?? (Number.isFinite(Number(rawItem.price)) ? Math.max(0, Number(rawItem.price)) : 0);
 
               cleanItems.push({
                 ...rawItem,
@@ -3266,11 +3303,19 @@ paymentsRouter.post(
               continue;
             }
 
-            const { data: relRow } = await supabase
+            let relRes: { data: any; error: any } = await supabase
               .from('releases')
-              .select('id, title, band_id, cover_url, cover_image, formats')
+              .select('id, title, band_id, cover_url, cover_image, formats, variants, price')
               .eq('id', itemLookupId)
               .maybeSingle();
+            if (relRes.error) {
+              relRes = await supabase
+                .from('releases')
+                .select('id, title, band_id, cover_url, cover_image, formats')
+                .eq('id', itemLookupId)
+                .maybeSingle();
+            }
+            const relRow = relRes.data;
             if (relRow) {
               let parsedFormats: any = (relRow as any).formats;
               if (typeof parsedFormats === 'string') {
@@ -3280,12 +3325,28 @@ paymentsRouter.post(
                   parsedFormats = null;
                 }
               }
-              const metaRetailPrice = Number(parsedFormats?.meta?.retailPrice ?? parsedFormats?.vinyl?.price);
+              let parsedRelVariants: any[] | undefined = Array.isArray((relRow as any).variants)
+                ? (relRow as any).variants
+                : undefined;
+              if (!parsedRelVariants && typeof (relRow as any).variants === 'string') {
+                try {
+                  const p = JSON.parse((relRow as any).variants);
+                  if (Array.isArray(p)) parsedRelVariants = p;
+                } catch {
+                  parsedRelVariants = undefined;
+                }
+              }
+              if (!parsedRelVariants && Array.isArray(parsedFormats?.meta?.variants)) {
+                parsedRelVariants = parsedFormats.meta.variants;
+              }
+              const metaRetailPrice = Number(
+                (relRow as any).price ?? parsedFormats?.meta?.retailPrice ?? parsedFormats?.vinyl?.price
+              );
               const validRelBase =
-                Number.isFinite(metaRetailPrice) && metaRetailPrice > 0
+                Number.isFinite(metaRetailPrice) && metaRetailPrice >= 0
                   ? metaRetailPrice
                   : null;
-              const finalRelPrice = resolveServerFormatPrice(validRelBase, parsedFormats);
+              const finalRelPrice = resolveServerFormatPrice(validRelBase, parsedFormats, parsedRelVariants);
               cleanItems.push({
                 ...rawItem,
                 id: String(relRow.id),
@@ -3899,6 +3960,7 @@ paymentsRouter.post(
           canonicalTier: catalogEntry.canonicalTier,
           tierName: catalogEntry.tierName,
           billingCycle: isAnnual ? 'yearly' : 'monthly',
+          ...(catalogEntry.isFoundingRate ? { foundingRate: 'true' } : {}),
           app: 'Nexus-Core',
         },
         success_url: resolveSafeRedirectUrl(

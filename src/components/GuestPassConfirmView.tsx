@@ -14,7 +14,10 @@ export default function GuestPassConfirmView({ onGoToApp }: GuestPassConfirmView
     band: '',
     date: '',
     venue: '',
-    passType: 'General',
+    passType: 'COMP',
+    token: '',
+    guestId: '',
+    showId: '',
   });
 
   const [validatedTime, setValidatedTime] = useState('');
@@ -23,12 +26,15 @@ export default function GuestPassConfirmView({ onGoToApp }: GuestPassConfirmView
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     setParams({
-      email: urlParams.get('email') || 'guest@example.com',
+      email: urlParams.get('email') || 'Verified Door Guest',
       guestName: urlParams.get('guestName') || 'VIP Guest',
       band: urlParams.get('band') || 'The Artist',
       date: urlParams.get('date') || 'TBA',
       venue: urlParams.get('venue') || 'Exclusive Event Venue',
-      passType: urlParams.get('pass_type') || 'General',
+      passType: urlParams.get('pass_type') || 'COMP',
+      token: urlParams.get('token') || '',
+      guestId: urlParams.get('guest_id') || '',
+      showId: urlParams.get('show_id') || '',
     });
 
     // Set validation time to current localized string
@@ -50,51 +56,45 @@ export default function GuestPassConfirmView({ onGoToApp }: GuestPassConfirmView
 
   // Format pass type with elegant badge styling
   const getPassTypeName = (type: string) => {
-    switch (type.toLowerCase()) {
-      case 'vip':
-        return 'VIP Access Pass';
-      case 'crew':
-        return 'Crew Member All-Access';
-      case 'media':
-      case 'press':
-        return 'Media & Press Credential';
-      default:
-        return 'General Guest Entry Pass';
-    }
+    const t = type.toLowerCase();
+    if (t.includes('vip') || t.includes('aaa')) return 'VIP / AAA Access Pass';
+    if (t.includes('crew')) return 'Crew Member All-Access';
+    if (t.includes('media') || t.includes('press') || t.includes('photo')) return 'Media & Press Credential';
+    return 'Complimentary Entry Pass';
   };
 
   const getPassColorTheme = (type: string) => {
-    switch (type.toLowerCase()) {
-      case 'vip':
-        return {
-          text: 'text-amber-400',
-          bg: 'bg-amber-950/20 border-amber-500/40',
-          drop: 'shadow-[0_0_20px_rgba(245,158,11,0.15)]',
-          badge: 'bg-gradient-to-r from-amber-500 to-yellow-600 text-black',
-        };
-      case 'crew':
-        return {
-          text: 'text-purple-400',
-          bg: 'bg-purple-950/20 border-purple-500/40',
-          drop: 'shadow-[0_0_20px_rgba(168,85,247,0.15)]',
-          badge: 'bg-gradient-to-r from-purple-500 to-indigo-600 text-white',
-        };
-      case 'media':
-      case 'press':
-        return {
-          text: 'text-blue-400',
-          bg: 'bg-blue-950/20 border-blue-500/40',
-          drop: 'shadow-[0_0_20px_rgba(59,130,246,0.15)]',
-          badge: 'bg-gradient-to-r from-blue-500 to-cyan-500 text-white',
-        };
-      default:
-        return {
-          text: 'text-[#00ffcc]',
-          bg: 'bg-emerald-950/15 border-[#00ffcc]/30',
-          drop: 'shadow-[0_0_20px_rgba(0,255,204,0.1)]',
-          badge: 'bg-gradient-to-r from-[#00ffcc] to-teal-500 text-black',
-        };
+    const t = type.toLowerCase();
+    if (t.includes('vip') || t.includes('aaa')) {
+      return {
+        text: 'text-violet-300',
+        bg: 'bg-violet-950/25 border-violet-500/40',
+        drop: 'shadow-[0_0_20px_rgba(139,92,246,0.18)]',
+        badge: 'bg-gradient-to-r from-violet-500 to-purple-600 text-white',
+      };
     }
+    if (t.includes('crew')) {
+      return {
+        text: 'text-amber-400',
+        bg: 'bg-amber-950/20 border-amber-500/40',
+        drop: 'shadow-[0_0_20px_rgba(245,158,11,0.15)]',
+        badge: 'bg-gradient-to-r from-amber-500 to-yellow-600 text-black',
+      };
+    }
+    if (t.includes('media') || t.includes('press') || t.includes('photo')) {
+      return {
+        text: 'text-cyan-400',
+        bg: 'bg-cyan-950/20 border-cyan-500/40',
+        drop: 'shadow-[0_0_20px_rgba(6,182,212,0.15)]',
+        badge: 'bg-gradient-to-r from-cyan-500 to-emerald-500 text-black',
+      };
+    }
+    return {
+      text: 'text-emerald-400',
+      bg: 'bg-emerald-950/20 border-emerald-500/35',
+      drop: 'shadow-[0_0_20px_rgba(16,185,129,0.15)]',
+      badge: 'bg-gradient-to-r from-emerald-400 to-teal-500 text-black',
+    };
   };
 
   const theme = getPassColorTheme(params.passType);
@@ -224,8 +224,8 @@ export default function GuestPassConfirmView({ onGoToApp }: GuestPassConfirmView
               </div>
               <div className="text-center">
                 <p className="text-[8.5px] font-mono font-bold text-zinc-500 uppercase tracking-widest">GATE CHECK-IN DIGITAL SEAL</p>
-                <p className="text-[7.5px] font-mono text-zinc-650 mt-1 uppercase selection:bg-none">
-                  TOKEN: NCT-{params.passType.substring(0,3).toUpperCase()}-{Math.floor(100000 + Math.random() * 900000)}
+                <p className="text-[8px] font-mono text-emerald-400 mt-1 uppercase select-all">
+                  TOKEN: {params.token || (params.guestId ? `NXG-${params.guestId.slice(-8).toUpperCase()}` : 'DOOR-LIST-PASS')}
                 </p>
               </div>
             </div>

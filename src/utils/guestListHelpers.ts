@@ -555,3 +555,264 @@ export function isShowEligibleForBand(
 
   return !show.band_id || show.band_id === currentBandId;
 }
+
+const PLACEHOLDER_EMAIL_DOMAINS = new Set([
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'placeholder.com',
+]);
+
+export function isPlaceholderGuestEmail(email?: string | null): boolean {
+  const clean = String(email || '').trim().toLowerCase();
+  const atIdx = clean.lastIndexOf('@');
+  if (atIdx < 0) return false;
+  const domain = clean.slice(atIdx + 1);
+  if (PLACEHOLDER_EMAIL_DOMAINS.has(domain)) return true;
+  if (domain.endsWith('.example') || domain.endsWith('.invalid')) return true;
+  return false;
+}
+
+export function validateGuestDispatchEmail(email?: string | null): {
+  valid: boolean;
+  cleanEmail: string;
+  error?: string;
+} {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail) {
+    return {
+      valid: false,
+      cleanEmail: '',
+      error: 'Enter the guest email address before dispatching an access pass.',
+    };
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return {
+      valid: false,
+      cleanEmail,
+      error: 'Please enter a valid email address.',
+    };
+  }
+  if (isPlaceholderGuestEmail(cleanEmail)) {
+    return {
+      valid: false,
+      cleanEmail,
+      error: 'Placeholder emails like @example.com are blocked. Enter a real guest email.',
+    };
+  }
+  return { valid: true, cleanEmail };
+}
+
+export function generateGuestPassToken(guestId: string, showId?: string): string {
+  const cleanGuest = String(guestId || 'guest')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(-6)
+    .toUpperCase() || 'GUEST';
+  const cleanShow = String(showId && showId !== MASTER_VIP_LIST_ID ? showId : 'VIP')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(-6)
+    .toUpperCase() || 'SHOW';
+
+  let randomPart = '';
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+      const bytes = new Uint8Array(6);
+      globalThis.crypto.getRandomValues(bytes);
+      randomPart = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+  } catch {
+    // Fallback below if Web Crypto is unavailable
+  }
+  if (!randomPart) {
+    randomPart = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .slice(-12)
+      .toUpperCase();
+  }
+  return `NXG-${cleanShow}-${cleanGuest}-${randomPart}`;
+}
+
+export interface ResolvedGuestPassShowMeta {
+  showId: string;
+  venueName: string;
+  showDate: string;
+  isLinkedToShow: boolean;
+}
+
+export function resolveGuestPassShowMeta(params: {
+  activeShow?: Show | null;
+  guest?: GuestListItem | null;
+  eligibleShows?: Show[];
+  isMasterVipMode?: boolean;
+}): ResolvedGuestPassShowMeta {
+  const { activeShow, guest, eligibleShows = [], isMasterVipMode = false } = params;
+  const linkedByGuestShowId =
+    guest?.show_id && guest.show_id !== MASTER_VIP_LIST_ID
+      ? eligibleShows.find((s) => s.id === guest.show_id)
+      : undefined;
+
+  const linkedShow =
+    activeShow ||
+    linkedByGuestShowId ||
+    (!isMasterVipMode && eligibleShows.length > 0 ? eligibleShows[0] : undefined);
+
+  if (linkedShow) {
+    const venueParts = [
+      linkedShow.venue_name,
+      linkedShow.venue,
+      linkedShow.festival_name,
+      linkedShow.name,
+    ]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+    const primaryVenue = venueParts[0] || 'Linked Show';
+    const cityLabel = linkedShow.city ? String(linkedShow.city).trim() : '';
+    const venueName =
+      cityLabel && !primaryVenue.toLowerCase().includes(cityLabel.toLowerCase())
+        ? `${primaryVenue} (${cityLabel})`
+        : primaryVenue;
+    const showDate = String(linkedShow.date || linkedShow.show_date || '').trim() || 'Date TBD';
+
+    return {
+      showId: linkedShow.id,
+      venueName,
+      showDate,
+      isLinkedToShow: true,
+    };
+  }
+
+  return {
+    showId: MASTER_VIP_LIST_ID,
+    venueName: 'Master VIP / Advance List',
+    showDate: 'Unlinked / Advance',
+    isLinkedToShow: false,
+  };
+}
+
+export function buildGuestPassQrPayload(params: {
+  origin?: string;
+  guestId: string;
+  showId: string;
+  passToken: string;
+  bandName?: string;
+  guestName?: string;
+  showDate?: string;
+  venueName?: string;
+  passType?: string;
+  email?: string;
+}): string {
+  const baseOrigin =
+    (params.origin || (typeof window !== 'undefined' ? window.location.origin : 'https://thenexuscoreapp.com'))
+      .replace(/\/+$/, '');
+  const search = new URLSearchParams();
+  search.set('guest_confirm', '1');
+  search.set('guest_id', params.guestId);
+  search.set('show_id', params.showId || MASTER_VIP_LIST_ID);
+  search.set('token', params.passToken);
+  if (params.guestName) search.set('guestName', params.guestName);
+  if (params.bandName) search.set('band', params.bandName);
+  if (params.showDate) search.set('date', params.showDate);
+  if (params.venueName) search.set('venue', params.venueName);
+  if (params.passType) search.set('pass_type', params.passType);
+  if (params.email && !isPlaceholderGuestEmail(params.email)) search.set('email', params.email);
+  return `${baseOrigin}/?${search.toString()}`;
+}
+
+export function parseGuestPassQrInput(rawInput: string): {
+  token: string;
+  guestId?: string;
+  showId?: string;
+} {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) return { token: '' };
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes('guest_confirm=1') || trimmed.includes('token=')) {
+    try {
+      const normalizedUrl = trimmed.startsWith('http')
+        ? trimmed
+        : `https://nexuscore.local/${trimmed.replace(/^\/+/, '')}`;
+      const parsed = new URL(normalizedUrl);
+      const token = (parsed.searchParams.get('token') || '').trim();
+      const guestId = (parsed.searchParams.get('guest_id') || '').trim() || undefined;
+      const showId = (parsed.searchParams.get('show_id') || '').trim() || undefined;
+      if (token || guestId) {
+        return { token: token || trimmed, guestId, showId };
+      }
+    } catch {
+      // Fallback to raw token string
+    }
+  }
+  return { token: trimmed };
+}
+
+export function verifyAndCheckInGuestPassLocal(
+  guests: GuestListItem[],
+  rawQrOrToken: string,
+  expectedShowId?: string
+): {
+  valid: boolean;
+  status: 'checked_in' | 'already_scanned' | 'not_found' | 'wrong_show';
+  message: string;
+  guest?: GuestListItem;
+  updatedGuests: GuestListItem[];
+} {
+  const parsed = parseGuestPassQrInput(rawQrOrToken);
+  const cleanExpectedShow = String(expectedShowId || '').trim();
+
+  if (
+    cleanExpectedShow &&
+    parsed.showId &&
+    parsed.showId !== MASTER_VIP_LIST_ID &&
+    cleanExpectedShow !== MASTER_VIP_LIST_ID &&
+    parsed.showId !== cleanExpectedShow
+  ) {
+    return {
+      valid: false,
+      status: 'wrong_show',
+      message: 'This pass belongs to a different show date.',
+      updatedGuests: guests,
+    };
+  }
+
+  const target = guests.find(
+    (g) =>
+      (parsed.token && g.pass_token && g.pass_token === parsed.token) ||
+      (parsed.guestId && g.id === parsed.guestId)
+  );
+
+  if (!target) {
+    return {
+      valid: false,
+      status: 'not_found',
+      message: 'No matching guest access pass was found on this list.',
+      updatedGuests: guests,
+    };
+  }
+
+  if (target.checked_in || target.status === 'checked_in') {
+    return {
+      valid: false,
+      status: 'already_scanned',
+      message: `${target.name} was already checked in — pass reuse blocked.`,
+      guest: target,
+      updatedGuests: guests,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedGuest: GuestListItem = {
+    ...target,
+    checked_in: true,
+    checked_in_at: nowIso,
+    status: 'checked_in',
+  };
+
+  return {
+    valid: true,
+    status: 'checked_in',
+    message: `${target.name} verified & checked in.`,
+    guest: updatedGuest,
+    updatedGuests: guests.map((g) => (g.id === target.id ? updatedGuest : g)),
+  };
+}
+

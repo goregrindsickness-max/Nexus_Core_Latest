@@ -167,6 +167,23 @@ self.addEventListener('fetch', (event) => {
 
   try {
     const reqUrl = new URL(event.request.url);
+    // Never intercept cross-origin requests (Supabase, Stripe, Mapbox, GitHub, CDNs)
+    if (reqUrl.origin !== self.location.origin) {
+      return;
+    }
+
+    // Never intercept API routes or Vite dev server module/HMR endpoints
+    if (
+      reqUrl.pathname.startsWith('/api/') ||
+      reqUrl.pathname.startsWith('/@vite/') ||
+      reqUrl.pathname.startsWith('/@react-refresh') ||
+      reqUrl.pathname.startsWith('/@fs/') ||
+      reqUrl.pathname.startsWith('/src/') ||
+      reqUrl.pathname.startsWith('/node_modules/')
+    ) {
+      return;
+    }
+
     const isVersionOrSw =
       reqUrl.pathname === '/version.json' ||
       reqUrl.pathname === '/sw.js' ||
@@ -189,14 +206,16 @@ self.addEventListener('fetch', (event) => {
       return;
     }
 
-    // Never serve stale cached JS/CSS bundle chunks; let browser fetch directly from network
-    const isHashedBundleAsset =
+    // Never intercept JS/TS/CSS/WASM/SourceMap bundle chunks; let browser fetch directly from network
+    const isScriptOrStyleAsset =
       reqUrl.pathname.startsWith('/assets/') ||
-      /\.(?:mjs|js|css|wasm)$/i.test(reqUrl.pathname);
-    if (isHashedBundleAsset) {
+      /\.(?:mjs|js|ts|tsx|jsx|css|map|wasm)$/i.test(reqUrl.pathname);
+    if (isScriptOrStyleAsset) {
       return;
     }
-  } catch (_) {}
+  } catch (_) {
+    return;
+  }
 
   event.respondWith(
     fetch(event.request).catch(async () => {

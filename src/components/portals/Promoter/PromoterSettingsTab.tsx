@@ -2,12 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../../../types';
 import { resolvePromoterLogo, PROMOTER_DEFAULT_AVATAR } from '../../../utils/bandProfileUtils';
 import { 
-  Users, Shield, Zap, X, Trash2, Mail, CheckCircle2, Clock, 
-  Globe, Upload, Disc, CreditCard, Banknote, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, Lock, Settings,
-  Star, MessageSquare, HelpCircle, Palette, Briefcase, Heart, Code, RefreshCw,
-  Building, MapPin, Phone, FileText, Check, Plus, DollarSign, Layers, Calendar, Sliders
+  X, Trash2, Globe, Upload, Disc, Banknote, ChevronLeft, Settings,
+  Star, Palette, RefreshCw, Phone, Check, Plus
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
 import SettingsView from '../../SettingsView';
 import HelpDeskView from '../../HelpDeskView';
@@ -21,6 +18,12 @@ import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntities
 import { authFetch } from '../../../utils/apiConfig';
 import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode, getCountryTaxConfig } from '../../../constants/location';
 import { SUPPORTED_CURRENCIES, useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../../utils/localePreferences';
+import { PROMOTER_BILLING_MATRIX, normalizePromoterTierKey, type CanonicalPromoterTierId } from '../../../config/promoterBilling';
+import { openSafeExternalUrl } from '../../../utils/financeExport';
+import {
+  readScopedStorageItem,
+  writeScopedStorageItem,
+} from '../../../utils/scopedStorage';
 
 // Helper to compress uploaded images to avoid LocalStorage quota overflow
 function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<string> {
@@ -61,37 +64,6 @@ function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quali
     };
   });
 }
-
-// Promoter Billing Matrix
-const PROMOTER_BILLING_MATRIX = {
-  trialPeriodDays: 30,
-  tiers: {
-    freelance_specialist: {
-      name: 'Freelance Specialist',
-      monthlyPrice: 19.99,
-      annualMonthlyPrice: 14.99,
-      rosterArtistLimit: 1,
-      adminSeatLimit: 1,
-      features: ['portfolio_hosting', 'booking_pitch_dispatch', 'basic_accounting_metrics']
-    },
-    crew_syndicate: {
-      name: 'Production Crew Syndicate',
-      monthlyPrice: 49.99,
-      annualMonthlyPrice: 39.99,
-      rosterArtistLimit: 3,
-      adminSeatLimit: 5,
-      features: ['multi_seat_management', 'custom_contracts_invoices', 'team_calendar_sync', 'advanced_routing_filters']
-    },
-    sovereign_promoter: {
-      name: 'Sovereign Promoter Group',
-      monthlyPrice: 119.99,
-      annualMonthlyPrice: 89.99,
-      rosterArtistLimit: 99999,
-      adminSeatLimit: 99999,
-      features: ['priority_api_placement', 'custom_legal_templates', 'automated_splits_distribution', 'high_res_bulk_exports']
-    }
-  }
-};
 
 interface PromoterSettingsTabProps {
   userProfile: UserProfile;
@@ -233,7 +205,7 @@ export default function PromoterSettingsTab({
     userProfile.promoter_metadata?.website || userProfile.promoter_metadata?.portfolio_link || ''
   );
   const [bio, setBio] = useState(
-    userProfile.promoter_metadata?.bio || (userProfile as any)?.promoter_bio || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_bio') : null) || ''
+    userProfile.promoter_metadata?.bio || (userProfile as any)?.promoter_bio || readScopedStorageItem('nexus_promoter_bio', userProfile?.id) || ''
   );
 
   // 3. Section B: Tax Hygiene & Venue Specifications (Matching Promoter Onboarding Form Section B)
@@ -300,6 +272,13 @@ export default function PromoterSettingsTab({
     if (Array.isArray(userProfile.promoter_metadata?.genre_tags) && userProfile.promoter_metadata.genre_tags.length > 0) {
       return userProfile.promoter_metadata.genre_tags;
     }
+    try {
+      const savedGenres = readScopedStorageItem('nexus_promoter_genres', userProfile?.id);
+      if (savedGenres) {
+        const parsed = JSON.parse(savedGenres);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
     return ['DEATH METAL', 'GRINDCORE', 'HARDCORE', 'PUNK ROCK', 'SLUDGE METAL'];
   });
   const [newGenreInput, setNewGenreInput] = useState('');
@@ -311,7 +290,13 @@ export default function PromoterSettingsTab({
   });
 
   // Subscription states
-  const [currentPlan, setCurrentPlan] = useState<'freelance_specialist' | 'crew_syndicate' | 'sovereign_promoter'>('crew_syndicate');
+  const [currentPlan, setCurrentPlan] = useState<CanonicalPromoterTierId>(() => {
+    const normalized = normalizePromoterTierKey(userProfile?.sub_tier);
+    if (normalized === 'regional_talent_buyer' || normalized === 'enterprise_network' || normalized === 'local_booking_agent') {
+      return normalized;
+    }
+    return 'local_booking_agent';
+  });
   const [inviteEmail, setInviteEmail] = useState('');
   
   // Team states
@@ -378,7 +363,7 @@ export default function PromoterSettingsTab({
       setPromoterInstagram(meta.instagram || '');
       setPromoterTwitter(meta.twitter || '');
       setPromoterWebsite(meta.website || meta.portfolio_link || '');
-      setBio(meta.bio || (userProfile as any)?.promoter_bio || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_bio') : null) || '');
+      setBio(meta.bio || (userProfile as any)?.promoter_bio || readScopedStorageItem('nexus_promoter_bio', userProfile?.id) || '');
 
       setPromoterLegalFullName(meta.legal_full_name || userProfile.name || '');
       setPromoterLegalEntityType(meta.legal_entity_type || 'LLC');
@@ -411,13 +396,15 @@ export default function PromoterSettingsTab({
   }, [userProfile?.id]);
 
   const PLAN_LIMITS: Record<string, number> = {
-    'freelance_specialist': PROMOTER_BILLING_MATRIX.tiers.freelance_specialist.adminSeatLimit,
-    'crew_syndicate': PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit,
-    'sovereign_promoter': PROMOTER_BILLING_MATRIX.tiers.sovereign_promoter.adminSeatLimit
+    local_booking_agent: PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.teamSeatLimit,
+    regional_talent_buyer: PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.teamSeatLimit,
+    promoter_power: PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.teamSeatLimit,
+    enterprise_network: PROMOTER_BILLING_MATRIX.tiers.enterprise_network.teamSeatLimit,
+    promoter_enterprise: PROMOTER_BILLING_MATRIX.tiers.enterprise_network.teamSeatLimit
   };
 
-  const activeTierId = userProfile?.sub_tier || currentPlan;
-  const currentLimit = PLAN_LIMITS[activeTierId] || PROMOTER_BILLING_MATRIX.tiers.freelance_specialist.adminSeatLimit;
+  const activeTierId = normalizePromoterTierKey(userProfile?.sub_tier || currentPlan);
+  const currentLimit = PLAN_LIMITS[activeTierId] || PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.teamSeatLimit;
   const occupiedSeats = teamMembers.length;
   const isLimitReached = occupiedSeats >= currentLimit;
 
@@ -597,138 +584,164 @@ export default function PromoterSettingsTab({
       backline_requirements: pSecurityMap.trim()
     };
 
-    setUserProfile((prev: any) => {
-      const updatedMetadata = {
-        ...prev.promoter_metadata,
-        agency_name: pAgency.trim(),
-        brand_name: pAgency.trim(),
-        business_name: pAgency.trim(),
-        promoter_name: pAgency.trim(),
-        title: pTitle.trim(),
-        region: pRegion.trim(),
-        target_region: pRegion.trim(),
-        phone: pPhone.trim(),
-        admin_email: pAdminEmail.trim(),
-        booking_email: pBookingEmail.trim(),
-        venue_class: pVenueClass,
-        capacity: pCapacity ? (Number(pCapacity) || pCapacity) : undefined,
-        currency: pCurrency,
-        pipeline: pPipeline,
-        instagram: pInstagram.trim(),
-        twitter: pTwitter.trim(),
-        website: pWebsite.trim(),
-        bio: pBio.trim(),
-        legal_full_name: pLegalName.trim(),
-        legal_entity_type: pLegalEntity,
-        tax_id: pTaxId.trim(),
-        street_address: pStreet.trim(),
-        city: pCity.trim(),
-        state: pState.trim(),
-        state_province: pState.trim(),
-        country: normalizeCountryCode(pCountry, 'US'),
-        tech_rider: pTechRider.trim(),
-        security_map: pSecurityMap.trim(),
-        defer_tech_specs: pDeferTech,
-        venue_specs: pVenueSpecs.trim(),
-        deal_structure: pDealStructure,
-        default_guarantee: pGuarantee,
-        default_split_percentage: pSplit,
-        standard_house_nut: pHouseNut,
-        merch_split_policy: pMerchPolicy,
-        offer_notes: pOfferNotes.trim(),
-        genres: pGenres,
-        genre_tags: pGenres,
-        booking_scopes: pScopes,
-        payout_method: pPayout,
-        stripe_account_id: pStripeId,
-        paypal_email: pPaypalEmail,
-        home_venue: updatedHomeVenue,
-        logo_url: pLogo || prev?.promoter_logo || undefined,
-        banner_url: pCover || prev?.promoter_cover_image || undefined
+    const resolvedLogo = pLogo || userProfile?.promoter_logo || '';
+    const resolvedCover = pCover || userProfile?.promoter_cover_image || '';
+
+    const changedMetadataFields: Record<string, any> = {
+      agency_name: pAgency.trim(),
+      brand_name: pAgency.trim(),
+      business_name: pAgency.trim(),
+      promoter_name: pAgency.trim(),
+      title: pTitle.trim(),
+      region: pRegion.trim(),
+      target_region: pRegion.trim(),
+      phone: pPhone.trim(),
+      admin_email: pAdminEmail.trim(),
+      booking_email: pBookingEmail.trim(),
+      venue_class: pVenueClass,
+      ...(pCapacity ? { capacity: Number(pCapacity) || pCapacity } : {}),
+      currency: pCurrency,
+      pipeline: pPipeline,
+      instagram: pInstagram.trim(),
+      twitter: pTwitter.trim(),
+      website: pWebsite.trim(),
+      bio: pBio.trim(),
+      legal_full_name: pLegalName.trim(),
+      legal_entity_type: pLegalEntity,
+      tax_id: pTaxId.trim(),
+      street_address: pStreet.trim(),
+      city: pCity.trim(),
+      state: pState.trim(),
+      state_province: pState.trim(),
+      country: normalizeCountryCode(pCountry, 'US'),
+      tech_rider: pTechRider.trim(),
+      security_map: pSecurityMap.trim(),
+      defer_tech_specs: pDeferTech,
+      venue_specs: pVenueSpecs.trim(),
+      deal_structure: pDealStructure,
+      default_guarantee: pGuarantee,
+      default_split_percentage: pSplit,
+      standard_house_nut: pHouseNut,
+      merch_split_policy: pMerchPolicy,
+      offer_notes: pOfferNotes.trim(),
+      genres: pGenres,
+      genre_tags: pGenres,
+      booking_scopes: pScopes,
+      payout_method: pPayout,
+      stripe_account_id: pStripeId,
+      paypal_email: pPaypalEmail,
+      home_venue: updatedHomeVenue,
+      ...(resolvedLogo ? { logo_url: resolvedLogo } : {}),
+      ...(resolvedCover ? { banner_url: resolvedCover } : {})
+    };
+
+    setUserProfile((prev: any) => ({
+      ...prev,
+      promoter_agency: pAgency.trim(),
+      promoter_brand: pAgency.trim(),
+      promoter_name: pAgency.trim(),
+      promoter_title: pTitle.trim(),
+      promoter_region: pRegion.trim(),
+      promoter_booking_email: pBookingEmail.trim(),
+      promoter_logo: pLogo || prev?.promoter_logo,
+      promoter_cover_image: pCover || prev?.promoter_cover_image,
+      promoter_bio: pBio.trim(),
+      promoter_metadata: {
+        ...(prev?.promoter_metadata || {}),
+        ...changedMetadataFields
+      }
+    }));
+
+    const supabase = getSupabase();
+    if (supabase && userProfile?.id) {
+      const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
+      let remotePromoterMeta: Record<string, any> = {};
+      try {
+        const { data: remoteProfile } = await supabase
+          .from('profiles')
+          .select('promoter_metadata')
+          .eq('id', userProfile.id)
+          .maybeSingle();
+        if (remoteProfile?.promoter_metadata && typeof remoteProfile.promoter_metadata === 'object' && !Array.isArray(remoteProfile.promoter_metadata)) {
+          remotePromoterMeta = remoteProfile.promoter_metadata as Record<string, any>;
+        }
+      } catch (_) {}
+
+      const mergedMetadata = {
+        ...(userProfile?.promoter_metadata || {}),
+        ...remotePromoterMeta,
+        ...changedMetadataFields,
+        home_venue: {
+          ...(remotePromoterMeta?.home_venue || {}),
+          ...updatedHomeVenue
+        }
       };
 
-      const supabase = getSupabase();
-      if (supabase && prev?.id) {
-        const promoterId = prev?.promoter_id || prev?.registered_promoter_id || prev?.id;
+      executeWithSchemaResilience(
+        async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+        {
+          promoter_metadata: mergedMetadata,
+          ...(promoterId ? { promoter_id: promoterId } : {})
+        }
+      ).then(({ error }) => {
+        if (error) console.error("Promoter DB profile save failed:", error);
+        else console.log("✓ Successfully saved promoter profile to profiles table.");
+      });
+
+      if (promoterId) {
+        const promotersPayload: Record<string, any> = {
+          id: promoterId,
+          user_id: userProfile.id,
+          creator_id: userProfile.id,
+          owner_id: userProfile.id,
+          corporate_name: pAgency.trim() || 'Nexus Live Productions',
+          ...(pAgency.trim() ? {
+            brand_name: pAgency.trim(),
+            agency_name: pAgency.trim(),
+            promoter_name: pAgency.trim(),
+            name: pAgency.trim(),
+          } : {}),
+          ...(pTitle.trim() ? { title: pTitle.trim() } : {}),
+          ...(pRegion.trim() ? { region: pRegion.trim(), target_region: pRegion.trim() } : {}),
+          ...(pPhone.trim() ? { phone: pPhone.trim() } : {}),
+          ...(pAdminEmail.trim() ? { admin_email: pAdminEmail.trim() } : {}),
+          ...(pBookingEmail.trim() ? { booking_email: pBookingEmail.trim() } : {}),
+          venue_class: pVenueClass,
+          ...(pCapacity ? { capacity: Number(pCapacity) || pCapacity } : {}),
+          currency: pCurrency,
+          pipeline: pPipeline,
+          ...(pInstagram.trim() ? { instagram: pInstagram.trim() } : {}),
+          ...(pTwitter.trim() ? { twitter: pTwitter.trim() } : {}),
+          ...(pWebsite.trim() ? { website: pWebsite.trim() } : {}),
+          ...(pBio.trim() ? { bio: pBio.trim(), description: pBio.trim() } : {}),
+          genres: pGenres,
+          ...(pStreet.trim() ? { street_address: pStreet.trim() } : {}),
+          ...(pCity.trim() ? { city: pCity.trim() } : {}),
+          ...(pState.trim() ? { state: pState.trim(), state_province: pState.trim() } : {}),
+          country: normalizeCountryCode(pCountry, 'US'),
+          ...(pTechRider.trim() ? { tech_rider: pTechRider.trim() } : {}),
+          ...(pSecurityMap.trim() ? { security_map: pSecurityMap.trim() } : {}),
+          defer_tech_specs: pDeferTech,
+          home_venue: updatedHomeVenue,
+          ...(resolvedLogo ? { promoter_logo: resolvedLogo, logo_url: resolvedLogo } : {}),
+          ...(resolvedCover ? { cover_url: resolvedCover, banner_url: resolvedCover } : {})
+        };
 
         executeWithSchemaResilience(
-          async (payload) => supabase.from('profiles').update(payload).eq('id', prev.id),
-          {
-            promoter_metadata: updatedMetadata,
-            ...(promoterId ? { promoter_id: promoterId } : {})
-          }
+          async (payload) => supabase.from('promoters').upsert(payload, { onConflict: 'id' }),
+          promotersPayload
         ).then(({ error }) => {
-          if (error) console.error("Promoter DB profile save failed:", error);
-          else console.log("✓ Successfully saved promoter profile to profiles table.");
+          if (error) console.warn("Promoter table secondary upsert warning:", error);
+          else console.log("✓ Successfully saved to promoters table.");
         });
-
-        if (promoterId) {
-          executeWithSchemaResilience(
-            async (payload) => supabase.from('promoters').upsert(payload, { onConflict: 'id' }),
-            {
-              id: promoterId,
-              user_id: prev.id,
-              creator_id: prev.id,
-              owner_id: prev.id,
-              corporate_name: pAgency.trim() || 'Nexus Live Productions',
-              brand_name: pAgency.trim(),
-              agency_name: pAgency.trim(),
-              promoter_name: pAgency.trim(),
-              name: pAgency.trim(),
-              title: pTitle.trim(),
-              region: pRegion.trim(),
-              target_region: pRegion.trim(),
-              phone: pPhone.trim() || null,
-              admin_email: pAdminEmail.trim() || null,
-              booking_email: pBookingEmail.trim() || null,
-              venue_class: pVenueClass,
-              capacity: pCapacity ? (Number(pCapacity) || pCapacity) : null,
-              currency: pCurrency,
-              pipeline: pPipeline,
-              instagram: pInstagram.trim() || null,
-              twitter: pTwitter.trim() || null,
-              website: pWebsite.trim() || null,
-              bio: pBio.trim() || null,
-              description: pBio.trim() || null,
-              genres: pGenres,
-              street_address: pStreet.trim() || null,
-              city: pCity.trim() || null,
-              state: pState.trim() || null,
-              state_province: pState.trim() || null,
-              country: normalizeCountryCode(pCountry, 'US'),
-              tech_rider: pTechRider.trim() || null,
-              security_map: pSecurityMap.trim() || null,
-              defer_tech_specs: pDeferTech,
-              home_venue: updatedHomeVenue,
-              promoter_logo: pLogo || prev?.promoter_logo || null,
-              logo_url: pLogo || prev?.promoter_logo || null,
-              cover_url: pCover || prev?.promoter_cover_image || null,
-              banner_url: pCover || prev?.promoter_cover_image || null
-            }
-          ).then(({ error }) => {
-            if (error) console.warn("Promoter table secondary upsert warning:", error);
-            else console.log("✓ Successfully saved to promoters table.");
-          });
-        }
       }
-
-      return {
-        ...prev,
-        promoter_agency: pAgency.trim(),
-        promoter_brand: pAgency.trim(),
-        promoter_name: pAgency.trim(),
-        promoter_title: pTitle.trim(),
-        promoter_region: pRegion.trim(),
-        promoter_booking_email: pBookingEmail.trim(),
-        promoter_logo: pLogo || prev?.promoter_logo,
-        promoter_cover_image: pCover || prev?.promoter_cover_image,
-        promoter_bio: pBio.trim(),
-        promoter_metadata: updatedMetadata
-      };
-    });
+    }
 
     try {
-      localStorage.setItem('nexus_promoter_bio', pBio.trim());
+      writeScopedStorageItem('nexus_promoter_bio', userProfile?.id, pBio.trim());
+      if (Array.isArray(pGenres)) {
+        writeScopedStorageItem('nexus_promoter_genres', userProfile?.id, JSON.stringify(pGenres));
+      }
     } catch (_) {}
 
     showLocalToast("✓ Promoter specifications updated successfully.");
@@ -800,22 +813,22 @@ export default function PromoterSettingsTab({
 
   const plans = [
     {
-      id: 'freelance_specialist',
-      title: PROMOTER_BILLING_MATRIX.tiers.freelance_specialist.name,
-      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.freelance_specialist.monthlyPrice, 'USD')} / MONTH`,
-      details: `Includes 1 secure freelance workspace seat, 1 active placement profile, basic gig bidding tools, and essential portfolio analytics.`,
+      id: 'local_booking_agent',
+      title: PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.name,
+      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.foundingPrice, 'USD')} / MONTH`,
+      details: `Founding Rate (${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.retailPrice, 'USD')} retail). Includes ${PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.teamSeatLimit} team seats and ${PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit} rolling active shows.`,
     },
     {
-      id: 'crew_syndicate',
-      title: PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.name,
-      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.monthlyPrice, 'USD')} / MONTH`,
-      details: `Includes up to ${PROMOTER_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit} secure collaborative workspace seats, custom billing invoices & contracts, shared team calendar, and advanced filter routing.`,
+      id: 'regional_talent_buyer',
+      title: PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.name,
+      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.foundingPrice, 'USD')} / MONTH`,
+      details: `Founding Rate (${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.retailPrice, 'USD')} retail). Includes up to ${PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.teamSeatLimit} team seats, ${PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit} rolling active shows, source-split settlements, and geo push notifications.`,
     },
     {
-      id: 'sovereign_promoter',
-      title: PROMOTER_BILLING_MATRIX.tiers.sovereign_promoter.name,
-      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.sovereign_promoter.monthlyPrice, 'USD')} / MONTH`,
-      details: `Unlimited seats, unlimited placement profiles, automated co-op splits, custom legal templates, high-resolution bulk reports, and priority dispatch.`,
+      id: 'enterprise_network',
+      title: PROMOTER_BILLING_MATRIX.tiers.enterprise_network.name,
+      price: `${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.enterprise_network.foundingPrice, 'USD')} / MONTH`,
+      details: `Founding Rate (${formatCurrency(PROMOTER_BILLING_MATRIX.tiers.enterprise_network.retailPrice, 'USD')} retail). Unlimited team seats, unlimited rolling active shows, native festival planner, and advanced analytics.`,
     }
   ];
 
@@ -824,7 +837,7 @@ export default function PromoterSettingsTab({
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in pb-16 px-4 max-w-5xl mx-auto">
+    <div className="w-full space-y-6 animate-fade-in pb-4 px-4 max-w-5xl mx-auto">
       
       {/* HEADER CAPTION */}
       <div className="flex items-center justify-between border-b border-zinc-900 pb-4 mb-2">
@@ -1849,12 +1862,32 @@ export default function PromoterSettingsTab({
                           const response = await authFetch('/api/auth/paypal/url');
                           if (!response.ok) throw new Error('Failed to fetch PayPal auth URL');
                           const { url } = await response.json();
+                          const isNativeWebView = Boolean((window as any)?.Capacitor?.isNativePlatform?.());
+                          if (isNativeWebView) {
+                            await openSafeExternalUrl(url, {
+                              triggerNotification: showLocalToast,
+                              label: 'PayPal authorization page',
+                            });
+                            setIsConnectingPaypal(false);
+                            return;
+                          }
                           const width = 600, height = 700;
                           const left = window.screen.width / 2 - width / 2;
                           const top = window.screen.height / 2 - height / 2;
-                          const win = window.open(url, 'paypal_oauth_popup', `width=${width},height=${height},top=${top},left=${left}`);
-                          if (!win) {
-                            showLocalToast("⚠️ POPUP BLOCKED: Please enable popups.");
+                          let win: Window | null = null;
+                          try {
+                            win = window.open(url, 'paypal_oauth_popup', `width=${width},height=${height},top=${top},left=${left}`);
+                          } catch {
+                            win = null;
+                          }
+                          if (!win || win.closed) {
+                            const outcome = await openSafeExternalUrl(url, {
+                              triggerNotification: showLocalToast,
+                              label: 'PayPal authorization page',
+                            });
+                            if (outcome === 'blocked') {
+                              showLocalToast("⚠️ POPUP BLOCKED: Please allow popups or open Settings in an external browser.");
+                            }
                             setIsConnectingPaypal(false);
                           }
                         } catch (err: any) {
@@ -1953,10 +1986,14 @@ export default function PromoterSettingsTab({
                   <div className="flex flex-col items-center justify-center gap-4 font-mono text-center w-full">
                     <div className="space-y-2 max-w-xl mx-auto">
                       <p className="text-[11px] text-zinc-300 leading-relaxed uppercase">
-                        STATUS: <span className="text-[#00ffcc] font-black underline bg-[#00ffcc]/10 px-2 py-0.5 rounded ml-1 border border-[#00ffcc]/20">LIFETIME FREE ACCESS ACTIVE</span>
+                        STATUS: <span className="text-[#00ffcc] font-black underline bg-[#00ffcc]/10 px-2 py-0.5 rounded ml-1 border border-[#00ffcc]/20">
+                          {activeTierId === 'local_booking_agent' || activeTierId === 'regional_talent_buyer' || activeTierId === 'enterprise_network'
+                            ? 'FOUNDING PROMOTER TIER ACTIVE'
+                            : '30-DAY FREE TRIAL / FOUNDING RATES'}
+                        </span>
                       </p>
                       <p className="text-[10px] text-zinc-400 font-sans leading-normal">
-                        Promoters managing up to TWO (2) active venues or stages are 100% free for life. Adding 3 or more properties will automatically prompt a subscription upgrade. Our tiers are designed to keep the underground circuit fair—we support independent venue spaces for free and scale pricing only as operations expand.
+                        All promoter accounts include a 30-day free trial and Founding Promoter pricing lock: Local Booking Agent ($19.99/mo vs $29.99 retail), Regional Talent Buyer ($49/mo vs $89 retail), and Enterprise Network ($99/mo vs $249 retail).
                       </p>
                     </div>
                     <button

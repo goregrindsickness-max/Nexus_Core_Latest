@@ -25,6 +25,7 @@ export interface ShopMerchItem {
   variantStocks?: Record<string, number>;
   formats?: any;
   formatPrices?: Record<string, number>;
+  shipping_class?: 'digital' | 'standard' | 'heavy';
   tracks?: any[];
   pressingInfo?: string;
   isPreOrder?: boolean;
@@ -76,12 +77,15 @@ const CLOSET_ITEM_CORE_COLUMNS =
   'id, seller_id, title, description, price, category, condition, size, shipping_price, shipping_scope, image_url, is_sold, created_at';
 
 const INVENTORY_SHOP_COLUMNS =
-  'id, name, price, currency, table_stock, van_stock, status, item_type, image_url, is_exclusive, band_id, variants, owner_id, is_storefront_active, created_at';
+  'id, name, price, currency, table_stock, van_stock, status, item_type, image_url, is_exclusive, band_id, shipping_class, variants, owner_id, is_storefront_active, created_at';
 
 const INVENTORY_SHOP_CORE_COLUMNS =
   'id, name, price, table_stock, van_stock, status, item_type, image_url, is_exclusive, band_id, variants, owner_id, created_at';
 
 const RELEASES_SHOP_COLUMNS =
+  'id, band_id, title, catalog_id, type, release_date, label, genre, cover_image, cover_url, tracks, formats, variants, price, digital, status, created_at';
+
+const RELEASES_SHOP_CORE_COLUMNS =
   'id, band_id, title, catalog_id, type, release_date, label, genre, cover_image, cover_url, tracks, formats, digital, status, created_at';
 
 const DEFAULT_MERCH_FALLBACK_IMG =
@@ -204,26 +208,49 @@ function mapInventoryRowToShopItem(
     itemTypeStr.includes('media');
 
   const variantsList = Array.isArray(row.variants) ? row.variants : [];
+  const enabledVariants = variantsList.filter((v: any) => v?.enabled !== false);
   const variantStocks: Record<string, number> = {};
   const variantPrices: Record<string, number> = {};
-  variantsList.forEach((v: any) => {
-    const k = String(v?.size || v?.label || '').trim();
+  let hasUnlimitedVariant = false;
+  enabledVariants.forEach((v: any) => {
+    const baseLabel = String(v?.format || v?.size || v?.label || '').trim();
+    const k =
+      v?.format && v?.label && String(v.label).trim().toLowerCase() !== baseLabel.toLowerCase()
+        ? `${baseLabel} · ${String(v.label).trim()}`
+        : baseLabel;
     if (!k) return;
-    variantStocks[k] = Math.max(0, Number(v?.stock ?? v?.qty ?? 0) || 0);
-    if (v?.price !== undefined && Number.isFinite(Number(v.price)) && Number(v.price) > 0) {
+    if (v?.is_unlimited || v?.stock === null || String(v?.shipping_class || '').toLowerCase() === 'digital') {
+      hasUnlimitedVariant = true;
+    } else {
+      variantStocks[k] = Math.max(0, Number(v?.stock ?? v?.qty ?? 0) || 0);
+    }
+    if (v?.price !== undefined && Number.isFinite(Number(v.price)) && Number(v.price) >= 0) {
       variantPrices[k] = Number(v.price);
     }
   });
 
   const variantTotal = Object.values(variantStocks).reduce((acc, n) => acc + n, 0);
   const rawStock = Number(row.table_stock || 0) + Number(row.van_stock || 0);
-  const totalStock = variantsList.length > 0 && variantTotal > 0 ? variantTotal : rawStock;
+  const totalStock = enabledVariants.length > 0 && variantTotal > 0 ? variantTotal : rawStock;
   const sizes =
-    variantsList.length > 0
-      ? variantsList.map((v: any) => String(v?.size || v?.label || '').trim()).filter(Boolean)
+    enabledVariants.length > 0
+      ? enabledVariants
+          .map((v: any) => {
+            const baseLabel = String(v?.format || v?.size || v?.label || '').trim();
+            return v?.format && v?.label && String(v.label).trim().toLowerCase() !== baseLabel.toLowerCase()
+              ? `${baseLabel} · ${String(v.label).trim()}`
+              : baseLabel;
+          })
+          .filter(Boolean)
       : isPhysical
         ? ['Vinyl LP', 'CD Digipak', 'Cassette Tape']
         : ['S', 'M', 'L', 'XL', '2XL'];
+
+  const isDigitalOnly =
+    row.shipping_class === 'digital' ||
+    (enabledVariants.length > 0 &&
+      enabledVariants.every((v: any) => v?.shipping_class === 'digital' || v?.format === 'Digital'));
+  const isSoldOut = !hasUnlimitedVariant && !isDigitalOnly && (row.status === 'Sold Out' || totalStock <= 0);
 
   const thumbnail = row.image_url || DEFAULT_MERCH_FALLBACK_IMG;
   return {
@@ -242,6 +269,9 @@ function mapInventoryRowToShopItem(
     variants: variantsList,
     variantStocks: Object.keys(variantStocks).length > 0 ? variantStocks : undefined,
     formatPrices: Object.keys(variantPrices).length > 0 ? variantPrices : undefined,
+    shipping_class:
+      row.shipping_class ||
+      (isDigitalOnly ? 'digital' : isPhysical && itemTypeStr.includes('vinyl') ? 'heavy' : undefined),
     thumbnail,
     images: [thumbnail],
     stock: totalStock,
@@ -252,8 +282,8 @@ function mapInventoryRowToShopItem(
     band_id: row.band_id || undefined,
     band_name: bandName,
     allow_negotiation: false,
-    status: row.status === 'Sold Out' || totalStock <= 0 ? 'sold' : 'active',
-    is_sold: row.status === 'Sold Out' || totalStock <= 0,
+    status: isSoldOut ? 'sold' : 'active',
+    is_sold: isSoldOut,
     lane: 'official',
     sourceTable: 'inventory',
     sourceBadge: 'OFFICIAL',
@@ -294,20 +324,46 @@ function mapReleaseRowToShopItem(
         })()
       : [];
 
-  const meta = extractReleaseFormatMeta({ ...rel, formats: parsedFormats });
-  const availableFormats: string[] = [];
-  if (parsedFormats?.vinyl || meta.variantStocks?.['Vinyl LP'] !== undefined) {
-    availableFormats.push('Vinyl LP');
-  }
-  if (parsedFormats?.cd || meta.variantStocks?.['CD Digipak'] !== undefined) {
-    availableFormats.push('CD Digipak');
-  }
-  if (parsedFormats?.cassette || meta.variantStocks?.['Cassette Tape'] !== undefined) {
-    availableFormats.push('Cassette Tape');
-  }
-  if (parsedFormats?.digital || (Array.isArray(rel.digital) && rel.digital.length > 0)) {
-    availableFormats.push('Digital Master');
-  }
+  const parsedVariants = Array.isArray(rel.variants)
+    ? rel.variants
+    : typeof rel.variants === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(rel.variants);
+          } catch {
+            return undefined;
+          }
+        })()
+      : Array.isArray(parsedFormats?.meta?.variants)
+        ? parsedFormats.meta.variants
+        : undefined;
+
+  const meta = extractReleaseFormatMeta({ ...rel, formats: parsedFormats, variants: parsedVariants });
+  const explicitNormalized = Array.isArray(meta.variants) && meta.variants.length > 0 ? meta.variants : null;
+
+  const availableFormats: string[] = explicitNormalized
+    ? explicitNormalized.map((v) =>
+        v.label && v.label.toLowerCase() !== String(v.format).toLowerCase()
+          ? `${v.format} · ${v.label}`
+          : String(v.format)
+      )
+    : (() => {
+        const list: string[] = [];
+        if (parsedFormats?.vinyl || meta.variantStocks?.['Vinyl LP'] !== undefined) {
+          list.push('Vinyl LP');
+        }
+        if (parsedFormats?.cd || meta.variantStocks?.['CD Digipak'] !== undefined) {
+          list.push('CD Digipak');
+        }
+        if (parsedFormats?.cassette || meta.variantStocks?.['Cassette Tape'] !== undefined) {
+          list.push('Cassette Tape');
+        }
+        if (parsedFormats?.digital || (Array.isArray(rel.digital) && rel.digital.length > 0)) {
+          list.push('Digital Master');
+        }
+        return list;
+      })();
+
   const sizes = availableFormats.length > 0 ? availableFormats : ['Vinyl LP', 'CD Digipak', 'Cassette Tape'];
   const thumbnail = rel.cover_url || rel.cover_image || DEFAULT_MERCH_FALLBACK_IMG;
   const relType = rel.type || 'Release';
@@ -322,11 +378,19 @@ function mapReleaseRowToShopItem(
     condition: 'New',
     description: `${relType}${rel.genre ? ` · ${rel.genre}` : ''} by ${bandName}. Includes instant Digital Master unlock.`,
     sizes,
-    variants: sizes.map((sz) => ({
-      size: sz,
-      price: meta.formatPrices[sz] ?? meta.basePrice,
-      stock: meta.variantStocks?.[sz] ?? 25,
-    })),
+    variants:
+      explicitNormalized ||
+      sizes.map((sz) => ({
+        size: sz,
+        price: meta.formatPrices[sz] ?? meta.basePrice,
+        stock: sz.toLowerCase().includes('digital') ? null : meta.variantStocks?.[sz] ?? 25,
+        shipping_class: sz.toLowerCase().includes('digital')
+          ? 'digital'
+          : sz.toLowerCase().includes('vinyl')
+            ? 'heavy'
+            : 'standard',
+        enabled: true,
+      })),
     variantStocks: meta.variantStocks,
     formats: parsedFormats,
     formatPrices: meta.formatPrices,
@@ -499,12 +563,21 @@ export async function fetchOfficialShopItems(
     })(),
     (async () => {
       try {
-        return await supabase
+        let res: { data: any[] | null; error: any } = await supabase
           .from('releases')
           .select(RELEASES_SHOP_COLUMNS)
           .neq('status', 'draft')
           .order('created_at', { ascending: false })
           .range(from, to);
+        if (res.error) {
+          res = await supabase
+            .from('releases')
+            .select(RELEASES_SHOP_CORE_COLUMNS)
+            .neq('status', 'draft')
+            .order('created_at', { ascending: false })
+            .range(from, to);
+        }
+        return res;
       } catch {
         return { data: null, error: null };
       }

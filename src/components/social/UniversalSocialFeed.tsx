@@ -4209,17 +4209,107 @@ const getProfileForUser = (userParam: any) => {
       : (portalRole || userProfile?.active_workspace || userProfile?.account_type || 'fan_only');
 
     if (activeRole === 'band' || (isExplicitBand && !isExplicitCreative && !isExplicitPromoter)) {
+      const paramObj = typeof userParam === 'object' && userParam ? userParam : null;
+      const paramBandId =
+        paramObj?.band_id ||
+        paramObj?.raw_id ||
+        (paramObj?.id &&
+        String(paramObj.id) !== String(userProfile?.id || '') &&
+        !String(paramObj.id).startsWith('band:')
+          ? paramObj.id
+          : null);
+      const paramBandName = String(paramObj?.band_name || paramObj?.bandName || paramObj?.name || '').trim();
+      const activeBandMatchesParam = Boolean(
+        activeBand &&
+          ((paramBandId && activeBand.id && String(activeBand.id) === String(paramBandId)) ||
+            (!paramBandId &&
+              paramBandName &&
+              activeBand.name &&
+              activeBand.name.trim().toLowerCase() === paramBandName.toLowerCase()) ||
+            (!paramBandId && !paramBandName))
+      );
+      const targetBandObj = activeBandMatchesParam ? activeBand : null;
+      const resolvedBandId = paramBandId || targetBandObj?.id || null;
+      const resolvedBandName =
+        paramBandName ||
+        targetBandObj?.name ||
+        (!paramBandId ? userProfile?.bandName : '') ||
+        'Artist';
+      const resolvedSlug =
+        paramObj?.custom_slug ||
+        paramObj?.slug ||
+        (targetBandObj as any)?.custom_slug ||
+        (targetBandObj as any)?.slug ||
+        '';
+      const rawHandle =
+        paramObj?.handle ||
+        paramObj?.console_handle ||
+        (resolvedSlug ? `@${String(resolvedSlug).replace(/^@/, '')}` : '');
+      const normalizedHandle = rawHandle
+        ? (String(rawHandle).startsWith('@') ? String(rawHandle) : `@${rawHandle}`)
+        : '';
+      const resolvedLogo =
+        paramObj?.logo_url ||
+        paramObj?.logo ||
+        paramObj?.avatar_url ||
+        paramObj?.avatar ||
+        targetBandObj?.logo_url ||
+        null;
+      const resolvedCover =
+        paramObj?.cover_url ||
+        paramObj?.cover ||
+        paramObj?.banner_url ||
+        paramObj?.banner ||
+        (targetBandObj as any)?.cover_url ||
+        (targetBandObj as any)?.banner_url ||
+        null;
+      const resolvedBio =
+        paramObj?.bio ||
+        paramObj?.band_bio ||
+        targetBandObj?.bio ||
+        `${resolvedBandName} profile on Nexus.`;
+      const resolvedGenres =
+        (Array.isArray(paramObj?.genres) && paramObj.genres.length > 0 ? paramObj.genres : null) ||
+        (Array.isArray((targetBandObj as any)?.genres) && (targetBandObj as any).genres.length > 0 ? (targetBandObj as any).genres : null) ||
+        ((paramObj?.genre || targetBandObj?.genre) ? [paramObj?.genre || targetBandObj?.genre] : ['Metal']);
+      const resolvedLocation =
+        paramObj?.location ||
+        paramObj?.homebase ||
+        (targetBandObj as any)?.location ||
+        targetBandObj?.homebase ||
+        [
+          paramObj?.city || (targetBandObj as any)?.city,
+          paramObj?.state_province || (targetBandObj as any)?.state_province,
+          paramObj?.country || (targetBandObj as any)?.country,
+        ].filter(Boolean).join(', ') ||
+        'USA / Global';
+
       return {
-        id: activeBand?.id || userProfile?.id || null,
-        name: activeBand?.name || userProfile?.bandName || 'Artist',
-        band_name: activeBand?.name || userProfile?.bandName || 'Artist',
-        avatar: activeBand?.logo_url || userProfile?.avatar_url || null,
-        avatar_url: activeBand?.logo_url || userProfile?.avatar_url || null,
-        logo_url: activeBand?.logo_url || null,
-        banner: activeBand?.cover_url || userProfile?.banner_url || null,
-        banner_url: activeBand?.cover_url || userProfile?.banner_url || null,
-        cover_url: activeBand?.cover_url || null,
-        location: activeBand?.location || activeBand?.homebase || userProfile?.location || 'USA / Global',
+        ...(paramObj || {}),
+        id: resolvedBandId || paramObj?.id || null,
+        band_id: resolvedBandId || undefined,
+        raw_id: resolvedBandId || undefined,
+        name: resolvedBandName,
+        band_name: resolvedBandName,
+        bandName: resolvedBandName,
+        custom_slug: resolvedSlug || undefined,
+        slug: resolvedSlug || undefined,
+        handle: normalizedHandle || undefined,
+        console_handle: normalizedHandle || undefined,
+        username: normalizedHandle || undefined,
+        avatar: resolvedLogo,
+        avatar_url: resolvedLogo,
+        logo: resolvedLogo,
+        logo_url: resolvedLogo,
+        banner: resolvedCover,
+        banner_url: resolvedCover,
+        cover: resolvedCover,
+        cover_url: resolvedCover,
+        location: resolvedLocation,
+        homebase: paramObj?.homebase || targetBandObj?.homebase || resolvedLocation,
+        city: paramObj?.city ?? (targetBandObj as any)?.city,
+        state_province: paramObj?.state_province ?? (targetBandObj as any)?.state_province,
+        country: paramObj?.country ?? (targetBandObj as any)?.country,
         role: 'Artist',
         account_type: 'band',
         type: 'band',
@@ -4227,16 +4317,23 @@ const getProfileForUser = (userParam: any) => {
         isBandProfile: true,
         isPersonal: false,
         isYou: true,
-        badges: activeBand?.badges || ['🎸 Artist'],
-        customBadges: activeBand?.badges || ['🎸 Artist'],
-        bio: activeBand?.bio || userProfile?.bio || `${activeBand?.name || 'Artist'} profile on Nexus.`,
-        genres: activeBand?.genres || (activeBand?.genre ? [activeBand?.genre] : ['Metal']),
-        genre: activeBand?.genre || 'Metal',
-        lineup: activeBand?.lineup || activeBand?.members || [],
+        badges: paramObj?.badges || (targetBandObj as any)?.badges || ['🎸 Artist'],
+        customBadges: paramObj?.customBadges || (targetBandObj as any)?.badges || ['🎸 Artist'],
+        bio: resolvedBio,
+        band_bio: resolvedBio,
+        genres: resolvedGenres,
+        genre: paramObj?.genre || targetBandObj?.genre || resolvedGenres[0] || 'Metal',
+        micro_genres: paramObj?.micro_genres ?? (targetBandObj as any)?.micro_genres,
+        genre_tags: paramObj?.genre_tags ?? (targetBandObj as any)?.genre_tags,
+        founded_year: paramObj?.founded_year ?? (targetBandObj as any)?.founded_year,
+        record_label: paramObj?.record_label ?? (targetBandObj as any)?.record_label,
+        verification_status: paramObj?.verification_status ?? (targetBandObj as any)?.verification_status,
+        is_verified: paramObj?.is_verified ?? (targetBandObj as any)?.is_verified,
+        lineup: paramObj?.lineup || (targetBandObj as any)?.lineup || (targetBandObj as any)?.members || [],
         followersCount: currentUserStats?.followers ?? 0,
         followingCount: currentUserStats?.following ?? 0,
         hasProAccess: true,
-        musicCatalog: activeBand?.catalog || []
+        musicCatalog: paramObj?.musicCatalog || (targetBandObj as any)?.catalog || []
       };
     }
 
@@ -4975,7 +5072,7 @@ const bandNameVal = isTargetMiguel
 if (bandNameVal && (isTargetMiguel || resolvedBandForTies || rawBandNameVal)) {
   const finalBandName = bandNameVal;
   if (finalBandName) {
-    const isVE = isTargetMiguel || finalBandName.toLowerCase() === 'virulent excision';
+    const isVE = finalBandName.toLowerCase() === 'virulent excision';
     const bandAvatar = isVE
       ? 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396'
       : (pickBestBandImage(resolvedBandForTies?.logo_url, resolvedBandForTies?.avatar_url, targetProfObj?.band_logo, targetProfObj?.avatar, isGorgasmBand(finalBandName) ? GORGASM_OFFICIAL_LOGO : null) || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=150');

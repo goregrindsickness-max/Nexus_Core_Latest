@@ -175,8 +175,6 @@ export default class ErrorBoundary extends Component<Props, State> {
                 onClick={async () => {
                   try {
                     await clearOutdatedBrowserCaches();
-                    localStorage.clear();
-                    sessionStorage.clear();
                   } catch (e) {}
                   window.location.reload();
                 }}

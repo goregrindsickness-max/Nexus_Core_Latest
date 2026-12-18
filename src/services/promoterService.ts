@@ -16,6 +16,7 @@ import {
   MIGUEL_DEFAULT_AVATAR,
   DEFAULT_PERSONAL_AVATAR,
 } from '../utils/bandProfileUtils';
+import { readScopedStorageItem } from '../utils/scopedStorage';
 
 export interface PromoterRecord {
   id?: string;
@@ -260,7 +261,7 @@ export async function autoSyncPromoterProfile(userProfile: any): Promise<any> {
         if (isPromoterAvatarUrl(t)) return true;
         return !personalSet.has(t);
       };
-      const savedLocalLogo = typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null;
+      const savedLocalLogo = readScopedStorageItem('nexus_promoter_logo', userId);
       const candidates = [
         promoterRecord?.promoter_logo,
         promoterRecord?.logo_url,

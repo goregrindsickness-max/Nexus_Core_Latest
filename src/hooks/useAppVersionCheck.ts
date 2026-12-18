@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { canAttemptChunkReload, markChunkReloadAttempted } from '../utils/lazyWithRetry';
 
 declare const __APP_BUILD_VERSION__: string | undefined;
 
-const THROTTLE_INTERVAL_MS = 30_000;
+const THROTTLE_INTERVAL_MS = 120_000;
 const RELOAD_GUARD_SESSION_KEY = 'nexus_reloaded_for_version';
 const LEGACY_RELOAD_GUARD_SESSION_KEY = 'nexus_reloaded_for_build_version';
 
@@ -39,7 +40,10 @@ export function useAppVersionCheck(): void {
   const isCheckingRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || isNativeCapacitorRuntime()) {
+    const isViteDev = Boolean(
+      typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV
+    );
+    if (typeof window === 'undefined' || isViteDev || isNativeCapacitorRuntime()) {
       return;
     }
 
@@ -60,24 +64,7 @@ export function useAppVersionCheck(): void {
       lastCheckTimeRef.current = now;
 
       try {
-        // 1. Prompt Service Worker registration to check for an updated sw.js
-        if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
-          navigator.serviceWorker
-            .getRegistrations()
-            .then((regs) => {
-              regs.forEach((reg) => {
-                if (reg.waiting) {
-                  reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-                }
-                if (typeof reg.update === 'function') {
-                  reg.update().catch(() => {});
-                }
-              });
-            })
-            .catch(() => {});
-        }
-
-        // 2. Fetch latest build version manifest bypassing all browser/iOS caches
+        // 1. Fetch latest build version manifest bypassing all browser/iOS caches
         const res = await fetch(resolveVersionJsonUrl(now), {
           cache: 'no-store',
           headers: {
@@ -109,14 +96,30 @@ export function useAppVersionCheck(): void {
           const alreadyReloadedFor =
             sessionStorage.getItem(RELOAD_GUARD_SESSION_KEY) ||
             sessionStorage.getItem(LEGACY_RELOAD_GUARD_SESSION_KEY);
-          if (alreadyReloadedFor === remoteVersion) {
+          if (alreadyReloadedFor === remoteVersion || !canAttemptChunkReload(now)) {
             return;
           }
           sessionStorage.setItem(RELOAD_GUARD_SESSION_KEY, remoteVersion);
           sessionStorage.setItem(LEGACY_RELOAD_GUARD_SESSION_KEY, remoteVersion);
+          markChunkReloadAttempted(now);
         } catch {
           // If sessionStorage is blocked (e.g. strict privacy mode), abort reload to avoid infinite reload loops
           return;
+        }
+
+        // 2. Prompt Service Worker registration to check for an updated sw.js only when a new build exists
+        if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+          try {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.allSettled(
+              regs.map((reg) => {
+                if (reg.waiting) {
+                  reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                }
+                return typeof reg.update === 'function' ? reg.update() : Promise.resolve();
+              })
+            );
+          } catch (_) {}
         }
 
         // 3. Purge all Cache Storage entries before reloading onto the new build

@@ -40,11 +40,13 @@ export interface OfferCardPayload {
   respondedBy?: string;
 }
 
-export type InboxWorkspaceType = 'band' | 'personal' | 'industry_pro';
+export type InboxWorkspaceType = 'band' | 'personal' | 'industry_pro' | 'promoter';
+export type InboxThreadType = 'booking' | 'promoter' | 'offer' | 'personal';
 
 export interface InboxWorkspaceScope {
   workspaceType: InboxWorkspaceType;
   bandId?: string | null;
+  promoterId?: string | null;
   scopeKey: string;
 }
 
@@ -80,6 +82,8 @@ export interface GroupEnvelope {
   reactionUpdate?: ReactionUpdatePayload;
   workspaceType?: InboxWorkspaceType;
   bandId?: string | null;
+  promoterId?: string | null;
+  threadType?: InboxThreadType;
 }
 
 export interface MediaEnvelope {
@@ -89,6 +93,8 @@ export interface MediaEnvelope {
   attachment?: FileAttachmentPayload;
   workspaceType?: InboxWorkspaceType;
   bandId?: string | null;
+  promoterId?: string | null;
+  threadType?: InboxThreadType;
   senderName?: string;
   senderAvatar?: string;
 }
@@ -105,6 +111,8 @@ export interface RichMessageEnvelope {
   reactionUpdate?: ReactionUpdatePayload;
   workspaceType?: InboxWorkspaceType;
   bandId?: string | null;
+  promoterId?: string | null;
+  threadType?: InboxThreadType;
   senderName?: string;
   senderAvatar?: string;
 }
@@ -120,6 +128,8 @@ export interface ParsedChatPayload {
   reactionUpdate?: ReactionUpdatePayload;
   workspaceType?: InboxWorkspaceType;
   bandId?: string | null;
+  promoterId?: string | null;
+  threadType?: InboxThreadType;
   senderName?: string;
   senderAvatar?: string;
   isSystemEvent: boolean;
@@ -129,6 +139,7 @@ export interface InboxConversation {
   contactId: string;
   email?: string;
   profileName: string;
+  handle?: string;
   avatarUrl?: string;
   lastMessage: string;
   lastSenderName?: string;
@@ -149,6 +160,8 @@ export interface InboxConversation {
   members?: GroupMember[];
   workspaceType?: InboxWorkspaceType;
   bandId?: string | null;
+  promoterId?: string | null;
+  threadType?: InboxThreadType;
 }
 
 export const GROUP_PREFIX = '[[NX_GROUP_V1]]';
@@ -158,18 +171,34 @@ export const RICH_PREFIX = '[[NX_RICH_V1]]';
 export function buildInboxScopeKey(
   portalRole?: string | null,
   activeBandId?: string | null,
-  userId?: string | null
+  userId?: string | null,
+  scopeOverride?: 'personal' | 'promoter' | null,
+  promoterId?: string | null
 ): InboxWorkspaceScope {
   const normalizedRole = String(portalRole || '').toLowerCase().trim();
   const cleanBandId = activeBandId ? String(activeBandId).trim() : '';
+  const cleanUserId = userId ? String(userId).trim().toLowerCase() : 'default';
+  const cleanPromoterId = promoterId ? String(promoterId).trim() : '';
+
+  if (scopeOverride === 'promoter') {
+    const resolvedPromoterKey = (cleanPromoterId || cleanUserId).toLowerCase();
+    return {
+      workspaceType: 'promoter',
+      bandId: null,
+      promoterId: cleanPromoterId || (userId ? String(userId).trim() : null),
+      scopeKey: `promoter:${resolvedPromoterKey}`,
+    };
+  }
+
   if (normalizedRole === 'band' && cleanBandId) {
     return {
       workspaceType: 'band',
       bandId: cleanBandId,
+      promoterId: null,
       scopeKey: `band:${cleanBandId.toLowerCase()}`,
     };
   }
-  const cleanUserId = userId ? String(userId).trim().toLowerCase() : 'default';
+
   const workspaceType: InboxWorkspaceType =
     normalizedRole === 'industry_pro' ||
     normalizedRole === 'promoter' ||
@@ -181,6 +210,7 @@ export function buildInboxScopeKey(
   return {
     workspaceType,
     bandId: null,
+    promoterId: null,
     scopeKey: `personal:${cleanUserId}`,
   };
 }
@@ -193,6 +223,36 @@ export function doesRowMatchInboxScope(
   const parsed = parseChatMessagePayload(row);
   const rowBandId = parsed.bandId || row?.band_id || null;
   const rowWorkspace = parsed.workspaceType || row?.workspace_type || null;
+  const rowPromoterId = parsed.promoterId || row?.promoter_id || null;
+  const rowThreadType = String(parsed.threadType || row?.thread_type || '').toLowerCase().trim();
+  const hasBookingOfferCard = Boolean(
+    parsed.offerCard &&
+      (parsed.offerCard.type === 'tour_offer' || parsed.offerCard.type === 'offer_response')
+  );
+
+  if (scope.workspaceType === 'promoter') {
+    // Strictly isolate Promoter Booking Message Center from personal/fan/band DMs
+    if (rowBandId || rowWorkspace === 'band') {
+      return false;
+    }
+
+    const isTaggedPromoterThread =
+      rowWorkspace === 'promoter' ||
+      rowThreadType === 'booking' ||
+      rowThreadType === 'promoter' ||
+      rowThreadType === 'offer' ||
+      hasBookingOfferCard ||
+      Boolean(rowPromoterId);
+
+    if (!isTaggedPromoterThread) {
+      return false;
+    }
+
+    if (rowPromoterId && scope.promoterId) {
+      return String(rowPromoterId).toLowerCase() === String(scope.promoterId).toLowerCase();
+    }
+    return true;
+  }
 
   if (scope.workspaceType === 'band' && scope.bandId) {
     if (rowBandId) {
@@ -201,8 +261,8 @@ export function doesRowMatchInboxScope(
     return false;
   }
 
-  // Personal / Industry Pro workspace excludes band-scoped messages
-  if (rowBandId || rowWorkspace === 'band') {
+  // Personal / Industry Pro workspace excludes band-scoped and promoter-booking-only messages
+  if (rowBandId || rowWorkspace === 'band' || rowWorkspace === 'promoter') {
     return false;
   }
   return true;
@@ -273,6 +333,8 @@ export function encodeRichMessagePayload(envelope: RichMessageEnvelope): string 
       envelope.attachment ||
       envelope.reactionUpdate ||
       envelope.bandId ||
+      envelope.promoterId ||
+      envelope.threadType ||
       envelope.workspaceType ||
       envelope.senderName ||
       envelope.senderAvatar
@@ -331,10 +393,11 @@ function inferLegacyCards(rawText: string, fallbackId: string): {
 }
 
 export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
-  const rawStr =
+  const rawStrOriginal =
     typeof rawMessage === 'string'
       ? rawMessage
       : String(rawMessage?.message || rawMessage?.content || '');
+  const rawStr = rawStrOriginal.trimStart();
 
   const rowMedia =
     typeof rawMessage === 'object' && rawMessage
@@ -363,6 +426,8 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
           reactionUpdate: parsed.reactionUpdate,
           workspaceType: parsed.workspaceType,
           bandId: parsed.bandId ?? null,
+          promoterId: parsed.promoterId ?? null,
+          threadType: parsed.threadType,
           senderName: parsed.senderName,
           senderAvatar: parsed.senderAvatar,
           isSystemEvent: Boolean(parsed.systemAction || parsed.reactionUpdate),
@@ -388,6 +453,8 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
           reactionUpdate: parsed.reactionUpdate,
           workspaceType: parsed.workspaceType,
           bandId: parsed.bandId ?? null,
+          promoterId: parsed.promoterId ?? null,
+          threadType: parsed.threadType,
           senderName: parsed.senderName,
           senderAvatar: parsed.senderAvatar,
           isSystemEvent: Boolean(parsed.reactionUpdate),
@@ -411,6 +478,8 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
         offerCard: legacy.offerCard,
         workspaceType: parsed?.workspaceType,
         bandId: parsed?.bandId ?? null,
+        promoterId: parsed?.promoterId ?? null,
+        threadType: parsed?.threadType,
         senderName: parsed?.senderName,
         senderAvatar: parsed?.senderAvatar,
         isSystemEvent: false,
@@ -744,6 +813,53 @@ export function extractSharedLinks(timeline: HydratedThreadMessage[]): SharedThr
 }
 
 /**
+ * Resolves a clean human-readable display label (display_name, band_name, agency,
+ * full_name, or @handle) instead of leaking raw UUIDs or generic placeholders.
+ */
+export function resolveInboxDisplayName(
+  profile?: any,
+  parsedSenderName?: string | null,
+  fallbackId?: string | null
+): string {
+  const cleanParsed = String(parsedSenderName || '').trim();
+  if (cleanParsed && !isValidUuid(cleanParsed)) {
+    return cleanParsed;
+  }
+
+  const candidateNames = [
+    profile?.display_name,
+    profile?.band_name,
+    profile?.promoter_metadata?.brand_name,
+    profile?.promoter_metadata?.agency_name,
+    profile?.promoter_metadata?.business_name,
+    profile?.promoter_agency,
+    profile?.creative_name,
+    profile?.label_name,
+    profile?.full_name,
+    profile?.name,
+  ];
+
+  for (const cand of candidateNames) {
+    const trimmed = String(cand || '').trim();
+    if (trimmed && !isValidUuid(trimmed)) {
+      return trimmed;
+    }
+  }
+
+  const rawHandle = String(profile?.console_handle || profile?.handle || '').trim();
+  if (rawHandle && !isValidUuid(rawHandle)) {
+    return rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+  }
+
+  const cleanFallback = String(fallbackId || '').trim();
+  if (cleanFallback && !isValidUuid(cleanFallback)) {
+    return cleanFallback;
+  }
+
+  return 'Nexus Member';
+}
+
+/**
  * Aggregates raw `nexus_chats` rows across active user identifiers & workspace scope
  * into unified 1-on-1 and Group conversation headers, deduplicating fanned-out messages.
  */
@@ -817,6 +933,8 @@ export function aggregateInboxConversations(
             members: Array.from(memberMap.values()),
             workspaceType: parsed.workspaceType,
             bandId: parsed.bandId ?? null,
+            promoterId: parsed.promoterId ?? row?.promoter_id ?? null,
+            threadType: parsed.threadType ?? row?.thread_type,
           },
           seenMsgIds: new Set(grp.msgId ? [grp.msgId] : []),
           memberMap,
@@ -860,19 +978,29 @@ export function aggregateInboxConversations(
 
     if (!dmMap.has(otherLower)) {
       const profile = profileLookup.get(otherKey) || profileLookup.get(otherLower);
-      const nameStr =
-        (!isMe && parsed.senderName) ||
-        profile?.full_name ||
-        profile?.name ||
-        profile?.console_handle ||
-        otherKey ||
-        'Direct Contact';
+      const nameStr = resolveInboxDisplayName(
+        profile,
+        !isMe ? parsed.senderName : null,
+        otherKey
+      );
+      const rawHandle = String(profile?.console_handle || profile?.handle || '').trim();
+      const formattedHandle = rawHandle
+        ? rawHandle.startsWith('@')
+          ? rawHandle
+          : `@${rawHandle}`
+        : undefined;
 
       dmMap.set(otherLower, {
         contactId: otherKey,
         email: profile?.email || (otherKey.includes('@') ? otherKey : undefined),
         profileName: nameStr,
-        avatarUrl: (!isMe && parsed.senderAvatar) || profile?.avatar_url || profile?.avatar || undefined,
+        handle: formattedHandle,
+        avatarUrl:
+          (!isMe && parsed.senderAvatar) ||
+          profile?.avatar_url ||
+          profile?.logo_url ||
+          profile?.avatar ||
+          undefined,
         lastMessage: displayMeta.preview,
         timestamp: row.created_at || new Date().toISOString(),
         isRead: !msgUnread,
@@ -882,6 +1010,8 @@ export function aggregateInboxConversations(
         isGroup: false,
         workspaceType: parsed.workspaceType,
         bandId: parsed.bandId ?? null,
+        promoterId: parsed.promoterId ?? row?.promoter_id ?? null,
+        threadType: parsed.threadType ?? row?.thread_type,
       });
     } else if (msgUnread) {
       const existing = dmMap.get(otherLower)!;

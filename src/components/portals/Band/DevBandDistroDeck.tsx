@@ -38,6 +38,7 @@ import { InventoryItem, StagedDistroItem } from '../../../types';
 import { syncBandDiscographyToPhysicalAndDigital } from '../../../services/discographySyncService';
 import { MasterAudioUploaderModal } from './MasterAudioUploaderModal';
 import { useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../../utils/localePreferences';
+import { getItemPriceRange, resolveItemShippingClass, ShippingClass } from '../../../services/shopCommerceService';
 
 const BANNER_PRESETS = [
   { name: 'Slayer Crimson Gradient', url: 'linear-gradient(135deg, #7a0010 0%, #140003 100%)' },
@@ -2767,12 +2768,32 @@ Keep it heavy, keep it loud!
                         <div className="p-3.5 flex-1 flex flex-col justify-between space-y-3 bg-[#0a0c10]/40">
                           
                           {/* Item Header & Expand Toggle */}
-                          <div className="flex items-center justify-between">
-                            <div className="font-sans font-bold text-white text-sm truncate">{item?.name}</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-sans font-bold text-white text-sm truncate">{item?.name}</div>
+                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                <span className="text-[9.5px] font-mono font-black text-[#00ffcc]">
+                                  {(() => {
+                                    const pr = getItemPriceRange({ ...item, price: item.storefront_price });
+                                    return pr.hasRange
+                                      ? `${formatCurrency(pr.minPrice, activeCurrency)} – ${formatCurrency(pr.maxPrice, activeCurrency)}`
+                                      : formatCurrency(pr.minPrice, activeCurrency);
+                                  })()}
+                                </span>
+                                <span className="text-[8px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
+                                  Ship: {resolveItemShippingClass(item)}
+                                </span>
+                                {Array.isArray(item.variants) && item.variants.length > 0 && (
+                                  <span className="text-[8px] font-mono uppercase px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-700/40 text-violet-300">
+                                    {item.variants.filter((v) => v.enabled !== false).length} Variants
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                             <button
                               type="button"
                               onClick={() => setExpandedItems(prev => ({ ...prev, [item.id]: !prev[item.id] }))}
-                              className="text-[9px] font-mono uppercase text-zinc-400 hover:text-[#00ffcc] cursor-pointer"
+                              className="text-[9px] font-mono uppercase text-zinc-400 hover:text-[#00ffcc] cursor-pointer shrink-0"
                             >
                               {isExpanded ? 'Collapse ▲' : 'Edit ▼'}
                             </button>
@@ -2797,28 +2818,118 @@ Keep it heavy, keep it loud!
                                 />
                               </div>
 
-                              {/* Editable Price Block */}
-                              <div className="space-y-1 text-left">
-                                <div className="flex justify-between items-center text-[8px] font-mono text-zinc-550 uppercase tracking-widest">
-                                  <span>Storefront Listing Price</span>
-                                  <span className="text-[#00ffcc] font-black">{formatCurrency(item.storefront_price, activeCurrency)}</span>
+                              {/* Editable Price & Shipping Class Block */}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+                                <div className="space-y-1">
+                                  <div className="flex justify-between items-center text-[8px] font-mono text-zinc-550 uppercase tracking-widest">
+                                    <span>Base Listing Price</span>
+                                    <span className="text-[#00ffcc] font-black">{formatCurrency(item.storefront_price, activeCurrency)}</span>
+                                  </div>
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-1.5 text-[10px] font-mono text-zinc-500">{getCurrencySymbol(activeCurrency)}</span>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0.01"
+                                      value={item.storefront_price}
+                                      onChange={(e) => {
+                                        const val = parseFloat(e.target.value) || 0;
+                                        setStagedDistroItems(prev => prev.map(p => p.id === item.id ? { ...p, storefront_price: val } : p));
+                                      }}
+                                      className="w-full bg-zinc-900/40 border border-zinc-850 hover:border-zinc-800 focus:border-[#39ff14] pl-5 pr-2 py-1 text-[10px] font-mono text-white rounded focus:outline-none text-left"
+                                      placeholder="0.00"
+                                    />
+                                  </div>
                                 </div>
-                                <div className="relative">
-                                  <span className="absolute left-2.5 top-1.5 text-[10px] font-mono text-zinc-500">{getCurrencySymbol(activeCurrency)}</span>
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0.01"
-                                    value={item.storefront_price}
+                                <div className="space-y-1">
+                                  <span className="text-[8px] font-mono text-zinc-550 uppercase tracking-widest block">Shipping Class</span>
+                                  <select
+                                    value={resolveItemShippingClass(item)}
                                     onChange={(e) => {
-                                      const val = parseFloat(e.target.value) || 0;
-                                      setStagedDistroItems(prev => prev.map(p => p.id === item.id ? { ...p, storefront_price: val } : p));
+                                      const sc = e.target.value as ShippingClass;
+                                      setStagedDistroItems(prev => prev.map(p => p.id === item.id ? { ...p, shipping_class: sc } : p));
                                     }}
-                                    className="w-full bg-zinc-900/40 border border-zinc-850 hover:border-zinc-800 focus:border-[#39ff14] pl-5 pr-2 py-1 text-[10px] font-mono text-white rounded focus:outline-none text-left"
-                                    placeholder="0.00"
-                                  />
+                                    className="w-full bg-zinc-900/40 border border-zinc-850 hover:border-zinc-800 focus:border-[#39ff14] px-2 py-1 text-[10px] font-mono text-white rounded focus:outline-none"
+                                  >
+                                    <option value="digital">Digital ($0 shipping)</option>
+                                    <option value="standard">Standard (CD / Tape / Tee)</option>
+                                    <option value="heavy">Heavy (Vinyl / Hoodie)</option>
+                                  </select>
                                 </div>
                               </div>
+
+                              {/* Optional Format Variants Matrix */}
+                              {Array.isArray(item.variants) && item.variants.length > 0 && (
+                                <div className="space-y-1.5 text-left bg-zinc-950/80 border border-zinc-800/80 rounded-lg p-2">
+                                  <span className="text-[8px] font-mono text-violet-300 uppercase tracking-widest block font-bold">
+                                    Format Variants ({item.variants.length})
+                                  </span>
+                                  <div className="space-y-1.5">
+                                    {item.variants.map((variant, vIdx) => (
+                                      <div key={`${item.id}-v-${vIdx}`} className="grid grid-cols-12 gap-1.5 items-center text-[9.5px] font-mono">
+                                        <span className="col-span-4 truncate text-zinc-200 font-bold" title={variant.label ? `${variant.format} — ${variant.label}` : variant.format}>
+                                          {variant.format}{variant.label ? ` · ${variant.label}` : ''}
+                                        </span>
+                                        <input
+                                          type="number"
+                                          step="0.01"
+                                          min="0"
+                                          value={variant.price}
+                                          onChange={(e) => {
+                                            const nextPrice = Math.max(0, parseFloat(e.target.value) || 0);
+                                            setStagedDistroItems(prev => prev.map(p => {
+                                              if (p.id !== item.id || !Array.isArray(p.variants)) return p;
+                                              const nextVariants = p.variants.map((pv, pi) => pi === vIdx ? { ...pv, price: nextPrice } : pv);
+                                              const enabledPrices = nextVariants.filter(pv => pv.enabled !== false && pv.price > 0).map(pv => pv.price);
+                                              return {
+                                                ...p,
+                                                variants: nextVariants,
+                                                storefront_price: enabledPrices.length > 0 ? Math.min(...enabledPrices) : p.storefront_price,
+                                              };
+                                            }));
+                                          }}
+                                          className="col-span-3 bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded text-emerald-300 text-right focus:outline-none focus:border-[#39ff14]"
+                                          title="Variant Price"
+                                        />
+                                        <select
+                                          value={variant.shipping_class || (String(variant.format).toLowerCase().includes('digital') ? 'digital' : String(variant.format).toLowerCase().includes('vinyl') ? 'heavy' : 'standard')}
+                                          onChange={(e) => {
+                                            const sc = e.target.value as ShippingClass;
+                                            setStagedDistroItems(prev => prev.map(p => {
+                                              if (p.id !== item.id || !Array.isArray(p.variants)) return p;
+                                              const nextVariants = p.variants.map((pv, pi) => pi === vIdx ? { ...pv, shipping_class: sc } : pv);
+                                              return { ...p, variants: nextVariants };
+                                            }));
+                                          }}
+                                          className="col-span-3 bg-zinc-900 border border-zinc-800 px-1 py-0.5 rounded text-zinc-300 text-[8.5px] focus:outline-none"
+                                          title="Variant Shipping Class"
+                                        >
+                                          <option value="digital">Digital</option>
+                                          <option value="standard">Standard</option>
+                                          <option value="heavy">Heavy</option>
+                                        </select>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setStagedDistroItems(prev => prev.map(p => {
+                                              if (p.id !== item.id || !Array.isArray(p.variants)) return p;
+                                              const nextVariants = p.variants.map((pv, pi) => pi === vIdx ? { ...pv, enabled: pv.enabled === false } : pv);
+                                              return { ...p, variants: nextVariants };
+                                            }));
+                                          }}
+                                          className={`col-span-2 py-0.5 rounded border text-[8px] font-bold uppercase cursor-pointer ${
+                                            variant.enabled !== false
+                                              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                                              : 'bg-zinc-900 border-zinc-800 text-zinc-500'
+                                          }`}
+                                        >
+                                          {variant.enabled !== false ? 'On' : 'Off'}
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
 
                               {/* Editable Description Block */}
                               <div className="space-y-1 text-left">

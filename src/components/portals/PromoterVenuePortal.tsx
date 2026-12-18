@@ -28,7 +28,7 @@ export interface PromoterVenuePortalProps {
 
 export const PromoterVenuePortal: React.FC<PromoterVenuePortalProps> = (props) => {
   return (
-    <div className="flex-grow min-h-screen bg-black overflow-y-auto">
+    <div className="flex-grow min-h-screen bg-black overflow-y-auto pb-24">
       <PromoterDashboardViewV2 {...props} />
     </div>
   );

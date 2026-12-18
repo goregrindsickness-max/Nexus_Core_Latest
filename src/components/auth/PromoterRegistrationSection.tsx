@@ -197,7 +197,7 @@ export const PromoterRegistrationSection: React.FC<PromoterRegistrationSectionPr
               {/* Dynamic Onboarding Micro-Text Descriptors */}
               {promoterPipeline === 'subscription' ? (
                 <p className="text-[11px] font-sans text-zinc-400 leading-normal mt-1 text-center">
-                  Select for year-round venues, nightclubs, or active booking agencies. Unlocks full access to the operational command deck, calendar planning grids, and routing engines. Includes an unrestricted 30-day free trial before billing begins across our 3 operational subscription tiers.
+                  Select for year-round venues, nightclubs, or active booking agencies. Unlocks full access to the operational command deck, calendar planning grids, and routing engines. Includes an unrestricted 30-day free trial before Founding Promoter billing begins ($19.99, $49, or $99/mo — retail $29.99, $89, $249).
                 </p>
               ) : (
                 <p className="text-[11px] font-sans text-zinc-400 leading-normal mt-1 text-center">

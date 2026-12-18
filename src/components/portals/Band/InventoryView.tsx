@@ -43,6 +43,7 @@ import { InventoryItem, InventoryAudit, StagedDistroItem } from '../../../types'
 import { getSupabase, sanitizeInventoryItemForDb, executeWithSchemaResilience, generateUUID, resolveInventoryImageUrl } from '../../../supabase';
 import { motion, AnimatePresence } from 'motion/react';
 import { useLocalePreferences, formatCurrency, getCurrencySymbol, isZeroDecimalCurrency, groupAmountsByCurrency, formatMultiCurrencyTotals, formatTimeWithPreference } from '../../../utils/localePreferences';
+import { getItemPriceRange, resolveItemShippingClass } from '../../../services/shopCommerceService';
 
 const computeInventoryStatus = (tableStock: number, lowThreshold?: number): 'Critical' | 'Warning' | 'Healthy' => {
   const low = Math.max(1, Number(lowThreshold) || 10);
@@ -121,6 +122,7 @@ export default function InventoryView({
         return;
       }
 
+      const priceRange = getItemPriceRange(item);
       const newItem: StagedDistroItem = {
         id: `distro_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         inventory_id: item.id,
@@ -128,7 +130,9 @@ export default function InventoryView({
         currency: item.currency || defaultCurrency,
         name: item?.name,
         original_item_type: item.item_type || 'Merch',
-        storefront_price: item.price ?? 0,
+        storefront_price: priceRange.minPrice > 0 ? priceRange.minPrice : (item.price ?? 0),
+        shipping_class: resolveItemShippingClass(item),
+        ...(Array.isArray(item.variants) && item.variants.length > 0 ? { variants: item.variants } : {}),
         public_description: `Official tour merch variant: ${item?.name}. Premium tailored grade. Available for public order now!`,
         product_image_url: resolveInventoryImageUrl(item, ''),
         image_path: item.image_path || undefined,
@@ -1500,9 +1504,17 @@ export default function InventoryView({
                     <span className={`absolute top-2 right-2 flex h-2.5 w-2.5 rounded-full ring-2 ring-black ${healthStateColor}`} />
 
                     {/* Price tag in turquoise text layered in the grid */}
-                    <span className="absolute bottom-2 left-2 text-md font-sans font-black text-[#00ffcc] tracking-tight bg-black/60 px-1.5 py-0.5 rounded backdrop-blur-xs">
-                      {formatCurrency(item.price || 0, item.currency || defaultCurrency)}
-                    </span>
+                    {(() => {
+                      const pr = getItemPriceRange(item);
+                      const cur = item.currency || defaultCurrency;
+                      return (
+                        <span className="absolute bottom-2 left-2 text-md font-sans font-black text-[#00ffcc] tracking-tight bg-black/60 px-1.5 py-0.5 rounded backdrop-blur-xs tabular-nums">
+                          {pr.hasRange
+                            ? `${formatCurrency(pr.minPrice, cur)} – ${formatCurrency(pr.maxPrice, cur)}`
+                            : formatCurrency(pr.minPrice || item.price || 0, cur)}
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   {/* Detail Body */}
@@ -1606,7 +1618,15 @@ export default function InventoryView({
                       </h4>
                       <div className="flex items-center gap-2 mt-1">
                         <span className="text-[9px] font-mono text-zinc-500 bg-zinc-900 px-1 py-0.5 rounded uppercase leading-none">{item.item_type}</span>
-                        <span className="text-xs font-mono font-bold text-[#00ffcc]">{formatCurrency(item.price || 0, item.currency || defaultCurrency)}</span>
+                        <span className="text-xs font-mono font-bold text-[#00ffcc] tabular-nums">
+                          {(() => {
+                            const pr = getItemPriceRange(item);
+                            const cur = item.currency || defaultCurrency;
+                            return pr.hasRange
+                              ? `${formatCurrency(pr.minPrice, cur)} – ${formatCurrency(pr.maxPrice, cur)}`
+                              : formatCurrency(pr.minPrice || item.price || 0, cur);
+                          })()}
+                        </span>
                         <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border sm:hidden ${healthBadgeStyle}`}>
                           {effectiveStatus}
                         </span>

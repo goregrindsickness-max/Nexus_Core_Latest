@@ -22,6 +22,7 @@ export const PostComposerTrigger: React.FC<PostComposerTriggerProps> = ({
   const normalizedRole = (portalRole || '').toLowerCase();
   const isLabel = normalizedRole === 'label';
   const isBand = normalizedRole === 'band';
+  const isPromoter = normalizedRole === 'promoter';
 
   return (
     <div className="max-w-2xl mx-auto px-4 pt-2 pb-1.5 sm:px-4">
@@ -37,6 +38,8 @@ export const PostComposerTrigger: React.FC<PostComposerTriggerProps> = ({
           <div className={`w-9 h-9 rounded-full overflow-hidden bg-zinc-900 flex items-center justify-center transition-colors ${
             isLabel
               ? 'border border-orange-500/60 group-hover:border-amber-400/85 shadow-[0_0_12px_rgba(249,115,22,0.28)]'
+              : isPromoter
+              ? 'border border-amber-500/65 group-hover:border-yellow-400 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
               : isBand
               ? 'border-2 border-[#39ff14] group-hover:border-[#39ff14] shadow-[0_0_12px_rgba(57,255,20,0.6)]'
               : 'border border-purple-500/45 group-hover:border-teal-400/70 shadow-[0_0_10px_rgba(168,85,247,0.2)]'
@@ -57,6 +60,8 @@ export const PostComposerTrigger: React.FC<PostComposerTriggerProps> = ({
           <span className={`-mt-2 relative z-10 px-1.5 py-[2px] rounded-full text-[8px] font-mono font-bold leading-none max-w-[60px] truncate shadow-sm ${
             isLabel
               ? 'bg-[#120b05] border border-orange-500/55 text-amber-200'
+              : isPromoter
+              ? 'bg-[#090a0f] border border-amber-500/60 text-amber-200'
               : isBand
               ? 'bg-[#050d06] border border-[#39ff14]/70 text-[#39ff14]'
               : 'bg-[#09080f] border border-purple-500/50 text-purple-200'
@@ -72,6 +77,8 @@ export const PostComposerTrigger: React.FC<PostComposerTriggerProps> = ({
           className={`flex-1 min-w-0 bg-zinc-900/90 rounded-full px-3.5 sm:px-4 py-2.5 text-left transition-all cursor-pointer group focus:outline-none focus:ring-2 ${
             isLabel
               ? 'border border-orange-500/50 hover:border-amber-400 hover:bg-zinc-900 shadow-[0_0_14px_rgba(249,115,22,0.24),0_0_10px_rgba(245,158,11,0.16)] focus:ring-orange-400/40'
+              : isPromoter
+              ? 'border border-amber-500/50 hover:border-yellow-400 hover:bg-zinc-900 shadow-[0_0_14px_rgba(245,158,11,0.22),0_0_8px_rgba(234,179,8,0.14)] focus:ring-amber-400/40'
               : isBand
               ? 'border border-[#39ff14]/60 hover:border-[#39ff14] hover:bg-zinc-900 shadow-[0_0_14px_rgba(57,255,20,0.24),0_0_10px_rgba(16,185,129,0.16)] focus:ring-[#39ff14]/40'
               : 'border border-teal-400/50 hover:border-teal-300 hover:bg-zinc-900 shadow-[0_0_14px_rgba(20,184,166,0.26),0_0_10px_rgba(168,85,247,0.22)] focus:ring-teal-400/40'
@@ -79,7 +86,7 @@ export const PostComposerTrigger: React.FC<PostComposerTriggerProps> = ({
         >
           <span className="flex items-center gap-1.5 min-w-0 text-[11.5px] sm:text-[13px] text-zinc-300 group-hover:text-white transition-colors">
             <span className="truncate">Drop an update, flyer or share</span>
-            <Music className={`w-3.5 h-3.5 shrink-0 ${isLabel ? 'text-amber-400' : isBand ? 'text-[#39ff14]' : 'text-teal-300'}`} aria-hidden="true" />
+            <Music className={`w-3.5 h-3.5 shrink-0 ${isLabel || isPromoter ? 'text-amber-400' : isBand ? 'text-[#39ff14]' : 'text-teal-300'}`} aria-hidden="true" />
           </span>
         </button>
 
@@ -92,6 +99,8 @@ export const PostComposerTrigger: React.FC<PostComposerTriggerProps> = ({
           className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer hover:scale-105 active:scale-95 focus:outline-none focus:ring-2 ${
             isLabel
               ? 'bg-gradient-to-br from-orange-600/30 via-amber-500/20 to-orange-500/30 border border-orange-500/55 hover:border-amber-400 text-amber-300 hover:text-white shadow-[0_0_14px_rgba(249,115,22,0.26),0_0_10px_rgba(245,158,11,0.18)] focus:ring-orange-400/40'
+              : isPromoter
+              ? 'bg-gradient-to-br from-amber-500/25 via-yellow-500/15 to-amber-600/25 border border-amber-500/60 hover:border-yellow-400 text-amber-300 hover:text-white shadow-[0_0_14px_rgba(245,158,11,0.26),0_0_10px_rgba(234,179,8,0.18)] focus:ring-amber-400/40'
               : isBand
               ? 'bg-gradient-to-br from-[#39ff14]/25 via-emerald-500/15 to-[#39ff14]/20 border border-[#39ff14]/60 hover:border-[#39ff14] text-[#39ff14] hover:text-white shadow-[0_0_14px_rgba(57,255,20,0.26),0_0_10px_rgba(16,185,129,0.18)] focus:ring-[#39ff14]/40'
               : 'bg-gradient-to-br from-purple-600/30 via-fuchsia-500/20 to-teal-500/30 border border-teal-400/50 hover:border-teal-300 text-teal-300 hover:text-white shadow-[0_0_14px_rgba(20,184,166,0.26),0_0_10px_rgba(168,85,247,0.22)] focus:ring-teal-400/40'

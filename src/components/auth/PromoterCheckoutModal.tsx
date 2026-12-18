@@ -74,7 +74,7 @@ export const PromoterCheckoutModal: React.FC<PromoterCheckoutModalProps> = ({
                 <span className="text-xs font-mono font-bold text-emerald-400">$0.00</span>
               </div>
               <div className="text-[9px] font-mono text-yellow-300 leading-normal uppercase">
-                🎁 30-DAY FREE TRIAL INCLUDED. BILLING BEGINS ACROSS OUR 3 SUBSCRIPTION TIERS THEREAFTER.
+                🎁 30-DAY FREE TRIAL INCLUDED. FOUNDING PROMOTER BILLING ($19.99 / $49 / $99 MO) BEGINS THEREAFTER.
               </div>
             </>
           ) : (

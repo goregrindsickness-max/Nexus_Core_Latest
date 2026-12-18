@@ -120,9 +120,36 @@
                s.indexOf('hmr') !== -1 ||
                s.indexOf('createwebsocketmodulerunnertransport') !== -1 ||
                s.indexOf('resizeobserver') !== -1 ||
-               s.indexOf('script error') !== -1;
+               s.indexOf('script error') !== -1 ||
+               s.indexOf('rate exceeded') !== -1 ||
+               s.indexOf('429') !== -1 ||
+               s.indexOf('abort') !== -1;
+      }
+      function isViteDevRuntime() {
+        try {
+          if (document.querySelector('script[src*="/@vite/client"]')) return true;
+          var host = (window.location && window.location.hostname) || '';
+          return host.indexOf('ais-dev-') === 0 || host === 'localhost' || host === '127.0.0.1';
+        } catch (_) {
+          return false;
+        }
       }
       window.addEventListener('error', function(e) {
+        // Ignore resource load errors from <img>, <audio>, <video>, <link>, fonts, or 3rd-party scripts.
+        // Only surface fatal uncaught runtime errors on window or failures of the core app entrypoint script.
+        var target = e && e.target;
+        if (target && target !== window) {
+          var tag = (target.tagName || '').toUpperCase();
+          var src = target.src || target.href || '';
+          var isCoreScript = tag === 'SCRIPT' && (src.indexOf('/src/main') !== -1 || src.indexOf('/assets/') !== -1);
+          if (!isCoreScript) {
+            return;
+          }
+          if (document.getElementById('nexus-boot-loader')) {
+            showBootError('Failed to load application script. Please wait a moment and reload.');
+          }
+          return;
+        }
         var msg = (e && e.message) || (e && e.error && e.error.message) || '';
         var file = (e && e.filename) || '';
         var stack = (e && e.error && e.error.stack) || '';
@@ -131,21 +158,38 @@
           if (e.stopImmediatePropagation) e.stopImmediatePropagation();
           return;
         }
-        showBootError(msg || 'Script initialization failed');
+        if (document.getElementById('nexus-boot-loader')) {
+          showBootError(msg || 'Script initialization failed');
+        }
       }, true);
       window.addEventListener('unhandledrejection', function(e) {
-        var reasonMsg = e && e.reason ? (e.reason.message || String(e.reason)) : 'Promise rejected';
+        var reasonMsg = e && e.reason ? (e.reason.message || String(e.reason)) : '';
         var reasonStack = (e && e.reason && e.reason.stack) || '';
         if (isIgnorable(reasonMsg) || isIgnorable(reasonStack)) {
           if (e.preventDefault) e.preventDefault();
           if (e.stopImmediatePropagation) e.stopImmediatePropagation();
           return;
         }
-        var loader = document.getElementById('nexus-boot-loader');
-        if (loader) {
-          showBootError(reasonMsg);
+        // Do not destroy #root on background promise rejections during startup;
+        // React's ErrorBoundary handles render-time failures cleanly.
+        if (document.getElementById('nexus-boot-loader') && reasonMsg) {
+          console.warn('[Nexus Core boot async notice]', reasonMsg);
         }
       }, true);
+      function clearSwAndBrowserCachesOnly() {
+        try {
+          if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+            window.caches.keys().then(function(keys) {
+              return Promise.all(keys.map(function(k) { return window.caches.delete(k); }));
+            }).catch(function() {});
+          }
+          if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+            navigator.serviceWorker.getRegistrations().then(function(regs) {
+              regs.forEach(function(r) { r.unregister().catch(function() {}); });
+            }).catch(function() {});
+          }
+        } catch (_) {}
+      }
       function showBootError(msg) {
         if (isIgnorable(msg)) return;
         var root = document.getElementById('root');
@@ -153,8 +197,15 @@
           root.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#0c0e12;color:#ff3366;padding:24px;text-align:center;">' +
             '<h2 style="font-size:20px;margin-bottom:8px;">// NEXUS CORE BOOT NOTICE</h2>' +
             '<p style="color:#a1a1aa;max-width:400px;font-size:13px;margin-bottom:20px;">' + (msg || 'Unable to start application interface.') + '</p>' +
-            '<button onclick="localStorage.clear();sessionStorage.clear();location.reload();" style="background:#00ffcc;color:#000;border:none;padding:12px 24px;font-weight:bold;border-radius:8px;cursor:pointer;">Clear Cache & Reload</button>' +
+            '<button id="nexus-boot-retry-btn" style="background:#00ffcc;color:#000;border:none;padding:12px 24px;font-weight:bold;border-radius:8px;cursor:pointer;">Clear Browser Cache & Reload</button>' +
             '</div>';
+          var retryBtn = document.getElementById('nexus-boot-retry-btn');
+          if (retryBtn) {
+            retryBtn.onclick = function() {
+              clearSwAndBrowserCachesOnly();
+              setTimeout(function() { window.location.reload(); }, 150);
+            };
+          }
         }
       }
       var __isCapacitorNative = (function() {
@@ -174,9 +225,9 @@
         var loader = document.getElementById('nexus-boot-loader');
         if (loader && document.getElementById('root')) {
           console.warn('Nexus Core boot watchdog: loading took longer than expected.');
-          showBootError('Initialization took longer than expected. Please reload or clear local cache.');
+          showBootError('Initialization took longer than expected. Please wait a few seconds and reload.');
         }
-      }, __isCapacitorNative ? 25000 : 8000);
+      }, __isCapacitorNative ? 35000 : (isViteDevRuntime() ? 30000 : 20000));
     </script>
   </head>
   <body>
@@ -190,11 +241,12 @@
     <!-- Core App Initialization Script -->
     <script type="module" src="/src/main.tsx"></script>
 
-    <!-- PWA Service Worker Registration (skipped in native Capacitor APK shells) -->
+    <!-- PWA Service Worker Registration (production web only; skipped & cleaned up in Vite dev / Capacitor shells) -->
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           var isNative = false;
+          var isDev = false;
           try {
             isNative = Boolean(
               (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
@@ -203,12 +255,23 @@
               window.location.protocol === 'file:' ||
               (window.location.origin === 'https://localhost' && !window.location.port)
             );
+            isDev = Boolean(
+              document.querySelector('script[src*="/@vite/client"]') ||
+              window.location.hostname.indexOf('ais-dev-') === 0 ||
+              window.location.hostname === 'localhost' ||
+              window.location.hostname === '127.0.0.1'
+            );
           } catch (_) {}
 
-          if (isNative) {
+          if (isNative || isDev) {
             if (typeof navigator.serviceWorker.getRegistrations === 'function') {
               navigator.serviceWorker.getRegistrations()
                 .then(regs => regs.forEach(reg => reg.unregister().catch(() => {})))
+                .catch(() => {});
+            }
+            if (isDev && 'caches' in window && window.caches && typeof window.caches.keys === 'function') {
+              window.caches.keys()
+                .then(keys => Promise.all(keys.map(k => window.caches.delete(k))))
                 .catch(() => {});
             }
             return;
@@ -229,9 +292,6 @@
                   }
                 });
               });
-              if (typeof reg.update === 'function') {
-                reg.update().catch(() => {});
-              }
             })
             .catch(() => {});
         });

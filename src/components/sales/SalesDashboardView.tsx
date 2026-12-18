@@ -262,9 +262,9 @@ export default function SalesDashboardView({
     // If the item actually has real variants saved in the database, use those!
     if (item.variants && item.variants.length > 0) {
       return item.variants.map(v => ({
-        name: v.size || 'Base',
-        stock: parseInt(v.stock) || 0,
-        maxStock: parseInt(v.stock) || 0
+        name: v.size || v.format || v.label || 'Base',
+        stock: parseInt(String(v.stock ?? 0), 10) || 0,
+        maxStock: parseInt(String(v.stock ?? 0), 10) || 0
       }));
     }
 

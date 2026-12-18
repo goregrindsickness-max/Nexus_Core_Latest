@@ -854,9 +854,12 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
       const effectiveRole = forceRole || (userProfile?.active_workspace as any) || 'personal';
 
       if (effectiveRole === 'band') {
+        const bandObj = activeBand as any;
+        const resolvedBandId = bandObj?.id || (!bandObj?.name ? userProfile?.band_id : null) || null;
         const bandName = resolveBandName(activeBand, userProfile);
         const bandHandle = resolveBandHandle(activeBand, userProfile);
         const normalizedHandle = bandHandle.startsWith('@') ? bandHandle : `@${bandHandle}`;
+        const rawSlug = bandObj?.custom_slug || bandObj?.slug || normalizedHandle.replace(/^@/, '');
         const bLogo = resolveBandLogo(activeBand, userProfile, bandLogoUrl);
         const bCover = resolveBandCover(activeBand, userProfile, bandCoverUrl);
         const bandBio = resolveBandBio(activeBand, userProfile);
@@ -865,9 +868,15 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
         window.dispatchEvent(
           new CustomEvent('openPublicProfile', {
             detail: {
-              id: activeBand?.id || userProfile?.band_id || 'band:active',
+              id: resolvedBandId || 'band:active',
+              band_id: resolvedBandId || undefined,
+              raw_id: resolvedBandId || undefined,
               name: bandName,
+              band_name: bandName,
+              bandName: bandName,
               legalName: bandName,
+              custom_slug: rawSlug || undefined,
+              slug: rawSlug || undefined,
               handle: normalizedHandle,
               console_handle: normalizedHandle,
               username: normalizedHandle,
@@ -880,15 +889,30 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
               cover: bCover,
               cover_url: bCover,
               location: bandLocation,
+              homebase: bandObj?.homebase || bandLocation,
+              city: bandObj?.city,
+              state_province: bandObj?.state_province,
+              country: bandObj?.country,
+              genre: bandObj?.genre,
+              genres: bandObj?.genres,
+              micro_genres: bandObj?.micro_genres,
+              genre_tags: bandObj?.genre_tags,
+              founded_year: bandObj?.founded_year,
+              record_label: bandObj?.record_label,
+              lineup: bandObj?.lineup || bandObj?.members || [],
+              verification_status: bandObj?.verification_status,
+              is_verified: bandObj?.is_verified,
               role: 'Band / Artist',
               account_type: 'band',
               type: 'band',
+              portalRole: 'band',
               isPersonal: false,
               isBandProfile: true,
               isYou: true,
               badges: ['⚡ Band Core', '🎵 Metal'],
               customBadges: ['⚡ Band Core', '🎵 Metal'],
               bio: bandBio,
+              band_bio: bandBio,
             },
           })
         );

@@ -1,16 +1,20 @@
-import { PROMOTER_BILLING_MATRIX } from '../../../config/promoterBilling';
+import { PROMOTER_BILLING_MATRIX, normalizePromoterTierKey } from '../../../config/promoterBilling';
 import React, { useState, useEffect, useRef } from 'react';
 import { getSupabase, executeWithSchemaResilience, ensureUUID, sanitizeShowForDb } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { motion, AnimatePresence } from 'motion/react';
 import { hasRegisteredWorkspace } from '../../../types';
 import { resolvePromoterLogo } from '../../../utils/bandProfileUtils';
+import { normalizeScopeId, readScopedStorageItem, scopedKey, writeScopedStorageItem } from '../../../utils/scopedStorage';
+import { communityBandManager } from '../../../lib/communityBands';
 import {
   useLocalePreferences,
   SUPPORTED_CURRENCIES,
   formatCurrency,
   getCurrencySymbol,
   normalizeCurrencyCode,
+  formatDateWithPreference,
+  formatClockTime,
 } from '../../../utils/localePreferences';
 import { COUNTRIES, normalizeCountryCode } from '../../../constants/location';
 const venueBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
@@ -27,7 +31,6 @@ import {
   Globe,
   User,
   Sliders, 
-  DollarSign, 
   Calendar, 
   MapPin, 
   Building, 
@@ -50,7 +53,6 @@ import {
   Camera,
   Upload,
   PlayCircle,
-  ExternalLink,
   Search,
   Plus,
   Trash, Trash2,
@@ -58,17 +60,25 @@ import {
   Bell,
   MessageSquare,
   ArrowLeft,
-  Pin,
   Activity,
   MoreHorizontal,
   Archive,
   Megaphone,
   CalendarClock,
-  Receipt
+  Receipt,
+  ChevronDown,
+  ChevronUp,
+  UserPlus,
+  Users,
+  ClipboardCheck,
+  Zap
 } from 'lucide-react';
 import { UserProfile, Band, Offer, EventLineup, Show, TicketTier } from '../../../types';
 import PromoterDaySheetModal, { CompiledDaySheet } from './PromoterDaySheetModal';
 import PromoterSettlementModal, { ShowSettlementRecord } from './PromoterSettlementModal';
+import PromoterGuestListModal from './PromoterGuestListModal';
+import PromoterAdvancingModal from './PromoterAdvancingModal';
+import PromoterPromoKitModal from './PromoterPromoKitModal';
 import { syncPostToSupabase } from '../../social/utils/postSyncUtils';
 
 import CrewTerminal from '../../sales/CrewTerminal';
@@ -316,6 +326,10 @@ export default function PromoterPortalView({
   const isCreativeAllowed = hasRegisteredWorkspace(userProfile, 'creative');
   const isPromoterAllowed = hasRegisteredWorkspace(userProfile, 'promoter');
   const isLabelAllowed = hasRegisteredWorkspace(userProfile, 'label');
+  const activeScopeId = normalizeScopeId(userProfile?.id);
+  const activePromoterRealtimeId = normalizeScopeId(
+    userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id
+  );
 
   // Real-time Direct Mail / Coordinator Inbox states
   const [isInboxOpen, setIsInboxOpen] = useState(false);
@@ -354,6 +368,27 @@ export default function PromoterPortalView({
   const [dismissedBeacons, setDismissedBeacons] = useState<Set<string>>(new Set());
   const [isUpdatingRegion, setIsUpdatingRegion] = useState(false);
   const [showTrackerInfo, setShowTrackerInfo] = useState(false);
+  const [isCalendarLegendOpen, setIsCalendarLegendOpen] = useState(false);
+  const [calendarStatusFilter, setCalendarStatusFilter] = useState<
+    'all' | 'confirmed' | 'draft' | '1H' | '2H' | '3H' | 'CH'
+  >('all');
+  const dateProfileRef = useRef<HTMLDivElement | null>(null);
+  const quickRegionSuggestions = React.useMemo(() => {
+    const pm = userProfile?.promoter_metadata;
+    const city = String(pm?.home_venue?.city || pm?.city || userProfile?.city || '').trim();
+    const state = String(pm?.home_venue?.state_province || pm?.state || pm?.state_province || userProfile?.state_province || '').trim();
+    const homeLabel = city && state ? `${city}, ${state}` : city || state;
+    const country = normalizeCountryCode(pm?.country || pm?.home_venue?.country || userProfile?.country || localePrefs.country, 'US');
+    const isGb = country === 'GB';
+    const isCa = country === 'CA';
+    const defaults = isGb
+      ? ['Manchester, UK', 'UK Country Wide', 'Europe']
+      : isCa
+        ? ['Toronto, ON', 'Ontario Wide', 'Canada Country Wide']
+        : ['Dallas, TX', 'Texas Statewide', 'US Country Wide'];
+    const merged = [homeLabel, ...defaults].filter(Boolean);
+    return Array.from(new Set(merged)).slice(0, 4);
+  }, [userProfile, localePrefs.country]);
   
   const [selectedFrequency, setSelectedFrequency] = useState<'ALL' | 'Extreme Metal' | 'Hip-Hop/Rap' | 'Hardcore' | 'Industrial/EDM' | 'Punk/Alternative' | 'Rock/Heavy Metal'>('ALL');
   const [selectedSubGenre, setSelectedSubGenre] = useState<string>('ALL');
@@ -367,21 +402,28 @@ export default function PromoterPortalView({
   const [currentStep, setCurrentStep] = useState(1);
   const [activePortalTab, setActivePortalTab] = useState<'routing' | 'workspace' | 'offers' | 'sales'>(isolatedTab as any || 'routing');
 
-  // Track deleted & archived shows across all tabs/instances
-  const [hiddenShowIds, setHiddenShowIds] = useState<Set<string>>(() => {
+  // Track deleted & archived shows across all tabs/instances (scoped per user, refusing 'default')
+  const readHiddenAndDeletedShowIds = React.useCallback((scopeId: string | null) => {
+    const next = new Set<string>();
     try {
-      const saved = localStorage.getItem('nexus_promoter_deleted_shows');
-      const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? new Set(parsed) : new Set();
-    } catch (_) {
-      return new Set();
-    }
-  });
+      const savedDeleted = readScopedStorageItem('nexus_promoter_deleted_shows', scopeId);
+      const parsedDeleted = savedDeleted ? JSON.parse(savedDeleted) : [];
+      if (Array.isArray(parsedDeleted)) parsedDeleted.forEach((id) => next.add(String(id)));
+    } catch (_) {}
+    try {
+      const savedHidden = readScopedStorageItem('nexus_promoter_hidden_shows', scopeId);
+      const parsedHidden = savedHidden ? JSON.parse(savedHidden) : [];
+      if (Array.isArray(parsedHidden)) parsedHidden.forEach((id) => next.add(String(id)));
+    } catch (_) {}
+    return next;
+  }, []);
+
+  const [hiddenShowIds, setHiddenShowIds] = useState<Set<string>>(() => readHiddenAndDeletedShowIds(activeScopeId));
   const [archivedShowIds, setArchivedShowIds] = useState<Set<string>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_promoter_archived_shows');
+      const saved = readScopedStorageItem('nexus_promoter_archived_shows', activeScopeId);
       const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? new Set(parsed) : new Set();
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
     } catch (_) {
       return new Set();
     }
@@ -389,24 +431,23 @@ export default function PromoterPortalView({
 
   useEffect(() => {
     const syncShowFlags = () => {
+      setHiddenShowIds(readHiddenAndDeletedShowIds(activeScopeId));
       try {
-        const savedDeleted = localStorage.getItem('nexus_promoter_deleted_shows');
-        const deletedArr = savedDeleted ? JSON.parse(savedDeleted) : [];
-        if (Array.isArray(deletedArr)) setHiddenShowIds(new Set(deletedArr));
-      } catch (_) {}
-      try {
-        const savedArchived = localStorage.getItem('nexus_promoter_archived_shows');
+        const savedArchived = readScopedStorageItem('nexus_promoter_archived_shows', activeScopeId);
         const archivedArr = savedArchived ? JSON.parse(savedArchived) : [];
-        if (Array.isArray(archivedArr)) setArchivedShowIds(new Set(archivedArr));
-      } catch (_) {}
+        setArchivedShowIds(Array.isArray(archivedArr) ? new Set(archivedArr.map(String)) : new Set());
+      } catch (_) {
+        setArchivedShowIds(new Set());
+      }
     };
+    syncShowFlags();
     window.addEventListener('nexus_promoter_shows_changed', syncShowFlags);
     window.addEventListener('storage', syncShowFlags);
     return () => {
       window.removeEventListener('nexus_promoter_shows_changed', syncShowFlags);
       window.removeEventListener('storage', syncShowFlags);
     };
-  }, []);
+  }, [activeScopeId, readHiddenAndDeletedShowIds]);
 
   // Memoized list of promoter-specific offers (excluding deleted/archived records)
   const promoterOffers = React.useMemo(() => {
@@ -541,7 +582,7 @@ export default function PromoterPortalView({
     };
 
     setInboxMessages(updatedMessages);
-    localStorage.setItem('nexus_promoter_chat_messages', JSON.stringify(updatedMessages));
+    writeScopedStorageItem('nexus_promoter_chat_messages', activeScopeId, JSON.stringify(updatedMessages));
     setInboxReplyDraft('');
 
     triggerNotification?.("✉️ Message sent successfully.");
@@ -575,7 +616,7 @@ export default function PromoterPortalView({
         replyText = replies[Math.floor(Math.random() * replies.length)];
       }
 
-      const savedLatest = localStorage.getItem('nexus_promoter_chat_messages');
+      const savedLatest = readScopedStorageItem('nexus_promoter_chat_messages', activeScopeId);
       const parsedLatest = savedLatest ? JSON.parse(savedLatest) : {};
       const currentLatestList = parsedLatest[myId] || [];
       const parentList = currentLatestList.length === 0 ? getThreadMessages() : currentLatestList;
@@ -593,21 +634,23 @@ export default function PromoterPortalView({
       };
 
       setInboxMessages(finalMessages);
-      localStorage.setItem('nexus_promoter_chat_messages', JSON.stringify(finalMessages));
+      writeScopedStorageItem('nexus_promoter_chat_messages', activeScopeId, JSON.stringify(finalMessages));
       
       const channelObj = INBOX_CHANNELS.find(c => c.id === myId);
       triggerNotification?.(`📬 New inbox message from ${replyMsg.sender === 'me' ? (channelObj?.name || 'Contact') : 'FOH Crew'}!`);
     }, 2000);
   };
 
-  // Synchronize inbox messages with localStorage
+  // Synchronize inbox messages with scoped localStorage
   useEffect(() => {
     const loadInboxMessages = () => {
       try {
-        const saved = localStorage.getItem('nexus_promoter_chat_messages');
+        const saved = readScopedStorageItem('nexus_promoter_chat_messages', activeScopeId);
         if (saved) {
           const parsed = JSON.parse(saved);
           setInboxMessages(parsed);
+        } else {
+          setInboxMessages({});
         }
       } catch (e) {
         console.warn('Failed to load promoter inbox messages:', e);
@@ -615,8 +658,9 @@ export default function PromoterPortalView({
     };
 
     loadInboxMessages();
+    const expectedChatKey = scopedKey('nexus_promoter_chat_messages', activeScopeId);
     const handleStorage = (e: StorageEvent) => {
-      if (!e.key || e.key === 'nexus_promoter_chat_messages') loadInboxMessages();
+      if (!e.key || (expectedChatKey && e.key === expectedChatKey)) loadInboxMessages();
     };
     window.addEventListener('storage', handleStorage);
 
@@ -630,7 +674,7 @@ export default function PromoterPortalView({
       window.removeEventListener('storage', handleStorage);
       if (interval) clearInterval(interval);
     };
-  }, [isInboxOpen, userProfile?.id]);
+  }, [isInboxOpen, activeScopeId]);
 
   // Synchronized creative contract desk lists
   const [creativeContracts, setCreativeContracts] = useState<any[]>(() => {
@@ -796,6 +840,11 @@ export default function PromoterPortalView({
   const [formShowType, setFormShowType] = useState<'standard' | 'festival'>('standard');
   const [formVenueCut, setFormVenueCut] = useState('');
   const [formMerchCut, setFormMerchCut] = useState('');
+  const [showOfferIntlTax, setShowOfferIntlTax] = useState(false);
+  const [formVatGstPct, setFormVatGstPct] = useState('');
+  const [formWithholdingTaxPct, setFormWithholdingTaxPct] = useState('');
+  const [formProFee, setFormProFee] = useState('');
+  const [formProSociety, setFormProSociety] = useState('GEMA / PRS / SOCAN / APRA');
   const [formShowLineup, setFormShowLineup] = useState('');
   const [formSoundcheck, setFormSoundcheck] = useState('17:00');
   const [formMerchCall, setFormMerchCall] = useState('18:00');
@@ -834,12 +883,15 @@ export default function PromoterPortalView({
 
   // Persist promoter lineups array cleanly into Supabase profiles.creative_metadata.events
   const persistLineupsToSupabase = React.useCallback(async (updatedLineups: EventLineup[]) => {
-    const currentMeta = userProfile?.creative_metadata || {};
-    const nextMeta = { ...currentMeta, events: updatedLineups };
+    const localMeta = userProfile?.creative_metadata || {};
+    const optimisticMeta = { ...localMeta, events: updatedLineups };
 
     setUserProfile(prev => ({
       ...prev,
-      creative_metadata: nextMeta
+      creative_metadata: {
+        ...(prev?.creative_metadata || {}),
+        events: updatedLineups
+      }
     }));
 
     try {
@@ -848,7 +900,10 @@ export default function PromoterPortalView({
         const parsed = JSON.parse(saved);
         localStorage.setItem('nexus_core_user_profile', JSON.stringify({
           ...parsed,
-          creative_metadata: nextMeta
+          creative_metadata: {
+            ...(parsed?.creative_metadata || optimisticMeta),
+            events: updatedLineups
+          }
         }));
       }
     } catch (_) {}
@@ -857,6 +912,25 @@ export default function PromoterPortalView({
       const supabase = getSupabase();
       if (supabase) {
         try {
+          let remoteMeta: Record<string, any> = {};
+          try {
+            const { data } = await supabase
+              .from('profiles')
+              .select('creative_metadata')
+              .eq('id', userProfile.id)
+              .maybeSingle();
+            if (data?.creative_metadata && typeof data.creative_metadata === 'object' && !Array.isArray(data.creative_metadata)) {
+              remoteMeta = data.creative_metadata as Record<string, any>;
+            }
+          } catch (_) {}
+
+          const nextMeta = { ...localMeta, ...remoteMeta, events: updatedLineups };
+
+          setUserProfile(prev => ({
+            ...prev,
+            creative_metadata: nextMeta
+          }));
+
           await executeWithSchemaResilience(
             (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
             { creative_metadata: nextMeta }
@@ -877,7 +951,7 @@ export default function PromoterPortalView({
 
     setArchivedShowIds(nextArchived);
     try {
-      localStorage.setItem('nexus_promoter_archived_shows', JSON.stringify(Array.from(nextArchived)));
+      writeScopedStorageItem('nexus_promoter_archived_shows', activeScopeId, JSON.stringify(Array.from(nextArchived)));
     } catch (_) {}
 
     // 1. Update local lineup metadata & persist to Supabase profiles
@@ -960,11 +1034,11 @@ export default function PromoterPortalView({
     });
 
     try {
-      const savedDeleted = localStorage.getItem('nexus_promoter_deleted_shows');
+      const savedDeleted = readScopedStorageItem('nexus_promoter_deleted_shows', activeScopeId);
       const deletedList = savedDeleted ? JSON.parse(savedDeleted) : [];
       if (!deletedList.includes(ev.id)) {
         deletedList.push(ev.id);
-        localStorage.setItem('nexus_promoter_deleted_shows', JSON.stringify(deletedList));
+        writeScopedStorageItem('nexus_promoter_deleted_shows', activeScopeId, JSON.stringify(deletedList));
       }
     } catch (err) {
       console.error("Local storage delete write error:", err);
@@ -1150,20 +1224,8 @@ export default function PromoterPortalView({
     contact_details: string;
   }[]>([]);
 
-  // Cost Ledger to track production and promotional costs
-  const [plannerCostLedger, setPlannerCostLedger] = useState<{
-    id: string;
-    description: string;
-    category: 'sound' | 'lighting' | 'marketing' | 'security' | 'staff' | 'lodging' | 'catering' | 'other';
-    estimated_cost: number;
-    actual_cost: number;
-    notes: string;
-  }[]>([
-    { id: 'l1', description: 'Main Stage PA Setup', category: 'sound', estimated_cost: 450, actual_cost: 0, notes: 'Vendor quote pending' },
-    { id: 'l2', description: 'Social Media Boosting', category: 'marketing', estimated_cost: 200, actual_cost: 0, notes: 'Facebook / IG target' },
-    { id: 'l3', description: 'Physical Flyering & Posters', category: 'marketing', estimated_cost: 100, actual_cost: 0, notes: 'Lobby print house' },
-    { id: 'l4', description: 'Security detail (2 Officers)', category: 'security', estimated_cost: 300, actual_cost: 0, notes: 'Required by venue curfew bylaws' }
-  ]);
+  // Cost Ledger to track production and promotional costs (starts empty for new gigs)
+  const [plannerCostLedger, setPlannerCostLedger] = useState<any[]>([]);
 
   // States to add a single band to the plannerLineup list
   const [plannerAddBandId, setPlannerAddBandId] = useState('');
@@ -1208,19 +1270,24 @@ export default function PromoterPortalView({
   const [workspaceInitialCurfew, setWorkspaceInitialCurfew] = useState<string>('23:30');
   const [workspaceInitialCapacity, setWorkspaceInitialCapacity] = useState<number>(0);
   const [workspaceInitialTicketPrice, setWorkspaceInitialTicketPrice] = useState<number>(25);
+  const [workspaceInitialTicketTiers, setWorkspaceInitialTicketTiers] = useState<TicketTier[] | undefined>(undefined);
   const [workspaceInitialBudget, setWorkspaceInitialBudget] = useState<number>(0);
+  const [workspaceInitialCurrency, setWorkspaceInitialCurrency] = useState<string>(defaultPromoterCurrency);
 
-  // Feature 1: Date Hold System state
+  // Feature 1: Date Hold System state (1H / 2H / 3H / Challenge Hold)
   const [showDateHoldModal, setShowDateHoldModal] = useState<boolean>(false);
-  const [holdTier, setHoldTier] = useState<'1st Hold' | '2nd Hold' | 'Challenge Hold'>('1st Hold');
+  const [holdTier, setHoldTier] = useState<'1st Hold' | '2nd Hold' | '3rd Hold' | 'Challenge Hold'>('1st Hold');
   const [holdBandAgent, setHoldBandAgent] = useState<string>('');
   const [holdExpiresAt, setHoldExpiresAt] = useState<string>('');
   const [holdNotes, setHoldNotes] = useState<string>('');
   const [isSavingHold, setIsSavingHold] = useState<boolean>(false);
 
-  // Feature 3 & 5: Day Sheet & Night-of-Show Settlement modals
+  // Feature 3 & 5: Day Sheet, Settlement, Guest List, Advancing & Promo Kit modals
   const [daySheetEvent, setDaySheetEvent] = useState<any | null>(null);
   const [settlementEvent, setSettlementEvent] = useState<any | null>(null);
+  const [guestListEvent, setGuestListEvent] = useState<any | null>(null);
+  const [advancingEvent, setAdvancingEvent] = useState<any | null>(null);
+  const [promoKitEvent, setPromoKitEvent] = useState<any | null>(null);
 
   // Feature 4: Embargoed / Scheduled Promo Bridge state
   const [schedulePromoEvent, setSchedulePromoEvent] = useState<any | null>(null);
@@ -1395,7 +1462,7 @@ export default function PromoterPortalView({
       const next = new Set(prev);
       next.add(targetId);
       try {
-        localStorage.setItem('nexus_promoter_hidden_shows', JSON.stringify(Array.from(next)));
+        writeScopedStorageItem('nexus_promoter_hidden_shows', activeScopeId, JSON.stringify(Array.from(next)));
       } catch {}
       return next;
     });
@@ -1649,13 +1716,13 @@ export default function PromoterPortalView({
   const handleCalendarPlannerSubmit = async (e: React.FormEvent, payload?: WorkspaceSubmitPayload) => {
     e.preventDefault();
 
-    const activeTier = userProfile?.sub_tier || 'local_booking_agent';
+    const activeTier = normalizePromoterTierKey(userProfile?.sub_tier || 'local_booking_agent');
     const rollingActiveShowLimit =
-      activeTier === 'free_for_life' || activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit'
+      activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit'
         ? Infinity
         : activeTier === 'regional_talent_buyer'
           ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit
-          : activeTier === 'local_booking_agent'
+          : activeTier === 'local_booking_agent' || activeTier === 'free_for_life'
             ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit
             : 1; // single_festival_pass or fallback
 
@@ -1706,6 +1773,7 @@ export default function PromoterPortalView({
       : (parseInt(String(activeVenue.capacity || '0'), 10) || 0);
     const resolvedTicketPrice = payload?.ticketPrice && payload.ticketPrice > 0 ? payload.ticketPrice : 25;
     const resolvedBudget = payload?.proposedBudget && payload.proposedBudget > 0 ? payload.proposedBudget : 0;
+    const resolvedCurrency = normalizeCurrencyCode(payload?.currency || defaultPromoterCurrency);
 
     // Support festival multi-days list
     const festivalDatesArray: string[] = [isoSelectedStr];
@@ -1762,7 +1830,13 @@ export default function PromoterPortalView({
       curfew_time: resolvedCurfew,
       capacity: resolvedCapacity || undefined,
       ticket_price: resolvedTicketPrice,
+      ticket_tiers:
+        payload?.ticketTiers && payload.ticketTiers.length > 0
+          ? payload.ticketTiers
+          : existingLineup?.ticket_tiers,
       proposed_budget: resolvedBudget || undefined,
+      currency: resolvedCurrency,
+      settlement_currency: resolvedCurrency,
       notes: plannerNotes || undefined,
       show_type: plannerShowType,
       lineup: finalLineupItems,
@@ -1804,6 +1878,8 @@ export default function PromoterPortalView({
         curfew_time: resolvedCurfew,
         capacity: resolvedCapacity || undefined,
         ticket_price: resolvedTicketPrice,
+        currency: resolvedCurrency,
+        settlement_currency: resolvedCurrency,
         breakeven_expenses: resolvedBudget > 0 ? resolvedBudget : (totalTalentGuarantees + totalLedgerCosts),
         notes: plannerNotes || undefined,
         promoter_id: userProfile?.id || userProfile?.promoter_id,
@@ -1852,7 +1928,7 @@ export default function PromoterPortalView({
         show_type: plannerShowType,
         deposit_amount: numericGuarantee ? Math.floor(numericGuarantee * 0.1) : undefined,
         deposit_due_date: isoSelectedStr,
-        currency: defaultPromoterCurrency,
+        currency: resolvedCurrency,
         age_restriction: activeVenue.age_restriction || 'All Ages',
         load_in_time: item.load_in_time || activeVenue.load_in_time || '16:00',
         doors_time: resolvedDoors,
@@ -1872,6 +1948,8 @@ export default function PromoterPortalView({
     // Clear states
     setEditingWorkspaceEventId(null);
     setWorkspaceInitialVenueIndex(-1);
+    setWorkspaceInitialTicketTiers(undefined);
+    setWorkspaceInitialCurrency(defaultPromoterCurrency);
     setPlannerEventName('');
     setPlannerBandId('');
     setPlannerGuarantee('2000');
@@ -2018,7 +2096,16 @@ export default function PromoterPortalView({
 
     const matchesPromoter = Boolean(s.promoter_id && activePromoterIds.has(String(s.promoter_id)));
     const matchesVenue = Boolean(s.venue_id && activeVenueIds.has(String(s.venue_id)));
+
+    // Exclude community band shows entered by this user account unless explicitly owned by this promoter
+    const showBandId = String(s.band_id || '').trim();
+    if (showBandId && !matchesPromoter) {
+      const isCommBand = communityBandManager.getAll().some((cb: any) => String(cb?.id || '').trim() === showBandId);
+      if (isCommBand) return false;
+    }
+
     const matchesCreator = Boolean(
+      !showBandId &&
       userProfile?.id && (
         String(s.created_by || '') === String(userProfile.id) ||
         String(s.user_id || '') === String(userProfile.id) ||
@@ -2028,7 +2115,7 @@ export default function PromoterPortalView({
     const matchesEmail = Boolean(
       userEmail && (
         (s.promoter_email && String(s.promoter_email).toLowerCase() === userEmail) ||
-        (s.created_by_email && String(s.created_by_email).toLowerCase() === userEmail)
+        (!showBandId && s.created_by_email && String(s.created_by_email).toLowerCase() === userEmail)
       )
     );
 
@@ -2377,6 +2464,7 @@ export default function PromoterPortalView({
   const handleCreateFirstShow = () => {
     setEditingWorkspaceEventId(null);
     setWorkspaceInitialVenueIndex(-1);
+    setWorkspaceInitialTicketTiers(undefined);
     setCalendarSelectedDate(new Date());
     setPlannerEventName('');
     setPlannerShowType('standard');
@@ -2437,7 +2525,15 @@ export default function PromoterPortalView({
     setWorkspaceInitialCurfew(ev.times?.curfew || ev.original?.curfew_time || '23:30');
     setWorkspaceInitialCapacity(Number(ev.original?.capacity || 0) || 0);
     setWorkspaceInitialTicketPrice(Number(ev.original?.ticket_price || 25) || 25);
+    setWorkspaceInitialTicketTiers(
+      Array.isArray(ev.original?.ticket_tiers) && ev.original.ticket_tiers.length > 0
+        ? ev.original.ticket_tiers
+        : undefined
+    );
     setWorkspaceInitialBudget(Number(ev.original?.proposed_budget || ev.original?.breakeven_expenses || 0) || 0);
+    setWorkspaceInitialCurrency(
+      normalizeCurrencyCode(ev.original?.settlement_currency || ev.original?.currency || defaultPromoterCurrency)
+    );
 
     let lineupItems = ev.original?.lineup || ev.original?.stages;
     if (!lineupItems || lineupItems.length === 0) {
@@ -2461,6 +2557,14 @@ export default function PromoterPortalView({
         id: item.id || String(Date.now() + Math.random()),
         band_id: item.band_id || `external_${Date.now()}`,
         band_name: item.band_name || item.custom_name || item?.name || 'Unknown Band',
+        custom_name: item.custom_name || item.band_name || item?.name || 'Unknown Band',
+        is_unlisted: Boolean(item.is_unlisted || String(item.band_id || '').startsWith('unlisted_')),
+        unlisted_contact: item.unlisted_contact || item.contact_details || '',
+        stage: item.stage || 'Main Stage',
+        deal_type: item.deal_type || 'flat_guarantee',
+        door_split_percentage: typeof item.door_split_percentage === 'number' ? item.door_split_percentage : 0,
+        auto_contract: item.auto_contract !== false,
+        contract_state: item.contract_state || (item.status === 'accepted' ? 'Signed' : 'Pending'),
         day: item.day || 1,
         status: item.status || 'pending',
         guarantee_amount: typeof item.guarantee_amount === 'number' ? item.guarantee_amount : (Number(item.guarantee) || 0),
@@ -2474,9 +2578,9 @@ export default function PromoterPortalView({
       }));
     }
     setPlannerLineup(lineupItems);
-    if (Array.isArray(ev.original?.cost_ledger) && ev.original.cost_ledger.length > 0) {
-      setPlannerCostLedger(ev.original.cost_ledger);
-    }
+    setPlannerCostLedger(
+      Array.isArray(ev.original?.cost_ledger) ? ev.original.cost_ledger : []
+    );
 
     setPlannerNotes(ev.original?.notes || ev.original?.additional_notes || '');
   }, [activeAllVenues]);
@@ -2797,6 +2901,55 @@ export default function PromoterPortalView({
       const supabase = getSupabase();
       if (supabase && userProfile?.id) {
         const promoterId = userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id;
+        let remotePromoterMeta: Record<string, any> = {};
+        let remoteCreativeMeta: Record<string, any> = {};
+        try {
+          const { data: remoteProfile } = await supabase
+            .from('profiles')
+            .select('promoter_metadata, creative_metadata')
+            .eq('id', userProfile.id)
+            .maybeSingle();
+          if (remoteProfile?.promoter_metadata && typeof remoteProfile.promoter_metadata === 'object' && !Array.isArray(remoteProfile.promoter_metadata)) {
+            remotePromoterMeta = remoteProfile.promoter_metadata as Record<string, any>;
+          }
+          if (remoteProfile?.creative_metadata && typeof remoteProfile.creative_metadata === 'object' && !Array.isArray(remoteProfile.creative_metadata)) {
+            remoteCreativeMeta = remoteProfile.creative_metadata as Record<string, any>;
+          }
+        } catch (_) {}
+
+        const resolvedLogoUrl =
+          profileFormAvatar.trim() ||
+          userProfile?.promoter_metadata?.logo_url ||
+          remotePromoterMeta?.logo_url ||
+          userProfile?.promoter_logo ||
+          '';
+
+        const homeVenueData: Record<string, any> = {
+          name: homeVenueName.trim(),
+          address: homeVenueAddress.trim(),
+          city: homeVenueCity.trim(),
+          state_province: homeVenueState.trim(),
+          country: homeVenueCountry.trim(),
+          ...(homeVenueCapacity.trim() ? { capacity: homeVenueCapacity.trim() } : {}),
+          load_in_time: homeVenueLoadIn,
+          doors_time: homeVenueDoors,
+          set_time: homeVenueSetTime,
+          curfew_time: homeVenueCurfew,
+          expected_attendance: homeVenueAttendance,
+          age_restriction: homeVenueAgeRestriction,
+          additional_notes: homeVenueNotes.trim(),
+          stages: homeVenueStages,
+          wifi_network: venueWifiNetwork.trim(),
+          wifi_password: venueWifiPassword.trim(),
+          parking_arrangements: venueParking.trim(),
+          dinner_arrangements: venueDinner,
+          merch_call_time: venueMerchCall,
+          soundcheck_time: venueSoundcheck,
+          gear_provided: venueGearProvided.trim(),
+          audio_requirements: venueAudioRequirements.trim(),
+          backline_requirements: venueBacklineRequirements.trim()
+        };
+
         const profilePayload: any = {
           id: userProfile?.id,
           role: profileFormRole.trim(),
@@ -2804,6 +2957,7 @@ export default function PromoterPortalView({
           genre_tags: profileGenreTags,
           promoter_metadata: {
             ...(userProfile?.promoter_metadata || {}),
+            ...remotePromoterMeta,
             brand_name: profileFormCompany.trim(),
             agency_name: profileFormCompany.trim(),
             company_name: profileFormCompany.trim(),
@@ -2812,61 +2966,20 @@ export default function PromoterPortalView({
             region: profileFormRegion.trim(),
             target_region: profileFormRegion.trim(),
             booking_email: profileFormBookingEmail.trim(),
-            logo_url: profileFormAvatar.trim() || userProfile?.promoter_metadata?.logo_url || null,
+            ...(resolvedLogoUrl ? { logo_url: resolvedLogoUrl } : {}),
             home_venue: {
-              name: homeVenueName.trim(),
-              address: homeVenueAddress.trim(),
-              city: homeVenueCity.trim(),
-              state_province: homeVenueState.trim(),
-              country: homeVenueCountry.trim(),
-              capacity: homeVenueCapacity.trim() || undefined,
-              load_in_time: homeVenueLoadIn,
-              doors_time: homeVenueDoors,
-              set_time: homeVenueSetTime,
-              curfew_time: homeVenueCurfew,
-              expected_attendance: homeVenueAttendance,
-              age_restriction: homeVenueAgeRestriction,
-              additional_notes: homeVenueNotes.trim(),
-              stages: homeVenueStages,
-              wifi_network: venueWifiNetwork.trim(),
-              wifi_password: venueWifiPassword.trim(),
-              parking_arrangements: venueParking.trim(),
-              dinner_arrangements: venueDinner,
-              merch_call_time: venueMerchCall,
-              soundcheck_time: venueSoundcheck,
-              gear_provided: venueGearProvided.trim(),
-              audio_requirements: venueAudioRequirements.trim(),
-              backline_requirements: venueBacklineRequirements.trim()
+              ...(remotePromoterMeta?.home_venue || {}),
+              ...homeVenueData
             },
             saved_venues: savedVenuesList
           },
           creative_metadata: {
             ...(userProfile?.creative_metadata || {}),
+            ...remoteCreativeMeta,
             booking_email: profileFormBookingEmail.trim(),
             home_venue: {
-              name: homeVenueName.trim(),
-              address: homeVenueAddress.trim(),
-              city: homeVenueCity.trim(),
-              state_province: homeVenueState.trim(),
-              country: homeVenueCountry.trim(),
-              capacity: homeVenueCapacity.trim() || undefined,
-              load_in_time: homeVenueLoadIn,
-              doors_time: homeVenueDoors,
-              set_time: homeVenueSetTime,
-              curfew_time: homeVenueCurfew,
-              expected_attendance: homeVenueAttendance,
-              age_restriction: homeVenueAgeRestriction,
-              additional_notes: homeVenueNotes.trim(),
-              stages: homeVenueStages,
-              wifi_network: venueWifiNetwork.trim(),
-              wifi_password: venueWifiPassword.trim(),
-              parking_arrangements: venueParking.trim(),
-              dinner_arrangements: venueDinner,
-              merch_call_time: venueMerchCall,
-              soundcheck_time: venueSoundcheck,
-              gear_provided: venueGearProvided.trim(),
-              audio_requirements: venueAudioRequirements.trim(),
-              backline_requirements: venueBacklineRequirements.trim()
+              ...(remoteCreativeMeta?.home_venue || {}),
+              ...homeVenueData
             },
             saved_venues: savedVenuesList
           }
@@ -2886,36 +2999,35 @@ export default function PromoterPortalView({
 
         if (promoterId) {
           try {
+            const promotersPayload: Record<string, any> = {
+              id: promoterId,
+              user_id: userProfile?.id,
+              creator_id: userProfile?.id,
+              owner_id: userProfile?.id,
+              corporate_name: profileFormCompany.trim() || 'Nexus Live Productions',
+              brand_name: profileFormCompany.trim(),
+              agency_name: profileFormCompany.trim(),
+              promoter_name: profileFormCompany.trim(),
+              name: profileFormCompany.trim(),
+              ...(resolvedLogoUrl ? { promoter_logo: resolvedLogoUrl, logo_url: resolvedLogoUrl } : {}),
+              ...(profileFormRegion.trim() ? { region: profileFormRegion.trim(), target_region: profileFormRegion.trim() } : {}),
+              ...(profileFormBookingEmail.trim() ? { booking_email: profileFormBookingEmail.trim() } : {}),
+              ...(profileFormRole.trim() ? { title: profileFormRole.trim() } : {}),
+              home_venue: {
+                name: homeVenueName.trim(),
+                address: homeVenueAddress.trim(),
+                city: homeVenueCity.trim(),
+                state_province: homeVenueState.trim(),
+                country: homeVenueCountry.trim(),
+                ...(homeVenueCapacity.trim() ? { capacity: homeVenueCapacity.trim() } : {}),
+                gear_provided: venueGearProvided.trim(),
+                audio_requirements: venueAudioRequirements.trim(),
+                backline_requirements: venueBacklineRequirements.trim()
+              }
+            };
             await executeWithSchemaResilience(
               async (payload) => supabase.from('promoters').upsert(payload, { onConflict: 'id' }),
-              {
-                id: promoterId,
-                user_id: userProfile?.id,
-                creator_id: userProfile?.id,
-                owner_id: userProfile?.id,
-                corporate_name: profileFormCompany.trim() || 'Nexus Live Productions',
-                brand_name: profileFormCompany.trim(),
-                agency_name: profileFormCompany.trim(),
-                promoter_name: profileFormCompany.trim(),
-                name: profileFormCompany.trim(),
-                promoter_logo: profileFormAvatar.trim() || userProfile?.promoter_logo || null,
-                logo_url: profileFormAvatar.trim() || userProfile?.promoter_logo || null,
-                region: profileFormRegion.trim(),
-                target_region: profileFormRegion.trim(),
-                booking_email: profileFormBookingEmail.trim(),
-                title: profileFormRole.trim(),
-                home_venue: {
-                  name: homeVenueName.trim(),
-                  address: homeVenueAddress.trim(),
-                  city: homeVenueCity.trim(),
-                  state_province: homeVenueState.trim(),
-                  country: homeVenueCountry.trim(),
-                  capacity: homeVenueCapacity.trim() || undefined,
-                  gear_provided: venueGearProvided.trim(),
-                  audio_requirements: venueAudioRequirements.trim(),
-                  backline_requirements: venueBacklineRequirements.trim()
-                }
-              }
+              promotersPayload
             );
           } catch (pErr) {
             console.warn('[Promoter table secondary upsert skipped/failed]:', pErr);
@@ -2943,13 +3055,13 @@ export default function PromoterPortalView({
     }
 
     const currentVenuesCount = savedVenuesList.length + (userProfile?.promoter_metadata?.home_venue?.name ? 1 : 0);
-    const subTier = userProfile.sub_tier || 'free_for_life';
-    if (subTier === 'free_for_life' && currentVenuesCount >= 2) {
-      triggerNotification?.('🛑 Lifetime Free tier allows up to 2 managed properties. Upgrade to Pro required.');
+    const subTier = normalizePromoterTierKey(userProfile?.sub_tier || 'local_booking_agent');
+    if ((subTier === 'free_for_life' || subTier === 'local_booking_agent') && currentVenuesCount >= 2) {
+      triggerNotification?.('🛑 Local Booking Agent tier allows up to 2 managed properties. Upgrade to Regional Talent Buyer ($49/mo Founding) to add more.');
       return;
     }
-    if (subTier === 'power_user_pro' && currentVenuesCount >= 6) {
-      triggerNotification?.('🛑 Power User Pro tier allows up to 6 managed properties. Enterprise upgrade required.');
+    if (subTier === 'regional_talent_buyer' && currentVenuesCount >= 6) {
+      triggerNotification?.('🛑 Regional Talent Buyer tier allows up to 6 managed properties. Upgrade to Enterprise Network ($99/mo Founding) for unlimited properties.');
       return;
     }
 
@@ -3061,8 +3173,8 @@ export default function PromoterPortalView({
         }
       }
 
-      // Merge Cloud results, LocalStorage customized values, and static Seed fallback list
-      const localBeaconsStr = localStorage.getItem('nexus_core_routing_beacons_v1') || '[]';
+      // Merge Cloud results, Scoped LocalStorage customized values, and static Seed fallback list
+      const localBeaconsStr = readScopedStorageItem('nexus_core_routing_beacons_v1', activeScopeId) || '[]';
       const localBeacons = JSON.parse(localBeaconsStr);
 
       // Filter out duplicate ids
@@ -3081,7 +3193,84 @@ export default function PromoterPortalView({
 
   useEffect(() => {
     fetchBeacons();
-  }, []);
+  }, [activeScopeId]);
+
+  // Scoped Supabase Realtime subscription for shows, offers, beacons & promoter lineups
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase || !activePromoterRealtimeId) return;
+
+    const channel = supabase
+      .channel(`nexus_promoter_portal_${activePromoterRealtimeId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'shows',
+          filter: `promoter_id=eq.${activePromoterRealtimeId}`,
+        },
+        () => {
+          invalidateSupabaseQueryCache('shows:');
+          window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'booking_offers',
+          filter: `promoter_id=eq.${activePromoterRealtimeId}`,
+        },
+        () => {
+          window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'routing_beacons_v1',
+        },
+        () => {
+          fetchBeacons();
+        }
+      );
+
+    if (activeScopeId) {
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${activeScopeId}`,
+        },
+        (payload: any) => {
+          const remote = payload?.new;
+          if (!remote) return;
+          if (Array.isArray(remote?.creative_metadata?.events)) {
+            setLineups(remote.creative_metadata.events);
+          }
+          setUserProfile((prev: any) => ({
+            ...prev,
+            ...(remote.creative_metadata !== undefined ? { creative_metadata: remote.creative_metadata } : {}),
+            ...(remote.promoter_metadata !== undefined ? { promoter_metadata: remote.promoter_metadata } : {}),
+          }));
+        }
+      );
+    }
+
+    channel.subscribe();
+
+    return () => {
+      try {
+        supabase.removeChannel(channel);
+      } catch (_) {}
+    };
+  }, [activePromoterRealtimeId, activeScopeId]);
 
   const handleUpdateRegion = (e: React.FormEvent) => {
     e.preventDefault();
@@ -3305,13 +3494,13 @@ export default function PromoterPortalView({
   const handleCreateLineup = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const activeTier = userProfile?.sub_tier || 'local_booking_agent';
+    const activeTier = normalizePromoterTierKey(userProfile?.sub_tier || 'local_booking_agent');
     const rollingActiveShowLimit =
-      activeTier === 'free_for_life' || activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit'
+      activeTier === 'enterprise_network' || activeTier === 'enterprise_circuit'
         ? Infinity
         : activeTier === 'regional_talent_buyer'
           ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.rollingActiveShowLimit
-          : activeTier === 'local_booking_agent'
+          : activeTier === 'local_booking_agent' || activeTier === 'free_for_life'
             ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.rollingActiveShowLimit
             : 1; // single_festival_pass or fallback
     
@@ -3401,15 +3590,7 @@ export default function PromoterPortalView({
       });
 
       setLineups(updatedLineups);
-      
-      const currentMeta = userProfile?.creative_metadata || {};
-      setUserProfile(prev => ({
-        ...prev,
-        creative_metadata: {
-          ...currentMeta,
-          events: updatedLineups
-        }
-      }));
+      void persistLineupsToSupabase(updatedLineups);
       triggerNotification?.(`Ticket tier "${newTier.name}" saved to Event!`);
     }
 
@@ -3555,6 +3736,10 @@ export default function PromoterPortalView({
       stage_name: formStageName || undefined,
       venue_cut_percentage: formVenueCut ? parseFloat(formVenueCut) : undefined,
       merch_cut_percentage: formMerchCut ? parseFloat(formMerchCut) : undefined,
+      vat_gst_percent: formVatGstPct && parseFloat(formVatGstPct) > 0 ? parseFloat(formVatGstPct) : undefined,
+      withholding_tax_percent: formWithholdingTaxPct && parseFloat(formWithholdingTaxPct) > 0 ? parseFloat(formWithholdingTaxPct) : undefined,
+      performance_rights_fee: formProFee && parseFloat(formProFee) > 0 ? parseFloat(formProFee) : undefined,
+      performance_rights_society: formProFee && parseFloat(formProFee) > 0 ? formProSociety : undefined,
       show_lineup: formShowLineup || undefined,
     };
 
@@ -3630,6 +3815,10 @@ export default function PromoterPortalView({
       stage_name: formStageName || undefined,
       venue_cut_percentage: formVenueCut ? parseFloat(formVenueCut) : undefined,
       merch_cut_percentage: formMerchCut ? parseFloat(formMerchCut) : undefined,
+      vat_gst_percent: formVatGstPct && parseFloat(formVatGstPct) > 0 ? parseFloat(formVatGstPct) : undefined,
+      withholding_tax_percent: formWithholdingTaxPct && parseFloat(formWithholdingTaxPct) > 0 ? parseFloat(formWithholdingTaxPct) : undefined,
+      performance_rights_fee: formProFee && parseFloat(formProFee) > 0 ? parseFloat(formProFee) : undefined,
+      performance_rights_society: formProFee && parseFloat(formProFee) > 0 ? formProSociety : undefined,
       show_lineup: formShowLineup || undefined,
     };
 
@@ -3637,7 +3826,8 @@ export default function PromoterPortalView({
     
     // Reset fields
     if (isExternalArtist) {
-      setExternalArtistLinkPopup(`https://nexus-core.app/invite?offer=${newOffer.id}`);
+      const appOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+      setExternalArtistLinkPopup(`${appOrigin}/invite?offer=${encodeURIComponent(newOffer.id)}`);
       triggerNotification?.("External Link generated! Copy and send it to the artist.");
     } else {
       triggerNotification?.(`booking contract dispatched for ${bandName}!`);
@@ -3656,6 +3846,10 @@ export default function PromoterPortalView({
     setFormDeposit('');
     setFormDepositDate('');
     setFormCurrency(defaultPromoterCurrency);
+    setFormVatGstPct('');
+    setFormWithholdingTaxPct('');
+    setFormProFee('');
+    setShowOfferIntlTax(false);
     setFormAgeLimit('All Ages');
     setFormLoadIn('');
     setFormDoorTime('');
@@ -4019,6 +4213,37 @@ export default function PromoterPortalView({
         triggerNotification={triggerNotification}
       />
 
+      <PromoterGuestListModal
+        isOpen={Boolean(guestListEvent)}
+        onClose={() => setGuestListEvent(null)}
+        eventData={guestListEvent}
+        offers={offers}
+        triggerNotification={triggerNotification}
+      />
+
+      <PromoterAdvancingModal
+        isOpen={Boolean(advancingEvent)}
+        onClose={() => setAdvancingEvent(null)}
+        eventData={advancingEvent}
+        userProfile={userProfile}
+        offers={offers}
+        bands={bands}
+        triggerNotification={triggerNotification}
+      />
+
+      <PromoterPromoKitModal
+        isOpen={Boolean(promoKitEvent)}
+        onClose={() => setPromoKitEvent(null)}
+        eventData={promoKitEvent}
+        userProfile={userProfile}
+        offers={offers}
+        onPublishToSocial={(ev) => {
+          void handlePublishShowNow(ev);
+        }}
+        onLaunchStreetTeamRun={onLaunchStreetTeamRun}
+        triggerNotification={triggerNotification}
+      />
+
       {/* Place Date Hold Modal (Full Command Calendar) */}
       {showDateHoldModal && (
         <div
@@ -4027,15 +4252,15 @@ export default function PromoterPortalView({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#0b0d11] border border-amber-500/40 rounded-2xl overflow-hidden shadow-2xl"
+            className="w-full max-w-md bg-[#090a0f] border border-amber-500/40 rounded-2xl overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-950">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-[#0d1017]">
               <div>
                 <div className="text-xs font-black uppercase tracking-widest text-amber-400">
-                  🔒 PLACE DATE HOLD
+                  Place Date Hold
                 </div>
                 <div className="text-[10px] text-zinc-400 mt-0.5">
-                  {calendarSelectedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} • {activeAllVenues[selectedVenueIndex]?.name || 'Active Stage'}
+                  {formatDateWithPreference(calendarSelectedDate, localePrefs.dateFormat, 'weekday-short')} · {activeAllVenues[selectedVenueIndex]?.name || 'Active Stage'}
                 </div>
               </div>
               <button
@@ -4050,25 +4275,27 @@ export default function PromoterPortalView({
             <form onSubmit={handleSaveDateHold} className="p-4 space-y-3.5">
               <div>
                 <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1.5 font-bold">
-                  Hold Tier
+                  Hold Priority Tier
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['1st Hold', '2nd Hold', 'Challenge Hold'] as const).map((tier) => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(['1st Hold', '2nd Hold', '3rd Hold', 'Challenge Hold'] as const).map((tier) => (
                     <button
                       key={tier}
                       type="button"
                       onClick={() => setHoldTier(tier)}
-                      className={`py-2 px-2 rounded-lg border text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`py-2 px-1.5 rounded-lg border text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                         holdTier === tier
                           ? tier === '1st Hold'
-                            ? 'bg-orange-500 text-black border-orange-400'
+                            ? 'bg-amber-400 text-black border-amber-300'
                             : tier === '2nd Hold'
-                              ? 'bg-cyan-500 text-black border-cyan-400'
-                              : 'bg-rose-500 text-white border-rose-400'
+                              ? 'bg-cyan-400 text-black border-cyan-300'
+                              : tier === '3rd Hold'
+                                ? 'bg-violet-500 text-white border-violet-400'
+                                : 'bg-rose-500 text-white border-rose-400'
                           : 'bg-black text-zinc-400 border-zinc-800 hover:border-zinc-700'
                       }`}
                     >
-                      {tier}
+                      {tier === 'Challenge Hold' ? 'Challenge' : tier}
                     </button>
                   ))}
                 </div>
@@ -4211,6 +4438,7 @@ export default function PromoterPortalView({
       capacity: number;
       ticketPrice?: number;
       proposedBudget?: number;
+      currency?: string;
       selectedVenueIndex: number;
     }) => {
       const vObj =
@@ -4220,12 +4448,16 @@ export default function PromoterPortalView({
       const existing = editingWorkspaceEventId
         ? unifiedPromoterShows.find((u) => u.id === editingWorkspaceEventId)
         : null;
+      const snapCurrency = normalizeCurrencyCode(
+        snap.currency || existing?.original?.settlement_currency || existing?.original?.currency || workspaceInitialCurrency || defaultPromoterCurrency
+      );
       return {
         id: editingWorkspaceEventId || `draft-${Date.now()}`,
         name: plannerEventName || existing?.name || 'Untitled Gig',
         dateString: snap.sessionDate,
         venueName: vObj?.name || existing?.venueName || 'Venue TBA',
         status: existing?.status || 'Active',
+        currency: snapCurrency,
         times: {
           load_in: vObj?.load_in_time || '16:00',
           doors: snap.doorsOpen,
@@ -4247,6 +4479,8 @@ export default function PromoterPortalView({
           curfew_time: snap.curfewTime,
           ticket_price: snap.ticketPrice ?? workspaceInitialTicketPrice,
           proposed_budget: snap.proposedBudget ?? workspaceInitialBudget,
+          currency: snapCurrency,
+          settlement_currency: snapCurrency,
           lineup: plannerLineup,
           cost_ledger: plannerCostLedger,
           notes: plannerNotes,
@@ -4296,10 +4530,16 @@ export default function PromoterPortalView({
             initialCurfew={workspaceInitialCurfew}
             initialCapacity={workspaceInitialCapacity}
             initialTicketPrice={workspaceInitialTicketPrice}
+            initialTicketTiers={workspaceInitialTicketTiers}
             initialBudget={workspaceInitialBudget}
+            initialCurrency={workspaceInitialCurrency}
             editingEventId={editingWorkspaceEventId}
+            previousShows={unifiedPromoterShows}
             onOpenDaySheet={(snap) => setDaySheetEvent(buildWorkspaceSnapshotEvent(snap))}
             onOpenSettlement={(snap) => setSettlementEvent(buildWorkspaceSnapshotEvent(snap))}
+            onOpenGuestList={(snap) => setGuestListEvent(buildWorkspaceSnapshotEvent(snap))}
+            onOpenAdvancing={(snap) => setAdvancingEvent(buildWorkspaceSnapshotEvent(snap))}
+            onOpenPromoKit={(snap) => setPromoKitEvent(buildWorkspaceSnapshotEvent(snap))}
             onNavigateToTab={(tab) => {
               if (isolatedTab && onNavigateParentTab) {
                 onNavigateParentTab(tab.toUpperCase() as any);
@@ -4321,7 +4561,7 @@ export default function PromoterPortalView({
       <div 
         id="promoter-portal" 
         className={`w-full min-w-0 text-[#fef08a] font-mono flex flex-col space-y-2 relative overflow-x-hidden flex-1 ${
-          (isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability || showOnlyShowsDrafts) ? 'p-0 pb-0' : 'p-1.5 sm:p-3.5 pb-6'
+          (isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability || showOnlyShowsDrafts) ? 'p-0 pb-0' : 'p-1.5 sm:p-3.5 pb-0'
         }`}
       >
       {/* High-End Venue background image with fine overlays */}
@@ -4508,7 +4748,7 @@ export default function PromoterPortalView({
                 </div>
                 <div className="text-[9px] font-black text-[#00ffcc] tracking-widest uppercase mb-2 flex items-center gap-1.5">
                   <Building className="w-3.5 h-3.5" />
-                  <span>[ Active Venue Specs: {activeAllVenues[selectedVenueIndex].name} ]</span>
+                  <span>Active Venue Specs: {activeAllVenues[selectedVenueIndex].name}</span>
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 text-[10px] leading-relaxed uppercase">
                   <div className="flex justify-between border-b border-zinc-900 pb-1">
@@ -4846,7 +5086,7 @@ export default function PromoterPortalView({
                 </div>
                 <div className="text-[9px] font-black text-[#00ffcc] tracking-widest uppercase mb-2 flex items-center gap-1.5">
                   <Building className="w-3.5 h-3.5" />
-                  <span>[ Active Venue Specs: {activeAllVenues[selectedVenueIndex].name} ]</span>
+                  <span>Active Venue Specs: {activeAllVenues[selectedVenueIndex].name}</span>
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 text-[10px] leading-relaxed uppercase">
                   <div className="flex justify-between border-b border-zinc-900 pb-1">
@@ -5086,20 +5326,20 @@ export default function PromoterPortalView({
         {(activePortalTab === 'routing' || showOnlyCalendar || showOnlyShowsDrafts) && !showOnlyRoutingAndAvailability && (
           <div 
             id="promoter-interactive-calendar-section"
-            className={showOnlyShowsDrafts ? "w-full relative" : "w-full bg-[#090b0e]/95 border-2 border-yellow-500/30 rounded-2xl p-4 sm:p-6 backdrop-blur-sm relative overflow-hidden flex flex-col gap-6 yellow-pulse-glow hover:shadow-[0_0_40px_rgba(234,179,8,0.3)] transition-all duration-300"}
+            className={showOnlyShowsDrafts ? "w-full relative" : "w-full bg-[#090a0f] border border-amber-500/25 rounded-2xl p-4 sm:p-5 backdrop-blur-sm relative overflow-hidden flex flex-col gap-4 transition-colors duration-200"}
           >
             {!showOnlyShowsDrafts && (
               <>
-                {/* Subtle Ambient Radial Highlight */}
-                <div className="absolute inset-0 bg-[radial-gradient(#a855f705_1px,transparent_1px)] [background-size:16px_16px] opacity-60 pointer-events-none" />
-                <div className="absolute top-0 right-10 w-[200px] h-[200px] rounded-full bg-purple-500/5 blur-[80px] pointer-events-none" />
+                {/* Subtle Ambient Obsidian-Amber Highlight */}
+                <div className="absolute inset-0 bg-[radial-gradient(#f59e0b08_1px,transparent_1px)] [background-size:18px_18px] opacity-60 pointer-events-none" />
+                <div className="absolute top-0 right-10 w-[200px] h-[200px] rounded-full bg-amber-500/[0.04] blur-[80px] pointer-events-none" />
 
           {/* Header Bar: Status & Venue Selector */}
-          <div className="flex flex-col items-center justify-center gap-3 border-b border-zinc-900 pb-4 relative z-10 w-full text-center">
+          <div className="flex flex-col items-center justify-center gap-2.5 border-b border-zinc-900 pb-3.5 relative z-10 w-full text-center">
             <div className="flex flex-col gap-2 items-center mx-auto w-full justify-center">
-              {/* Swipe Switcher Indicators & Left/Right Arrows moved up */}
+              {/* Venue Switcher */}
               {activeAllVenues.length > 0 ? (
-                <div className="flex items-center justify-center gap-3 w-full">
+                <div className="flex items-center justify-center gap-2.5 sm:gap-3 w-full">
                   <button
                     type="button"
                     onClick={() => {
@@ -5108,18 +5348,23 @@ export default function PromoterPortalView({
                         playLocalBeep(650, 'sine', 0.03);
                       }
                     }}
-                    disabled={selectedVenueIndex === 0}
-                    className="p-2 px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md select-none touch-manipulation min-h-[44px] flex items-center justify-center"
-                    title="Previous stage"
+                    disabled={activeAllVenues.length <= 1 || selectedVenueIndex === 0}
+                    aria-label="Previous venue"
+                    className={`p-2 px-3 rounded-xl border transition-all select-none touch-manipulation min-h-[44px] flex items-center justify-center ${
+                      activeAllVenues.length <= 1
+                        ? 'bg-[#090a0f] border-zinc-900 text-zinc-700 opacity-30 cursor-not-allowed'
+                        : 'bg-[#0d1017] border-zinc-800 text-zinc-300 hover:text-amber-300 hover:border-amber-500/40 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer shadow-md'
+                    }`}
+                    title={activeAllVenues.length <= 1 ? 'Only 1 venue configured' : 'Previous venue'}
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
                   
-                  <div className="flex flex-col items-center min-w-[180px] sm:min-w-[360px] text-center px-3 sm:px-5 bg-zinc-950 border border-zinc-900 rounded-xl py-2 relative overflow-hidden shadow-lg shadow-purple-950/20">
-                    <span className="text-[8px] sm:text-[9px] text-zinc-500 font-bold uppercase leading-none font-mono tracking-wider">
-                      ACTIVE VENUE ({selectedVenueIndex + 1} of {activeAllVenues.length})
+                  <div className="flex flex-col items-center min-w-[180px] sm:min-w-[340px] text-center px-3.5 sm:px-5 bg-[#0d1017] border border-amber-500/35 rounded-xl py-2 relative overflow-hidden shadow-[0_0_20px_rgba(245,158,11,0.1)]">
+                    <span className="text-[8.5px] sm:text-[9px] text-zinc-400 font-bold uppercase leading-none font-mono tracking-wider">
+                      ACTIVE VENUE ({selectedVenueIndex + 1} OF {activeAllVenues.length})
                     </span>
-                    <span className="text-xs sm:text-lg font-black text-[#d8b4fe] uppercase font-mono tracking-wide mt-1.5 whitespace-nowrap overflow-hidden text-ellipsis max-w-[200px] sm:max-w-[320px]">
+                    <span className="text-xs sm:text-base font-black text-amber-300 uppercase font-mono tracking-wide mt-1.5 whitespace-nowrap overflow-hidden text-ellipsis max-w-[200px] sm:max-w-[310px]">
                       {activeAllVenues[selectedVenueIndex].name}
                     </span>
                   </div>
@@ -5132,25 +5377,29 @@ export default function PromoterPortalView({
                         playLocalBeep(650, 'sine', 0.03);
                       }
                     }}
-                    disabled={selectedVenueIndex === activeAllVenues.length - 1}
-                    className="p-2 px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md select-none touch-manipulation min-h-[44px] flex items-center justify-center"
-                    title="Next stage"
+                    disabled={activeAllVenues.length <= 1 || selectedVenueIndex === activeAllVenues.length - 1}
+                    aria-label="Next venue"
+                    className={`p-2 px-3 rounded-xl border transition-all select-none touch-manipulation min-h-[44px] flex items-center justify-center ${
+                      activeAllVenues.length <= 1
+                        ? 'bg-[#090a0f] border-zinc-900 text-zinc-700 opacity-30 cursor-not-allowed'
+                        : 'bg-[#0d1017] border-zinc-800 text-zinc-300 hover:text-amber-300 hover:border-amber-500/40 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer shadow-md'
+                    }`}
+                    title={activeAllVenues.length <= 1 ? 'Only 1 venue configured' : 'Next venue'}
                   >
                     <ChevronRight className="w-5 h-5" />
                   </button>
                 </div>
               ) : (
-                <span className="text-[10px] text-zinc-550 uppercase font-bold font-mono">0 Properties loaded</span>
+                <span className="text-[10px] text-zinc-500 uppercase font-bold font-mono">0 Properties loaded</span>
               )}
 
-              {/* Multi-stage sync direct text moved under the venue selector */}
-              <span className="text-[9px] text-yellow-400 font-mono leading-none tracking-wider animate-pulse uppercase font-black mt-1 text-center w-full block">
-                ● MULTI-STAGE SYNC DIRECT
+              <span className="text-[9px] text-amber-400/90 font-mono leading-none tracking-widest uppercase font-bold mt-0.5 text-center w-full block">
+                MULTI-STAGE SYNC DIRECT
               </span>
             </div>
           </div>
 
-            <div className="flex flex-col gap-6 relative z-10">
+            <div className="flex flex-col gap-5 relative z-10">
                 
                 {/* SWIPEABLE CALENDAR COLUMN */}
                 <div 
@@ -5159,24 +5408,54 @@ export default function PromoterPortalView({
                   onTouchMove={handleTouchMove}
                   onTouchEnd={handleTouchEnd}
                 >
-                {/* Month Picker Header */}
-                <div className="w-full flex items-center justify-between bg-zinc-950 border border-zinc-900 rounded-xl p-2 font-mono">
+                {/* Month Picker Header with TODAY Snap Button */}
+                <div className="w-full flex items-center justify-between gap-2 bg-[#0d1017] border border-zinc-800/90 rounded-xl p-2 font-mono">
                   <button
                     type="button"
                     onClick={calPreviousMonth}
-                    className="p-1 px-2.5 bg-zinc-900 hover:bg-zinc-850 text-zinc-400 hover:text-white rounded border border-zinc-800 transition-all cursor-pointer"
+                    aria-label="Previous month"
+                    className="p-1.5 px-2.5 bg-[#090a0f] hover:bg-zinc-900 text-zinc-400 hover:text-amber-300 rounded-lg border border-zinc-800 hover:border-amber-500/40 transition-all cursor-pointer"
                   >
-                    ◀
+                    <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-[11px] font-black tracking-widest text-white">
-                    {monthNames[calendarCurrentDate.getMonth()]} {calendarCurrentDate.getFullYear()}
-                  </span>
+
+                  <div className="flex items-center justify-center gap-2 min-w-0">
+                    <span className="text-[11px] sm:text-xs font-black tracking-widest text-white uppercase whitespace-nowrap">
+                      {monthNames[calendarCurrentDate.getMonth()]} {calendarCurrentDate.getFullYear()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const now = new Date();
+                        setCalendarCurrentDate(new Date(now.getFullYear(), now.getMonth(), 1));
+                        setCalendarSelectedDate(now);
+                        const todayEvents = activeCalendarDays.find(
+                          (d) => d.date && d.date.toDateString() === now.toDateString()
+                        )?.events;
+                        if (todayEvents && todayEvents.length > 0) {
+                          setDateProfileExpanded(true);
+                        }
+                        playLocalBeep(720, 'sine', 0.03);
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-[9px] font-mono font-black uppercase tracking-wider border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        calendarCurrentDate.getMonth() === new Date().getMonth() &&
+                        calendarCurrentDate.getFullYear() === new Date().getFullYear() &&
+                        calendarSelectedDate.toDateString() === new Date().toDateString()
+                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                          : 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-black'
+                      }`}
+                    >
+                      TODAY
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={calNextMonth}
-                    className="p-1 px-2.5 bg-zinc-900 hover:bg-zinc-850 text-zinc-400 hover:text-white rounded border border-zinc-800 transition-all cursor-pointer"
+                    aria-label="Next month"
+                    className="p-1.5 px-2.5 bg-[#090a0f] hover:bg-zinc-900 text-zinc-400 hover:text-amber-300 rounded-lg border border-zinc-800 hover:border-amber-500/40 transition-all cursor-pointer"
                   >
-                    ▶
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
 
@@ -5202,13 +5481,13 @@ export default function PromoterPortalView({
                     const isSelected = day.date.toDateString() === calendarSelectedDate.toDateString();
                     const dayStr = day.date.getDate();
 
-                    // Count of events
                     const hasShowValue = day.hasShow;
                     const eventCount = day.events.length;
 
-                    // Compute styling based on statuses (including Date Holds)
+                    // Classify day statuses for styling, clean Lucide icon, and legend filter matching
+                    const dayStatusSet = new Set<'confirmed' | 'draft' | '1H' | '2H' | '3H' | 'CH'>();
                     let statusClasses = 'border-zinc-900 text-zinc-400 hover:bg-zinc-900/60 bg-zinc-950/40';
-                    let labelIndicator = '';
+                    let tileIconType: 'none' | 'confirmed' | 'draft' | 'fest_confirmed' | 'fest_draft' | 'hold' | 'warning' = 'none';
                     let holdBadgeCode = '';
 
                     if (hasShowValue && eventCount > 0) {
@@ -5218,6 +5497,31 @@ export default function PromoterPortalView({
                       const nonHoldEvents = day.events.filter(
                         (e) => String(e.status || '').toLowerCase() !== 'hold' && !e.original?.hold_tier
                       );
+
+                      // Populate filter tags for every item on this day
+                      holdEvents.forEach((h) => {
+                        const t = h.original?.hold_tier || h.hold_tier || '1st Hold';
+                        if (t === 'Challenge Hold') dayStatusSet.add('CH');
+                        else if (t === '3rd Hold') dayStatusSet.add('3H');
+                        else if (t === '2nd Hold') dayStatusSet.add('2H');
+                        else dayStatusSet.add('1H');
+                      });
+                      nonHoldEvents.forEach((e) => {
+                        if (e.status === 'accepted' || e.status === 'Active' || e.eventType === 'global_show') {
+                          dayStatusSet.add('confirmed');
+                        } else {
+                          dayStatusSet.add('draft');
+                        }
+                      });
+
+                      const hasConflictOrExpiring =
+                        holdEvents.length > 1 ||
+                        (holdEvents.length > 0 && nonHoldEvents.length > 0) ||
+                        holdEvents.some((h) => {
+                          const exp = h.original?.hold_expires_at || h.hold_expires_at;
+                          if (!exp) return false;
+                          return (new Date(exp).getTime() - Date.now()) / 3600000 <= 48;
+                        });
 
                       if (nonHoldEvents.length === 0 && holdEvents.length > 0) {
                         const topHoldTier =
@@ -5229,6 +5533,9 @@ export default function PromoterPortalView({
                         if (topHoldTier === 'Challenge Hold') {
                           statusClasses = 'bg-rose-950/70 border-rose-500/80 border-dashed text-rose-200 font-bold hover:bg-rose-900/70';
                           holdBadgeCode = 'CH';
+                        } else if (topHoldTier === '3rd Hold') {
+                          statusClasses = 'bg-violet-950/70 border-violet-500/80 border-dashed text-violet-200 font-bold hover:bg-violet-900/70';
+                          holdBadgeCode = '3H';
                         } else if (topHoldTier === '2nd Hold') {
                           statusClasses = 'bg-cyan-950/70 border-cyan-500/80 border-dashed text-cyan-200 font-bold hover:bg-cyan-900/70';
                           holdBadgeCode = '2H';
@@ -5236,6 +5543,7 @@ export default function PromoterPortalView({
                           statusClasses = 'bg-orange-950/70 border-orange-500/80 border-dashed text-orange-200 font-bold hover:bg-orange-900/70';
                           holdBadgeCode = '1H';
                         }
+                        tileIconType = hasConflictOrExpiring ? 'warning' : 'hold';
                       } else {
                         const festivalEvents = nonHoldEvents.filter(e => {
                           return (
@@ -5248,30 +5556,37 @@ export default function PromoterPortalView({
                         if (festivalEvents.length > 0) {
                           const inProgressFestival = (festivalEvents || []).some(e => e.status !== 'accepted' && e.status !== 'Active');
                           if (inProgressFestival) {
-                            statusClasses = 'bg-red-950/80 border-red-500/85 text-red-350 font-extrabold shadow-[0_0_12px_rgba(239,68,68,0.2)] hover:bg-red-900/80';
-                            labelIndicator = '🎪';
+                            statusClasses = 'bg-rose-950/75 border-rose-500/80 text-rose-200 font-extrabold hover:bg-rose-900/80';
+                            tileIconType = hasConflictOrExpiring ? 'warning' : 'fest_draft';
                           } else {
-                            statusClasses = 'bg-purple-950/80 border-purple-500/85 text-purple-200 font-extrabold shadow-[0_0_12px_rgba(168,85,247,0.2)] hover:bg-purple-900/80';
-                            labelIndicator = '💜';
+                            statusClasses = 'bg-violet-950/75 border-violet-500/80 text-violet-200 font-extrabold hover:bg-violet-900/80';
+                            tileIconType = hasConflictOrExpiring ? 'warning' : 'fest_confirmed';
                           }
                         } else {
                           const hasConfirmedShow = (nonHoldEvents || []).some(e => e.status === 'accepted' || e.status === 'Active');
                           if (hasConfirmedShow) {
-                            statusClasses = 'bg-emerald-950/80 border-emerald-500/85 text-emerald-300 font-extrabold shadow-[0_0_12px_rgba(16,185,129,0.2)] hover:bg-[#064e3b]/80';
-                            labelIndicator = '💚';
+                            statusClasses = 'bg-emerald-950/80 border-emerald-500/85 text-emerald-300 font-extrabold shadow-[0_0_12px_rgba(16,185,129,0.18)] hover:bg-[#064e3b]/80';
+                            tileIconType = hasConflictOrExpiring ? 'warning' : 'confirmed';
                           } else {
-                            statusClasses = 'bg-amber-950/80 border-amber-500/80 text-amber-300 font-bold shadow-[0_0_12px_rgba(245,158,11,0.15)] hover:bg-amber-900/80';
-                            labelIndicator = '⏳';
+                            statusClasses = 'bg-amber-950/80 border-amber-500/80 text-amber-300 font-bold shadow-[0_0_12px_rgba(245,158,11,0.14)] hover:bg-amber-900/80';
+                            tileIconType = hasConflictOrExpiring ? 'warning' : 'draft';
                           }
                         }
                       }
                     }
 
+                    const matchesLegendFilter =
+                      calendarStatusFilter === 'all' || dayStatusSet.has(calendarStatusFilter);
+
+                    if (!matchesLegendFilter) {
+                      statusClasses = 'border-zinc-900/70 text-zinc-600 bg-zinc-950/30 opacity-30 hover:opacity-60';
+                    }
+
                     if (isSelected) {
-                      statusClasses += ' ring-2 ring-white ring-offset-2 ring-offset-black scale-[1.03] z-10';
+                      statusClasses += ' ring-2 ring-amber-300 ring-offset-1 ring-offset-[#090a0f] scale-[1.03] z-10';
                     }
                     if (isCurrentDay) {
-                      statusClasses += ' border-white text-white font-extrabold shadow-[inset_0_0_8px_rgba(255,255,255,0.25)]';
+                      statusClasses += ' border-amber-400/90 text-white font-extrabold shadow-[inset_0_0_8px_rgba(251,191,36,0.28)]';
                     }
 
                     return (
@@ -5280,87 +5595,185 @@ export default function PromoterPortalView({
                         type="button"
                         onClick={() => {
                           setCalendarSelectedDate(day.date!);
-                          setDateProfileExpanded(true); // Auto expands the date profile on click!
+                          if (eventCount > 0) {
+                            setDateProfileExpanded(true);
+                            window.requestAnimationFrame(() => {
+                              dateProfileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            });
+                          } else {
+                            setDateProfileExpanded(true);
+                          }
                           playLocalBeep(600, 'sine', 0.02);
                         }}
-                        className={`aspect-square hover:scale-[1.03] transition-all flex flex-col justify-between p-1.5 text-xs rounded border cursor-pointer select-none relative overflow-hidden ${statusClasses}`}
+                        className={`aspect-square hover:scale-[1.02] transition-all flex flex-col justify-between p-1.5 text-xs rounded-lg border cursor-pointer select-none relative overflow-hidden ${statusClasses}`}
                       >
-                        <span className="leading-none text-[10px] font-mono font-bold tracking-tight">
-                          {dayStr}
-                        </span>
+                        <div className="flex items-start justify-between w-full gap-0.5">
+                          <span className="leading-none text-[10px] font-mono font-bold tracking-tight">
+                            {dayStr}
+                          </span>
+                          {matchesLegendFilter && tileIconType !== 'none' && (
+                            <span className="shrink-0 leading-none opacity-90">
+                              {tileIconType === 'warning' ? (
+                                <AlertTriangle className="w-2.5 h-2.5 text-rose-400" />
+                              ) : tileIconType === 'confirmed' ? (
+                                <Check className="w-2.5 h-2.5 text-emerald-300" />
+                              ) : tileIconType === 'fest_confirmed' || tileIconType === 'fest_draft' ? (
+                                <Sparkles className="w-2.5 h-2.5 text-current" />
+                              ) : (
+                                <Clock className="w-2.5 h-2.5 text-current" />
+                              )}
+                            </span>
+                          )}
+                        </div>
                         
-                        {eventCount > 0 && (
-                          <div className="flex items-center justify-between w-full mt-1">
-                            <span className="text-[7.5px] font-black uppercase text-zinc-200 leading-none shrink-0 border border-zinc-700/80 bg-black/70 px-1 py-0.5 rounded scale-90">
+                        {eventCount > 0 && matchesLegendFilter && (
+                          <div className="flex items-center justify-start w-full">
+                            <span className="text-[8px] font-mono font-black uppercase text-zinc-100 leading-none px-1 py-0.5 rounded bg-black/75 border border-white/15 tabular-nums">
                               {holdBadgeCode ? holdBadgeCode : `${eventCount}x`}
                             </span>
-                            <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse opacity-80" />
                           </div>
-                        )}
-                        
-                        {labelIndicator && (
-                          <span className="absolute top-0.5 right-0.5 text-[8px] opacity-75">{labelIndicator}</span>
-                        )}
-                        {holdBadgeCode && !labelIndicator && (
-                          <span className="absolute top-0.5 right-0.5 text-[7px] font-black uppercase px-1 rounded bg-black/70 text-current">
-                            HOLD
-                          </span>
                         )}
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Swipe Guidance Bar helper */}
-                <div className="text-center text-[9px] text-zinc-650 font-mono uppercase tracking-widest mt-1">
-                  💡 Swipe left or right on the calendar grid to flip active staging zones!
-                </div>
+                {/* Interactive Status & Hold Filter Legend + Key Popover */}
+                <div className="bg-[#0d1017] border border-zinc-800/80 rounded-xl px-3 py-2.5 mt-1 space-y-2 relative">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { key: 'confirmed', label: 'Confirmed', dot: 'bg-[#064e3b] border-emerald-500', activeCls: 'bg-emerald-500/20 border-emerald-400 text-emerald-200', idleCls: 'text-emerald-300' },
+                          { key: 'draft', label: 'Draft', dot: 'bg-amber-950 border-amber-500', activeCls: 'bg-amber-500/20 border-amber-400 text-amber-200', idleCls: 'text-amber-300' },
+                          ...(promoterViewMode !== 'simple'
+                            ? ([
+                                { key: '1H', label: '1st Hold', dot: 'bg-orange-950 border-dashed border-orange-400', activeCls: 'bg-orange-500/20 border-orange-400 text-orange-200', idleCls: 'text-orange-300' },
+                                { key: '2H', label: '2nd Hold', dot: 'bg-cyan-950 border-dashed border-cyan-400', activeCls: 'bg-cyan-500/20 border-cyan-400 text-cyan-200', idleCls: 'text-cyan-300' },
+                                { key: '3H', label: '3rd Hold', dot: 'bg-violet-950 border-dashed border-violet-400', activeCls: 'bg-violet-500/20 border-violet-400 text-violet-200', idleCls: 'text-violet-300' },
+                                { key: 'CH', label: 'Challenge', dot: 'bg-rose-950 border-dashed border-rose-400', activeCls: 'bg-rose-500/20 border-rose-400 text-rose-200', idleCls: 'text-rose-300' },
+                              ] as const)
+                            : ([] as const)),
+                        ] satisfies ReadonlyArray<{
+                          key: 'confirmed' | 'draft' | '1H' | '2H' | '3H' | 'CH';
+                          label: string;
+                          dot: string;
+                          activeCls: string;
+                          idleCls: string;
+                        }>
+                      ).map((item) => {
+                        const isActive = calendarStatusFilter === item.key;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => {
+                              setCalendarStatusFilter((prev) => (prev === item.key ? 'all' : item.key));
+                              playLocalBeep(640, 'sine', 0.02);
+                            }}
+                            aria-pressed={isActive}
+                            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[9px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                              isActive
+                                ? item.activeCls
+                                : `bg-[#090a0f] border-zinc-800/90 hover:border-zinc-700 ${item.idleCls}`
+                            }`}
+                          >
+                            <span className={`w-2 h-2 rounded-sm border shrink-0 ${item.dot}`} />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
 
-                {/* Calendar Color Code Key Legend */}
-                <div className="bg-black/45 border border-zinc-900/70 rounded-xl p-3 mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-2.5 text-[9px] font-mono uppercase tracking-widest text-zinc-450">
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded bg-[#064e3b]/80 border border-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.3)] shrink-0" />
-                    <span className="text-yellow-400">Single Show = Confirmed</span>
+                      {calendarStatusFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setCalendarStatusFilter('all')}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-[9px] font-mono font-bold uppercase text-zinc-300 hover:text-white cursor-pointer whitespace-nowrap"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsCalendarLegendOpen((prev) => !prev)}
+                      aria-expanded={isCalendarLegendOpen}
+                      className={`text-[9px] font-mono font-black uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer px-2 py-1 rounded-lg border transition-colors ${
+                        isCalendarLegendOpen
+                          ? 'bg-amber-400 text-black border-amber-300'
+                          : 'bg-[#090a0f] text-zinc-300 hover:text-amber-300 border-zinc-800 hover:border-amber-500/40'
+                      }`}
+                    >
+                      {isCalendarLegendOpen ? 'Close Key' : 'Key'}
+                    </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded bg-amber-950/80 border border-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.3)] shrink-0" />
-                    <span className="text-amber-300">Single Show = Draft/ In-Progress</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded bg-purple-950/80 border border-purple-500 shadow-[0_0_6px_rgba(168,85,247,0.3)] shrink-0" />
-                    <span className="text-purple-200">Festival = Confirmed</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded bg-red-950/80 border border-red-500 shadow-[0_0_6px_rgba(239,68,68,0.3)] shrink-0" />
-                    <span className="text-red-300">Festival = Draft/ In-Progress</span>
-                  </div>
-                  {promoterViewMode !== 'simple' && (
-                    <>
-                      <div className="flex items-center gap-2">
-                        <span className="w-3 h-3 rounded bg-orange-950/80 border border-dashed border-orange-400 shrink-0" />
-                        <span className="text-orange-300">1H = 1st Hold</span>
+
+                  {isCalendarLegendOpen && (
+                    <div className="pt-2.5 border-t border-zinc-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-sans text-zinc-300 animate-fadeIn">
+                      <div className="flex items-start gap-2">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-[#064e3b] border border-emerald-500 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-mono font-bold text-emerald-300 uppercase text-[9.5px]">Confirmed</span>
+                          <span className="text-zinc-400"> — Booked show or festival locked on the calendar.</span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="w-3 h-3 rounded bg-cyan-950/80 border border-dashed border-cyan-400 shrink-0" />
-                        <span className="text-cyan-300">2H = 2nd Hold</span>
+                      <div className="flex items-start gap-2">
+                        <span className="w-2.5 h-2.5 rounded-sm bg-amber-950 border border-amber-500 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-mono font-bold text-amber-300 uppercase text-[9.5px]">Draft</span>
+                          <span className="text-zinc-400"> — Unconfirmed event draft or pending contract offer.</span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="w-3 h-3 rounded bg-rose-950/80 border border-dashed border-rose-400 shrink-0" />
-                        <span className="text-rose-300">CH = Challenge Hold</span>
+                      {promoterViewMode !== 'simple' && (
+                        <>
+                          <div className="flex items-start gap-2">
+                            <span className="w-2.5 h-2.5 rounded-sm bg-orange-950 border border-dashed border-orange-400 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-mono font-bold text-orange-300 uppercase text-[9.5px]">1st Hold (1H)</span>
+                              <span className="text-zinc-400"> — Top-priority hold with first right to confirm the date.</span>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <span className="w-2.5 h-2.5 rounded-sm bg-cyan-950 border border-dashed border-cyan-400 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-mono font-bold text-cyan-300 uppercase text-[9.5px]">2nd Hold (2H)</span>
+                              <span className="text-zinc-400"> — Backup priority queued directly behind 1st Hold.</span>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <span className="w-2.5 h-2.5 rounded-sm bg-violet-950 border border-dashed border-violet-400 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-mono font-bold text-violet-300 uppercase text-[9.5px]">3rd Hold (3H)</span>
+                              <span className="text-zinc-400"> — Third-priority backup hold on the date.</span>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <span className="w-2.5 h-2.5 rounded-sm bg-rose-950 border border-dashed border-rose-400 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-mono font-bold text-rose-300 uppercase text-[9.5px]">Challenge (CH)</span>
+                              <span className="text-zinc-400"> — Formal challenge issued to 1st Hold; triggers 48h confirm/release deadline.</span>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                      <div className="sm:col-span-2 text-[9.5px] font-mono text-zinc-500 pt-1 border-t border-zinc-900">
+                        Tip: Tap any status pill above to filter the calendar grid (tap again to clear).
                       </div>
-                    </>
+                    </div>
                   )}
                 </div>
               </div>
 
               {/* DETAILED EVENT DAY SHEET INFO PANEL */}
-              <div className="w-full flex flex-col gap-4">
+              <div ref={dateProfileRef} className="w-full flex flex-col gap-4">
                 
                 {/* Selected Day Event List */}
-                <div className={`bg-zinc-950 p-4 rounded-xl flex-grow flex flex-col gap-3 min-h-0 transition-all duration-500 border ${
+                <div className={`bg-[#0c0e14] p-4 rounded-xl flex-grow flex flex-col gap-3 min-h-0 transition-colors duration-200 border ${
                   dateProfileExpanded 
-                    ? 'border-yellow-500 shadow-[0_0_20px_rgba(234,179,8,0.35)] animate-[pulse_2.5s_infinite]' 
-                    : 'border-zinc-910'
+                    ? 'border-amber-500/45' 
+                    : 'border-zinc-800/80'
                 }`}>
                   
                   {/* Selected Target Date Label Banner */}
@@ -5369,14 +5782,15 @@ export default function PromoterPortalView({
                       setDateProfileExpanded(!dateProfileExpanded);
                       playLocalBeep(520, 'sine', 0.02);
                     }}
-                    className="flex items-center justify-between border-b border-zinc-900 pb-2 cursor-pointer group select-none hover:text-yellow-400 transition-colors"
+                    className="flex items-center justify-between border-b border-zinc-900 pb-2 cursor-pointer group select-none hover:text-amber-300 transition-colors"
                   >
-                    <span className="text-[9px] text-zinc-400 font-bold uppercase tracking-widest font-mono flex items-center gap-1.5">
-                      <span className="text-[7.5px] font-bold text-zinc-500">{dateProfileExpanded || selectedCalendarShow !== null ? '▼' : '▶'}</span>
-                      <span style={{ fontSize: '10px' }}>📅 DATE PROFILE</span>
+                    <span className="text-[10px] text-zinc-300 font-bold uppercase tracking-widest font-mono flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>DATE PROFILE</span>
+                      <span className="text-[9px] text-zinc-500 ml-0.5">{dateProfileExpanded || selectedCalendarShow !== null ? '▾' : '▸'}</span>
                     </span>
-                    <span className="text-[10px] font-black text-white font-mono bg-zinc-905 px-2 py-0.5 rounded border border-zinc-800 transition-colors group-hover:bg-zinc-800">
-                      {calendarSelectedDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}
+                    <span className="text-[10px] font-black text-amber-300 font-mono bg-[#090a0f] px-2.5 py-0.5 rounded-md border border-amber-500/30 transition-colors group-hover:border-amber-400">
+                      {formatDateWithPreference(calendarSelectedDate, localePrefs.dateFormat, 'medium').toUpperCase()}
                     </span>
                   </div>
 
@@ -5435,8 +5849,46 @@ export default function PromoterPortalView({
                           );
                         }
 
+                        const holdsOnDate = targetEvents.filter(
+                          (e) => String(e.status || '').toLowerCase() === 'hold' || Boolean(e.original?.hold_tier)
+                        );
+                        const confirmedOnDate = targetEvents.filter(
+                          (e) =>
+                            !(String(e.status || '').toLowerCase() === 'hold' || Boolean(e.original?.hold_tier)) &&
+                            (e.status === 'accepted' || e.status === 'Active' || e.eventType === 'global_show')
+                        );
+                        const hasHoldConflict =
+                          holdsOnDate.length > 1 || (holdsOnDate.length > 0 && confirmedOnDate.length > 0);
+                        const expiringSoonHolds = holdsOnDate.filter((h) => {
+                          const exp = h.original?.hold_expires_at || h.hold_expires_at;
+                          if (!exp) return false;
+                          const diffHrs = (new Date(exp).getTime() - Date.now()) / 3600000;
+                          return diffHrs <= 48;
+                        });
+
                         return (
-                          <div className="space-y-3 flex-grow overflow-y-auto max-h-[320px] pr-1">
+                          <div className="space-y-3 flex-grow overflow-y-auto max-h-[360px] pr-1">
+                            {(hasHoldConflict || expiringSoonHolds.length > 0) && (
+                              <div className="p-2.5 rounded-xl bg-rose-950/35 border border-rose-500/45 text-[10px] font-mono text-rose-200 flex items-start gap-2">
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                                <div className="space-y-0.5">
+                                  {hasHoldConflict && (
+                                    <div>
+                                      <strong className="text-rose-300 uppercase">Hold Conflict Alert:</strong>{' '}
+                                      {confirmedOnDate.length > 0
+                                        ? `${confirmedOnDate.length} confirmed show + ${holdsOnDate.length} active hold on this date.`
+                                        : `${holdsOnDate.length} competing holds stacked on this date — clear or challenge 1H before confirming.`}
+                                    </div>
+                                  )}
+                                  {expiringSoonHolds.length > 0 && (
+                                    <div className="text-amber-300">
+                                      {expiringSoonHolds.length} hold{expiringSoonHolds.length === 1 ? '' : 's'} expiring within 48h or past expiration.
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
                             {targetEvents.map((ev, idx) => {
                               const isHold = String(ev.status || '').toLowerCase() === 'hold' || Boolean(ev.original?.hold_tier);
                               const isBooked = !isHold && (ev.status === 'accepted' || ev.status === 'Active' || ev.eventType === 'global_show');
@@ -5447,13 +5899,15 @@ export default function PromoterPortalView({
                               let brandingLabel = 'Draft Event';
                               let brandingColor = 'bg-zinc-900 text-zinc-450 border-zinc-850';
                               if (isHold) {
-                                brandingLabel = `🔒 ${tierLabel.toUpperCase()}`;
+                                brandingLabel = tierLabel.toUpperCase();
                                 brandingColor =
                                   tierLabel === 'Challenge Hold'
                                     ? 'bg-rose-950/70 text-rose-300 border-rose-500/50'
-                                    : tierLabel === '2nd Hold'
-                                      ? 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50'
-                                      : 'bg-orange-950/70 text-orange-300 border-orange-500/50';
+                                    : tierLabel === '3rd Hold'
+                                      ? 'bg-violet-950/70 text-violet-300 border-violet-500/50'
+                                      : tierLabel === '2nd Hold'
+                                        ? 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50'
+                                        : 'bg-orange-950/70 text-orange-300 border-orange-500/50';
                               } else if (ev.eventType === 'global_show' || ev.status === 'Active') {
                                 brandingLabel = 'Confirmed Show';
                                 brandingColor = 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40';
@@ -5532,52 +5986,97 @@ export default function PromoterPortalView({
                                     </div>
                                   ) : (
                                     <div className="flex flex-wrap justify-between items-center gap-1.5 text-[8.5px] font-mono text-zinc-500 pt-1.5 border-t border-zinc-900">
-                                      <span>
-                                        🚪 doors: {ev.times?.doors} • 🎸 set: {ev.times?.set_time}
+                                      <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                                        <Clock className="w-3 h-3 text-amber-400/80 shrink-0" />
+                                        <span>Doors: {ev.times?.doors || 'TBA'} · Set: {ev.times?.set_time || 'TBA'}</span>
                                       </span>
-                                      <div className="flex items-center gap-1.5">
-                                        {isBooked && (
+                                        <div className="flex flex-wrap items-center gap-1">
                                           <button
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              setDaySheetEvent(ev);
+                                              handleOpenShowInWorkspace(ev);
                                             }}
-                                            className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500 hover:text-black border border-amber-500/40 text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                                            className="px-2 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-black text-[8px] font-black uppercase inline-flex items-center gap-1 cursor-pointer"
                                           >
-                                            📋 Day Sheet
+                                            <Pencil className="w-2.5 h-2.5" />
+                                            <span>Open / Edit</span>
                                           </button>
-                                        )}
-                                        {isBooked && promoterViewMode !== 'simple' && (
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setSettlementEvent(ev);
-                                            }}
-                                            className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
-                                          >
-                                            🧾 Settle
-                                          </button>
-                                        )}
+                                          {isBooked && (
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setDaySheetEvent(ev);
+                                                }}
+                                                className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500 hover:text-black border border-amber-500/40 text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                                              >
+                                                Day Sheet
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setGuestListEvent(ev);
+                                                }}
+                                                className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-amber-500/20 border border-zinc-700 text-zinc-200 hover:text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                                              >
+                                                Guest List
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setAdvancingEvent(ev);
+                                                }}
+                                                className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-emerald-500/20 border border-zinc-700 text-zinc-200 hover:text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                                              >
+                                                Advance
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setPromoKitEvent(ev);
+                                                }}
+                                                className="px-2 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500 hover:text-white border border-violet-500/40 text-violet-300 text-[8px] font-black uppercase cursor-pointer"
+                                              >
+                                                Promo Kit
+                                              </button>
+                                            </>
+                                          )}
+                                          {isBooked && promoterViewMode !== 'simple' && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSettlementEvent(ev);
+                                              }}
+                                              className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                                            >
+                                              Settle
+                                            </button>
+                                          )}
+                                        </div>
                                       </div>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
+                                    )}
+                                  </div>
+                                );
+                              })}
 
                             {promoterViewMode !== 'simple' && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   const hasFirst = targetEvents.some((e) => (e.original?.hold_tier || e.hold_tier) === '1st Hold');
-                                  setHoldTier(hasFirst ? '2nd Hold' : 'Challenge Hold');
+                                  const hasSecond = targetEvents.some((e) => (e.original?.hold_tier || e.hold_tier) === '2nd Hold');
+                                  setHoldTier(!hasFirst ? '1st Hold' : !hasSecond ? '2nd Hold' : '3rd Hold');
                                   setShowDateHoldModal(true);
                                 }}
                                 className="w-full py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-900 border border-dashed border-zinc-700 text-zinc-400 hover:text-amber-300 text-[9px] font-mono font-bold uppercase tracking-widest transition-all cursor-pointer"
                               >
-                                + Stack 2nd / Challenge Hold on Date
+                                + Stack 2H / 3H / Challenge Hold
                               </button>
                             )}
                           </div>
@@ -5671,8 +6170,8 @@ export default function PromoterPortalView({
                     </div>
 
                     {/* Swipe Help Microtext */}
-                    <div className="text-[8px] font-mono text-zinc-555 uppercase tracking-widest text-left select-none leading-none shrink-0">
-                      [ swipe left to delete / swipe right to edit ]
+                    <div className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider text-left select-none leading-none shrink-0">
+                      Swipe left to delete • Swipe right to edit
                     </div>
 
                     {/* List Container */}
@@ -5717,12 +6216,11 @@ export default function PromoterPortalView({
                         }
 
                         return filtered.map((ev, index) => {
-                          const showDate = ev.dateString ? new Date(ev.dateString + 'T00:00:00') : new Date();
-                          const dateFormatted = showDate.toLocaleDateString(undefined, {
-                             month: 'short',
-                             day: 'numeric',
-                             year: 'numeric'
-                          }).toUpperCase();
+                          const dateFormatted = formatDateWithPreference(
+                            ev.dateString || new Date(),
+                            localePrefs.dateFormat,
+                            'medium'
+                          ).toUpperCase();
 
                           const isHold = String(ev.status || '').toLowerCase() === 'hold' || Boolean(ev.original?.hold_tier);
                           const isFestival = !isHold && (ev.original?.show_type === 'festival' || 
@@ -5956,13 +6454,34 @@ export default function PromoterPortalView({
                                             ? `⏳ EMBARGOED UNTIL ${new Date(promoState.announceAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).toUpperCase()}`
                                             : '🔒 PRIVATE / EMBARGOED'}
                                       </span>
-                                      <div className="flex items-center gap-1">
+                                      <div className="flex flex-wrap items-center gap-1">
                                         <button
                                           type="button"
                                           onClick={() => setDaySheetEvent(ev)}
                                           className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500 hover:text-black border border-amber-500/40 text-amber-300 text-[8px] font-black uppercase cursor-pointer"
                                         >
-                                          📋 Day Sheet
+                                          Day Sheet
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setGuestListEvent(ev)}
+                                          className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-amber-500/20 border border-zinc-700 text-zinc-200 hover:text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                                        >
+                                          Guest List
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setAdvancingEvent(ev)}
+                                          className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-emerald-500/20 border border-zinc-700 text-zinc-200 hover:text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                                        >
+                                          Advance
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setPromoKitEvent(ev)}
+                                          className="px-2 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500 hover:text-white border border-violet-500/40 text-violet-300 text-[8px] font-black uppercase cursor-pointer"
+                                        >
+                                          Promo Kit
                                         </button>
                                         {promoterViewMode !== 'simple' && (
                                           <button
@@ -5970,7 +6489,7 @@ export default function PromoterPortalView({
                                             onClick={() => setSettlementEvent(ev)}
                                             className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
                                           >
-                                            🧾 Settlement
+                                            Settlement
                                           </button>
                                         )}
                                       </div>
@@ -6291,7 +6810,7 @@ export default function PromoterPortalView({
                       SPATIAL EVENT WORKSPACE & STAGING GRID
                     </span>
                     <span className="text-sm font-black text-white uppercase tracking-wider mt-1">
-                      PLANNING SESSION • {calendarSelectedDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}
+                      PLANNING SESSION • {formatDateWithPreference(calendarSelectedDate, localePrefs.dateFormat, 'medium').toUpperCase()}
                     </span>
                   </div>
                 </div>
@@ -6973,20 +7492,19 @@ export default function PromoterPortalView({
       {(activePortalTab === 'routing' || showOnlyCalendar || showOnlyShowsDrafts) && !showOnlyRoutingAndAvailability && (
         <div 
           id="promoter-all-shows-drafts-master-registry"
-          className={`w-full ${showOnlyShowsDrafts ? '' : 'mt-6'} bg-[#090b0e]/95 border-2 border-yellow-500/30 rounded-2xl p-5 sm:p-6 backdrop-blur-sm flex flex-col gap-5 relative overflow-hidden yellow-pulse-glow hover:shadow-[0_0_40px_rgba(234,179,8,0.3)] transition-all duration-300`}
+          className={`w-full ${showOnlyShowsDrafts ? '' : 'mt-5'} bg-[#090a0f] border border-amber-500/25 rounded-2xl p-4 sm:p-5 backdrop-blur-sm flex flex-col gap-4 relative overflow-hidden transition-colors duration-200`}
         >
-          {/* Subtle Ambient Radial Highlight */}
-          <div className="absolute inset-0 bg-[radial-gradient(#a855f705_1px,transparent_1px)] [background-size:16px_16px] opacity-60 pointer-events-none" />
-
-          <div className="flex flex-col items-center justify-center text-center gap-3 border-b border-zinc-900 pb-4 relative z-10">
-            <h3 className="text-[28px] font-bold text-yellow-400 uppercase tracking-wider drop-shadow-[0_0_15px_rgba(234,179,8,0.65)] font-mono leading-tight">
-              All Shows & Drafts
-            </h3>
-            <p className="text-[10px] sm:text-[10.5px] text-zinc-450 font-sans leading-relaxed max-w-xl text-center">
-              Access and manage all active shows, proposals, scheduled lines, and templates. Drag items left to permanently delete or right to customize in your workspace.
-            </p>
-            <span className="text-[10px] font-mono text-yellow-400 bg-yellow-950/20 px-3.5 py-1 rounded-full border border-yellow-500/20 uppercase font-black tracking-widest mt-1">
-              {unifiedPromoterShows.length} total events
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800/80 pb-3.5 relative z-10 text-left">
+            <div>
+              <h3 className="text-lg sm:text-xl font-black text-amber-300 uppercase tracking-tight font-mono leading-tight">
+                All Shows &amp; Drafts
+              </h3>
+              <p className="text-[11px] text-zinc-400 font-sans leading-snug mt-0.5">
+                Manage active shows, holds, and templates. Swipe left to delete or right to edit.
+              </p>
+            </div>
+            <span className="self-start sm:self-center text-[10px] font-mono text-emerald-300 bg-emerald-500/10 px-3 py-1 rounded-lg border border-emerald-500/25 uppercase font-black tracking-wider whitespace-nowrap shrink-0">
+              {unifiedPromoterShows.length} Total {unifiedPromoterShows.length === 1 ? 'Event' : 'Events'}
             </span>
           </div>
 
@@ -7014,8 +7532,8 @@ export default function PromoterPortalView({
           </div>
 
           {/* Swipe Help Microtext */}
-          <div className="text-[8px] font-mono text-zinc-550 uppercase tracking-widest text-center select-none leading-none relative z-10">
-            [ swipe left to delete / swipe right to edit ]
+          <div className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider text-center select-none leading-none relative z-10">
+            Swipe left to delete · Swipe right to edit
           </div>
 
           {/* List Container */}
@@ -7059,12 +7577,11 @@ export default function PromoterPortalView({
               }
 
               return filtered.map((ev, index) => {
-                const showDate = ev.dateString ? new Date(ev.dateString + 'T00:00:00') : new Date();
-                const dateFormatted = showDate.toLocaleDateString(undefined, {
-                   month: 'short',
-                   day: 'numeric',
-                   year: 'numeric'
-                }).toUpperCase();
+                const dateFormatted = formatDateWithPreference(
+                  ev.dateString || new Date(),
+                  localePrefs.dateFormat,
+                  'medium'
+                ).toUpperCase();
 
                 const isHold = String(ev.status || '').toLowerCase() === 'hold' || Boolean(ev.original?.hold_tier);
                 const isFestival = !isHold && (ev.original?.show_type === 'festival' || 
@@ -7288,7 +7805,7 @@ export default function PromoterPortalView({
                                   : '🔒 PRIVATE / EMBARGOED'}
                             </span>
 
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => setDaySheetEvent(ev)}
@@ -7296,6 +7813,30 @@ export default function PromoterPortalView({
                               >
                                 <FileText className="w-2.5 h-2.5" />
                                 Day Sheet
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setGuestListEvent(ev)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 hover:bg-amber-500/20 border border-zinc-700 text-zinc-200 hover:text-amber-300 text-[8px] font-black uppercase cursor-pointer"
+                              >
+                                <Users className="w-2.5 h-2.5" />
+                                Guest List
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAdvancingEvent(ev)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 hover:bg-emerald-500/20 border border-zinc-700 text-zinc-200 hover:text-emerald-300 text-[8px] font-black uppercase cursor-pointer"
+                              >
+                                <ClipboardCheck className="w-2.5 h-2.5" />
+                                Advance
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPromoKitEvent(ev)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500 hover:text-white border border-violet-500/40 text-violet-300 text-[8px] font-black uppercase cursor-pointer"
+                              >
+                                <Megaphone className="w-2.5 h-2.5" />
+                                Promo Kit
                               </button>
                               {promoterViewMode !== 'simple' && (
                                 <button
@@ -7367,13 +7908,18 @@ export default function PromoterPortalView({
           transition={{ duration: 0.3 }}
           className="flex flex-col gap-6"
         >
-          {/* Elegant inline segmented control filter bar */}
+          {/* Compact Genre Filter Pills */}
           <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2">
-              <div style={{ fontSize: '12px', width: '312.965px' }} className="text-[10px] text-yellow-300 font-sans font-bold leading-relaxed px-3 py-2 text-center mx-auto border-2 border-dashed border-yellow-400/70 bg-yellow-400/10 rounded-lg">
-                Select general styles or input specific micro-genres to narrow your artist search parameters.
+            <div className="bg-[#090a0f] border border-violet-500/25 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono font-black uppercase tracking-widest text-amber-300">
+                  Genre &amp; Frequency Filter
+                </span>
+                <span className="text-[10px] text-zinc-400 font-sans">
+                  Tap a style to narrow touring artists
+                </span>
               </div>
-              <div className="flex flex-col gap-2 py-3 px-4 bg-[#0a0612]/70 border border-purple-900/20 rounded-xl font-mono text-[9.5px] w-full" id="promoter-segmented-frequency-selector">
+              <div className="flex flex-wrap gap-2 font-mono text-[10px]" id="promoter-segmented-frequency-selector">
                 {(['ALL', 'Extreme Metal', 'Rock/Heavy Metal', 'Punk/Alternative', 'Hardcore', 'Hip-Hop/Rap', 'Industrial/EDM'] as const).map((freq, idx) => {
                   const meta = FREQUENCY_METADATA[freq];
                   const isActive = selectedFrequency === freq;
@@ -7385,13 +7931,13 @@ export default function PromoterPortalView({
                         setSelectedFrequency(freq);
                         setSelectedSubGenre('ALL');
                       }}
-                      className={`w-full py-2.5 px-4 rounded-lg border font-bold uppercase transition-all cursor-pointer select-none text-center ${
+                      className={`px-3 py-1.5 rounded-full border font-bold uppercase tracking-wider transition-all cursor-pointer select-none whitespace-nowrap ${
                         isActive
-                          ? meta?.activeStyle || 'bg-gradient-to-r from-zinc-900 to-zinc-800 border-zinc-500 text-white shadow-md shadow-zinc-900/40 font-bold'
-                          : 'bg-zinc-950/65 border-zinc-900/80 text-zinc-550 hover:text-purple-300 hover:border-purple-900/40'
+                          ? meta?.activeStyle || 'bg-gradient-to-r from-amber-500/25 to-emerald-500/20 border-amber-400/70 text-white shadow-sm'
+                          : 'bg-[#0e1018] border-zinc-800/90 text-zinc-400 hover:text-violet-200 hover:border-violet-500/40'
                       }`}
                     >
-                      {freq === 'ALL' ? '[ ALL FREQUENCIES ]' : `[ ${meta?.icon || '🎸'} ${meta?.label || freq.toUpperCase()} ]`}
+                      {freq === 'ALL' ? 'All Frequencies' : `${meta?.icon || '🎸'} ${meta?.label || freq.toUpperCase()}`}
                     </button>
                   );
                 })}
@@ -7450,9 +7996,7 @@ export default function PromoterPortalView({
               </motion.div>
             )}
             
-            <div className="flex items-center justify-between w-full px-6 text-sm text-[#36ff00] font-mono tracking-widest opacity-80 -my-2 pb-1">
-              <span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span><span>+</span>
-            </div>
+            <div className="h-px w-full bg-gradient-to-r from-transparent via-violet-500/30 to-transparent" />
             
           </div>
 
@@ -7492,60 +8036,67 @@ export default function PromoterPortalView({
                 }}
                 className={`p-1.5 rounded-lg border text-zinc-400 transition-all cursor-pointer flex items-center justify-center hover:scale-110 active:scale-95 ${
                   showTrackerInfo 
-                    ? 'bg-purple-950/85 border-purple-500 text-purple-300 shadow-[0_0_10px_rgba(168,85,247,0.3)]' 
-                    : 'bg-zinc-950/60 border-zinc-800 hover:bg-zinc-900 hover:text-white'
+                    ? 'bg-violet-950/85 border-violet-400 text-violet-200 shadow-[0_0_10px_rgba(168,85,247,0.3)]' 
+                    : 'bg-[#090a0f]/80 border-zinc-800 hover:bg-zinc-900 hover:text-white'
                 }`}
-                title="Availability Tracker Info"
+                title="Artist Availability Radar Info & Search Tips"
+                aria-label="Toggle radar info and search tips"
               >
                 <Info className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {/* Animated Pop-out Info Card explaining how this works */}
+            {/* Animated Pop-out Info Card explaining how radar works + search tips */}
             {showTrackerInfo && (
               <motion.div
                 initial={{ opacity: 0, y: -10, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -10, scale: 0.95 }}
-                className="absolute top-12 right-4 left-4 sm:left-auto sm:w-[280px] bg-zinc-950/95 border border-purple-500/50 p-4 rounded-xl text-[10px] text-zinc-300 font-mono leading-relaxed uppercase shadow-2xl z-30 space-y-2.5 backdrop-blur-md"
+                className="absolute top-12 right-4 left-4 sm:left-auto sm:w-[300px] bg-[#090a0f]/95 border border-violet-500/50 p-4 rounded-xl text-[10px] text-zinc-300 font-mono leading-relaxed shadow-2xl z-30 space-y-2.5 backdrop-blur-md"
               >
-                <div className="flex items-center justify-between border-b border-purple-900/40 pb-1.5 text-[#00ffcc] font-black tracking-widest text-[9px]">
-                  <span>ℹ️ HOW TRACKER WORKS</span>
+                <div className="flex items-center justify-between border-b border-violet-500/30 pb-1.5 text-emerald-400 font-black tracking-widest text-[9px] uppercase">
+                  <span>ℹ️ Radar Guide &amp; Tips</span>
                   <button 
                     type="button"
                     onClick={() => setShowTrackerInfo(false)}
-                    className="text-zinc-500 hover:text-white font-bold px-1"
+                    className="text-zinc-500 hover:text-white font-bold px-1 cursor-pointer"
                   >
                     ×
                   </button>
                 </div>
-                <div className="space-y-2 text-zinc-400 text-[9px]">
+                <div className="space-y-2 text-zinc-300 text-[9.5px] uppercase">
                   <p>
-                    1. SET TARGET FOCUS REGION/STATE AND LOCALIZED MILE RADIUS TO TARGET SEGMENT.
+                    1. Set a target focus region/state and mile radius to narrow your search.
                   </p>
                   <p>
-                    2. TRACKER SCANS COHORT BEACONS REPRESENTING BOOKING OR TOUR CONSTRAINTS.
+                    2. Radar scans active band routing beacons for touring openings near your venue.
                   </p>
                   <p>
-                    3. OPENINGS AUTOMATICALLY POPULATE ACTIVE ROUTING DOCK FOR QUICK ACTION!
+                    3. Matching openings populate the Active Routing Dock below for instant offers.
                   </p>
+                </div>
+                <div className="pt-2 border-t border-white/[0.08] text-[10px] font-sans text-zinc-300 leading-snug">
+                  <span className="font-mono font-bold uppercase text-amber-300 mr-1">Tip:</span>
+                  Include the state or province when searching a city (e.g. &ldquo;Dallas, TX&rdquo;), or enter &ldquo;Statewide&rdquo; / &ldquo;Country Wide&rdquo; to cast a wider net.
                 </div>
               </motion.div>
             )}
 
-            <div className="flex flex-col gap-1 border-b border-purple-900/40 pb-3 relative z-10">
+            <div className="flex flex-col gap-1 border-b border-violet-500/25 pb-3 relative z-10 pr-10">
               <div className="flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-purple-400 animate-pulse" />
-                <h3 style={{ fontSize: '15px', color: '#f9df00', width: '260.5px' }} className="text-xs font-black text-white uppercase tracking-widest">Band/ Artist Availability Tracker</h3>
+                <Sliders className="w-4 h-4 text-violet-400 shrink-0" />
+                <h3 className="text-sm sm:text-[15px] font-black text-amber-300 uppercase tracking-widest leading-tight">
+                  Artist Availability Radar
+                </h3>
               </div>
-              <p style={{ fontSize: '11px' }} className="text-[10px] text-zinc-450 font-mono tracking-wide mt-1 leading-relaxed">
+              <p className="text-[11px] text-zinc-400 font-sans tracking-normal mt-0.5 leading-snug">
                 Find bands currently booking tours near your venue or locate open dates on confirmed regional runs.
               </p>
             </div>
 
             <form onSubmit={handleUpdateRegion} className="space-y-4 relative z-10">
               <div className="space-y-1.5">
-                <label htmlFor="target-region-input" className="text-[9px] font-bold uppercase tracking-widest block" style={{ color: '#d2d2da' }}>
+                <label htmlFor="target-region-input" className="text-[9.5px] font-bold uppercase tracking-widest block text-zinc-300">
                   TARGET FOCUS REGION / STATE
                 </label>
                 <div className="relative">
@@ -7555,25 +8106,20 @@ export default function PromoterPortalView({
                     list="target-region-suggestions"
                     value={editingRegion}
                     onChange={(e) => setEditingRegion(e.target.value)}
-                    placeholder="e.g. Dallas, TX or Statewide (Texas) or Country (USA)"
-                    className="w-full bg-zinc-950/80 border border-purple-900/50 focus:border-[#00ffcc] focus:shadow-[0_0_10px_rgba(0,255,204,0.15)] focus:outline-none p-2.5 rounded-lg text-xs text-white uppercase tracking-wider font-mono transition-all"
+                    placeholder="e.g. Dallas, TX or Statewide"
+                    className="w-full bg-[#090a0f]/90 border border-violet-500/35 focus:border-emerald-400 focus:shadow-[0_0_10px_rgba(16,185,129,0.15)] focus:outline-none p-2.5 pr-8 rounded-lg text-xs text-white uppercase tracking-wider font-mono placeholder:normal-case placeholder:tracking-normal placeholder:text-zinc-500 transition-all"
                   />
                   <datalist id="target-region-suggestions">
                     {Array.from(new Set(beacons.map((b) => b.target_region).filter(Boolean))).sort().map((region, idx) => (
                       <option key={`${region}-${idx}`} value={region} />
                     ))}
                   </datalist>
-                  <div className="absolute right-3 top-3.5 h-2 w-2 rounded-full bg-purple-500 animate-ping" />
+                  <div className="absolute right-3 top-3.5 h-2 w-2 rounded-full bg-violet-500 animate-ping" />
                 </div>
                 
-                <div className="flex flex-col gap-1.5 mt-2">
-                  <span className="text-[8px] text-zinc-500 uppercase font-bold tracking-wider mr-1">TIPS:</span>
-                  <p className="text-[9px] font-mono italic" style={{ color: '#ffffff', fontSize: '10px' }}>
-                    When entering a city, please include the state/province 
-                    to avoid confusion (e.g. "Dallas, TX"). If casting a wider net, literally state "Statewide" or "Country Wide".
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                    {['Dallas, TX', 'Texas Statewide', 'US Country Wide', 'London, UK'].map((ex, idx) => (
+                {quickRegionSuggestions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {quickRegionSuggestions.map((ex, idx) => (
                       <button
                         key={`${ex}-${idx}`}
                         type="button"
@@ -7581,13 +8127,13 @@ export default function PromoterPortalView({
                           setEditingRegion(ex);
                           setUserProfile(prev => ({ ...prev, target_region: ex }));
                         }}
-                        className="px-2 py-0.5 bg-purple-950/40 hover:bg-purple-900/60 border border-purple-900/40 hover:border-[#00ffcc]/60 text-[9px] text-purple-300 hover:text-[#00ffcc] font-mono rounded uppercase transition-all duration-150 cursor-pointer"
+                        className="px-2.5 py-0.5 bg-violet-950/40 hover:bg-violet-900/60 border border-violet-500/30 hover:border-emerald-400/60 text-[9px] text-violet-200 hover:text-emerald-300 font-mono rounded-full uppercase transition-all duration-150 cursor-pointer"
                       >
                         {ex}
                       </button>
                     ))}
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -7626,21 +8172,21 @@ export default function PromoterPortalView({
             </form>
 
             {/* Quick Stats Widget */}
-            <div className="pt-3 border-t border-purple-950/60 space-y-3 relative z-10">
-              <span className="text-[8px] font-black tracking-widest uppercase block" style={{ color: '#c5c5c5' }}>Gateway Telemetry</span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[9px] font-mono">
-                <div className="bg-black/40 p-2.5 rounded-lg border border-purple-500/10">
+            <div className="pt-3 border-t border-violet-500/20 space-y-2.5 relative z-10">
+              <span className="text-[9px] font-black tracking-widest uppercase block text-zinc-400">Gateway Telemetry</span>
+              <div className="grid grid-cols-2 gap-2.5 text-[9px] font-mono tabular-nums">
+                <div className="bg-[#090a0f]/80 p-2.5 rounded-xl border border-violet-500/20">
                   <span className="text-zinc-500 block leading-tight">CHANNELS</span>
                   <div className="flex items-center gap-1.5 mt-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-purple-500 animate-pulse" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-violet-500 animate-pulse shrink-0" />
                     <span className="text-white font-black text-xs">{beacons.length} ACTIVE</span>
                   </div>
                 </div>
-                <div className="bg-black/40 p-2.5 rounded-lg border border-emerald-500/10">
+                <div className="bg-[#090a0f]/80 p-2.5 rounded-xl border border-emerald-500/20">
                   <span className="text-zinc-500 block leading-tight">REGION HITS</span>
                   <div className="flex items-center gap-1.5 mt-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span className="text-[#00ffcc] font-black text-xs">{matchedBeacons.length} FOUND</span>
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                    <span className="text-emerald-400 font-black text-xs">{matchedBeacons.length} FOUND</span>
                   </div>
                 </div>
               </div>
@@ -7707,9 +8253,9 @@ export default function PromoterPortalView({
                       setEditingRegion('');
                       setUserProfile(prev => ({ ...prev, target_region: '' }));
                     }}
-                    className="px-4 py-2 bg-purple-950/60 text-purple-300 font-mono font-bold uppercase tracking-widest rounded-lg border border-purple-700/60 hover:border-purple-400 hover:text-white text-[9px] transition-all cursor-pointer"
+                    className="px-4 py-2 bg-violet-950/60 text-violet-200 font-mono font-bold uppercase tracking-widest rounded-lg border border-violet-500/50 hover:border-emerald-400/70 hover:text-white text-[10px] transition-all cursor-pointer"
                   >
-                    [ ALIGN FOCUS SYSTEM TO ALL REGIONS ]
+                    Show All Regions
                   </motion.button>
                 </div>
               ) : (
@@ -7726,7 +8272,7 @@ export default function PromoterPortalView({
                     >
                       {selectedFrequency === 'ALL' && (
                         <div className="absolute top-2.5 right-3 text-[8px] font-mono text-purple-400 font-extrabold uppercase border border-purple-950 bg-black/80 px-2 py-0.5 rounded tracking-wider shrink-0 select-none z-10">
-                          // FREQ: {beacon.genre_tags?.[0]?.toUpperCase() || 'GENERAL'}
+                          FREQ: {beacon.genre_tags?.[0]?.toUpperCase() || 'GENERAL'}
                         </div>
                       )}
                       <div className="space-y-3 flex-grow w-full min-w-0 pt-2 sm:pt-0">
@@ -7761,7 +8307,7 @@ export default function PromoterPortalView({
                           className="w-full max-w-[280px] sm:max-w-none px-3.5 py-2.5 bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 border border-[#00ffcc]/40 hover:border-[#00ffcc] text-white font-extrabold tracking-widest rounded-lg text-[9px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md text-center"
                         >
                           <Sparkles className="w-3.5 h-3.5 text-[#00ffcc] animate-pulse shrink-0" />
-                          <span>[ Formulate Offer ]</span>
+                          <span>Formulate Offer</span>
                         </motion.button>
                         
                         <motion.button
@@ -7771,7 +8317,7 @@ export default function PromoterPortalView({
                           className="w-full max-w-[280px] sm:max-w-none px-3.5 py-2.5 bg-purple-950/80 hover:bg-purple-900/50 border border-purple-800/40 hover:border-purple-400 text-purple-300 hover:text-white font-black tracking-widest rounded-lg text-[9px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md text-center"
                         >
                           <Mail className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                          <span>[ Direct Email ]</span>
+                          <span>Direct Email</span>
                         </motion.button>
                         
                         <motion.button
@@ -7781,7 +8327,7 @@ export default function PromoterPortalView({
                           className="w-full max-w-[280px] sm:max-w-none px-3.5 py-2.5 bg-red-950/10 hover:bg-red-950/40 border border-red-900/20 hover:border-red-500/40 text-zinc-500 hover:text-red-400 font-black tracking-widest rounded-lg text-[9px] uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-none text-center"
                         >
                           <X className="w-3 shrink-0" />
-                          <span>[ DISMISS ]</span>
+                          <span>Dismiss</span>
                         </motion.button>
                       </div>
                     </motion.div>
@@ -7799,75 +8345,104 @@ export default function PromoterPortalView({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -12 }}
           transition={{ duration: 0.3 }}
-          className="flex flex-col gap-6 w-full"
+          className="flex flex-col gap-4 w-full"
         >
-          <div className="border border-orange-900/40 bg-black/65 backdrop-blur-md p-5 rounded-2xl shadow-2xl">
-            <div className="flex items-center justify-between border-b border-orange-900/40 pb-4 mb-5">
-              <div className="flex items-center gap-2">
-                <span className="text-orange-400">📜</span>
-                <h3 className="text-sm font-black text-white uppercase tracking-widest">Event Lineup Builder</h3>
+          {/* Compact Event Lineup Builder Header Card */}
+          <div className="border border-zinc-800/90 bg-[#090a0f] p-4 sm:p-5 rounded-2xl shadow-xl space-y-3.5">
+            <div className="flex flex-col gap-3 border-b border-zinc-800/80 pb-3.5">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center shrink-0">
+                    <FileText className="w-3.5 h-3.5 text-amber-400" />
+                  </span>
+                  <h3 className="text-xs sm:text-sm font-mono font-black text-white uppercase tracking-widest truncate">
+                    Event Lineup Builder
+                  </h3>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-400 whitespace-nowrap shrink-0">
+                  {lineups.length} {lineups.length === 1 ? 'Event' : 'Events'}
+                </span>
               </div>
-              <div className="flex gap-2">
-                <button 
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
                   onClick={() => setIsLineupsExpanded(!isLineupsExpanded)}
-                  className="px-4 py-2 border border-zinc-700 hover:bg-zinc-800 text-zinc-300 text-[10px] uppercase font-bold tracking-wider rounded transition-all cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-800 bg-[#0d1017] hover:border-amber-500/40 text-zinc-200 hover:text-amber-300 text-[10.5px] font-mono uppercase font-bold tracking-wider transition-all cursor-pointer whitespace-nowrap"
                 >
-                  {isLineupsExpanded ? 'HIDE EVENTS' : 'SHOW EVENTS'}
+                  <span>{isLineupsExpanded ? 'HIDE EVENTS' : 'SHOW EVENTS'}</span>
+                  {isLineupsExpanded ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={() => setIsCreatingLineup(!isCreatingLineup)}
-                className="px-4 py-2 border border-orange-500/50 hover:bg-orange-950/40 text-orange-400 text-[10px] uppercase font-bold tracking-wider rounded transition-all cursor-pointer shadow-[0_0_10px_rgba(249,115,22,0.1)] hover:shadow-[0_0_15px_rgba(249,115,22,0.3)]"
-              >
-                {isCreatingLineup ? '✕ CANCEL' : '+ CREATE NEW LINEUP'}
-              </button>
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-[10.5px] font-mono uppercase font-black tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                    isCreatingLineup
+                      ? 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                      : 'border-amber-500/40 bg-amber-500/15 hover:bg-amber-400 hover:text-black text-amber-300'
+                  }`}
+                >
+                  {isCreatingLineup ? (
+                    <>
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>CANCEL</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>CREATE NEW LINEUP</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
             {isCreatingLineup && (
-              <form onSubmit={handleCreateLineup} className="mb-8 p-4 bg-orange-950/10 border border-orange-900/30 rounded-xl space-y-4 shadow-inner">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <form onSubmit={handleCreateLineup} className="p-4 bg-[#0d1017] border border-zinc-800/90 rounded-xl space-y-3.5 shadow-inner">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div className="space-y-1.5">
                     <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Lineup / Event Name</label>
-                    <input 
+                    <input
                       type="text"
                       value={newLineupName}
                       onChange={(e) => setNewLineupName(e.target.value)}
                       placeholder="e.g. Texas Chainsaw Fest"
-                      className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono"
+                      className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white uppercase font-mono"
                       required
                     />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Date</label>
-                    <input 
+                    <input
                       type="date"
                       value={newLineupDate}
                       onChange={(e) => setNewLineupDate(e.target.value)}
-                      className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono [color-scheme:dark]"
+                      style={{ colorScheme: 'dark' }}
+                      className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white uppercase font-mono"
                       required
                     />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Venue Name</label>
-                    <input 
+                    <input
                       type="text"
                       value={newLineupVenue}
                       onChange={(e) => setNewLineupVenue(e.target.value)}
                       placeholder="e.g. Red Blood Club"
-                      className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono"
+                      className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white uppercase font-mono"
                       required
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-zinc-900/60 pt-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-zinc-800/70 pt-3">
                   <div className="space-y-1.5">
                     <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Stage Name (Optional)</label>
-                    <input 
+                    <input
                       type="text"
                       value={newLineupStage}
                       onChange={(e) => setNewLineupStage(e.target.value)}
-                      placeholder="e.g. Main Stage, Basement Lounge, Second Room"
-                      className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono"
+                      placeholder="e.g. Main Stage, Second Room"
+                      className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white uppercase font-mono"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -7875,165 +8450,162 @@ export default function PromoterPortalView({
                     <select
                       value={newLineupTimeSlot}
                       onChange={(e) => setNewLineupTimeSlot(e.target.value)}
-                      className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono"
+                      className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white uppercase font-mono"
                     >
                       <option value="all-day">Full Day Show / Standard</option>
                       <option value="early">Early Show (Matinee / Afternoon)</option>
-                      <option value="late">Late Show (Main Clubnight / Nite support)</option>
+                      <option value="late">Late Show (Main Clubnight)</option>
                     </select>
                   </div>
                 </div>
-                <div className="flex justify-end pt-2">
-                  <button type="submit" className="px-5 py-2.5 bg-gradient-to-r from-orange-900 to-red-900 hover:from-orange-800 hover:to-red-800 text-white font-black text-[10px] font-mono tracking-widest rounded shadow-xl uppercase transition-all cursor-pointer">
-                    INITIALIZE LINEUP SECURE WORKSPACE
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="submit"
+                    className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-black font-black text-[10.5px] font-mono tracking-wider rounded-xl uppercase transition-all cursor-pointer"
+                  >
+                    Create Lineup Workspace
                   </button>
                 </div>
               </form>
             )}
 
             {isLineupsExpanded && (
-            <div className="space-y-5">
-              {lineups.length === 0 ? (
-                <div className="text-center p-10 bg-zinc-950/30 rounded-xl border border-zinc-900/50">
-                  <span className="text-3xl mb-3 block opacity-50"> 📜 </span>
-                  <p className="text-zinc-500 font-mono text-[11px] uppercase tracking-widest">No lineups created yet. Initialize your first event workspace.</p>
-                </div>
-              ) : (
-                lineups.map((lineup, idx) => {
-                  const lineupOffers = promoterOffers.filter(o => o.event_id === lineup.id);
-                  return (
-                    <div key={`${lineup.id}-${idx}`} className="border border-orange-950 bg-[#0a0705] rounded-xl overflow-hidden shadow-2xl">
-                      <div className="bg-gradient-to-r from-orange-950/40 to-black p-4 border-b border-orange-950/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div>
-                          <h4 className="text-orange-400 font-black tracking-widest uppercase text-sm flex items-center gap-2">
-                            {lineup.name}
-                            <span className="text-[9px] font-mono bg-zinc-900 px-1.5 py-0.5 rounded text-zinc-400 border border-zinc-800">
-                              {lineupOffers.length} Bands Added
-                            </span>
-                          </h4>
-                          <p className="text-[10px] text-zinc-500 font-mono mt-1">
-                            {lineup.date} @ {lineup.venue_name} {lineup.stage_name ? `| 🏛️ Stage: ${lineup.stage_name}` : ''} {lineup.time_slot ? `| ⏳ Slot: ${lineup.time_slot.toUpperCase()}` : ''}
-                          </p>
+              <div className="space-y-3.5">
+                {lineups.length === 0 ? (
+                  <div className="text-center p-8 bg-[#0d1017] rounded-xl border border-zinc-800/80 border-dashed">
+                    <FileText className="w-6 h-6 text-zinc-600 mx-auto mb-2" />
+                    <p className="text-zinc-500 font-mono text-[11px] uppercase tracking-wider">
+                      No lineups created yet. Create your first event workspace above.
+                    </p>
+                  </div>
+                ) : (
+                  lineups.map((lineup, idx) => {
+                    const lineupOffers = promoterOffers.filter(o => o.event_id === lineup.id);
+                    return (
+                      <div key={`${lineup.id}-${idx}`} className="border border-zinc-800/90 bg-[#0d1017] rounded-xl overflow-hidden shadow-lg">
+                        <div className="bg-zinc-950/80 p-3.5 border-b border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <h4 className="text-amber-300 font-mono font-black tracking-wider uppercase text-xs sm:text-sm flex flex-wrap items-center gap-2">
+                              <span className="truncate">{lineup.name}</span>
+                              <span className="text-[9.5px] font-mono bg-zinc-900 px-2 py-0.5 rounded-full text-zinc-400 border border-zinc-800 shrink-0">
+                                {lineupOffers.length} {lineupOffers.length === 1 ? 'Band' : 'Bands'}
+                              </span>
+                            </h4>
+                            <p className="text-[10px] text-zinc-500 font-mono mt-1 truncate">
+                              {lineup.date} • {lineup.venue_name} {lineup.stage_name ? `• ${lineup.stage_name}` : ''} {lineup.time_slot ? `• ${lineup.time_slot.toUpperCase()}` : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePortalTab('offers');
+                              setFormEventId(lineup.id);
+                              setFormVenue(lineup.venue_name);
+                              setFormDate(lineup.date);
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-400 text-amber-300 hover:text-black border border-amber-500/40 font-black font-mono text-[10px] uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Offer</span>
+                          </button>
                         </div>
-                        <button 
-                          onClick={() => {
-                            setActivePortalTab('offers');
-                            setFormEventId(lineup.id);
-                            setFormVenue(lineup.venue_name);
-                            setFormDate(lineup.date);
-                          }}
-                          className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 hover:scale-105 transition-transform text-white font-black font-mono text-[9px] uppercase tracking-widest shadow-[0_0_15px_rgba(249,115,22,0.4)] cursor-pointer rounded"
-                        >
-                          + ADD NEW OFFER TO LINEUP
-                        </button>
-                      </div>
-                      
-                      <div className="p-4 bg-black/60">
-                        {lineupOffers.length === 0 ? (
-                          <div className="text-center p-4">
-                            <p className="text-zinc-600 font-mono text-[10px] uppercase">Roster is empty. Add bands to see them listed here.</p>
-                          </div>
-                        ) : (
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-left border-collapse">
-                              <thead>
-                                <tr className="border-b border-zinc-900">
-                                  <th className="pb-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-bold">Artist / Band</th>
-                                  <th className="pb-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-bold">Status</th>
-                                  <th className="pb-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-bold">Guarantee</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {lineupOffers.map((o, oIdx) => (
-                                  <tr key={`lineup-offer-${lineup.id}-${o.id}-${oIdx}`} className="border-b border-zinc-900/50 hover:bg-zinc-950/50 transition-colors">
-                                    <td className="py-3 text-xs text-zinc-300 font-bold">{o.band_name}</td>
-                                    <td className="py-3">
-                                      <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-widest ${
-                                        o.status === 'accepted' ? 'bg-[#00ffcc]/10 text-[#00ffcc] border border-[#00ffcc]/30' :
-                                        o.status === 'declined' ? 'bg-red-500/10 text-red-500 border border-red-500/30' :
-                                        o.status === 'renegotiating' ? 'bg-amber-500/10 text-amber-500 border border-amber-500/30' :
-                                        'bg-purple-500/10 text-purple-400 border border-purple-500/30'
-                                      }`}>
-                                        {o.status}
-                                      </span>
-                                    </td>
-                                    <td className="py-3 text-xs text-zinc-400 font-mono">${Number(o.guarantee_amount || 0).toLocaleString()}</td>
+
+                        <div className="p-3.5 bg-[#090a0f]/70">
+                          {lineupOffers.length === 0 ? (
+                            <div className="text-center py-3">
+                              <p className="text-zinc-600 font-mono text-[10px] uppercase">Roster is empty. Add bands to see them listed here.</p>
+                            </div>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left border-collapse">
+                                <thead>
+                                  <tr className="border-b border-zinc-800/80">
+                                    <th className="pb-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-bold">Artist / Band</th>
+                                    <th className="pb-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-bold">Status</th>
+                                    <th className="pb-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-bold text-right">Guarantee</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
+                                </thead>
+                                <tbody>
+                                  {lineupOffers.map((o, oIdx) => (
+                                    <tr key={`lineup-offer-${lineup.id}-${o.id}-${oIdx}`} className="border-b border-zinc-900/70 hover:bg-zinc-900/40 transition-colors">
+                                      <td className="py-2.5 text-xs text-zinc-200 font-bold">{o.band_name}</td>
+                                      <td className="py-2.5">
+                                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase tracking-wider ${
+                                          o.status === 'accepted' ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35' :
+                                          o.status === 'declined' ? 'bg-rose-500/15 text-rose-300 border border-rose-500/35' :
+                                          o.status === 'renegotiating' ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35' :
+                                          'bg-violet-500/15 text-violet-300 border border-violet-500/35'
+                                        }`}>
+                                          {o.status}
+                                        </span>
+                                      </td>
+                                      <td className="py-2.5 text-xs text-emerald-400 font-mono font-bold text-right tabular-nums">
+                                        {formatCurrency(Number(o.guarantee_amount || 0), o.currency || defaultPromoterCurrency, { maximumFractionDigits: 0 })}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                    );
+                  })
+                )}
+              </div>
             )}
           </div>
-          {/* Always Visible Contract Statuses (Booking Staging Zone) */}
-          <div className="w-full bg-black/60 border border-purple-900/20 p-5 rounded-2xl text-left shadow-xl space-y-4">
-            <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-              <span className="text-purple-400 text-sm">📊</span>
-              <h4 className="text-xs font-black uppercase text-white tracking-widest" style={{ fontSize: '15px' }}>Contract Statuses</h4>
-            </div>
-            <p className="text-[10px] text-zinc-400 font-sans leading-relaxed">
-              Visual queue indicating active contract statuses throughout the regional booking cycle. System tracks state transitions from drafting to live show specs file confirmations.
-            </p>
 
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono">
-              {/* Drafts */}
-              <div className="flex items-center justify-between p-2.5 bg-zinc-950/50 border border-zinc-900 rounded-xl">
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_8px_#f59e0b]" />
-                  <span className="text-[9px] font-bold text-amber-400 uppercase tracking-wider">Drafting</span>
-                </div>
-                <span className="text-[9px] bg-amber-955/40 text-amber-400 border border-amber-900/30 px-1.5 py-0.5 rounded font-bold">
+          {/* Compact Contract Statuses Strip */}
+          <div className="w-full bg-[#090a0f] border border-zinc-800/90 p-4 rounded-2xl text-left shadow-xl space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-zinc-800/80 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Activity className="w-4 h-4 text-violet-400 shrink-0" />
+                <h4 className="text-xs font-mono font-black uppercase text-white tracking-widest">Contract Statuses</h4>
+              </div>
+              <p className="text-[11px] text-zinc-400 font-sans truncate">
+                Track active contract offers from draft through confirmation.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2 font-mono">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                <span className="text-[10px] font-bold text-amber-300 uppercase tracking-wider">Drafting</span>
+                <span className="text-[10px] font-black text-amber-200 tabular-nums">
                   {promoterOffers.filter(o => o.status === 'draft' || o.status === 'interested').length}
                 </span>
               </div>
 
-              {/* Pending */}
-              <div className="flex items-center justify-between p-2.5 bg-zinc-950/50 border border-zinc-900 rounded-xl">
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-purple-400 shadow-[0_0_8px_#c084fc]" />
-                  <span className="text-[9px] font-bold text-purple-400 uppercase tracking-wider">Pending</span>
-                </div>
-                <span className="text-[9px] bg-purple-955/40 text-purple-400 border border-purple-900/30 px-1.5 py-0.5 rounded font-bold">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-violet-500/10 border border-violet-500/30">
+                <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />
+                <span className="text-[10px] font-bold text-violet-300 uppercase tracking-wider">Pending</span>
+                <span className="text-[10px] font-black text-violet-200 tabular-nums">
                   {promoterOffers.filter(o => o.status === 'pending').length}
                 </span>
               </div>
 
-              {/* Counters */}
-              <div className="flex items-center justify-between p-2.5 bg-zinc-950/50 border border-zinc-900 rounded-xl">
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-orange-400 shadow-[0_0_8px_#f97316]" />
-                  <span className="text-[9px] font-bold text-orange-400 uppercase tracking-wider">Counters</span>
-                </div>
-                <span className="text-[9px] bg-orange-955/40 text-orange-400 border border-orange-900/30 px-1.5 py-0.5 rounded font-bold">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-500/10 border border-orange-500/30">
+                <span className="h-1.5 w-1.5 rounded-full bg-orange-400" />
+                <span className="text-[10px] font-bold text-orange-300 uppercase tracking-wider">Counters</span>
+                <span className="text-[10px] font-black text-orange-200 tabular-nums">
                   {promoterOffers.filter(o => o.status === 'renegotiating').length}
                 </span>
               </div>
 
-              {/* Rejected */}
-              <div className="flex items-center justify-between p-2.5 bg-zinc-950/50 border border-zinc-900 rounded-xl">
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-red-600 shadow-[0_0_8px_#dc2626]" />
-                  <span className="text-[9px] font-bold text-red-305 uppercase tracking-wider" style={{ color: '#ed0017' }}>Rejected</span>
-                </div>
-                <span className="text-[9px] bg-red-955/20 text-red-450 border border-red-900/30 px-1.5 py-0.5 rounded font-bold" style={{ color: '#e60000' }}>
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/10 border border-rose-500/30">
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+                <span className="text-[10px] font-bold text-rose-300 uppercase tracking-wider">Rejected</span>
+                <span className="text-[10px] font-black text-rose-200 tabular-nums">
                   {promoterOffers.filter(o => o.status === 'declined').length}
                 </span>
               </div>
 
-              {/* Confirmed */}
-              <div className="flex items-center justify-between p-2.5 bg-zinc-950/50 border border-zinc-900 rounded-xl col-span-2 md:col-span-1">
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-[#39ff14] shadow-[0_0_8px_#39ff14]" />
-                  <span className="text-[9px] font-bold text-[#39ff14] uppercase tracking-wider">Confirmed</span>
-                </div>
-                <span className="text-[9px] bg-emerald-955/40 text-[#39ff14] border border-emerald-500/30 px-1.5 py-0.5 rounded font-bold">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/35">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider">Confirmed</span>
+                <span className="text-[10px] font-black text-emerald-200 tabular-nums">
                   {promoterOffers.filter(o => o.status === 'accepted').length}
                 </span>
               </div>
@@ -8041,59 +8613,56 @@ export default function PromoterPortalView({
           </div>
 
           {/* Collapsible Card for Quick-Offer Booking Templates */}
-          <div className="w-full bg-black/60 border border-purple-900/20 p-5 rounded-2xl text-left shadow-lg">
+          <div className="w-full bg-[#090a0f] border border-zinc-800/90 p-4 rounded-2xl text-left shadow-lg">
             <button
               type="button"
               onClick={() => setShowQuickTemplates(!showQuickTemplates)}
-              className="w-full flex items-center justify-between font-mono font-black text-xs text-purple-400 cursor-pointer bg-transparent focus:outline-none"
+              className="w-full flex items-center justify-between gap-3 font-mono font-black text-xs text-violet-300 hover:text-violet-200 cursor-pointer bg-transparent focus:outline-none"
             >
-              <div className="flex items-center gap-2">
-                <span>⚡</span>
-                <span className="uppercase tracking-wider">Quick-Offer Booking Templates</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="uppercase tracking-wider truncate">Quick-Offer Booking Templates</span>
               </div>
-              <span 
-                className="text-[10px] text-[#00ffcc] uppercase font-black tracking-widest font-mono whitespace-nowrap shrink-0"
-                style={{ fontSize: '9px' }}
-              >
-                {showQuickTemplates ? "[ ▲ COLLAPSE ]" : "[ ▼ EXPAND ]"}
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#0d1017] border border-zinc-800 text-zinc-400 shrink-0">
+                {showQuickTemplates ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </span>
             </button>
 
             {showQuickTemplates && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-4 space-y-4">
-                <p className="text-[10px] text-zinc-400 font-sans leading-relaxed">
-                  Select a high-speed pre-configured guarantee & technical rider template to populate the contract formulation workspace instantly.
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-3.5 pt-3 border-t border-zinc-800/80 space-y-3">
+                <p className="text-[11px] text-zinc-400 font-sans">
+                  Pre-fill guarantee and rider defaults into the contract wizard in one tap.
                 </p>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-left">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-left">
                   <button
                     type="button"
                     onClick={() => {
                       applyBookingTemplate('standard');
                       setShowCustomContractWizard(true);
                     }}
-                    className="p-3 text-left border border-zinc-900 hover:border-purple-500 hover:bg-purple-950/15 rounded-xl transition-all cursor-pointer group"
+                    className="p-3 text-left bg-[#0d1017] border border-zinc-800/90 hover:border-amber-500/40 rounded-xl transition-all cursor-pointer group"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[9px] font-black text-white group-hover:text-purple-300">🏟️ CLUB STANDARD</span>
-                      <span className="text-[9px] font-extrabold text-green-400">$1,000 Flat</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black text-white group-hover:text-amber-300 uppercase">Club Standard</span>
+                      <span className="text-[10px] font-extrabold text-emerald-400 shrink-0">$1,000 Flat</span>
                     </div>
-                    <p className="text-[8.5px] text-zinc-500 font-sans mt-1">Recommended for standard regional headline club shows.</p>
+                    <p className="text-[10px] text-zinc-500 font-sans mt-1">Standard regional headline club show defaults.</p>
                   </button>
-                  
+
                   <button
                     type="button"
                     onClick={() => {
                       applyBookingTemplate('metal');
                       setShowCustomContractWizard(true);
                     }}
-                    className="p-3 text-left border border-zinc-900 hover:border-purple-500 hover:bg-purple-950/15 rounded-xl transition-all cursor-pointer group"
+                    className="p-3 text-left bg-[#0d1017] border border-zinc-800/90 hover:border-violet-500/40 rounded-xl transition-all cursor-pointer group"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[9px] font-black text-white group-hover:text-purple-300">🤘 HEAVY METAL SPECIAL</span>
-                      <span className="text-[9px] font-extrabold text-[#00ffcc]">$2,500 + Specs</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black text-white group-hover:text-violet-300 uppercase">Heavy Metal Special</span>
+                      <span className="text-[10px] font-extrabold text-emerald-400 shrink-0">$2,500 + Specs</span>
                     </div>
-                    <p className="text-[8.5px] text-zinc-500 font-sans mt-1">Detailed monitor requirements, 100% backline, dinner buyout.</p>
+                    <p className="text-[10px] text-zinc-500 font-sans mt-1">Monitor specs, full backline, and dinner buyout.</p>
                   </button>
 
                   <button
@@ -8102,13 +8671,13 @@ export default function PromoterPortalView({
                       applyBookingTemplate('festival_headline');
                       setShowCustomContractWizard(true);
                     }}
-                    className="p-3 text-left border border-zinc-900 hover:border-purple-505 hover:bg-purple-950/15 rounded-xl transition-all cursor-pointer group"
+                    className="p-3 text-left bg-[#0d1017] border border-zinc-800/90 hover:border-emerald-500/40 rounded-xl transition-all cursor-pointer group"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[9px] font-black text-white group-hover:text-purple-305">🎪 FESTIVAL HEADLINE</span>
-                      <span className="text-[9px] font-extrabold text-green-400">$8,000 + Extras</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black text-white group-hover:text-emerald-300 uppercase">Festival Headline</span>
+                      <span className="text-[10px] font-extrabold text-emerald-400 shrink-0">$8,000 + Extras</span>
                     </div>
-                    <p className="text-[8.5px] text-zinc-500 font-sans mt-1">Premium contract tier. High guest list privileges and fully catered dressing rooms.</p>
+                    <p className="text-[10px] text-zinc-500 font-sans mt-1">Expanded guest list and full hospitality rider.</p>
                   </button>
                 </div>
               </motion.div>
@@ -8116,63 +8685,84 @@ export default function PromoterPortalView({
           </div>
 
           {promoterViewMode === 'simple' && (
-            <div className="w-full flex items-center justify-between gap-3 bg-black/60 border border-orange-900/35 px-4 py-3 rounded-2xl">
-              <div className="text-left">
-                <span className="text-xs font-black uppercase tracking-wider text-white block">Custom Contract Builder</span>
-                <span className="text-[10px] font-sans text-zinc-400">Draft a bespoke guarantee, rider, and day sheet offer.</span>
+            <div className="w-full flex items-center justify-between gap-3 bg-[#090a0f] border border-zinc-800/90 px-4 py-3 rounded-2xl">
+              <div className="text-left min-w-0">
+                <span className="text-xs font-mono font-black uppercase tracking-wider text-white block">Custom Contract Builder</span>
+                <span className="text-[10.5px] font-sans text-zinc-400 block truncate">Draft a bespoke guarantee, rider, and day sheet offer.</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCustomContractWizard(prev => !prev)}
-                className="px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-black font-mono font-black text-[10px] uppercase tracking-wider cursor-pointer transition-all whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-mono font-black text-[10px] uppercase tracking-wider cursor-pointer transition-all whitespace-nowrap shrink-0"
               >
-                {showCustomContractWizard ? '✕ Hide Builder' : '+ Custom Contract'}
+                {showCustomContractWizard ? 'Hide Builder' : '+ Custom Contract'}
               </button>
             </div>
           )}
 
           {/* 4-Step Contract Creation Wizard */}
           {(promoterViewMode !== 'simple' || showCustomContractWizard) && (
-          <form onSubmit={handleSubmitOfferForm} className="space-y-4 flex flex-col items-start w-full" id="offers-formulator-grid">
+          <form onSubmit={handleSubmitOfferForm} className="space-y-3 flex flex-col items-start w-full" id="offers-formulator-grid">
             
             {/* Title Card */}
-            <div className="w-full max-w-[420px] bg-black/65 backdrop-blur-md border border-orange-900/40 p-4 rounded-xl text-left flex items-center gap-2 shadow-lg">
-              <span className="text-orange-400 text-sm animate-pulse">📜</span>
-              <h4 className="text-xs font-black uppercase text-white tracking-widest" style={{ fontSize: '15px' }}>4-Step Contract Creation Wizard</h4>
+            <div className="w-full bg-[#090a0f] border border-zinc-800/90 px-4 py-3.5 rounded-2xl text-left flex items-center justify-between gap-2 shadow-lg">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center shrink-0">
+                  <FileText className="w-3.5 h-3.5 text-amber-400" />
+                </span>
+                <h4 className="text-xs sm:text-sm font-mono font-black uppercase text-white tracking-widest truncate">
+                  4-Step Contract Creation Wizard
+                </h4>
+              </div>
+              <span className="text-[10px] font-mono text-zinc-500 uppercase whitespace-nowrap shrink-0">
+                {currentStep > 0 ? `Step 0${currentStep} / 04` : '4 Steps'}
+              </span>
             </div>
 
-            {/* Step 1: Talent & Logistics */}
-            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            {/* Step 1: TALENT & DATE */}
+            <div className="w-full border border-zinc-800/90 rounded-2xl overflow-hidden bg-[#090a0f] transition-all duration-200 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 1 ? 0 : 1)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 1
-                    ? 'bg-zinc-900/50 text-yellow-400 border-b border-zinc-900/80'
-                    : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
+                    ? 'bg-[#0d1017] text-amber-300 border-b border-zinc-800/80'
+                    : 'text-zinc-300 hover:bg-[#0d1017]/70 hover:text-amber-300'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="text-[10px] bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 01</span>
-                  <span className="text-xs font-black uppercase tracking-wider truncate">Talent & Logistics</span>
+                  <span className="text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/35 px-2 py-0.5 rounded-full font-mono font-bold whitespace-nowrap shrink-0">
+                    STEP 01
+                  </span>
+                  <span className="text-xs font-mono font-black uppercase tracking-wider whitespace-nowrap">
+                    TALENT &amp; DATE
+                  </span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 1 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-black/60 border border-zinc-800 text-zinc-400 shrink-0">
+                  {currentStep === 1 ? <ChevronUp className="w-4 h-4 text-amber-300" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
               </button>
 
-              <div className={currentStep === 1 ? 'p-4 space-y-4' : 'hidden'}>
+              <div className={currentStep === 1 ? 'p-4 space-y-4 bg-[#0d1017]/50' : 'hidden'}>
                   <div className="flex flex-col gap-2.5 items-stretch">
                     <div className="flex-1">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-1">Artist Targeting Module</label>
-                      <input type="text" value={bandSearchQuery} onChange={(e) => setBandSearchQuery(e.target.value)} placeholder="Search Artist locator bar..." className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" />
+                      <input
+                        type="text"
+                        value={bandSearchQuery}
+                        onChange={(e) => setBandSearchQuery(e.target.value)}
+                        placeholder="Search registered artists..."
+                        className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono"
+                      />
                     </div>
-                    <div className="flex gap-2">
+                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-black border border-zinc-800/90">
                       <button
                         type="button"
                         onClick={() => setFilterByActiveBeacons(false)}
-                        className={`text-[9px] border px-3 py-2.5 rounded font-mono flex-1 transition-all cursor-pointer ${
+                        className={`text-[10px] py-1.5 px-2.5 rounded-lg font-mono uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                           !filterByActiveBeacons
-                            ? 'bg-yellow-500/15 border-yellow-500/50 text-yellow-300 font-bold'
-                            : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400'
+                            ? 'bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold'
+                            : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
                         }`}
                       >
                         Global Search
@@ -8180,10 +8770,10 @@ export default function PromoterPortalView({
                       <button
                         type="button"
                         onClick={() => setFilterByActiveBeacons(true)}
-                        className={`text-[9px] border px-3 py-2.5 rounded font-mono flex-1 transition-all cursor-pointer ${
+                        className={`text-[10px] py-1.5 px-2.5 rounded-lg font-mono uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                           filterByActiveBeacons
-                            ? 'bg-yellow-500/15 border-yellow-500/50 text-yellow-300 font-bold'
-                            : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400'
+                            ? 'bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold'
+                            : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
                         }`}
                       >
                         Active Locals
@@ -8194,14 +8784,19 @@ export default function PromoterPortalView({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">
-                        {isExternalArtist ? 'External Artist Name' : 'Select Found Artist'}
+                        {isExternalArtist ? 'Unlisted Artist Name' : 'Select Found Artist'}
                       </label>
                       <button
                         type="button"
                         onClick={() => setIsExternalArtist(prev => !prev)}
-                        className="text-[9px] font-mono uppercase text-yellow-400 hover:text-yellow-300 cursor-pointer"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
+                          isExternalArtist
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                            : 'bg-black border-zinc-800 text-zinc-400 hover:text-amber-300 hover:border-amber-500/40'
+                        }`}
                       >
-                        {isExternalArtist ? '[ Use Registered Artist ]' : '[ + External Artist ]'}
+                        <UserPlus className="w-3 h-3 shrink-0" />
+                        <span>{isExternalArtist ? 'Registered Roster' : '+ Unlisted Artist'}</span>
                       </button>
                     </div>
                     {isExternalArtist ? (
@@ -8209,13 +8804,13 @@ export default function PromoterPortalView({
                         type="text"
                         value={externalArtistName}
                         onChange={(e) => setExternalArtistName(e.target.value)}
-                        placeholder="Enter external artist / band name..."
-                        className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono"
+                        placeholder="Enter unlisted artist / band name..."
+                        className="w-full bg-black border border-amber-500/40 focus:border-amber-400 focus:outline-none p-2.5 rounded-lg text-xs text-amber-200 font-mono"
                         required={isExternalArtist}
                       />
                     ) : (
-                      <select value={formBandId} onChange={(e) => setFormBandId(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required={!isExternalArtist}>
-                        <option value="" className="bg-zinc-950 text-zinc-500">-- Select Found Artist --</option>
+                      <select value={formBandId} onChange={(e) => setFormBandId(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" required={!isExternalArtist}>
+                        <option value="" className="bg-zinc-950 text-zinc-500">Select Found Artist...</option>
                         {filteredFormBands.map((b, bIdx) => (
                           <option key={`${b.id}-${bIdx}`} value={b.id} className="bg-zinc-950 text-white">{b.name}</option>
                         ))}
@@ -8223,90 +8818,148 @@ export default function PromoterPortalView({
                     )}
                   </div>
 
-                  <div className="w-full bg-orange-950/20 border border-orange-500/25 p-3 rounded-xl flex flex-col gap-2 items-start justify-between">
-                    <div>
-                      <span className="text-[10px] text-orange-400 font-black uppercase tracking-wider block">Auto-Fill Saved Venue Profile</span>
-                      <span className="text-[9px] text-zinc-500 font-sans block mt-0.5">Quickly load address coordinates from the top active location.</span>
+                  {/* Compact Horizontal Saved Venue Auto-Fill Bar */}
+                  <div className="w-full bg-amber-500/5 border border-amber-500/25 px-3 py-2.5 rounded-xl flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-amber-300 font-mono font-bold uppercase tracking-wider block truncate">
+                        Auto-Fill Saved Venue Profile
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-sans block truncate">
+                        {activeAllVenues?.[selectedVenueIndex]?.name || 'Load saved venue address & city'}
+                      </span>
                     </div>
-                    <button type="button" onClick={() => {
-                      if (activeAllVenues && activeAllVenues[selectedVenueIndex]) {
-                        const v = activeAllVenues[selectedVenueIndex];
-                        setFormVenue(v.name || '');
-                        setFormAddress(v.address || '');
-                        setFormCity(v.city || '');
-                        setFormState(v.state || '');
-                        setFormCountry(normalizeCountryCode(v.country || defaultPromoterCountry, defaultPromoterCountry));
-                      } else {
-                        triggerNotification?.("No active venue coordinates loaded.");
-                      }
-                    }} className="bg-orange-500 hover:bg-orange-400 text-black text-[9px] px-3.5 py-1.5 rounded-lg font-black uppercase cursor-pointer self-stretch text-center transition-all">Inject</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeAllVenues && activeAllVenues[selectedVenueIndex]) {
+                          const v = activeAllVenues[selectedVenueIndex];
+                          setFormVenue(v.name || '');
+                          setFormAddress(v.address || '');
+                          setFormCity(v.city || '');
+                          setFormState(v.state || '');
+                          setFormCountry(normalizeCountryCode(v.country || defaultPromoterCountry, defaultPromoterCountry));
+                          triggerNotification?.(`Loaded venue profile: ${v.name || 'Saved Venue'}`);
+                        } else {
+                          triggerNotification?.("No active venue coordinates loaded.");
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer transition-all whitespace-nowrap shrink-0"
+                    >
+                      LOAD VENUE
+                    </button>
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Show Format Type</label>
-                      <div className="flex gap-2">
-                        <button type="button" onClick={() => setFormShowType('standard')} className={`flex-1 py-2 rounded-lg border text-xs font-mono uppercase cursor-pointer transition-all ${formShowType === 'standard' ? 'bg-zinc-800 border-yellow-500 text-yellow-500 font-bold' : 'border-zinc-800 text-zinc-500 hover:text-zinc-400'}`}>[ Standard ]</button>
-                        <button type="button" onClick={() => setFormShowType('festival')} className={`flex-1 py-2 rounded-lg border text-xs font-mono uppercase cursor-pointer transition-all ${formShowType === 'festival' ? 'bg-zinc-800 border-yellow-500 text-yellow-500 font-bold' : 'border-zinc-800 text-zinc-500 hover:text-zinc-400'}`}>[ Festival ]</button>
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-black border border-zinc-800/90">
+                        <button
+                          type="button"
+                          onClick={() => setFormShowType('standard')}
+                          className={`py-1.5 rounded-lg text-[10.5px] font-mono uppercase tracking-wider cursor-pointer transition-all whitespace-nowrap ${
+                            formShowType === 'standard'
+                              ? 'bg-amber-400 text-black font-black shadow-sm'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Standard
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFormShowType('festival')}
+                          className={`py-1.5 rounded-lg text-[10.5px] font-mono uppercase tracking-wider cursor-pointer transition-all whitespace-nowrap ${
+                            formShowType === 'festival'
+                              ? 'bg-amber-400 text-black font-black shadow-sm'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Festival
+                        </button>
                       </div>
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Target Show Date</label>
-                      <input type="date" value={formDate} onChange={(e) => setFormDate(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono [color-scheme:dark]" required />
+                      <input
+                        type="date"
+                        value={formDate}
+                        onChange={(e) => setFormDate(e.target.value)}
+                        style={{ colorScheme: 'dark' }}
+                        className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 uppercase font-mono"
+                        required
+                      />
                     </div>
                   </div>
               </div>
             </div>
 
-            {/* Step 2: Financials & Venue Specs */}
-            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            {/* Step 2: FEE & VENUE */}
+            <div className="w-full border border-zinc-800/90 rounded-2xl overflow-hidden bg-[#090a0f] transition-all duration-200 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 2 ? 0 : 2)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 2
-                    ? 'bg-zinc-900/50 text-emerald-400 border-b border-zinc-900/80'
-                    : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
+                    ? 'bg-[#0d1017] text-emerald-300 border-b border-zinc-800/80'
+                    : 'text-zinc-300 hover:bg-[#0d1017]/70 hover:text-emerald-300'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 02</span>
-                  <span className="text-xs font-black uppercase tracking-wider truncate">Financials & Venue Specs</span>
+                  <span className="text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 px-2 py-0.5 rounded-full font-mono font-bold whitespace-nowrap shrink-0">
+                    STEP 02
+                  </span>
+                  <span className="text-xs font-mono font-black uppercase tracking-wider whitespace-nowrap">
+                    FEE &amp; VENUE
+                  </span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 2 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-black/60 border border-zinc-800 text-zinc-400 shrink-0">
+                  {currentStep === 2 ? <ChevronUp className="w-4 h-4 text-emerald-300" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
               </button>
 
-              <div className={currentStep === 2 ? 'p-4 space-y-4' : 'hidden'}>
-                  <div className="space-y-1.5 bg-zinc-950/40 p-4 border border-emerald-900/30 rounded-xl">
-                    <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block text-center">Guarantee Fee ({getCurrencySymbol(formCurrency)})</label>
-                    <input type="number" value={formGuarantee} onChange={(e) => setFormGuarantee(e.target.value)} placeholder="0.00" className="w-full bg-black/50 border border-emerald-900/30 p-3 rounded-lg text-xl text-center text-emerald-400 font-black uppercase font-mono tracking-wider" required />
+              <div className={currentStep === 2 ? 'p-4 space-y-4 bg-[#0d1017]/50' : 'hidden'}>
+                  <div className="space-y-1.5 bg-emerald-500/5 p-3.5 border border-emerald-500/30 rounded-xl">
+                    <label className="text-[10px] text-emerald-400 font-mono font-bold uppercase tracking-widest block text-center">
+                      Guarantee Fee ({getCurrencySymbol(formCurrency)})
+                    </label>
+                    <input
+                      type="number"
+                      value={formGuarantee}
+                      onChange={(e) => setFormGuarantee(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full bg-black border border-emerald-500/35 focus:border-emerald-400 focus:outline-none p-3 rounded-xl text-xl text-center text-emerald-400 font-black font-mono tracking-wider tabular-nums"
+                      required
+                    />
                   </div>
 
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Venue Name</label>
-                      <input type="text" value={formVenue} onChange={(e) => setFormVenue(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
+                      <input type="text" value={formVenue} onChange={(e) => setFormVenue(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-emerald-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" required />
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Venue Address</label>
-                      <input type="text" value={formAddress} onChange={(e) => setFormAddress(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
+                      <input type="text" value={formAddress} onChange={(e) => setFormAddress(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-emerald-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" required />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">City</label>
-                      <input type="text" value={formCity} onChange={(e) => setFormCity(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required />
+                  <div className="grid grid-cols-2 gap-2.5 items-end">
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">
+                        City
+                      </label>
+                      <input type="text" value={formCity} onChange={(e) => setFormCity(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-emerald-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" required />
                     </div>
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">State / Province / Region (Optional)</label>
-                      <input type="text" value={formState} onChange={(e) => setFormState(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" />
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">
+                        State / Region
+                      </label>
+                      <input type="text" value={formState} onChange={(e) => setFormState(e.target.value)} placeholder="Optional" className="w-full bg-black border border-zinc-800 focus:border-emerald-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white placeholder-zinc-600 font-mono" />
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
                     <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Country</label>
-                    <select value={normalizeCountryCode(formCountry, defaultPromoterCountry)} onChange={(e) => setFormCountry(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white uppercase font-mono" required>
+                    <select value={normalizeCountryCode(formCountry, defaultPromoterCountry)} onChange={(e) => setFormCountry(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-emerald-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" required>
                       {COUNTRIES.map((c) => (
                         <option key={c.code} value={c.code}>{c.name} ({c.code})</option>
                       ))}
@@ -8315,132 +8968,241 @@ export default function PromoterPortalView({
               </div>
             </div>
 
-            {/* Step 3: Deal Clauses & Exclusivity */}
-            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            {/* Step 3: DEAL & TERMS */}
+            <div className="w-full border border-zinc-800/90 rounded-2xl overflow-hidden bg-[#090a0f] transition-all duration-200 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 3 ? 0 : 3)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 3
-                    ? 'bg-zinc-900/50 text-purple-400 border-b border-zinc-900/80'
-                    : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
+                    ? 'bg-[#0d1017] text-violet-300 border-b border-zinc-800/80'
+                    : 'text-zinc-300 hover:bg-[#0d1017]/70 hover:text-violet-300'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 03</span>
-                  <span className="text-xs font-black uppercase tracking-wider truncate">Deal Clauses & Exclusivity</span>
+                  <span className="text-[10px] bg-violet-500/15 text-violet-300 border border-violet-500/35 px-2 py-0.5 rounded-full font-mono font-bold whitespace-nowrap shrink-0">
+                    STEP 03
+                  </span>
+                  <span className="text-xs font-mono font-black uppercase tracking-wider whitespace-nowrap">
+                    DEAL &amp; TERMS
+                  </span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 3 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-black/60 border border-zinc-800 text-zinc-400 shrink-0">
+                  {currentStep === 3 ? <ChevronUp className="w-4 h-4 text-violet-300" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
               </button>
 
-              <div className={currentStep === 3 ? 'p-4 space-y-4' : 'hidden'}>
-                  <div className="space-y-3">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block">Deposit Amount ({getCurrencySymbol(formCurrency)})</label>
-                      <input type="number" value={formDeposit} onChange={(e) => setFormDeposit(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" />
+              <div className={currentStep === 3 ? 'p-4 space-y-3.5 bg-[#0d1017]/50' : 'hidden'}>
+                  {/* Paired DEPOSIT AMOUNT + DEPOSIT DUE DATE */}
+                  <div className="grid grid-cols-2 gap-2.5 items-end">
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">
+                        Deposit Amount ({getCurrencySymbol(formCurrency)})
+                      </label>
+                      <input type="number" value={formDeposit} onChange={(e) => setFormDeposit(e.target.value)} placeholder="0" className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" />
                     </div>
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Deposit Due Date</label>
-                      <input type="date" value={formDepositDate} onChange={(e) => setFormDepositDate(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono [color-scheme:dark]" />
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">
+                        Deposit Due Date
+                      </label>
+                      <input type="date" value={formDepositDate} onChange={(e) => setFormDepositDate(e.target.value)} style={{ colorScheme: 'dark' }} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" />
                     </div>
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Currency</label>
-                      <select value={normalizeCurrencyCode(formCurrency)} onChange={(e) => setFormCurrency(normalizeCurrencyCode(e.target.value))} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono">
-                        {SUPPORTED_CURRENCIES.map((c) => (
-                          <option key={c.code} value={c.code}>{c.code} ({c.symbol}) — {c.label}</option>
-                        ))}
+                  </div>
+
+                  {/* Clean Currency Selector (No Duplicate Labels) */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Currency</label>
+                    <select value={normalizeCurrencyCode(formCurrency)} onChange={(e) => setFormCurrency(normalizeCurrencyCode(e.target.value))} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono">
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code}>{c.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Paired TARGET STAGE / SPACE + EXPECTED ATTENDANCE */}
+                  <div className="grid grid-cols-2 gap-2.5 items-end">
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">
+                        Target Stage / Space
+                      </label>
+                      <input type="text" value={formStageName} onChange={(e) => setFormStageName(e.target.value)} placeholder="Main Stage" className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" />
+                    </div>
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">
+                        Expected Attendance
+                      </label>
+                      <select value={formExpectedAttendance} onChange={(e) => setFormExpectedAttendance(e.target.value as any)} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono">
+                        <option value="100-300">100–300</option>
+                        <option value="300-700">300–700</option>
+                        <option value="700+">700+</option>
                       </select>
                     </div>
                   </div>
 
-                  <div className="space-y-3">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Target Stage / Space</label>
-                      <input type="text" value={formStageName} onChange={(e) => setFormStageName(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" />
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">Ticket Cut %</label>
+                      <input type="number" value={formVenueCut} onChange={(e) => setFormVenueCut(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" />
                     </div>
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Expected Attendance</label>
-                      <select value={formExpectedAttendance} onChange={(e) => setFormExpectedAttendance(e.target.value as any)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono">
-                        <option value="100-300">100-300 attendees</option>
-                        <option value="300-700">300-700 attendees</option>
-                        <option value="700+">700+ attendees</option>
-                      </select>
+                    <div className="space-y-1.5 min-w-0">
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block whitespace-nowrap truncate">Merch Cut %</label>
+                      <input type="number" value={formMerchCut} onChange={(e) => setFormMerchCut(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Ticket Cut %</label>
-                      <input type="number" value={formVenueCut} onChange={(e) => setFormVenueCut(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Merch Cut %</label>
-                      <input type="number" value={formMerchCut} onChange={(e) => setFormMerchCut(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" />
-                    </div>
+                  {/* Optional International Tax & Performance Rights */}
+                  <div className="border border-zinc-800/90 rounded-xl bg-black/50 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowOfferIntlTax((prev) => !prev)}
+                      className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-900/50 transition-colors cursor-pointer"
+                    >
+                      <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>International Tax &amp; PRO Terms (Optional)</span>
+                      </span>
+                      <span className="text-zinc-400 shrink-0">
+                        {showOfferIntlTax ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      </span>
+                    </button>
+                    {showOfferIntlTax && (
+                      <div className="p-3 pt-2 border-t border-zinc-800/80 space-y-2.5">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="space-y-1 min-w-0">
+                            <label className="text-[9.5px] text-zinc-400 font-bold uppercase tracking-wider block truncate">
+                              VAT / GST %
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.5"
+                              value={formVatGstPct}
+                              onChange={(e) => setFormVatGstPct(e.target.value)}
+                              placeholder="0"
+                              className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono"
+                            />
+                          </div>
+                          <div className="space-y-1 min-w-0">
+                            <label className="text-[9.5px] text-zinc-400 font-bold uppercase tracking-wider block truncate">
+                              Withholding Tax %
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.5"
+                              value={formWithholdingTaxPct}
+                              onChange={(e) => setFormWithholdingTaxPct(e.target.value)}
+                              placeholder="0"
+                              className="w-full bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono"
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] text-zinc-400 font-bold uppercase tracking-wider block">
+                            Performance Rights Fee ({getCurrencySymbol(formCurrency)} · GEMA / PRS / SOCAN / APRA)
+                          </label>
+                          <div className="flex gap-2">
+                            <select
+                              aria-label="Offer performance rights society"
+                              value={formProSociety}
+                              onChange={(e) => setFormProSociety(e.target.value)}
+                              className="w-28 bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2 rounded-lg text-[10px] text-zinc-300 font-mono"
+                            >
+                              <option value="GEMA / PRS / SOCAN / APRA">PRO</option>
+                              <option value="GEMA">GEMA</option>
+                              <option value="PRS">PRS</option>
+                              <option value="SOCAN">SOCAN</option>
+                              <option value="APRA">APRA</option>
+                              <option value="SACEM">SACEM</option>
+                              <option value="ASCAP/BMI">ASCAP/BMI</option>
+                            </select>
+                            <input
+                              type="number"
+                              min={0}
+                              value={formProFee}
+                              onChange={(e) => setFormProFee(e.target.value)}
+                              placeholder="0"
+                              className="flex-1 min-w-0 bg-black border border-zinc-800 focus:border-amber-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Radius / Exclusivity Limits</label>
-                      <textarea rows={2} value={formRadiusClause} onChange={(e) => setFormRadiusClause(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono resize-none" placeholder={localePrefs.distanceUnit === 'km' ? 'e.g., No other local shows within 160 km.' : 'e.g., No other local shows within 100 mi.'}></textarea>
+                      <textarea rows={2} value={formRadiusClause} onChange={(e) => setFormRadiusClause(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono resize-none" placeholder={localePrefs.distanceUnit === 'km' ? 'e.g., No other local shows within 160 km.' : 'e.g., No other local shows within 100 mi.'}></textarea>
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Rider & Technical Notes</label>
-                      <textarea rows={2} value={formNotes} onChange={(e) => setFormNotes(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono resize-none" placeholder="e.g., Backline specs, catered kitchen buyouts."></textarea>
+                      <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Rider &amp; Technical Notes</label>
+                      <textarea rows={2} value={formNotes} onChange={(e) => setFormNotes(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono resize-none" placeholder="e.g., Backline specs, catered kitchen buyouts."></textarea>
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Proposal Expiration</label>
-                      <input type="datetime-local" value={formExpiration} onChange={(e) => setFormExpiration(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono [color-scheme:dark]" />
+                      <input type="datetime-local" value={formExpiration} onChange={(e) => setFormExpiration(e.target.value)} style={{ colorScheme: 'dark' }} className="w-full bg-black border border-zinc-800 focus:border-violet-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" />
                     </div>
                   </div>
               </div>
             </div>
 
-            {/* Step 4: Day Sheet & Itinerary */}
-            <div className="w-full max-w-[420px] border border-zinc-900/80 rounded-xl overflow-hidden bg-black/65 backdrop-blur-md transition-all duration-300 shadow-lg text-left">
+            {/* Step 4: DAY SHEET */}
+            <div className="w-full border border-zinc-800/90 rounded-2xl overflow-hidden bg-[#090a0f] transition-all duration-200 shadow-lg text-left">
               <button
                 type="button"
                 onClick={() => setCurrentStep(currentStep === 4 ? 0 : 4)}
-                className={`w-full text-left px-4 py-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   currentStep === 4
-                    ? 'bg-zinc-900/50 text-blue-400 border-b border-zinc-900/80'
-                    : 'text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-300'
+                    ? 'bg-[#0d1017] text-blue-300 border-b border-zinc-800/80'
+                    : 'text-zinc-300 hover:bg-[#0d1017]/70 hover:text-blue-300'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/30 px-2 py-0.5 rounded font-mono font-bold shrink-0">STEP 04</span>
-                  <span className="text-xs font-black uppercase tracking-wider truncate">Day Sheet & Itinerary</span>
+                  <span className="text-[10px] bg-blue-500/15 text-blue-300 border border-blue-500/35 px-2 py-0.5 rounded-full font-mono font-bold whitespace-nowrap shrink-0">
+                    STEP 04
+                  </span>
+                  <span className="text-xs font-mono font-black uppercase tracking-wider whitespace-nowrap">
+                    DAY SHEET
+                  </span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500 whitespace-nowrap shrink-0">{currentStep === 4 ? '[ Collapse − ]' : '[ Expand + ]'}</span>
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-black/60 border border-zinc-800 text-zinc-400 shrink-0">
+                  {currentStep === 4 ? <ChevronUp className="w-4 h-4 text-blue-300" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
               </button>
 
-              <div className={currentStep === 4 ? 'p-4 space-y-4' : 'hidden'}>
-                  <div className="p-3 bg-zinc-950/40 border border-zinc-900 rounded-xl">
-                    <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block mb-3 text-left">Itinerary Timeline</label>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-zinc-500 font-mono uppercase block">Load-In</label>
-                        <input type="time" value={formLoadIn} onChange={(e) => setFormLoadIn(e.target.value)} className="w-full bg-black/60 border border-zinc-800 p-2 rounded text-xs text-white font-mono [color-scheme:dark]" />
+              <div className={currentStep === 4 ? 'p-4 space-y-4 bg-[#0d1017]/50' : 'hidden'}>
+                  <div className="p-3 bg-black/60 border border-zinc-800/90 rounded-xl">
+                    <label className="text-[10px] text-zinc-400 font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 mb-3 text-left">
+                      <Clock className="w-3.5 h-3.5 text-blue-400" />
+                      <span>Itinerary Timeline</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="space-y-1 min-w-0">
+                        <label className="text-[9px] text-zinc-400 font-mono uppercase block">Load-In</label>
+                        <input type="time" value={formLoadIn} onChange={(e) => setFormLoadIn(e.target.value)} style={{ colorScheme: 'dark' }} className="nexus-time-input w-full bg-black border border-zinc-800 focus:border-blue-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono" />
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-zinc-500 font-mono uppercase block">Doors</label>
-                        <input type="time" value={formDoorTime} onChange={(e) => setFormDoorTime(e.target.value)} className="w-full bg-black/60 border border-zinc-800 p-2 rounded text-xs text-white font-mono [color-scheme:dark]" />
+                      <div className="space-y-1 min-w-0">
+                        <label className="text-[9px] text-zinc-400 font-mono uppercase block">Doors</label>
+                        <input type="time" value={formDoorTime} onChange={(e) => setFormDoorTime(e.target.value)} style={{ colorScheme: 'dark' }} className="nexus-time-input w-full bg-black border border-zinc-800 focus:border-blue-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono" />
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-zinc-500 font-mono uppercase block">Soundcheck</label>
-                        <input type="time" value={formSoundcheck} onChange={(e) => setFormSoundcheck(e.target.value)} className="w-full bg-black/60 border border-zinc-800 p-2 rounded text-xs text-white font-mono [color-scheme:dark]" />
+                      <div className="space-y-1 min-w-0">
+                        <label className="text-[9px] text-zinc-400 font-mono uppercase block">Soundcheck</label>
+                        <input type="time" value={formSoundcheck} onChange={(e) => setFormSoundcheck(e.target.value)} style={{ colorScheme: 'dark' }} className="nexus-time-input w-full bg-black border border-zinc-800 focus:border-blue-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono" />
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-zinc-500 font-mono uppercase block">Merch Call</label>
-                        <input type="time" value={formMerchCall} onChange={(e) => setFormMerchCall(e.target.value)} className="w-full bg-black/60 border border-zinc-800 p-2 rounded text-xs text-white font-mono [color-scheme:dark]" />
+                      <div className="space-y-1 min-w-0">
+                        <label className="text-[9px] text-zinc-400 font-mono uppercase block">Merch Call</label>
+                        <input type="time" value={formMerchCall} onChange={(e) => setFormMerchCall(e.target.value)} style={{ colorScheme: 'dark' }} className="nexus-time-input w-full bg-black border border-zinc-800 focus:border-blue-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono" />
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-zinc-500 font-mono uppercase block">Set Time</label>
-                        <input type="time" value={formSetTime} onChange={(e) => setFormSetTime(e.target.value)} className="w-full bg-black/60 border border-zinc-800 p-2 rounded text-xs text-white font-mono [color-scheme:dark]" />
+                      <div className="space-y-1 min-w-0">
+                        <label className="text-[9px] text-zinc-400 font-mono uppercase block">Set Time</label>
+                        <input type="time" value={formSetTime} onChange={(e) => setFormSetTime(e.target.value)} style={{ colorScheme: 'dark' }} className="nexus-time-input w-full bg-black border border-zinc-800 focus:border-blue-400/60 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono" />
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-zinc-500 font-mono uppercase block">Curfew</label>
-                        <input type="time" value={formCurfewTime} onChange={(e) => setFormCurfewTime(e.target.value)} className="w-full bg-black/60 border border-zinc-800 p-2 rounded text-xs text-white font-mono [color-scheme:dark]" />
+                      <div className="space-y-1 min-w-0">
+                        <label className="text-[9px] text-amber-400 font-mono uppercase block">Curfew</label>
+                        <input type="time" value={formCurfewTime} onChange={(e) => setFormCurfewTime(e.target.value)} style={{ colorScheme: 'dark' }} className="nexus-time-input w-full bg-black border border-amber-500/40 focus:border-amber-400 focus:outline-none p-2 rounded-lg text-xs text-amber-300 font-mono" />
                       </div>
                     </div>
                   </div>
@@ -8448,41 +9210,51 @@ export default function PromoterPortalView({
                   <div className="space-y-3">
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Dinner Arrangements</label>
-                      <input type="text" value={formDinnerArrangements} onChange={(e) => setFormDinnerArrangements(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" placeholder="e.g., $25 buyout or catered." />
+                      <input type="text" value={formDinnerArrangements} onChange={(e) => setFormDinnerArrangements(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-blue-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" placeholder="e.g., $25 buyout or catered." />
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider block">Travel / Lodging</label>
-                      <input type="text" value={formTravelArrangements} onChange={(e) => setFormTravelArrangements(e.target.value)} className="w-full bg-black/50 border border-zinc-800 p-2.5 rounded-lg text-xs text-white font-mono" placeholder="e.g., booked under TM." />
+                      <input type="text" value={formTravelArrangements} onChange={(e) => setFormTravelArrangements(e.target.value)} className="w-full bg-black border border-zinc-800 focus:border-blue-400/60 focus:outline-none p-2.5 rounded-lg text-xs text-white font-mono" placeholder="e.g., booked under TM." />
                     </div>
                   </div>
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="w-full max-w-[420px] flex flex-col gap-2.5 pt-2">
-              <button type="button" onClick={handleSaveContractDraft} className="w-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 font-mono text-xs py-3.5 rounded-lg cursor-pointer text-center transition-all">
-                [ 💾 SAVE CONTRACT DRAFT ]
+            {/* Clean Bottom Action Buttons */}
+            <div className="w-full grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleSaveContractDraft}
+                className="w-full bg-[#0d1017] hover:bg-zinc-900 border border-zinc-800 hover:border-amber-500/40 text-zinc-200 hover:text-amber-300 font-mono font-bold text-xs py-3 rounded-xl uppercase tracking-wider cursor-pointer text-center transition-all whitespace-nowrap"
+              >
+                SAVE DRAFT
               </button>
-              <button type="submit" className="w-full bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-mono font-bold text-xs py-3.5 rounded-lg uppercase tracking-widest transition-all cursor-pointer text-center">
-                [ 🚀 DISPATCH DIRECT PROPOSAL ]
+              <button
+                type="submit"
+                className="w-full bg-emerald-400 hover:bg-emerald-300 text-black font-mono font-black text-xs py-3 rounded-xl uppercase tracking-wider transition-all cursor-pointer text-center shadow-[0_0_20px_rgba(16,185,129,0.2)] whitespace-nowrap"
+              >
+                SEND OFFER
               </button>
             </div>
           </form>
           )}
 
           {/* Direct Contracts & Dispatched Proposals Log */}
-          <div className="w-full border border-purple-500/20 bg-black/65 backdrop-blur-md p-5 rounded-2xl space-y-5 shadow-2xl hover:border-purple-500/40 transition-all duration-300 text-left w-full min-w-0 overflow-hidden">
-            <div className="flex items-center justify-between border-b border-purple-900/40 pb-3 w-full min-w-0">
-              <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-purple-400 animate-pulse" />
-                <h3 className="text-xs font-black text-white uppercase tracking-widest">DISPATCHED PROPOSALS & CONTRACTS</h3>
+          <div className="w-full border border-zinc-800/90 bg-[#090a0f] p-4 sm:p-5 rounded-2xl space-y-4 shadow-xl transition-all duration-300 text-left min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3 w-full min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-violet-400 shrink-0" />
+                <h3 className="text-xs font-mono font-black text-white uppercase tracking-wider truncate">
+                  DISPATCHED PROPOSALS &amp; CONTRACTS
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowDispatchedCollapse(!showDispatchedCollapse)}
-                className="text-[9px] text-[#cc00ff] hover:text-[#00ffcc] uppercase font-mono font-bold tracking-wider px-2 py-1 bg-purple-950/20 border border-purple-900/50 rounded transition-all cursor-pointer"
+                className="inline-flex items-center gap-1 text-[10px] text-violet-300 hover:text-amber-300 uppercase font-mono font-bold tracking-wider px-2.5 py-1.5 bg-[#0d1017] border border-zinc-800 hover:border-violet-500/40 rounded-full transition-all cursor-pointer whitespace-nowrap shrink-0"
               >
-                {showDispatchedCollapse ? "[ Expand Log ]" : "[ Collapse Log ]"}
+                <span>{showDispatchedCollapse ? 'Expand' : 'Collapse'}</span>
+                {showDispatchedCollapse ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronUp className="w-3.5 h-3.5 shrink-0" />}
               </button>
             </div>
 
@@ -8514,19 +9286,19 @@ export default function PromoterPortalView({
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 min-w-0">
                       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 min-w-0 w-full sm:w-auto">
                         {(offer.status === 'draft' || offer.status === 'interested') && (
-                          <span className="text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shrink-0">[ DRAFT ]</span>
+                          <span className="text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shrink-0">DRAFT</span>
                         )}
                         {offer.status === 'pending' && (
-                          <span className="text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shadow-[0_0_10px_rgba(0,255,204,0.1)] shrink-0">[ PENDING ]</span>
+                          <span className="text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shrink-0">PENDING</span>
                         )}
                         {offer.status === 'accepted' && (
-                          <span className="text-[#39ff14] bg-[#39ff14]/10 border border-[#39ff14]/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shadow-[0_0_10px_rgba(57,255,20,0.1)] shrink-0">[ ACCEPTED ]</span>
+                          <span className="text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shrink-0">ACCEPTED</span>
                         )}
                         {offer.status === 'renegotiating' && (
-                          <span className="text-[#cc00ff] bg-[#cc00ff]/10 border border-[#cc00ff]/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest animate-pulse shadow-[0_0_10px_rgba(204,0,255,0.15)] shrink-0">[ COUNTERED ]</span>
+                          <span className="text-violet-300 bg-violet-500/10 border border-violet-500/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shrink-0">COUNTERED</span>
                         )}
                         {offer.status === 'declined' && (
-                          <span className="text-[#dc143c] bg-[#dc143c]/10 border border-[#dc143c]/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shadow-[0_0_10px_rgba(220,20,60,0.1)] shrink-0">[ REJECTED ]</span>
+                          <span className="text-rose-400 bg-rose-500/10 border border-rose-500/30 px-2 py-1 rounded text-[10px] uppercase font-black min-w-[95px] text-center tracking-widest shrink-0">REJECTED</span>
                         )}
 
                         <div className="flex flex-col gap-0.5 min-w-0 w-full">
@@ -8534,15 +9306,17 @@ export default function PromoterPortalView({
                             {offer.band_name}
                           </span>
                           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[9px] text-zinc-500 uppercase min-w-0">
-                            <span className="text-purple-300 font-bold shrink-0">{offer.date}</span>
+                            <span className="text-purple-300 font-bold shrink-0">
+                              {formatDateWithPreference(offer.date, localePrefs.dateFormat, 'numeric')}
+                            </span>
                             <span className="shrink-0 text-zinc-700">|</span>
                             <span className="break-words whitespace-normal text-zinc-400">
                               {offer.venue_name}
-                              {offer.stage_name ? ` [Stage: ${offer.stage_name}]` : ''} ({offer.city}{offer.state_province ? `, ${offer.state_province}` : ''})
+                              {offer.stage_name ? ` • ${offer.stage_name}` : ''} ({offer.city}{offer.state_province ? `, ${offer.state_province}` : ''})
                             </span>
                             <span className="shrink-0 text-zinc-700">|</span>
                             <span className={`shrink-0 ${
-                              offer.show_type === 'festival' ? 'text-[#00ffcc] font-bold' : 'text-zinc-550'
+                              offer.show_type === 'festival' ? 'text-emerald-400 font-bold' : 'text-zinc-500'
                             }`}>
                               {offer.show_type === 'festival' ? 'FESTIVAL' : 'STANDARD'}
                             </span>
@@ -8575,13 +9349,13 @@ export default function PromoterPortalView({
                       </div>
                     )}
 
-                    {/* Cuts & Lineup Details */}
-                    {(offer.venue_cut_percentage || offer.merch_cut_percentage || offer.show_lineup) && (
+                    {/* Cuts, Tax Terms & Lineup Details */}
+                    {(offer.venue_cut_percentage || offer.merch_cut_percentage || offer.show_lineup || offer.vat_gst_percent || offer.withholding_tax_percent || offer.performance_rights_fee) && (
                       <div className="flex flex-col gap-1.5 p-2.5 bg-black/40 border border-purple-950 rounded font-mono text-[10px] w-full min-w-0">
                         {offer.show_lineup && (
                           <div className="text-zinc-300 leading-normal"><strong className="text-purple-400 uppercase text-[9px] block">Lineup / Support:</strong>{offer.show_lineup}</div>
                         )}
-                        {(offer.venue_cut_percentage || offer.merch_cut_percentage) && (
+                        {(offer.venue_cut_percentage || offer.merch_cut_percentage || offer.vat_gst_percent || offer.withholding_tax_percent || offer.performance_rights_fee) && (
                           <div className="flex flex-wrap gap-x-4 gap-y-1 text-[9px] uppercase font-bold text-purple-300 border-t border-purple-950/40 pt-1 mt-1">
                             {offer.venue_cut_percentage && (
                               <span className="flex items-center gap-1">🏛️ Venue Cut: <span className="text-[#00ffcc]">{offer.venue_cut_percentage}%</span></span>
@@ -8589,6 +9363,18 @@ export default function PromoterPortalView({
                             {offer.merch_cut_percentage && (
                               <span className="flex items-center gap-1">👕 Merch Cut: <span className="text-orange-400">{offer.merch_cut_percentage}%</span></span>
                             )}
+                            {offer.vat_gst_percent ? (
+                              <span className="flex items-center gap-1 text-amber-300">VAT/GST: <span>{offer.vat_gst_percent}%</span></span>
+                            ) : null}
+                            {offer.withholding_tax_percent ? (
+                              <span className="flex items-center gap-1 text-amber-300">Withholding: <span>{offer.withholding_tax_percent}%</span></span>
+                            ) : null}
+                            {offer.performance_rights_fee ? (
+                              <span className="flex items-center gap-1 text-amber-300">
+                                {offer.performance_rights_society || 'PRO'} Fee:{' '}
+                                <span>{formatCurrency(offer.performance_rights_fee, offer.currency || defaultPromoterCurrency)}</span>
+                              </span>
+                            ) : null}
                           </div>
                         )}
                       </div>
@@ -8642,16 +9428,18 @@ export default function PromoterPortalView({
                         ) : (
                           <div className="flex flex-wrap gap-2 pt-1 border-t border-amber-500/15">
                             <button
+                              type="button"
                               onClick={() => handleAcceptBandCounter(offer)}
-                              className="px-3.5 py-1.5 bg-green-950/80 hover:bg-green-700/60 border border-green-500 hover:border-green-300 text-green-300 hover:text-white font-black uppercase text-[9px] rounded transition-colors"
+                              className="px-3.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-500/40 text-emerald-300 hover:text-black font-black uppercase text-[9.5px] rounded-lg transition-colors cursor-pointer"
                             >
-                              [ Accept Flat Fee Counter ]
+                              Accept Flat Fee Counter
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleOpenCounterForm(offer)}
-                              className="px-3.5 py-1.5 bg-purple-950/80 hover:bg-purple-900/40 border border-purple-700 hover:border-purple-400 text-purple-300 hover:text-white font-black uppercase text-[9px] rounded transition-colors"
+                              className="px-3.5 py-1.5 bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/40 text-violet-300 hover:text-white font-black uppercase text-[9.5px] rounded-lg transition-colors cursor-pointer"
                             >
-                              [ Re-Counter Propose ]
+                              Re-Counter Propose
                             </button>
                           </div>
                         )}
@@ -8673,8 +9461,8 @@ export default function PromoterPortalView({
                             <p className="text-emerald-300/80 font-bold leading-none">🟢 SYNCHRONIZATION COMPLETED SUCCESSFUL!</p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2 bg-black/40 p-3 rounded-lg border border-emerald-950/60 font-mono text-[10px] w-full min-w-0 break-words">
                               <p className="break-all sm:col-span-2"><strong className="text-emerald-400">VENUE ADDR:</strong> {offer.venue_address}</p>
-                              <p><strong className="text-zinc-500">LOAD IN:</strong> {offer.load_in_time}</p>
-                              <p><strong className="text-[#00ffcc]/80">SET TIME:</strong> {offer.set_time}</p>
+                              <p><strong className="text-zinc-500">LOAD IN:</strong> {formatClockTime(offer.load_in_time, localePrefs.timeFormat) || offer.load_in_time}</p>
+                              <p><strong className="text-[#00ffcc]/80">SET TIME:</strong> {formatClockTime(offer.set_time, localePrefs.timeFormat) || offer.set_time}</p>
                               <p className="sm:col-span-2 break-normal"><strong className="text-zinc-500">EXPECTED:</strong> {offer.expected_attendance}</p>
                             </div>
                             {offer.additional_notes && <p className="break-words whitespace-pre-wrap w-full min-w-0"><strong className="text-zinc-500">TECH SPEC RIDER:</strong> "{offer.additional_notes}"</p>}
@@ -8792,27 +9580,29 @@ export default function PromoterPortalView({
                                 </div>
 
                                 <div className="flex gap-2">
-                                  <button 
-                                    type="submit" 
-                                    className="px-4 py-1.5 bg-[#00ffcc]/10 hover:bg-[#00ffcc]/25 border border-[#00ffcc] text-white font-extrabold rounded text-[10px] uppercase cursor-pointer"
+                                  <button
+                                    type="submit"
+                                    className="px-4 py-1.5 bg-emerald-400 hover:bg-emerald-300 text-black font-extrabold rounded-lg text-[10px] uppercase cursor-pointer transition-colors"
                                   >
-                                    [ ⚡ SYNC SHOW DETAILS TO BAND ]
+                                    Sync Show Details
                                   </button>
-                                  <button 
-                                    type="button" 
+                                  <button
+                                    type="button"
                                     onClick={() => setSubmittingDetailsId(null)}
-                                    className="px-4 py-1.5 bg-zinc-805 border border-zinc-700 text-zinc-400 hover:text-white rounded text-[10px] uppercase cursor-pointer"
+                                    className="px-4 py-1.5 bg-zinc-900 border border-zinc-700 text-zinc-300 hover:text-white rounded-lg text-[10px] uppercase cursor-pointer transition-colors"
                                   >
-                                    [ CANCEL ]
+                                    Cancel
                                   </button>
                                 </div>
                               </form>
                             ) : (
                               <button
+                                type="button"
                                 onClick={() => handleOpenDetailsForm(offer)}
-                                className="px-3.5 py-1.5 bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 border border-[#00ffcc]/70 text-[#00ffcc] font-black uppercase text-[9px] rounded flex items-center gap-1.5 cursor-pointer shadow-md shadow-[#00ffcc]/5"
+                                className="px-3.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-400 border border-emerald-500/40 text-emerald-300 hover:text-black font-black uppercase text-[9.5px] rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                               >
-                                [ 📋 FILE SHOW DETAILS SPECIFICATIONS ]
+                                <FileText className="w-3 h-3" />
+                                <span>File Show Details</span>
                               </button>
                             )}
                           </div>
@@ -8837,6 +9627,7 @@ export default function PromoterPortalView({
           className="w-full max-w-full flex-grow flex-1"
         >
           <PublicStorefront
+            userId={userProfile?.id}
             ticketingEventId={ticketingEventId}
             availableEvents={availableSalesEvents}
             onSelectEventId={setTicketingEventId}
@@ -8852,6 +9643,16 @@ export default function PromoterPortalView({
             promoterViewMode={promoterViewMode}
             openCrewTerminalInitially={openCrewTerminalInitially}
             onCrewTerminalClose={onCrewTerminalClose}
+            onCreateShow={handleCreateFirstShow}
+            shows={shows || []}
+            promoterName={
+              userProfile?.promoter_metadata?.business_name ||
+              userProfile?.promoter_metadata?.brand_name ||
+              userProfile?.full_name ||
+              userProfile?.name ||
+              'Promoter'
+            }
+            onOpenSettlement={(ev) => setSettlementEvent(ev)}
             venueCapacity={
               activeAllVenues[selectedVenueIndex] && !activeAllVenues[selectedVenueIndex].isFallback
                 ? (parseInt(activeAllVenues[selectedVenueIndex].capacity || '0', 10) || 0)
@@ -8863,33 +9664,39 @@ export default function PromoterPortalView({
 
       {/* Snuggled Footer Stack for Subscription Tier & Disconnect Block */}
       {!showOnlyCalendar && !showOnlyRoutingAndAvailability && (
-        <div className="flex flex-col gap-3.5 mt-1 pb-2" id="promoter-portal-snuggled-footer-stack">
+        <div className="flex flex-col gap-3.5 mt-1" id="promoter-portal-snuggled-footer-stack">
           
-          {/* Promoter Subscription Tier & Pipeline Panel (Lifetime Free vs Upgrades) */}
+          {/* Promoter Subscription Tier & Pipeline Panel */}
           {activePortalTab === 'routing' && (
-            <div className="border border-[#36ff00]/40 bg-zinc-950/80 hover:bg-zinc-900 p-5 rounded-2xl flex flex-col gap-4 text-center transition-all duration-300 relative overflow-hidden shadow-[0_0_15px_rgba(54,255,0,0.25)] animate-pulse" id="promoter-billing-pipeline-footer">
+            <div className="border border-emerald-500/30 bg-[#090a0f] hover:bg-[#0d1017] p-5 rounded-2xl flex flex-col gap-4 text-center transition-colors duration-200 relative overflow-hidden" id="promoter-billing-pipeline-footer">
               {/* Subtle glowing accent overlay */}
-              <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-purple-500/20 via-[#36ff00]/40 to-purple-800/20" />
+              <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-amber-500/50 via-emerald-400/50 to-violet-500/40" />
               
-              <div className="flex items-center justify-center gap-2 border-b border-zinc-900 pb-3 w-full">
-                <span className="text-xs">💳</span>
-                <h4 className="text-[11px] font-mono font-black text-white uppercase tracking-widest">[ SUBSCRIPTIONS & ACCOUNT STATUS ]</h4>
+              <div className="flex items-center justify-center gap-2 border-b border-zinc-800/80 pb-3 w-full">
+                <h4 className="text-[11px] font-mono font-black text-white uppercase tracking-widest">Subscriptions &amp; Account Status</h4>
               </div>
               <div className="flex flex-col items-center justify-center gap-4 font-mono text-center w-full">
                 <div className="space-y-2 max-w-xl mx-auto">
                   <p className="text-[11px] text-zinc-300 leading-relaxed uppercase">
-                    STATUS: <span className="text-[#00ffcc] font-black underline bg-[#00ffcc]/10 px-2 py-0.5 rounded ml-1 border border-[#00ffcc]/20">LIFETIME FREE ACCESS ACTIVE</span>
+                    STATUS: <span className="text-emerald-300 font-black bg-emerald-500/10 px-2 py-0.5 rounded ml-1 border border-emerald-500/25">
+                      {(() => {
+                        const t = normalizePromoterTierKey(userProfile?.sub_tier);
+                        return t === 'local_booking_agent' || t === 'regional_talent_buyer' || t === 'enterprise_network'
+                          ? 'FOUNDING PROMOTER TIER ACTIVE'
+                          : '30-DAY FREE TRIAL / FOUNDING RATES';
+                      })()}
+                    </span>
                   </p>
                   <p className="text-[10px] text-zinc-400 font-sans leading-normal">
-                    Promoters managing up to TWO (2) active venues or stages are 100% free for life. Adding 3 or more properties will automatically prompt a subscription upgrade. Our tiers are designed to keep the underground circuit fair—we support independent venue spaces for free and scale pricing only as operations expand.
+                    All promoter accounts include a 30-day free trial and locked Founding Promoter pricing: Local Booking Agent ($19.99/mo vs $29.99 retail), Regional Talent Buyer ($49/mo vs $89 retail), and Enterprise Network ($99/mo vs $249 retail).
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowSubscriptionTiersModal(true)}
-                  className="px-6 py-3 border border-emerald-500/50 hover:border-emerald-300 bg-emerald-950/30 hover:bg-emerald-950/65 text-emerald-300 hover:text-white text-[9.5px] font-black uppercase tracking-widest transition-all cursor-pointer shadow-md shadow-emerald-950/10 shrink-0 whitespace-nowrap min-h-[44px] flex items-center justify-center rounded-xl mx-auto"
+                  className="px-6 py-3 border border-emerald-500/45 hover:border-emerald-300 bg-emerald-950/30 hover:bg-emerald-950/65 text-emerald-300 hover:text-white text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer shrink-0 whitespace-nowrap min-h-[44px] flex items-center justify-center rounded-xl mx-auto"
                 >
-                  [ VIEW SUBSCRIPTION TIERS ]
+                  View Subscription Tiers
                 </button>
               </div>
             </div>

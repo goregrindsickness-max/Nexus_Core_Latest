@@ -603,27 +603,51 @@ authRouter.post('/api/emails/invite', requireAuth, emailLimiter, async (req, res
   }
 });
 
+const GUESTLIST_PLACEHOLDER_DOMAINS = new Set([
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'placeholder.com',
+]);
+
+function isPlaceholderEmailDomain(email: string): boolean {
+  const clean = email.trim().toLowerCase();
+  const atIdx = clean.lastIndexOf('@');
+  if (atIdx < 0) return false;
+  const domain = clean.slice(atIdx + 1);
+  return (
+    GUESTLIST_PLACEHOLDER_DOMAINS.has(domain) ||
+    domain.endsWith('.example') ||
+    domain.endsWith('.invalid')
+  );
+}
+
 authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, res) => {
   const {
     email,
+    guestId,
+    showId,
+    passToken: rawPassToken,
     guestName,
     bandName,
     bandId,
     showDate,
     venueName,
-    passType = 'General',
+    passType = 'COMP',
     additionalCount = 0,
   } = req.body;
   const fromLine = 'Nexus Core App <guestlist@thenexuscoreapp.com>';
   const subject = `Your Guestlist Pass for ${String(bandName || 'the show').replace(/[\r\n]/g, '')}`;
   const appUrl = resolveSafeAppOrigin(req);
 
-  let displayPassType = 'General Guest Entry Pass';
-  if (String(passType).toLowerCase() === 'vip') {
-    displayPassType = 'VIP Access Pass';
-  } else if (String(passType).toLowerCase() === 'crew') {
+  const normalizedPassType = String(passType || '').trim().toLowerCase();
+  let displayPassType = 'Complimentary Entry Pass';
+  if (normalizedPassType.includes('vip') || normalizedPassType.includes('aaa')) {
+    displayPassType = 'VIP / AAA Access Pass';
+  } else if (normalizedPassType.includes('crew')) {
     displayPassType = 'Crew Member All-Access';
-  } else if (String(passType).toLowerCase() === 'media' || String(passType).toLowerCase() === 'press') {
+  } else if (normalizedPassType.includes('media') || normalizedPassType.includes('press') || normalizedPassType.includes('photo')) {
     displayPassType = 'Media & Press Credential';
   }
 
@@ -636,6 +660,11 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
   try {
     if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       return res.status(400).json({ error: 'A valid email address is required' });
+    }
+    if (isPlaceholderEmailDomain(email)) {
+      return res.status(400).json({
+        error: 'Placeholder email addresses (e.g., @example.com) are not allowed. Enter the guest’s real email.',
+      });
     }
 
     const targetEntityId = bandId || req.body?.entityId;
@@ -654,7 +683,57 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
     }
 
     const cleanEmail = email.trim();
-    const confirmationUrl = `${appUrl}/?guest_confirm=1&email=${encodeURIComponent(cleanEmail)}&guestName=${encodeURIComponent(guestName || '')}&band=${encodeURIComponent(bandName || '')}&date=${encodeURIComponent(showDate || '')}&venue=${encodeURIComponent(venueName || '')}&pass_type=${encodeURIComponent(passType)}`;
+    const cleanGuestId = String(guestId || '').trim();
+    const cleanShowId = String(showId || '').trim();
+    const passToken =
+      typeof rawPassToken === 'string' && rawPassToken.trim()
+        ? rawPassToken.trim()
+        : `NXG-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+    const passSentAt = new Date().toISOString();
+
+    // Persist pass_token, pass_sent_at, and status to Supabase guestlists table when linked to a show
+    const sb = getSupabaseService();
+    if (sb && cleanGuestId && cleanShowId && cleanShowId !== '__master_vip__') {
+      const fullUpdate: Record<string, any> = {
+        email: cleanEmail,
+        pass_token: passToken,
+        pass_sent_at: passSentAt,
+        status: 'sent',
+        confirmed_sent: true,
+        confirmed_sent_at: passSentAt,
+        confirmed_sent_via: 'email',
+      };
+      const { error: updateErr } = await sb
+        .from('guestlists')
+        .update(fullUpdate)
+        .eq('id', cleanGuestId);
+
+      if (updateErr && (updateErr.code === '42703' || String(updateErr.message || '').includes('column'))) {
+        await sb
+          .from('guestlists')
+          .update({
+            email: cleanEmail,
+            confirmed_sent: true,
+            confirmed_sent_at: passSentAt,
+            confirmed_sent_via: 'email',
+          })
+          .eq('id', cleanGuestId);
+      }
+    }
+
+    const confirmSearch = new URLSearchParams({
+      guest_confirm: '1',
+      ...(cleanGuestId ? { guest_id: cleanGuestId } : {}),
+      ...(cleanShowId ? { show_id: cleanShowId } : {}),
+      token: passToken,
+      email: cleanEmail,
+      guestName: String(guestName || ''),
+      band: String(bandName || ''),
+      date: String(showDate || ''),
+      venue: String(venueName || ''),
+      pass_type: String(passType || 'COMP'),
+    });
+    const confirmationUrl = `${appUrl}/?${confirmSearch.toString()}`;
 
     const safeGuest = escapeHtml(guestName || 'VIP Guest');
     const safeBand = escapeHtml(bandName || 'the concert');
@@ -700,9 +779,15 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
                   : ''
               }
               <tr>
-                <td style="font-family: sans-serif; text-align: center;" align="center">
+                <td style="padding-bottom: 12px; font-family: sans-serif; text-align: center;" align="center">
                   <div style="font-size: 10px; font-weight: 800; color: #8f9cae; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 1px; text-align: center;">CREDENTIAL / PASS TYPE</div>
                   <div style="font-size: 14px; font-weight: bold; color: #a855f7; margin-top: 3px; text-transform: uppercase; text-align: center;">${escapeHtml(headcountText)}</div>
+                </td>
+              </tr>
+              <tr>
+                <td style="font-family: 'SFMono-Regular', Consolas, monospace; text-align: center;" align="center">
+                  <div style="font-size: 9px; font-weight: 800; color: #8f9cae; text-transform: uppercase; letter-spacing: 1px; text-align: center;">DOOR PASS TOKEN</div>
+                  <div style="font-size: 12px; font-weight: bold; color: #00ffcc; margin-top: 3px; text-align: center;">${escapeHtml(passToken)}</div>
                 </td>
               </tr>
             </table>
@@ -712,13 +797,13 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
 
       <div style="margin-top: 24px; margin-bottom: 24px; text-align: center;">
         <a href="${escapeHtml(confirmationUrl)}" target="_blank" style="display: block; text-decoration: none; padding: 16px 12px; background-color: #080a0f; border: 1px dashed #00ffcc; text-align: center; border-radius: 8px;">
-          <div style="font-size: 8px; font-family: 'SFMono-Regular', Consolas, monospace; color: #71717a; margin-bottom: 6px; letter-spacing: 2px; text-transform: uppercase;">SECURE PASS STATUS: CLICK TO ACTIVATE</div>
-          <div style="font-size: 11px; font-weight: bold; letter-spacing: 1.5px; color: #00ffcc; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase; white-space: nowrap;">[ GUESTLIST_ACCESS ]</div>
+          <div style="font-size: 8px; font-family: 'SFMono-Regular', Consolas, monospace; color: #71717a; margin-bottom: 6px; letter-spacing: 2px; text-transform: uppercase;">SECURE PASS STATUS: CLICK TO OPEN QR PASS</div>
+          <div style="font-size: 11px; font-weight: bold; letter-spacing: 1.5px; color: #00ffcc; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase; white-space: nowrap;">[ OPEN_QR_ACCESS_PASS ]</div>
         </a>
       </div>
 
       <p style="margin: 0; font-size: 12px; color: #71717a; line-height: 1.5; text-align: center;">
-        <strong>Instructions:</strong> Please present a copy of this email state (on your mobile device or printout) along with a valid photo identification card at the venue door, promoter box office, or guestlist check-in station.
+        <strong>Instructions:</strong> Present the QR pass at the venue door or guestlist check-in station along with valid photo ID. Token: <strong>${escapeHtml(passToken)}</strong>.
       </p>
     `;
 
@@ -733,7 +818,14 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
       recordEmailLog('guestlist', cleanEmail, fromLine, subject, 'SIMULATED', {
         error: 'No RESEND_API_KEY config',
       });
-      return res.json({ simulated: true, message: 'Email simulation successful (no RESEND_API_KEY)' });
+      return res.json({
+        simulated: true,
+        passToken,
+        passSentAt,
+        status: 'sent',
+        confirmationUrl,
+        message: 'Access pass saved; email delivery simulated (no RESEND_API_KEY configured).',
+      });
     }
 
     if (error) {
@@ -742,7 +834,14 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
     }
 
     recordEmailLog('guestlist', cleanEmail, fromLine, subject, 'SUCCESS', data);
-    res.json({ success: true, data });
+    res.json({
+      success: true,
+      passToken,
+      passSentAt,
+      status: 'sent',
+      confirmationUrl,
+      data,
+    });
   } catch (e: any) {
     console.error('Guestlist Email Error:', e);
     recordEmailLog('guestlist', email || '', fromLine, subject, 'FAILED', { message: e.message });

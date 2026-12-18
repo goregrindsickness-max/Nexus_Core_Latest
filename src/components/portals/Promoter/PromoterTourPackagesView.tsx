@@ -7,26 +7,19 @@ import {
   Trash2,
   Calendar,
   Users,
-  DollarSign,
   Compass,
   RefreshCw,
-  CheckCircle2,
-  Clock,
-  ShieldCheck,
   Search,
-  Archive,
-  XCircle,
   Eye,
   EyeOff,
-  Building2,
   Navigation,
   Copy,
   KeyRound,
   X,
   Phone,
-  Mail,
   UserCheck,
   Radio,
+  Info,
 } from 'lucide-react';
 import { Band, Show, UserProfile } from '../../../types';
 import {
@@ -48,7 +41,7 @@ import {
 } from '../Band/ShowsView';
 import UsMapOutlineBackground from '../Band/UsMapOutlineBackground';
 import { searchBlackBookVenues, VenueResult } from '../../../services/venueSearchService';
-import { communityBandManager } from '../../../lib/communityBands';
+import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
 import { resolveLocationCoordinates } from '../../../lib/geoResolution';
 
 export type PromoterRoutingMode = 'single' | 'packages';
@@ -127,40 +120,83 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
 }) => {
   const { prefs: localePrefs } = useLocalePreferences();
   const activePromoterId = useMemo(
-    () => (userProfile as any)?.promoter_metadata?.promoter_id || userProfile?.id || '',
+    () =>
+      (userProfile as any)?.promoter_metadata?.promoter_id ||
+      (userProfile as any)?.promoter_id ||
+      (userProfile as any)?.registered_promoter_id ||
+      userProfile?.id ||
+      '',
     [userProfile]
+  );
+  const activePromoterIds = useMemo(
+    () =>
+      new Set(
+        [
+          activePromoterId,
+          (userProfile as any)?.promoter_metadata?.promoter_id,
+          (userProfile as any)?.promoter_id,
+          (userProfile as any)?.registered_promoter_id,
+          userProfile?.id,
+        ]
+          .filter(Boolean)
+          .map((id) => String(id).trim())
+      ),
+    [activePromoterId, userProfile]
   );
   const promoterDisplayName = useMemo(
     () =>
       userProfile?.promoter_metadata?.business_name ||
+      (userProfile as any)?.promoter_agency ||
+      (userProfile as any)?.promoter_brand ||
+      (userProfile as any)?.promoter_name ||
       userProfile?.full_name ||
       'Promoter HQ',
     [userProfile]
   );
+
+  // Known community band IDs & names (never auto-treated as promoter-owned unless explicitly tagged with this promoter_id)
+  const { communityBandIdSet, communityBandNameSet } = useMemo(() => {
+    const idSet = new Set<string>();
+    const nameSet = new Set<string>();
+    const commList = communityBandManager.getAll();
+    commList.forEach((cb: any) => {
+      if (cb?.id) idSet.add(String(cb.id).trim());
+      if (cb?.name) nameSet.add(String(cb.name).trim().toLowerCase());
+    });
+    (bands || []).forEach((b: any) => {
+      if (isCommunityBandRecord(b)) {
+        if (b?.id) idSet.add(String(b.id).trim());
+        if (b?.name) nameSet.add(String(b.name).trim().toLowerCase());
+      }
+    });
+    return { communityBandIdSet: idSet, communityBandNameSet: nameSet };
+  }, [bands]);
 
   // Visibility & Sync State
   const [showInactiveTours, setShowInactiveTours] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [toursVersion, setToursVersion] = useState(0);
 
-  // Strict Promoter Ownership Filter: ONLY packages where organizer_promoter_id === activePromoter.id OR creator_id === userProfile.id
+  // Strict Promoter Ownership Filter: ONLY packages explicitly organized/operated by this promoter
   const promoterTours = useMemo(() => {
     return tourPackageManager.getToursForPromoter({
       promoterId: activePromoterId,
+      promoterIds: Array.from(activePromoterIds),
       userId: userProfile?.id,
       includeInactive: showInactiveTours,
     });
-  }, [activePromoterId, userProfile?.id, showInactiveTours, toursVersion]);
+  }, [activePromoterId, activePromoterIds, userProfile?.id, showInactiveTours, toursVersion]);
 
   // Also count hidden canceled/archived tours so the promoter knows they exist
   const hiddenInactiveCount = useMemo(() => {
     const allOwned = tourPackageManager.getToursForPromoter({
       promoterId: activePromoterId,
+      promoterIds: Array.from(activePromoterIds),
       userId: userProfile?.id,
       includeInactive: true,
     });
     return allOwned.filter(t => t.status === 'CANCELED' || t.status === 'ARCHIVED').length;
-  }, [activePromoterId, userProfile?.id, toursVersion]);
+  }, [activePromoterId, activePromoterIds, userProfile?.id, toursVersion]);
 
   const [selectedTourId, setSelectedTourId] = useState<string>(() => promoterTours[0]?.id || '');
 
@@ -175,29 +211,84 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
     [promoterTours, selectedTourId]
   );
 
+  // Sync tourPackageManager scope to active user/promoter
+  useEffect(() => {
+    tourPackageManager.setScopeUser(userProfile?.id);
+  }, [userProfile?.id]);
+
   // Subscribe to shared tourPackageManager updates & initial cloud sync
   useEffect(() => {
     const bump = () => setToursVersion(v => v + 1);
     window.addEventListener('tour_manager_packages_updated', bump);
     window.addEventListener('tour_manager_package_saved', bump);
     tourPackageManager.pullFromCloud().then(bump).catch(() => {});
+    const unsubPromoterTours = tourPackageManager.subscribeToPromoterToursRealtime(
+      activePromoterId || userProfile?.id,
+      bump
+    );
     return () => {
       window.removeEventListener('tour_manager_packages_updated', bump);
       window.removeEventListener('tour_manager_package_saved', bump);
+      unsubPromoterTours();
     };
-  }, []);
+  }, [activePromoterId, userProfile?.id]);
 
-  // Promoter-owned single shows for the SINGLE SHOWS map mode
+  // Subscribe to active tour realtime updates (staged_tours_${tourId})
+  useEffect(() => {
+    if (!selectedTourId) return;
+    const bump = () => setToursVersion(v => v + 1);
+    return tourPackageManager.subscribeToTourRealtime(selectedTourId, bump);
+  }, [selectedTourId]);
+
+  // Promoter-owned single shows for the SINGLE SHOWS map mode (strictly excludes community band shows)
   const promoterSingleShows = useMemo(() => {
+    const promoterNameLower = promoterDisplayName.trim().toLowerCase();
     return (shows || []).filter((s: any) => {
       if (!s) return false;
-      if (s.is_community_submitted || s.source === 'community') return false;
-      const matchesPromoter =
-        (activePromoterId && (s.promoter_id === activePromoterId || s.creator_id === activePromoterId)) ||
-        (userProfile?.id && (s.creator_id === userProfile.id || s.promoter_id === userProfile.id));
-      return matchesPromoter || (!s.promoter_id && !s.creator_id);
+      if (
+        s.is_community_submitted === true ||
+        s.is_community_flyer === true ||
+        s.is_community === true ||
+        s.source === 'community' ||
+        s.source === 'events_directory'
+      ) {
+        return false;
+      }
+      const statusLower = String(s.status || '').toLowerCase();
+      if (statusLower === 'archived' || statusLower === 'deleted' || statusLower === 'canceled') {
+        return false;
+      }
+      if (
+        typeof s.id === 'string' &&
+        (s.id.startsWith('sh_comm_') || s.id.startsWith('evt_') || s.id.includes('df000'))
+      ) {
+        return false;
+      }
+      if (s.band_id && (s.band_id === 'community_hub' || String(s.band_id).startsWith('community'))) {
+        return false;
+      }
+
+      // Require explicit promoter ownership (`promoter_id` matching this promoter)
+      const rawPromoterId = String(s.promoter_id || '').trim();
+      const hasMatchingPromoterId = Boolean(rawPromoterId && activePromoterIds.has(rawPromoterId));
+      const rawPromoterName = String(s.promoter_name || s.organizer_promoter_name || '').trim().toLowerCase();
+      const hasMatchingPromoterName = Boolean(
+        rawPromoterName && promoterNameLower && rawPromoterName === promoterNameLower
+      );
+
+      // Explicitly block community-band shows that don't belong to this promoter
+      const showBandId = String(s.band_id || '').trim();
+      const showHeadlinerLower = String(s.headliner || s.band_name || '').trim().toLowerCase();
+      const belongsToCommunityBand =
+        (showBandId && communityBandIdSet.has(showBandId)) ||
+        (showHeadlinerLower && communityBandNameSet.has(showHeadlinerLower));
+      if (belongsToCommunityBand && !hasMatchingPromoterId && !hasMatchingPromoterName) {
+        return false;
+      }
+
+      return hasMatchingPromoterId || (rawPromoterId === 'promoter-direct' && hasMatchingPromoterName);
     });
-  }, [shows, activePromoterId, userProfile?.id]);
+  }, [shows, activePromoterIds, promoterDisplayName, communityBandIdSet, communityBandNameSet]);
 
   // Mapbox state
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -208,6 +299,7 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
   const [mapError, setMapError] = useState(false);
   const [isMapLoaded, setIsMapLoaded] = useState(false);
   const [showTokenConfig, setShowTokenConfig] = useState(false);
+  const [showMapLegend, setShowMapLegend] = useState(false);
   const [tokenDraft, setTokenDraft] = useState('');
   const [selectedMapStop, setSelectedMapStop] = useState<{
     tourTitle: string;
@@ -870,41 +962,41 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
   return (
     <div className="space-y-4">
       {/* TOP BAR: SINGLE SHOWS | TOUR PACKAGES MODE SWITCH + MAP CONTROLS */}
-      <div className="rounded-2xl border border-lime-500/30 bg-[#090b0e] overflow-hidden shadow-2xl">
-        <div className="px-4 py-3 border-b border-zinc-800/90 bg-zinc-950/90 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+      <div className="rounded-2xl border border-amber-500/25 bg-[#090a0f] overflow-hidden shadow-2xl">
+        <div className="px-3.5 py-2.5 border-b border-zinc-800/90 bg-[#0d1017] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
             {/* SINGLE SHOWS | TOUR PACKAGES Switch */}
             <div
               role="group"
               aria-label="Promoter routing view mode"
-              className="inline-flex items-center bg-black border border-zinc-800 rounded-xl p-1 font-mono text-[10px] font-black uppercase tracking-wider"
+              className="inline-flex items-center bg-black border border-zinc-800 rounded-xl p-1 font-mono text-[9.5px] sm:text-[10px] font-black uppercase tracking-wider shrink-0"
             >
               <button
                 type="button"
                 onClick={() => onModeChange('single')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                   mode === 'single'
-                    ? 'bg-[#ccff00] text-black shadow-[0_0_12px_rgba(204,255,0,0.35)]'
+                    ? 'bg-amber-400 text-black shadow-sm'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" />
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
                 <span>SINGLE SHOWS</span>
               </button>
               <button
                 type="button"
                 onClick={() => onModeChange('packages')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                   mode === 'packages'
-                    ? 'bg-[#ccff00] text-black shadow-[0_0_12px_rgba(204,255,0,0.35)]'
+                    ? 'bg-amber-400 text-black shadow-sm'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <Compass className="w-3.5 h-3.5" />
+                <Compass className="w-3.5 h-3.5 shrink-0" />
                 <span>TOUR PACKAGES</span>
                 <span
                   className={`px-1.5 py-0.5 rounded text-[9px] font-black ${
-                    mode === 'packages' ? 'bg-black/20 text-black' : 'bg-zinc-900 text-lime-400'
+                    mode === 'packages' ? 'bg-black/20 text-black' : 'bg-zinc-900 text-emerald-400'
                   }`}
                 >
                   {promoterTours.length}
@@ -916,7 +1008,7 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
               <button
                 type="button"
                 onClick={() => setShowInactiveTours(v => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border font-mono text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all ${
+                className={`px-2.5 py-1.5 rounded-lg border font-mono text-[9.5px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
                   showInactiveTours
                     ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                     : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
@@ -925,47 +1017,85 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
               >
                 {showInactiveTours ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                 <span>
-                  Canceled / Archived {hiddenInactiveCount > 0 ? `(${hiddenInactiveCount})` : ''}
+                  Archived {hiddenInactiveCount > 0 ? `(${hiddenInactiveCount})` : ''}
                 </span>
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {mode === 'packages' && (
               <>
                 <button
                   type="button"
                   onClick={handleSyncCloud}
                   disabled={isSyncing}
-                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 font-mono text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
+                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 font-mono text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-lime-400 ${isSyncing ? 'animate-spin' : ''}`} />
-                  <span>Sync</span>
+                  <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Sync</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsCreateOpen(v => !v)}
-                  className="px-3 py-1.5 rounded-lg bg-[#ccff00] hover:bg-lime-300 text-black font-mono text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_12px_rgba(204,255,0,0.25)]"
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-mono text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5 stroke-[3]" />
-                  <span>New Tour Package</span>
+                  <span>New Tour</span>
                 </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setShowMapLegend(v => !v)}
+              className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                showMapLegend
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400 hover:text-emerald-300'
+              }`}
+              title="Toggle Map Key & Layer Legend"
+            >
+              <Info className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => {
                 setTokenDraft(activeMapboxToken);
                 setShowTokenConfig(v => !v);
               }}
-              className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-lime-400 cursor-pointer transition-colors"
+              className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                showTokenConfig
+                  ? 'bg-amber-500/15 border-amber-500/45 text-amber-300'
+                  : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400 hover:text-amber-300'
+              }`}
               title="Configure Mapbox Access Token"
             >
               <KeyRound className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
+
+        {/* Compact Map Key / Legend Strip */}
+        {showMapLegend && (
+          <div className="px-4 py-2 bg-[#0b0e15] border-b border-zinc-800/80 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10px] font-mono text-zinc-300">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#ccff00] border border-black inline-block" />
+              Single Show Pin
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
+              Active Tour Route
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" />
+              Confirmed Stop
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-zinc-500 inline-block" />
+              Archived / Inactive
+            </span>
+          </div>
+        )}
 
         {/* Optional Mapbox Token Configuration Drawer */}
         {showTokenConfig && (
@@ -975,7 +1105,7 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
               value={tokenDraft}
               onChange={e => setTokenDraft(e.target.value)}
               placeholder="Paste Mapbox public token (pk.eyJ...)"
-              className="flex-1 min-w-[220px] bg-black border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-lime-400"
+              className="flex-1 min-w-[220px] bg-black border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-amber-400"
             />
             <button
               type="button"
@@ -990,7 +1120,7 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
                 setShowTokenConfig(false);
                 triggerNotification?.(trimmed ? 'Mapbox token updated.' : 'Mapbox token cleared.');
               }}
-              className="px-3 py-1.5 rounded-lg bg-lime-400 text-black font-mono text-[10px] font-black uppercase cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-mono text-[10px] font-black uppercase cursor-pointer"
             >
               Save Token
             </button>
@@ -1004,30 +1134,141 @@ export const PromoterTourPackagesView: React.FC<PromoterTourPackagesViewProps> =
           </div>
         )}
 
-        {/* MAPBOX ROUTING VIEWPORT */}
-        <div className="relative w-full h-[270px] sm:h-[320px] bg-black overflow-hidden">
+        {/* MAPBOX / INTERACTIVE VECTOR ROUTING VIEWPORT */}
+        <div className="relative w-full h-[260px] sm:h-[310px] bg-[#06080d] overflow-hidden">
           {activeMapboxToken && !mapError ? (
             <div ref={mapContainerRef} className="w-full h-full" />
           ) : (
-            <div className="relative w-full h-full bg-[#05070a] flex items-center justify-center">
+            <div className="relative w-full h-full bg-[#06080d] flex items-center justify-center">
               <UsMapOutlineBackground />
-              <div className="relative z-10 text-center px-4 py-3 rounded-xl bg-black/80 border border-zinc-800 backdrop-blur-sm max-w-sm">
-                <p className="font-mono text-[11px] font-black text-lime-400 uppercase tracking-wider">
-                  {mode === 'packages'
-                    ? `${promoterTours.length} Owned Tour Package${promoterTours.length === 1 ? '' : 's'} Ready`
-                    : `${promoterSingleShows.length} Promoter Single Show${promoterSingleShows.length === 1 ? '' : 's'}`}
-                </p>
-                <p className="font-mono text-[10px] text-zinc-400 mt-1">
-                  Configure a Mapbox public token via the key icon above to enable interactive 3D route legs.
-                </p>
-              </div>
+              {(() => {
+                // Project US lon/lat (-126..-66, 24..50) cleanly onto an interactive SVG overlay
+                const project = (lng: number, lat: number) => {
+                  const x = Math.min(94, Math.max(6, ((lng + 126) / 60) * 88 + 6));
+                  const y = Math.min(88, Math.max(14, ((50 - lat) / 26) * 74 + 14));
+                  return { x, y };
+                };
+
+                const packagePoints =
+                  mode === 'packages' && selectedTour
+                    ? sortedStopsWithLegs
+                        .filter((item) => item.geo)
+                        .map((item, idx) => ({
+                          key: item.stop.id || `stop-${idx}`,
+                          label: item.stop.city || item.stop.venueName,
+                          sub: `${item.stop.venueName} · ${item.stop.date}`,
+                          status: item.stop.status,
+                          stop: item.stop,
+                          tourTitle: selectedTour.title,
+                          colorHex: TOUR_LAYER_PALETTE[0]?.hex || '#f59e0b',
+                          ...project(item.geo!.lng, item.geo!.lat),
+                        }))
+                    : [];
+
+                const singlePoints =
+                  mode === 'single'
+                    ? promoterSingleShows.slice(0, 20).map((s: any, idx: number) => {
+                        const geo = resolveLocationCoordinates({
+                          city: s.city,
+                          state: s.state_province || s.state,
+                          venueName: s.venue || s.name,
+                          venueLat: s.venue_lat,
+                          venueLng: s.venue_lng,
+                          fallbackKey: `${s.city || ''} ${s.name || s.id}`,
+                          stopIndex: idx,
+                        });
+                        return {
+                          key: String(s.id || `single-${idx}`),
+                          label: s.city || s.venue || s.name || `Show ${idx + 1}`,
+                          sub: `${s.name || 'Show'} · ${s.date || 'TBA'}`,
+                          ...project(geo.lng, geo.lat),
+                        };
+                      })
+                    : [];
+
+                const hasPoints = packagePoints.length > 0 || singlePoints.length > 0;
+
+                return (
+                  <>
+                    <svg
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full z-10 pointer-events-none"
+                    >
+                      {packagePoints.length > 1 && (
+                        <polyline
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth="0.65"
+                          strokeDasharray="1.8 1.2"
+                          strokeOpacity="0.85"
+                          points={packagePoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                        />
+                      )}
+                    </svg>
+
+                    {packagePoints.map((pt, idx) => (
+                      <button
+                        key={pt.key}
+                        type="button"
+                        onClick={() =>
+                          setSelectedMapStop({
+                            tourTitle: pt.tourTitle,
+                            colorHex: pt.colorHex,
+                            stop: pt.stop,
+                          })
+                        }
+                        style={{ left: `${pt.x}%`, top: `${pt.y}%` }}
+                        title={pt.sub}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 z-20 group cursor-pointer flex flex-col items-center"
+                      >
+                        <span className="w-5 h-5 rounded-full bg-amber-400 text-black border-2 border-[#090a0f] font-mono text-[9px] font-black flex items-center justify-center shadow-[0_0_12px_rgba(245,158,11,0.55)] group-hover:scale-115 transition-transform">
+                          {idx + 1}
+                        </span>
+                        <span className="mt-0.5 px-1.5 py-0.5 rounded bg-black/85 border border-zinc-800 text-[8.5px] font-mono font-bold text-zinc-200 whitespace-nowrap">
+                          {pt.label}
+                        </span>
+                      </button>
+                    ))}
+
+                    {singlePoints.map((pt) => (
+                      <div
+                        key={pt.key}
+                        style={{ left: `${pt.x}%`, top: `${pt.y}%` }}
+                        title={pt.sub}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-auto"
+                      >
+                        <span className="w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#090a0f] shadow-[0_0_10px_rgba(16,185,129,0.6)]" />
+                        <span className="mt-0.5 px-1.5 py-0.5 rounded bg-black/80 border border-zinc-800 text-[8px] font-mono text-zinc-300 whitespace-nowrap">
+                          {pt.label}
+                        </span>
+                      </div>
+                    ))}
+
+                    {!hasPoints && (
+                      <div className="relative z-10 text-center px-4 py-3 rounded-xl bg-[#090a0f]/90 border border-zinc-800 backdrop-blur-sm max-w-sm">
+                        <p className="font-mono text-[11px] font-black text-amber-300 uppercase tracking-wider">
+                          {mode === 'packages'
+                            ? `${promoterTours.length} Owned Tour Package${promoterTours.length === 1 ? '' : 's'} Ready`
+                            : `${promoterSingleShows.length} Promoter Single Show${promoterSingleShows.length === 1 ? '' : 's'}`}
+                        </p>
+                        <p className="font-mono text-[10px] text-zinc-400 mt-1">
+                          {mode === 'packages'
+                            ? 'Plot stops below to visualize your routing legs and drive mileage live.'
+                            : 'Add shows with a city or venue to plot them on your routing map.'}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
 
           {/* Top-Left Live Layer Badge */}
           <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 pointer-events-none">
-            <span className="px-2.5 py-1 rounded-lg bg-black/85 border border-lime-500/40 text-lime-300 font-mono text-[9.5px] font-black uppercase tracking-wider backdrop-blur-md flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#ccff00] animate-pulse" />
+            <span className="px-2.5 py-1 rounded-lg bg-black/85 border border-emerald-500/40 text-emerald-300 font-mono text-[9.5px] font-black uppercase tracking-wider backdrop-blur-md flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               {mode === 'single'
                 ? `PROMOTER SINGLE SHOWS (${promoterSingleShows.length})`
                 : `PROMOTER TOUR PACKAGES (${promoterTours.length} OWNED)`}

@@ -35,7 +35,9 @@ const TIER_WEIGHTS: Record<SubscriptionTier, number> = {
   per_tour: 0,
   local_booking_agent: 1,
   regional_talent_buyer: 2,
+  promoter_power: 2,
   enterprise_network: 3,
+  promoter_enterprise: 3,
   single_festival_pass: 0
 };
 
@@ -49,7 +51,9 @@ const TIER_LABELS: Record<SubscriptionTier, string> = {
   per_tour: 'PER TOUR PASS',
   local_booking_agent: 'LOCAL BOOKING AGENT',
   regional_talent_buyer: 'REGIONAL TALENT BUYER',
+  promoter_power: 'REGIONAL TALENT BUYER',
   enterprise_network: 'ENTERPRISE NETWORK',
+  promoter_enterprise: 'ENTERPRISE NETWORK',
   single_festival_pass: 'SINGLE FESTIVAL PASS'
 };
 
@@ -61,9 +65,11 @@ const TIER_PRICE: Record<SubscriptionTier, string> = {
   enterprise_circuit: '$99/mo',
   per_show: '$5.99/show',
   per_tour: '$49.99/tour',
-  local_booking_agent: '$29.99/mo',
-  regional_talent_buyer: '$74.99/mo',
-  enterprise_network: '$149.99/mo',
+  local_booking_agent: '$19.99/mo',
+  regional_talent_buyer: '$49/mo',
+  promoter_power: '$49/mo',
+  enterprise_network: '$99/mo',
+  promoter_enterprise: '$99/mo',
   single_festival_pass: '$29.99/pass'
 };
 

@@ -1,16 +1,22 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { Band, GuestListItem } from '../types';
+import type { Band, GuestListItem, Show } from '../types';
 import {
   MASTER_VIP_LIST_ID,
+  buildGuestPassQrPayload,
   computeGuestAllocationStats,
   extractBandRosterNames,
   filterGuestsForBand,
   formatGuestListForDoorClipboard,
+  generateGuestPassToken,
   mergeGuestsIntoTargetList,
   normalizeGuestPassTier,
+  parseGuestPassQrInput,
   readScopedCompCap,
   readScopedMasterVipList,
   readScopedShowGuestlist,
+  resolveGuestPassShowMeta,
+  validateGuestDispatchEmail,
+  verifyAndCheckInGuestPassLocal,
   writeScopedCompCap,
   writeScopedMasterVipList,
   writeScopedShowGuestlist,
@@ -175,4 +181,110 @@ describe('Guest List Manager Upgrade helpers', () => {
     const emptyBand: Band = { id: 'empty_band', name: 'Solo Act', logo_url: '' };
     expect(extractBandRosterNames(emptyBand)).toEqual([]);
   });
+
+  it('generates verifiable QR payloads encoding guest_id, show_id, and unique token', () => {
+    const token = generateGuestPassToken('guest_901', 'show_505');
+    expect(token).toMatch(/^NXG-/);
+
+    const qrUrl = buildGuestPassQrPayload({
+      origin: 'https://thenexuscoreapp.com',
+      guestId: 'guest_901',
+      showId: 'show_505',
+      passToken: token,
+      bandName: 'Dying Fetus',
+      guestName: 'Alex Mercer',
+      showDate: '2026-11-18',
+      venueName: 'The Nile Theater (Mesa)',
+      passType: 'VIP / AAA',
+    });
+
+    const parsedUrl = new URL(qrUrl);
+    expect(parsedUrl.searchParams.get('guest_confirm')).toBe('1');
+    expect(parsedUrl.searchParams.get('guest_id')).toBe('guest_901');
+    expect(parsedUrl.searchParams.get('show_id')).toBe('show_505');
+    expect(parsedUrl.searchParams.get('token')).toBe(token);
+
+    const roundTrip = parseGuestPassQrInput(qrUrl);
+    expect(roundTrip).toEqual({
+      token,
+      guestId: 'guest_901',
+      showId: 'show_505',
+    });
+  });
+
+  it('resolves real linked venue and gig date instead of ADVANCE / Master VIP Advance fallbacks', () => {
+    const show: Show = {
+      id: 'show_nile_1',
+      created_at: '2026-01-01T00:00:00Z',
+      name: 'Autumn Slaughter Tour',
+      venue_name: 'The Nile Theater',
+      city: 'Mesa',
+      date: '2026-11-18',
+      status: 'Active',
+    };
+
+    const meta = resolveGuestPassShowMeta({
+      activeShow: show,
+      guest: { id: 'g_1', name: 'Devon', additional_count: 0 },
+      eligibleShows: [show],
+      isMasterVipMode: false,
+    });
+
+    expect(meta.isLinkedToShow).toBe(true);
+    expect(meta.showId).toBe('show_nile_1');
+    expect(meta.venueName).toBe('The Nile Theater (Mesa)');
+    expect(meta.showDate).toBe('2026-11-18');
+  });
+
+  it('blocks @example.com and invalid recipient emails while accepting real guest addresses', () => {
+    expect(validateGuestDispatchEmail('').valid).toBe(false);
+    expect(validateGuestDispatchEmail('alex@example.com').valid).toBe(false);
+    expect(validateGuestDispatchEmail('vip@EXAMPLE.ORG').valid).toBe(false);
+    expect(validateGuestDispatchEmail('user@test.com').valid).toBe(false);
+
+    const valid = validateGuestDispatchEmail('fan@obsidian-records.net');
+    expect(valid).toEqual({ valid: true, cleanEmail: 'fan@obsidian-records.net' });
+  });
+
+  it('flips guest status to checked_in on first QR verification and prevents duplicate reuse', () => {
+    const token = 'NXG-SHOW1-GUEST1-AABBCC112233';
+    const initialGuests: GuestListItem[] = [
+      {
+        id: 'guest_1',
+        show_id: 'show_1',
+        name: 'Kira Solis',
+        additional_count: 1,
+        access_type: 'VIP / AAA',
+        pass_token: token,
+        status: 'sent',
+        checked_in: false,
+      },
+    ];
+
+    const qrPayload = buildGuestPassQrPayload({
+      origin: 'https://thenexuscoreapp.com',
+      guestId: 'guest_1',
+      showId: 'show_1',
+      passToken: token,
+    });
+
+    // Wrong show rejection
+    const wrongShow = verifyAndCheckInGuestPassLocal(initialGuests, qrPayload, 'show_999');
+    expect(wrongShow.valid).toBe(false);
+    expect(wrongShow.status).toBe('wrong_show');
+
+    // First valid check-in flips status to checked_in
+    const firstScan = verifyAndCheckInGuestPassLocal(initialGuests, qrPayload, 'show_1');
+    expect(firstScan.valid).toBe(true);
+    expect(firstScan.status).toBe('checked_in');
+    expect(firstScan.guest?.checked_in).toBe(true);
+    expect(firstScan.guest?.status).toBe('checked_in');
+    expect(firstScan.guest?.checked_in_at).toBeTruthy();
+
+    // Second scan on the same pass must be blocked
+    const reuseAttempt = verifyAndCheckInGuestPassLocal(firstScan.updatedGuests, token, 'show_1');
+    expect(reuseAttempt.valid).toBe(false);
+    expect(reuseAttempt.status).toBe('already_scanned');
+  });
 });
+

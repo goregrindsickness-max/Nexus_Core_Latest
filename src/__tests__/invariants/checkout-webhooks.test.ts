@@ -455,8 +455,9 @@ describe('Invariant 5: Checkout Webhooks Signature Verification, Idempotency & O
     };
 
     await checkTierPrice('touring_pro', 1899);
-    await checkTierPrice('promoter_power', 8900);
-    await checkTierPrice('promoter_enterprise', 24900);
+    await checkTierPrice('local_booking_agent', 1999);
+    await checkTierPrice('promoter_power', 4900);
+    await checkTierPrice('promoter_enterprise', 9900);
 
     const badRes = await request(authApp)
       .post('/api/payments/create-billing-checkout')

@@ -3632,11 +3632,134 @@ showsRouter.post('/api/door-scan/:showId/:token/check-in', apiMutationLimiter, a
     const { data: ticket } = await lookupQuery.maybeSingle();
 
     if (!ticket) {
+      // Fallback: check guestlists access passes by pass_token or guest_id extracted from QR verification URL or raw token
+      let parsedToken = qrSecret;
+      let parsedGuestId = '';
+      if (qrSecret && (/^https?:\/\//i.test(qrSecret) || qrSecret.includes('guest_confirm=1') || qrSecret.includes('token='))) {
+        try {
+          const normalizedUrl = qrSecret.startsWith('http')
+            ? qrSecret
+            : `https://nexuscore.local/${qrSecret.replace(/^\/+/, '')}`;
+          const parsedUrl = new URL(normalizedUrl);
+          parsedToken = (parsedUrl.searchParams.get('token') || qrSecret).trim();
+          parsedGuestId = (parsedUrl.searchParams.get('guest_id') || '').trim();
+          const urlShowId = (parsedUrl.searchParams.get('show_id') || '').trim();
+          if (urlShowId && urlShowId !== '__master_vip__' && urlShowId !== showId) {
+            return res.status(409).json({
+              valid: false,
+              status: 'wrong_show',
+              headline: 'WRONG SHOW PASS',
+              message: 'This guestlist access pass is issued for a different show.',
+            });
+          }
+        } catch {
+          // treat as raw token string
+        }
+      }
+
+      let guestRow: any = null;
+      try {
+        if (parsedToken) {
+          const { data: byToken } = await sb
+            .from('guestlists')
+            .select('id, show_id, name, additional_count, access_type, pass_token, status, checked_in, checked_in_at')
+            .eq('show_id', showId)
+            .eq('pass_token', parsedToken)
+            .maybeSingle();
+          guestRow = byToken;
+        }
+        if (!guestRow && parsedGuestId) {
+          const { data: byId } = await sb
+            .from('guestlists')
+            .select('id, show_id, name, additional_count, access_type, pass_token, status, checked_in, checked_in_at')
+            .eq('show_id', showId)
+            .eq('id', parsedGuestId)
+            .maybeSingle();
+          if (byId && (!byId.pass_token || !parsedToken || byId.pass_token === parsedToken)) {
+            guestRow = byId;
+          }
+        }
+      } catch {
+        guestRow = null;
+      }
+
+      if (guestRow) {
+        if (guestRow.checked_in || guestRow.status === 'checked_in') {
+          return res.status(409).json({
+            valid: false,
+            status: 'already_scanned',
+            headline: 'ALREADY CHECKED IN',
+            message: `Guestlist pass for ${guestRow.name} was already scanned${guestRow.checked_in_at ? ` at ${new Date(guestRow.checked_in_at).toLocaleTimeString()}` : ''} and cannot be reused.`,
+            checkedInAt: guestRow.checked_in_at,
+            ticket: {
+              id: guestRow.id,
+              attendee_name: guestRow.name,
+              tier_name: guestRow.access_type || 'COMP',
+              status: 'checked_in',
+              checked_in_at: guestRow.checked_in_at,
+            },
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const { data: updatedGuest, error: guestUpdateErr } = await sb
+          .from('guestlists')
+          .update({
+            status: 'checked_in',
+            checked_in: true,
+            checked_in_at: nowIso,
+          })
+          .eq('id', guestRow.id)
+          .eq('show_id', showId)
+          .neq('status', 'checked_in')
+          .select('id, name, access_type, status, checked_in, checked_in_at')
+          .maybeSingle();
+
+        if (guestUpdateErr && (guestUpdateErr.code === '42703' || String(guestUpdateErr.message || '').includes('column'))) {
+          return res.json({
+            valid: true,
+            status: 'checked_in',
+            headline: 'VALID — GUEST CHECKED IN',
+            message: `${guestRow.name} admitted (${guestRow.access_type || 'COMP'}).`,
+            ticket: {
+              id: guestRow.id,
+              attendee_name: guestRow.name,
+              tier_name: guestRow.access_type || 'COMP',
+              status: 'checked_in',
+              checked_in_at: nowIso,
+            },
+          });
+        }
+
+        if (!updatedGuest) {
+          return res.status(409).json({
+            valid: false,
+            status: 'already_scanned',
+            headline: 'ALREADY CHECKED IN',
+            message: 'Guestlist pass was already checked in.',
+          });
+        }
+
+        return res.json({
+          valid: true,
+          status: 'checked_in',
+          headline: 'VALID — GUEST CHECKED IN',
+          message: `${updatedGuest.name} admitted (${updatedGuest.access_type || 'COMP'}).`,
+          ticket: {
+            id: updatedGuest.id,
+            attendee_name: updatedGuest.name,
+            tier_name: updatedGuest.access_type || 'COMP',
+            status: 'checked_in',
+            checked_in_at: updatedGuest.checked_in_at || nowIso,
+          },
+        });
+      }
+
       return res.status(404).json({
         valid: false,
         status: 'invalid',
         headline: 'INVALID TICKET',
-        message: 'QR code does not match any active ticket for this show (it may be fake or invalidated for resale).',
+        message: 'QR code does not match any active ticket or guestlist pass for this show.',
       });
     }
 
@@ -3740,6 +3863,211 @@ showsRouter.post('/api/door-scan/:showId/:token/check-in', apiMutationLimiter, a
   } catch (err: any) {
     console.error('[DOOR CHECK-IN ERROR]', err);
     return res.status(500).json({ error: err.message || 'Check-in failed.' });
+  }
+});
+
+// Authenticated guestlist token persistence & door check-in verification
+showsRouter.post('/api/guestlist/dispatch', requireAuth, apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    const {
+      guestId,
+      showId,
+      bandId,
+      passToken,
+      medium = 'sms',
+      email,
+      phone,
+    } = req.body || {};
+
+    if (!guestId) {
+      return res.status(400).json({ error: 'guestId is required.' });
+    }
+    if (!req.authUser!.isAdmin) {
+      if (!bandId) {
+        return res.status(403).json({ error: 'Forbidden: bandId is required.' });
+      }
+      const ownsBand = await assertBandOrEntityOwner(sb, req.authUser!, String(bandId));
+      if (!ownsBand) {
+        return res.status(403).json({ error: 'Forbidden: Not authorized for this band.' });
+      }
+    }
+
+    const token =
+      typeof passToken === 'string' && passToken.trim()
+        ? passToken.trim()
+        : `NXG-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+    const passSentAt = new Date().toISOString();
+
+    if (sb && showId && showId !== '__master_vip__') {
+      const fullPatch: Record<string, any> = {
+        pass_token: token,
+        pass_sent_at: passSentAt,
+        status: 'sent',
+        confirmed_sent: true,
+        confirmed_sent_at: passSentAt,
+        confirmed_sent_via: medium === 'email' ? 'email' : 'sms',
+        ...(email ? { email: String(email).trim() } : {}),
+        ...(phone ? { phone: String(phone).trim() } : {}),
+      };
+      const { error } = await sb
+        .from('guestlists')
+        .update(fullPatch)
+        .eq('id', String(guestId));
+      if (error && (error.code === '42703' || String(error.message || '').includes('column'))) {
+        await sb
+          .from('guestlists')
+          .update({
+            confirmed_sent: true,
+            confirmed_sent_at: passSentAt,
+            confirmed_sent_via: medium === 'email' ? 'email' : 'sms',
+            ...(email ? { email: String(email).trim() } : {}),
+            ...(phone ? { phone: String(phone).trim() } : {}),
+          })
+          .eq('id', String(guestId));
+      }
+    }
+
+    return res.json({
+      success: true,
+      passToken: token,
+      passSentAt,
+      status: 'sent',
+    });
+  } catch (err: any) {
+    console.error('[GUESTLIST DISPATCH ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Failed to dispatch guest pass.' });
+  }
+});
+
+showsRouter.post('/api/guestlist/verify-checkin', requireAuth, apiMutationLimiter, async (req, res) => {
+  try {
+    const sb = getSupabaseService();
+    if (!sb) {
+      return res.status(503).json({ error: 'Database unavailable.' });
+    }
+
+    const { showId, bandId, qrInput, guestId: bodyGuestId, passToken: bodyPassToken } = req.body || {};
+    if (!req.authUser!.isAdmin && bandId) {
+      const ownsBand = await assertBandOrEntityOwner(sb, req.authUser!, String(bandId));
+      if (!ownsBand) {
+        return res.status(403).json({ error: 'Forbidden: Not authorized to verify check-in for this band.' });
+      }
+    }
+
+    let lookupToken = typeof bodyPassToken === 'string' ? bodyPassToken.trim() : '';
+    let lookupGuestId = typeof bodyGuestId === 'string' ? bodyGuestId.trim() : '';
+    const rawQr = typeof qrInput === 'string' ? qrInput.trim() : '';
+
+    if (rawQr) {
+      if (/^https?:\/\//i.test(rawQr) || rawQr.includes('guest_confirm=1') || rawQr.includes('token=')) {
+        try {
+          const normalized = rawQr.startsWith('http')
+            ? rawQr
+            : `https://nexuscore.local/${rawQr.replace(/^\/+/, '')}`;
+          const parsed = new URL(normalized);
+          lookupToken = (parsed.searchParams.get('token') || lookupToken || rawQr).trim();
+          lookupGuestId = (parsed.searchParams.get('guest_id') || lookupGuestId).trim();
+          const qrShowId = (parsed.searchParams.get('show_id') || '').trim();
+          if (showId && qrShowId && qrShowId !== '__master_vip__' && qrShowId !== showId) {
+            return res.status(409).json({
+              valid: false,
+              status: 'wrong_show',
+              message: 'This QR pass belongs to a different show date.',
+            });
+          }
+        } catch {
+          lookupToken = lookupToken || rawQr;
+        }
+      } else {
+        lookupToken = lookupToken || rawQr;
+      }
+    }
+
+    if (!lookupToken && !lookupGuestId) {
+      return res.status(400).json({ error: 'Provide a QR pass token or guestId.' });
+    }
+
+    let guestRow: any = null;
+    if (lookupToken) {
+      let q = sb
+        .from('guestlists')
+        .select('id, show_id, name, additional_count, access_type, pass_token, status, checked_in, checked_in_at')
+        .eq('pass_token', lookupToken);
+      if (showId && showId !== '__master_vip__') q = q.eq('show_id', String(showId));
+      const { data } = await q.maybeSingle();
+      guestRow = data;
+    }
+
+    if (!guestRow && lookupGuestId) {
+      let q = sb
+        .from('guestlists')
+        .select('id, show_id, name, additional_count, access_type, pass_token, status, checked_in, checked_in_at')
+        .eq('id', lookupGuestId);
+      if (showId && showId !== '__master_vip__') q = q.eq('show_id', String(showId));
+      const { data } = await q.maybeSingle();
+      if (data && (!data.pass_token || !lookupToken || data.pass_token === lookupToken)) {
+        guestRow = data;
+      }
+    }
+
+    if (!guestRow) {
+      return res.status(404).json({
+        valid: false,
+        status: 'not_found',
+        message: 'Guest pass not found for this show.',
+      });
+    }
+
+    if (guestRow.checked_in || guestRow.status === 'checked_in') {
+      return res.status(409).json({
+        valid: false,
+        status: 'already_scanned',
+        message: `${guestRow.name} was already checked in — pass reuse blocked.`,
+        checkedInAt: guestRow.checked_in_at,
+        guest: guestRow,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: updated, error: updErr } = await sb
+      .from('guestlists')
+      .update({
+        status: 'checked_in',
+        checked_in: true,
+        checked_in_at: nowIso,
+      })
+      .eq('id', guestRow.id)
+      .neq('status', 'checked_in')
+      .select('id, show_id, name, additional_count, access_type, pass_token, status, checked_in, checked_in_at')
+      .maybeSingle();
+
+    if (updErr && (updErr.code === '42703' || String(updErr.message || '').includes('column'))) {
+      return res.json({
+        valid: true,
+        status: 'checked_in',
+        message: `${guestRow.name} checked in.`,
+        guest: { ...guestRow, status: 'checked_in', checked_in: true, checked_in_at: nowIso },
+      });
+    }
+
+    if (!updated) {
+      return res.status(409).json({
+        valid: false,
+        status: 'already_scanned',
+        message: `${guestRow.name} was already checked in — pass reuse blocked.`,
+      });
+    }
+
+    return res.json({
+      valid: true,
+      status: 'checked_in',
+      message: `${updated.name} verified & checked in.`,
+      guest: updated,
+    });
+  } catch (err: any) {
+    console.error('[GUESTLIST CHECK-IN ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Check-in verification failed.' });
   }
 });
 

@@ -1,14 +1,34 @@
 import React, { useMemo, useState } from 'react';
-import { X, Copy, Printer, Send, CheckCircle2, FileText, MapPin, Clock, Wifi, Car, Phone } from 'lucide-react';
+import {
+  X,
+  Copy,
+  Printer,
+  Send,
+  CheckCircle2,
+  FileText,
+  MapPin,
+  Clock,
+  Wifi,
+  Car,
+  Phone,
+  Download,
+} from 'lucide-react';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { Offer, UserProfile } from '../../../types';
 import {
   useLocalePreferences,
-  formatClockTime,
+  formatDateWithPreference,
+  formatTimeRangeWithPreference,
   formatTimezoneShort,
-  TimeFormat,
 } from '../../../utils/localePreferences';
+import {
+  generateFinancialPdfBlob,
+  triggerReportPrint,
+  triggerSafeFileDownload,
+} from '../../../utils/financeExport';
+import { ADVANCING_CHECKLIST_ITEMS, ShowAdvancingRecord } from './PromoterAdvancingModal';
+import { ShowGuestListRecord } from './PromoterGuestListModal';
 
 export interface CompiledDaySheet {
   event_id: string;
@@ -55,19 +75,6 @@ interface PromoterDaySheetModalProps {
   triggerNotification?: (msg: string) => void;
 }
 
-function formatScheduleTime(timeStr: string | undefined, timeFormat: TimeFormat): string {
-  if (!timeStr) return 'TBA';
-  const clean = String(timeStr).trim();
-  if (!clean) return 'TBA';
-  if (clean.includes('-')) {
-    return clean
-      .split('-')
-      .map((part) => formatScheduleTime(part.trim(), timeFormat))
-      .join(' - ');
-  }
-  return formatClockTime(clean, timeFormat);
-}
-
 export default function PromoterDaySheetModal({
   isOpen,
   onClose,
@@ -83,9 +90,11 @@ export default function PromoterDaySheetModal({
   const [copied, setCopied] = useState(false);
   const [pushing, setPushing] = useState(false);
   const [pushedCount, setPushedCount] = useState<number | null>(null);
-  const showTimezone = eventData?.original?.timezone || eventData?.timezone || activeVenue?.timezone || localePrefs.timezone;
+  const showTimezone =
+    eventData?.original?.timezone || eventData?.timezone || activeVenue?.timezone || localePrefs.timezone;
   const tzBadge = formatTimezoneShort(showTimezone);
-  const fmtClock = (t?: string) => formatScheduleTime(t, localePrefs.timeFormat);
+  const fmtClock = (t?: string) => formatTimeRangeWithPreference(t, localePrefs.timeFormat) || 'TBA';
+  const fmtDate = (d?: string) => formatDateWithPreference(d, localePrefs.dateFormat, 'numeric') || d || '';
 
   const daySheet = useMemo<CompiledDaySheet | null>(() => {
     if (!eventData) return null;
@@ -98,9 +107,11 @@ export default function PromoterDaySheetModal({
     const eventDate = eventData.dateString || orig.date || new Date().toISOString().split('T')[0];
 
     const venueName = eventData.venueName || orig.venue_name || orig.venue || venueObj?.name || 'Venue TBA';
-    const venueAddress = orig.venue_address || venueObj?.address || userProfile?.promoter_metadata?.street_address || 'Address TBA';
+    const venueAddress =
+      orig.venue_address || venueObj?.address || userProfile?.promoter_metadata?.street_address || 'Address TBA';
     const city = orig.city || venueObj?.city || userProfile?.promoter_metadata?.city || '';
-    const state = orig.state_province || orig.state || venueObj?.state || venueObj?.state_province || userProfile?.promoter_metadata?.state || '';
+    const state =
+      orig.state_province || orig.state || venueObj?.state || venueObj?.state_province || userProfile?.promoter_metadata?.state || '';
     const cityState = [city, state].filter(Boolean).join(', ') || 'Location TBA';
     const capacity = orig.capacity || venueObj?.capacity || 'TBA';
 
@@ -130,21 +141,24 @@ export default function PromoterDaySheetModal({
       (userProfile as any)?.phone ||
       userProfile?.promoter_metadata?.phone ||
       venueObj?.phone ||
-      'Available via Nexus Direct';
+      'Available via Direct Message';
     const fohContact =
       venueObj?.foh_contact ||
       userProfile?.promoter_metadata?.foh_contact ||
       `${promoterName} (Production Desk)`;
 
-    // Compile running order from lineup + matching offers
     const rawLineup: any[] = Array.isArray(orig.lineup) ? orig.lineup : [];
     const matchingOffers = (offers || []).filter((o) => {
       if (o.event_id && o.event_id === eventId) return true;
-      if (o.date && o.date === eventDate && venueName && (o.venue_name || '').toLowerCase().includes(venueName.toLowerCase())) return true;
+      if (o.date && o.date === eventDate && venueName && (o.venue_name || '').toLowerCase().includes(venueName.toLowerCase()))
+        return true;
       return false;
     });
 
-    const runningMap = new Map<string, { band_id: string; band_name: string; set_time: string; load_in: string; stage: string; status: string }>();
+    const runningMap = new Map<
+      string,
+      { band_id: string; band_name: string; set_time: string; load_in: string; stage: string; status: string }
+    >();
 
     rawLineup.forEach((act: any) => {
       const bName = act.band_name || act.custom_name || act.name || 'TBA Act';
@@ -220,13 +234,40 @@ export default function PromoterDaySheetModal({
     };
   }, [eventData, activeVenue, userProfile, offers]);
 
+  const opsSnapshots = useMemo(() => {
+    if (!daySheet) return { guestSpots: 0, guestCap: 0, advDone: 0, advTotal: 0 };
+    const orig = eventData?.original || eventData || {};
+    let guest: ShowGuestListRecord | null = orig?.guest_list_data || null;
+    let adv: ShowAdvancingRecord | null = orig?.advancing_data || null;
+    try {
+      if (!guest) {
+        const gRaw = localStorage.getItem(`nexus_show_guestlist_${daySheet.event_id}`);
+        if (gRaw) guest = JSON.parse(gRaw);
+      }
+      if (!adv) {
+        const aRaw = localStorage.getItem(`nexus_show_advancing_${daySheet.event_id}`);
+        if (aRaw) adv = JSON.parse(aRaw);
+      }
+    } catch {
+      // ignore
+    }
+    const guestSpots = (guest?.entries || []).reduce((s, e) => s + 1 + (e.plusOnes || 0), 0);
+    const guestCap = guest?.comp_cap || 0;
+    const advTotal = (adv?.acts || []).length * ADVANCING_CHECKLIST_ITEMS.length;
+    const advDone = (adv?.acts || []).reduce(
+      (s, a) => s + ADVANCING_CHECKLIST_ITEMS.filter((i) => a.checks?.[i.key]).length,
+      0
+    );
+    return { guestSpots, guestCap, advDone, advTotal };
+  }, [daySheet, eventData]);
+
   if (!isOpen || !daySheet) return null;
 
   const buildPlainText = (): string => {
     const lines = [
       `==========================================`,
       `DAY SHEET & TECH PACK — ${daySheet.event_name.toUpperCase()}`,
-      `DATE: ${daySheet.date}`,
+      `DATE: ${fmtDate(daySheet.date)}`,
       `==========================================`,
       ``,
       `VENUE & LOGISTICS`,
@@ -245,7 +286,7 @@ export default function PromoterDaySheetModal({
       ...(daySheet.running_order.length > 0
         ? daySheet.running_order.map(
             (act, idx) =>
-              `${idx + 1}. ${act.band_name} | Set: ${fmtClock(act.set_time)} | Load-In: ${fmtClock(act.load_in)} | Stage: ${act.stage} [${act.status.toUpperCase()}]`
+              `${idx + 1}. ${act.band_name} | Set: ${fmtClock(act.set_time)} | Load-In: ${fmtClock(act.load_in)} | Stage: ${act.stage} (${act.status.toUpperCase()})`
           )
         : ['No acts scheduled yet.']),
       ``,
@@ -266,17 +307,69 @@ export default function PromoterDaySheetModal({
     try {
       await navigator.clipboard.writeText(buildPlainText());
       setCopied(true);
-      triggerNotification?.('Day Sheet copied to clipboard!');
+      triggerNotification?.('Day Sheet copied to clipboard.');
       setTimeout(() => setCopied(false), 2200);
-    } catch (_) {
+    } catch {
       triggerNotification?.('Could not access clipboard.');
     }
   };
 
+  const handleExportPdf = async () => {
+    const safeBase = (daySheet.event_name || 'day_sheet').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const blob = generateFinancialPdfBlob({
+      bandName: daySheet.event_name,
+      reportType: 'DAY_SHEET_AND_TECH_PACK',
+      currency: localePrefs.currency,
+      footerText: `${daySheet.promoter_name} • Official Production Day Sheet • ${fmtDate(daySheet.date)}`,
+      sections: [
+        {
+          title: 'Venue & Contacts',
+          lines: [
+            `Venue: ${daySheet.venue_name} (${daySheet.city_state})`,
+            `Address: ${daySheet.venue_address}   |   Capacity: ${daySheet.capacity}`,
+            `Promoter: ${daySheet.promoter_name} (${daySheet.promoter_email || 'N/A'}) | ${daySheet.promoter_phone}`,
+            `FOH / Production: ${daySheet.foh_contact}`,
+          ],
+        },
+        {
+          title: `Master Schedule${tzBadge ? ` (${tzBadge})` : ''}`,
+          lines: [
+            `Load-In: ${fmtClock(daySheet.load_in_time)}   |   Soundcheck: ${fmtClock(daySheet.soundcheck_time)}`,
+            `Doors: ${fmtClock(daySheet.doors_time)}   |   Show Start: ${fmtClock(daySheet.show_start_time)}   |   Curfew: ${fmtClock(daySheet.curfew_time)}`,
+          ],
+        },
+        {
+          title: 'Running Order',
+          lines:
+            daySheet.running_order.length > 0
+              ? daySheet.running_order.map(
+                  (act, idx) =>
+                    `${idx + 1}. ${act.band_name} — Set: ${fmtClock(act.set_time)} | Load-In: ${fmtClock(act.load_in)} | ${act.stage}`
+                )
+              : ['No acts scheduled yet.'],
+        },
+        {
+          title: 'Wi-Fi, Parking, Hospitality & Tech',
+          lines: [
+            `Wi-Fi: ${daySheet.wifi_network} / Pass: ${daySheet.wifi_password}`,
+            `Parking / Load-In: ${daySheet.parking_notes}`,
+            `Hospitality: ${daySheet.hospitality_notes}`,
+            `Audio / Backline: ${daySheet.tech_notes}`,
+          ],
+        },
+      ],
+    });
+    await triggerSafeFileDownload({
+      content: blob,
+      filename: `daysheet_${safeBase}_${daySheet.date}.pdf`,
+      mimeType: 'application/pdf',
+      plainTextFallback: buildPlainText(),
+      triggerNotification,
+    });
+  };
+
   const handlePrint = () => {
-    try {
-      window.print();
-    } catch (_) {}
+    triggerReportPrint(triggerNotification, handleExportPdf);
   };
 
   const handlePushToConfirmedBands = async () => {
@@ -285,15 +378,15 @@ export default function PromoterDaySheetModal({
       const pushedAt = new Date().toISOString();
       const eventUuid = ensureUUID(daySheet.event_id);
 
-      // Persist local mirror for instant band + promoter hydration
       try {
         localStorage.setItem(`nexus_event_daysheet_${daySheet.event_id}`, JSON.stringify(daySheet));
         localStorage.setItem(`nexus_event_daysheet_${eventUuid}`, JSON.stringify(daySheet));
-      } catch (_) {}
+      } catch {
+        // ignore
+      }
 
       const supabase = getSupabase();
       if (supabase) {
-        // 1. Update event record in `shows`
         await executeWithSchemaResilience(
           (payload) => supabase.from('shows').update(payload).eq('id', eventUuid),
           {
@@ -313,7 +406,6 @@ export default function PromoterDaySheetModal({
         invalidateSupabaseQueryCache('shows:');
       }
 
-      // 2. Identify confirmed/accepted bands (fallback to all lineup bands if none explicitly marked accepted yet)
       const acceptedActs = daySheet.running_order.filter(
         (a) => a.status === 'accepted' || a.status === 'confirmed' || a.status === 'Active'
       );
@@ -329,7 +421,6 @@ export default function PromoterDaySheetModal({
         const targetBandId = act.band_id || matchedBand?.id || '';
         const targetUserId = matchedBand?.user_id || matchedBand?.owner_id || targetBandId;
 
-        // Store band-scoped day sheet mirror so Band EVENTS tab shows it immediately
         if (targetBandId) {
           try {
             const key = `nexus_band_daysheets_${targetBandId}`;
@@ -338,11 +429,12 @@ export default function PromoterDaySheetModal({
             existingMap[daySheet.event_id] = daySheet;
             existingMap[`${daySheet.date}_${daySheet.venue_name.toLowerCase()}`] = daySheet;
             localStorage.setItem(key, JSON.stringify(existingMap));
-          } catch (_) {}
+          } catch {
+            // ignore
+          }
         }
 
         if (supabase && targetBandId) {
-          // Update any matching band-owned show row for the same date & band
           try {
             const { data: bandShows } = await supabase
               .from('shows')
@@ -372,9 +464,10 @@ export default function PromoterDaySheetModal({
               }
               invalidateSupabaseQueryCache('shows:');
             }
-          } catch (_) {}
+          } catch {
+            // ignore
+          }
 
-          // Send notification + Day Sheet reference to the band
           if (targetUserId && !String(targetUserId).startsWith('external_')) {
             try {
               await executeWithSchemaResilience(
@@ -387,7 +480,7 @@ export default function PromoterDaySheetModal({
                   category: 'DAY SHEET',
                   type: 'day_sheet',
                   title: `Day Sheet Ready: ${daySheet.event_name}`,
-                  message: `${daySheet.promoter_name} pushed the finalized Day Sheet & Tech Pack for ${daySheet.event_name} (${daySheet.date}). Load-In: ${fmtClock(act.load_in || daySheet.load_in_time)} • Set: ${fmtClock(act.set_time)}.`,
+                  message: `${daySheet.promoter_name} pushed the finalized Day Sheet & Tech Pack for ${daySheet.event_name} (${fmtDate(daySheet.date)}). Load-In: ${fmtClock(act.load_in || daySheet.load_in_time)} · Set: ${fmtClock(act.set_time)}.`,
                   reference_id: eventUuid,
                   data: daySheet,
                   is_read: false,
@@ -407,7 +500,7 @@ export default function PromoterDaySheetModal({
       window.dispatchEvent(new CustomEvent('nexus_daysheet_pushed', { detail: daySheet }));
       setPushedCount(notified);
       triggerNotification?.(
-        `📋 Day Sheet saved & pushed to ${notified} band${notified === 1 ? '' : 's'} on the bill!`
+        `Day Sheet saved & pushed to ${notified} band${notified === 1 ? '' : 's'} on the bill.`
       );
     } finally {
       setPushing(false);
@@ -421,29 +514,31 @@ export default function PromoterDaySheetModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl bg-[#090b0e] border-2 border-yellow-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-2xl bg-[#090a0f] border border-amber-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
-        <div className="h-1 bg-gradient-to-r from-yellow-500 via-amber-400 to-yellow-600" />
+        <div className="h-1 bg-gradient-to-r from-amber-500 via-yellow-400 to-emerald-400" />
 
         {/* Modal Header */}
-        <div className="px-5 py-4 bg-zinc-950 border-b border-zinc-900 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 bg-[#0d1017] border-b border-zinc-800/80 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 shrink-0">
+            <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 shrink-0">
               <FileText className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <span className="text-[9px] text-yellow-500 uppercase tracking-widest font-black block">
-                DAY SHEET &amp; TECH PACK
+              <span className="text-[9.5px] text-amber-400 uppercase tracking-widest font-black block">
+                Day Sheet &amp; Tech Pack
               </span>
-              <h3 className="text-sm sm:text-base font-black text-white uppercase tracking-wider truncate">
-                {daySheet.event_name}
+              <h3 className="text-sm sm:text-base font-black text-white tracking-tight truncate">
+                {daySheet.event_name}{' '}
+                <span className="text-zinc-400 text-xs font-normal">· {fmtDate(daySheet.date)}</span>
               </h3>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+            aria-label="Close day sheet"
+            className="p-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -451,57 +546,86 @@ export default function PromoterDaySheetModal({
 
         {/* Scrollable Body */}
         <div className="p-5 overflow-y-auto space-y-4 text-left flex-1">
-          {/* Venue + Date Header Strip */}
+          {/* Live Ops Readiness Line */}
+          {(opsSnapshots.guestCap > 0 || opsSnapshots.advTotal > 0) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-zinc-400 bg-black/60 border border-zinc-800/80 rounded-xl px-3.5 py-2 tabular-nums">
+              {opsSnapshots.advTotal > 0 && (
+                <span>
+                  Advancing:{' '}
+                  <strong className="text-amber-300">
+                    {opsSnapshots.advDone}/{opsSnapshots.advTotal}
+                  </strong>
+                </span>
+              )}
+              {opsSnapshots.guestCap > 0 && (
+                <span>
+                  Guest List Comps:{' '}
+                  <strong className="text-emerald-300">
+                    {opsSnapshots.guestSpots}/{opsSnapshots.guestCap}
+                  </strong>
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Venue + Contacts */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="bg-black/60 border border-zinc-800 rounded-xl p-3.5 space-y-1">
-              <div className="text-[9px] text-yellow-500 uppercase tracking-widest font-black flex items-center gap-1.5">
-                <MapPin className="w-3 h-3" /> VENUE COORDINATES
+            <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-3.5 space-y-1">
+              <div className="text-[9.5px] text-amber-400 uppercase tracking-widest font-black flex items-center gap-1.5">
+                <MapPin className="w-3 h-3" /> Venue Details
               </div>
               <div className="text-xs font-black text-white uppercase">{daySheet.venue_name}</div>
               <div className="text-[11px] text-zinc-400 font-sans">{daySheet.venue_address}</div>
-              <div className="text-[10px] text-zinc-500 uppercase">
-                {daySheet.city_state} • CAP: <span className="text-yellow-400 font-bold">{daySheet.capacity}</span>
+              <div className="text-[10px] text-zinc-400 uppercase tabular-nums">
+                {daySheet.city_state} · Cap: <span className="text-amber-300 font-bold">{daySheet.capacity}</span>
               </div>
             </div>
 
-            <div className="bg-black/60 border border-zinc-800 rounded-xl p-3.5 space-y-1">
-              <div className="text-[9px] text-yellow-500 uppercase tracking-widest font-black flex items-center gap-1.5">
-                <Phone className="w-3 h-3" /> PRODUCTION &amp; FOH CONTACTS
+            <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-3.5 space-y-1">
+              <div className="text-[9.5px] text-amber-400 uppercase tracking-widest font-black flex items-center gap-1.5">
+                <Phone className="w-3 h-3" /> Production &amp; FOH Contacts
               </div>
               <div className="text-xs font-black text-white uppercase">{daySheet.promoter_name}</div>
-              <div className="text-[10px] text-zinc-400 truncate">{daySheet.promoter_email || 'No email set'}</div>
-              <div className="text-[10px] text-zinc-400">FOH: <span className="text-zinc-200">{daySheet.foh_contact}</span></div>
-              <div className="text-[10px] text-zinc-500">Phone: <span className="text-yellow-400">{daySheet.promoter_phone}</span></div>
+              <div className="text-[10.5px] text-zinc-400 truncate">{daySheet.promoter_email || 'No email set'}</div>
+              <div className="text-[10.5px] text-zinc-400">
+                FOH: <span className="text-zinc-200">{daySheet.foh_contact}</span>
+              </div>
+              <div className="text-[10.5px] text-zinc-500">
+                Phone: <span className="text-amber-300">{daySheet.promoter_phone}</span>
+              </div>
             </div>
           </div>
 
           {/* Master Production Timeline */}
-          <div className="bg-zinc-950 border border-yellow-500/20 rounded-xl p-4">
-            <div className="text-[10px] text-yellow-400 uppercase tracking-widest font-black mb-3 flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> MASTER SCHEDULE {tzBadge ? <span className="text-[9px] text-zinc-400 font-normal">({tzBadge})</span> : null}</span>
-              <span className="text-zinc-400">{daySheet.date}</span>
+          <div className="bg-[#0d1017] border border-amber-500/25 rounded-xl p-4">
+            <div className="text-[10px] text-amber-400 uppercase tracking-widest font-black mb-3 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5" /> Master Schedule{' '}
+                {tzBadge ? <span className="text-[9px] text-zinc-400 font-normal">({tzBadge})</span> : null}
+              </span>
+              <span className="text-zinc-400 tabular-nums">{fmtDate(daySheet.date)}</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
               {[
-                { label: 'LOAD-IN', value: fmtClock(daySheet.load_in_time) },
-                { label: 'SOUNDCHECK', value: fmtClock(daySheet.soundcheck_time) },
-                { label: 'DOORS', value: fmtClock(daySheet.doors_time) },
-                { label: 'SHOW START', value: fmtClock(daySheet.show_start_time) },
-                { label: 'CURFEW', value: fmtClock(daySheet.curfew_time) },
+                { label: 'Load-In', value: fmtClock(daySheet.load_in_time) },
+                { label: 'Soundcheck', value: fmtClock(daySheet.soundcheck_time) },
+                { label: 'Doors', value: fmtClock(daySheet.doors_time) },
+                { label: 'Show Start', value: fmtClock(daySheet.show_start_time) },
+                { label: 'Curfew', value: fmtClock(daySheet.curfew_time) },
               ].map((slot) => (
-                <div key={slot.label} className="bg-black border border-zinc-800 rounded-lg p-2">
-                  <div className="text-[8px] text-zinc-500 uppercase font-bold tracking-widest">{slot.label}</div>
-                  <div className="text-[11px] font-black text-yellow-300 mt-0.5">{slot.value}</div>
+                <div key={slot.label} className="bg-black/80 border border-zinc-800 rounded-lg p-2">
+                  <div className="text-[8.5px] text-zinc-500 uppercase font-bold tracking-wider">{slot.label}</div>
+                  <div className="text-[11px] font-black text-amber-300 mt-0.5 tabular-nums">{slot.value}</div>
                 </div>
               ))}
             </div>
           </div>
 
           {/* Running Order */}
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 space-y-2.5">
+          <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-4 space-y-2.5">
             <div className="text-[10px] text-zinc-400 uppercase tracking-widest font-black flex items-center justify-between">
-              <span>RUNNING ORDER ({daySheet.running_order.length} ACTS)</span>
-              <span className="text-[9px] text-zinc-500">BILL ORDER</span>
+              <span>Running Order ({daySheet.running_order.length} Acts)</span>
+              <span className="text-[9px] text-zinc-500">Bill Order</span>
             </div>
             {daySheet.running_order.length === 0 ? (
               <div className="text-[11px] text-zinc-500 py-3 text-center border border-dashed border-zinc-800 rounded-lg">
@@ -512,21 +636,23 @@ export default function PromoterDaySheetModal({
                 {daySheet.running_order.map((act, i) => (
                   <div
                     key={`${act.band_id || act.band_name}-${i}`}
-                    className="flex flex-wrap items-center justify-between gap-2 bg-black border border-zinc-900 rounded-lg px-3 py-2 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 bg-black/70 border border-zinc-800/80 rounded-lg px-3 py-2 text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[10px] font-black text-yellow-500 w-5">{i + 1}.</span>
+                      <span className="text-[10px] font-black text-amber-400 w-5 tabular-nums">{i + 1}.</span>
                       <span className="font-black text-white uppercase truncate">{act.band_name}</span>
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 uppercase">
-                        {act.stage}
-                      </span>
+                      <span className="text-[9.5px] text-zinc-500 uppercase">· {act.stage}</span>
                     </div>
-                    <div className="flex items-center gap-3 text-[10px]">
-                      <span className="text-zinc-400">Load-In: <strong className="text-zinc-200">{fmtClock(act.load_in)}</strong></span>
-                      <span className="text-yellow-400 font-bold">Set: {fmtClock(act.set_time)}</span>
-                      <span className={`text-[8.5px] uppercase px-1.5 py-0.5 rounded font-bold ${
-                        act.status === 'accepted' ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-500/30' : 'bg-amber-950/40 text-amber-400 border border-amber-500/30'
-                      }`}>
+                    <div className="flex items-center gap-3 text-[10px] tabular-nums">
+                      <span className="text-zinc-400">
+                        Load-In: <strong className="text-zinc-200">{fmtClock(act.load_in)}</strong>
+                      </span>
+                      <span className="text-amber-300 font-bold">Set: {fmtClock(act.set_time)}</span>
+                      <span
+                        className={`text-[9px] uppercase font-bold ${
+                          act.status === 'accepted' ? 'text-emerald-400' : 'text-amber-400'
+                        }`}
+                      >
                         {act.status}
                       </span>
                     </div>
@@ -538,20 +664,26 @@ export default function PromoterDaySheetModal({
 
           {/* Wi-Fi, Parking, Hospitality, Tech Specs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
-            <div className="bg-black/60 border border-zinc-800 rounded-xl p-3 space-y-1">
-              <div className="text-[9px] text-amber-400 uppercase font-black tracking-widest flex items-center gap-1.5">
-                <Wifi className="w-3 h-3" /> WI-FI &amp; HOSPITALITY
+            <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-3.5 space-y-1">
+              <div className="text-[9.5px] text-amber-400 uppercase font-black tracking-widest flex items-center gap-1.5">
+                <Wifi className="w-3 h-3" /> Wi-Fi &amp; Hospitality
               </div>
-              <div className="text-zinc-300">Network: <strong className="text-white">{daySheet.wifi_network}</strong></div>
-              <div className="text-zinc-400">Password: <span className="text-yellow-300">{daySheet.wifi_password}</span></div>
-              <div className="text-zinc-400 font-sans pt-1 border-t border-zinc-900">{daySheet.hospitality_notes}</div>
+              <div className="text-zinc-300">
+                Network: <strong className="text-white">{daySheet.wifi_network}</strong>
+              </div>
+              <div className="text-zinc-400">
+                Password: <span className="text-amber-300">{daySheet.wifi_password}</span>
+              </div>
+              <div className="text-zinc-400 font-sans pt-1.5 border-t border-zinc-800/80">
+                {daySheet.hospitality_notes}
+              </div>
             </div>
-            <div className="bg-black/60 border border-zinc-800 rounded-xl p-3 space-y-1">
-              <div className="text-[9px] text-amber-400 uppercase font-black tracking-widest flex items-center gap-1.5">
-                <Car className="w-3 h-3" /> PARKING &amp; TECH PACK
+            <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-3.5 space-y-1">
+              <div className="text-[9.5px] text-amber-400 uppercase font-black tracking-widest flex items-center gap-1.5">
+                <Car className="w-3 h-3" /> Parking &amp; Tech Pack
               </div>
               <div className="text-zinc-300 font-sans">{daySheet.parking_notes}</div>
-              <div className="text-zinc-400 font-sans pt-1 border-t border-zinc-900">{daySheet.tech_notes}</div>
+              <div className="text-zinc-400 font-sans pt-1.5 border-t border-zinc-800/80">{daySheet.tech_notes}</div>
             </div>
           </div>
 
@@ -559,27 +691,36 @@ export default function PromoterDaySheetModal({
             <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-3 flex items-center gap-2 text-emerald-300 text-xs">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>
-                Finalized Day Sheet saved &amp; pushed to <strong>{pushedCount}</strong> band{pushedCount === 1 ? '' : 's'} — live in their Band EVENTS schedule.
+                Finalized Day Sheet saved &amp; pushed to <strong>{pushedCount}</strong> band
+                {pushedCount === 1 ? '' : 's'}.
               </span>
             </div>
           )}
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 bg-zinc-950 border-t border-zinc-900 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2">
+        <div className="px-5 py-3.5 bg-[#0d1017] border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleCopyText}
-              className="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
+              className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
             >
-              <Copy className="w-3.5 h-3.5 text-yellow-400" />
-              {copied ? 'Copied!' : 'Copy Text'}
+              <Copy className="w-3.5 h-3.5 text-amber-400" />
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              PDF
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
+              className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5 text-zinc-400" />
               Print
@@ -589,10 +730,10 @@ export default function PromoterDaySheetModal({
             type="button"
             disabled={pushing}
             onClick={handlePushToConfirmedBands}
-            className="px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 disabled:opacity-50 text-black text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_16px_rgba(234,179,8,0.25)]"
+            className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-black text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
           >
             <Send className="w-3.5 h-3.5" />
-            {pushing ? 'Pushing...' : 'Push to Confirmed Bands'}
+            {pushing ? 'Pushing...' : 'Push to Bands'}
           </button>
         </div>
       </div>

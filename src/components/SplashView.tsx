@@ -201,26 +201,35 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
       </div>
 
       <div 
-        className={`bg-[#07080a] flex-1 w-full flex flex-col items-center justify-start gap-6 sm:gap-8 p-4 sm:p-8 text-white font-sans select-none relative isolate overflow-x-hidden overflow-y-auto min-h-screen ${
+        className={`bg-[#090a0f] flex-1 w-full flex flex-col items-center justify-between gap-4 sm:gap-5 px-4 py-5 sm:p-7 text-white font-sans select-none relative isolate overflow-x-hidden overflow-y-auto min-h-screen ${
           isBurningOut ? 'pointer-events-none' : ''
         }`}
       >
-      {/* Background concert image overlayed with grayscale filter */}
+      {/* Background concert image overlayed with enhanced grayscale contrast */}
       <div 
-        className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-25 filter grayscale contrast-125 brightness-50 pointer-events-none z-0"
+        className="absolute inset-0 bg-cover bg-center bg-no-repeat opacity-30 filter grayscale contrast-150 brightness-[0.55] pointer-events-none z-0"
         style={{ backgroundImage: `url("${concertBg}")` }}
       />
       
-      {/* Subtle monochrome radial vignette */}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/80 via-transparent to-black/95 pointer-events-none z-1" />
+      {/* Smooth #090a0f radial vignette + vertical stage framing */}
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,transparent_16%,rgba(9,10,15,0.68)_66%,#090a0f_96%)] pointer-events-none z-1" />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#090a0f]/85 via-transparent to-[#090a0f]/95 pointer-events-none z-1" />
 
-      {/* Camera Flashes Effect Container */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none z-5 mix-blend-screen opacity-60">
+      {/* Moving Concert Stage Lights (GPU-composited sweeping beams behind logo) */}
+      <div aria-hidden="true" className="absolute inset-0 overflow-hidden pointer-events-none z-2 mix-blend-screen">
+        <div className="stage-beam-cone stage-beam-cyan blur-[44px]" />
+        <div className="stage-beam-cone stage-beam-emerald blur-[50px]" />
+        <div className="stage-beam-cone stage-beam-violet blur-[56px]" />
+        <div className="absolute -bottom-16 left-1/2 -translate-x-1/2 w-[340px] h-[140px] bg-gradient-to-t from-[#00ffcc]/15 via-cyan-500/8 to-transparent blur-[60px]" />
+      </div>
+
+      {/* Camera Flashes Effect Container (softened so stage beams & logo remain focal) */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none z-5 mix-blend-screen opacity-40">
         {flashes.map((flash, idx) => (
           <div key={`${flash.id}-${idx}`}>
             {/* Primary flash center core */}
             <motion.div
-              className="absolute bg-white rounded-full filter blur-[8px] shadow-[0_0_40px_20px_rgba(255,255,255,0.9)]"
+              className="absolute bg-white/85 rounded-full filter blur-[8px] shadow-[0_0_28px_14px_rgba(255,255,255,0.65)]"
               style={{
                 left: `${flash.x}%`,
                 top: `${flash.y}%`,
@@ -229,21 +238,21 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
                 transform: 'translate(-50%, -50%)',
               }}
               initial={{ scale: 0.2, opacity: 0 }}
-              animate={{ scale: [1, flash.scale * 3.5, 0.1], opacity: [0, 1, 0.9, 0] }}
+              animate={{ scale: [1, flash.scale * 3.1, 0.1], opacity: [0, 0.85, 0.65, 0] }}
               transition={{ duration: 0.35, ease: "easeOut" }}
             />
             {/* Silver glow ring */}
             <motion.div
-              className="absolute bg-white/15 rounded-full filter blur-[40px]"
+              className="absolute bg-white/10 rounded-full filter blur-[40px]"
               style={{
                 left: `${flash.x}%`,
                 top: `${flash.y}%`,
-                width: '200px',
-                height: '200px',
+                width: '180px',
+                height: '180px',
                 transform: 'translate(-50%, -50%)',
               }}
               initial={{ scale: 0.1, opacity: 0 }}
-              animate={{ scale: [0.1, flash.scale, flash.scale * 1.3, 0], opacity: [0, 0.8, 0.3, 0] }}
+              animate={{ scale: [0.1, flash.scale, flash.scale * 1.25, 0], opacity: [0, 0.6, 0.22, 0] }}
               transition={{ duration: 0.38, ease: "easeOut" }}
             />
           </div>
@@ -251,8 +260,8 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
         
         {flashes.length > 0 && (
           <motion.div 
-            className="absolute inset-0 bg-white/5 z-4 mix-blend-overlay pointer-events-none"
-            initial={{ opacity: 0.8 }}
+            className="absolute inset-0 bg-white/[0.03] z-4 mix-blend-overlay pointer-events-none"
+            initial={{ opacity: 0.6 }}
             animate={{ opacity: 0 }}
             transition={{ duration: 0.25 }}
           />
@@ -260,14 +269,14 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
       </div>
 
       {/* Signature emerald/cyan ambient halo */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[60%] w-[380px] h-[380px] bg-[#00ffcc] opacity-[0.08] rounded-full blur-[120px] pointer-events-none z-0" />
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[60%] w-[380px] h-[380px] bg-[#00ffcc] opacity-[0.07] rounded-full blur-[120px] pointer-events-none z-0" />
 
       {/* Main emblem & logo section */}
-      <div className="w-full flex flex-col items-center justify-center my-auto py-4 max-w-sm mx-auto z-10">
+      <div className="w-full flex flex-col items-center justify-center my-auto py-2 max-w-sm mx-auto z-10">
         
         {/* Layered Emblem with Signature Green Glow */}
         <motion.div 
-          className="relative flex items-center justify-center w-full my-2 transition-all duration-300"
+          className="relative flex items-center justify-center w-full my-1 transition-all duration-300"
           style={{
             filter: isBurningOut
               ? 'brightness(3) contrast(1.8) drop-shadow(0 0 60px #ff4500) drop-shadow(0 0 100px #00ffcc)'
@@ -285,7 +294,7 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
             transition={{ duration: 3.5, repeat: Infinity, ease: "easeInOut" }}
           />
 
-          <div className="relative z-10 flex items-center justify-center w-[170px] h-[170px] sm:w-[210px] sm:h-[210px]">
+          <div className="relative z-10 flex items-center justify-center w-[164px] h-[164px] sm:w-[200px] sm:h-[200px]">
             
             {/* 1. BRACKETS LAYER */}
             <motion.img 
@@ -330,18 +339,18 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
           </div>
         </motion.div>
 
-        {/* Branding Logo & Tagline */}
+        {/* Branding Logo, Tagline & Feature Strip */}
         <motion.div 
-          className="flex flex-col items-center justify-center text-center w-full mt-2 mb-4"
+          className="flex flex-col items-center justify-center text-center w-full mt-1.5 mb-2"
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.2 }}
         >
-          <div className="flex items-center justify-center mb-2.5 w-full px-4 min-h-[40px]">
+          <div className="flex items-center justify-center mb-2 w-full px-4 min-h-[38px]">
             <img 
               src={nexusCoreLogoText} 
               alt="Nexus Core Logo" 
-              className="w-full max-w-[320px] sm:max-w-[380px] h-auto object-contain drop-shadow-[0_0_20px_rgba(0,255,204,0.3)]"
+              className="w-full max-w-[310px] sm:max-w-[370px] h-auto object-contain drop-shadow-[0_0_22px_rgba(0,255,204,0.35)]"
               referrerPolicy="no-referrer"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
@@ -355,8 +364,11 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
               }}
             />
           </div>
-          <p className="text-zinc-300 font-mono text-[10px] sm:text-[11px] tracking-[0.14em] uppercase text-center max-w-xs sm:max-w-sm leading-relaxed font-semibold">
+          <p className="text-zinc-300 font-mono text-[10px] sm:text-[11px] tracking-[0.13em] uppercase text-center max-w-xs sm:max-w-sm leading-relaxed font-semibold">
             HARDWIRED FOR THE UNDERGROUND: COMMAND, CREATE, AND DISTRIBUTE WITHOUT COMPROMISE.
+          </p>
+          <p className="mt-2 text-[9px] sm:text-[10px] font-mono font-medium tracking-[0.1em] sm:tracking-[0.13em] text-zinc-400/85 uppercase text-center whitespace-nowrap">
+            LIVE POS • TOUR ROUTING • DISTRO • PROMOTER OPS
           </p>
         </motion.div>
 
@@ -364,20 +376,20 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
 
       {/* Buttons & Action Controls */}
       <motion.div 
-        className="w-full max-w-sm space-y-3 z-10"
+        className="w-full max-w-sm space-y-2.5 z-10 pb-1"
         initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.6, delay: 0.35 }}
       >
-        {/* Glowing Direct APK Download Button with Signature Green Theme */}
+        {/* Sleek Emerald-to-Teal APK Download Button with Inner Highlight */}
         <button
           type="button"
           onClick={handleDownloadApk}
           disabled={downloadState === 'downloading'}
-          className="group relative w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#00ffcc] to-emerald-400 hover:from-[#00ffcc] hover:to-emerald-300 text-black font-black text-sm tracking-wider uppercase transition-all duration-200 cursor-pointer flex items-center justify-between shadow-[0_0_30px_rgba(0,255,204,0.35),0_0_60px_rgba(0,255,204,0.15)] hover:shadow-[0_0_40px_rgba(0,255,204,0.55),0_0_80px_rgba(0,255,204,0.25)] active:scale-[0.98] border border-[#00ffcc]/80"
+          className="group relative w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-sm tracking-wider uppercase transition-all duration-200 cursor-pointer flex items-center justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),0_10px_28px_rgba(16,185,129,0.22)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_12px_32px_rgba(0,255,204,0.3)] active:scale-[0.98] border border-emerald-300/60"
         >
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-black/15 flex items-center justify-center text-black">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-black/15 flex items-center justify-center text-black shrink-0">
               {downloadState === 'downloading' ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : downloadState === 'completed' ? (
@@ -386,36 +398,36 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
                 <Download className="w-4 h-4 group-hover:-translate-y-0.5 transition-transform" />
               )}
             </div>
-            <div className="flex flex-col text-left">
-              <span className="font-extrabold text-xs sm:text-sm tracking-wider text-black">
+            <div className="flex flex-col text-left min-w-0 flex-1">
+              <span className="font-extrabold text-xs sm:text-sm tracking-wider text-black whitespace-nowrap">
                 {downloadState === 'downloading' 
                   ? 'Downloading APK...' 
                   : downloadState === 'completed' 
                     ? 'Download Initiated!' 
                     : 'Download APK File'}
               </span>
-              <span className="text-[9.5px] font-mono font-bold text-zinc-900 tracking-normal normal-case">
+              <span className="text-[9px] sm:text-[9.5px] font-mono font-bold text-emerald-950/85 tracking-tight normal-case whitespace-nowrap truncate">
                 {apkFileName} • {apkFileSize}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 bg-black/15 px-2 py-0.5 rounded-md text-[9.5px] font-mono font-bold text-zinc-900 uppercase tracking-wider">
-            <Smartphone className="w-3 h-3" />
+          <div className="flex items-center gap-1 bg-black/15 px-2 py-0.5 rounded-md text-[9px] font-mono font-bold text-emerald-950 uppercase tracking-wider shrink-0 whitespace-nowrap">
+            <Smartphone className="w-3 h-3 shrink-0" />
             <span>Android</span>
           </div>
         </button>
 
         {/* Installation Instructions Accordion (Collapsed by Default) */}
-        <InstallInstructionsAccordion className="mt-2" />
+        <InstallInstructionsAccordion />
 
-        {/* Secondary web access actions: Swapped to Create Account First, Sign In Second */}
-        <div className="grid grid-cols-2 gap-2.5 pt-1">
+        {/* Secondary web access actions: Create Account First, Sign In Second */}
+        <div className="grid grid-cols-2 gap-2.5">
           <button 
             type="button"
             disabled={isBurningOut}
             onClick={() => handleTriggerBurnout(onCreateAccount)}
-            className="py-3 px-3 text-white hover:text-black text-xs font-bold bg-zinc-900/90 hover:bg-[#00ffcc] border border-zinc-800 hover:border-[#00ffcc] transition-all rounded-xl tracking-wider uppercase active:scale-[0.98] cursor-pointer text-center shadow-lg shadow-black/40 hover:shadow-[0_0_20px_rgba(0,255,204,0.3)] disabled:opacity-50"
+            className="py-2.5 px-3 text-white hover:text-black text-xs font-bold bg-zinc-900/90 hover:bg-[#00ffcc] border border-zinc-800 hover:border-[#00ffcc] transition-all rounded-xl tracking-wider uppercase active:scale-[0.98] cursor-pointer text-center shadow-lg shadow-black/40 hover:shadow-[0_0_20px_rgba(0,255,204,0.3)] disabled:opacity-50 whitespace-nowrap"
           >
             Create Account
           </button>
@@ -424,18 +436,18 @@ export default function SplashView({ onGoToDashboard, onCreateAccount }: SplashV
             type="button"
             disabled={isBurningOut}
             onClick={() => handleTriggerBurnout(onGoToDashboard)}
-            className="py-3 px-3 text-zinc-300 hover:text-white text-xs font-bold bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-800/80 hover:border-zinc-700 transition-all rounded-xl tracking-wider uppercase active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+            className="group py-2.5 px-3 text-zinc-100 hover:text-white text-xs font-bold bg-zinc-950/90 hover:bg-emerald-950/35 border border-emerald-500/45 hover:border-emerald-400/80 shadow-[0_0_14px_rgba(16,185,129,0.12)] transition-all rounded-xl tracking-wider uppercase active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
           >
             <span>{isBurningOut ? 'Igniting...' : 'Sign In'}</span>
-            <ArrowRight className="w-3 h-3 text-zinc-400 group-hover:text-[#00ffcc]" />
+            <ArrowRight className="w-3.5 h-3.5 text-emerald-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
           </button>
         </div>
 
         {/* Footer info */}
-        <div className="pt-4 flex flex-col items-center gap-1 text-[9px] text-zinc-500 font-mono text-center">
-          <div className="flex items-center gap-2 text-[8.5px] uppercase tracking-widest text-zinc-500">
-            <ShieldCheck className="w-2.5 h-2.5 text-[#00ffcc]/80" />
-            <span>SUPABASE STORAGE ENCRYPTED</span>
+        <div className="pt-2 flex flex-col items-center gap-1 text-[9px] text-zinc-500 font-mono text-center">
+          <div className="flex items-center gap-1.5 text-[8.5px] uppercase tracking-widest text-zinc-400">
+            <ShieldCheck className="w-2.5 h-2.5 text-emerald-400/90 shrink-0" />
+            <span>256-BIT ENCRYPTED • SECURE AUTH</span>
           </div>
           <p className="tracking-wider text-zinc-600">
             BY ACCESSING, YOU AGREE TO TERMS OF SERVICE &amp; PRIVACY POLICY

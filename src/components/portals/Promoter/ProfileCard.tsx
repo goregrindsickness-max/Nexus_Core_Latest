@@ -1,8 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Shirt, Building2, Radio, History, Archive, Share2 } from 'lucide-react';
-import { hasRegisteredWorkspace } from '../../../types';
-import { getProfileGlowInfo } from '../../../utils/profileGlow';
+import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Activity, Camera, FileUp, Flame, Shirt, Radio, History, Archive, Share2 } from 'lucide-react';
 import { resolveProfileCardTheme } from '../../../utils/profileCardTheme';
 import {
   ProfileStickyHeader,
@@ -15,10 +13,10 @@ import {
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
-import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, ensureValidSupabaseAuthSession } from '../../../supabase';
+import { normalizeLoadedProfile, getSupabase, executeSanitizedProfileUpsert, ensureValidSupabaseAuthSession } from '../../../supabase';
 import { BAND_DETAIL_COLUMNS, PROMOTER_CARD_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
-import { resolvePromoterHandle, resolvePromoterLogo, resolvePromoterCover, resolvePromoterLocation, formatCleanLocation } from '../../../utils/bandProfileUtils';
-import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
+import { resolvePromoterHandle, resolvePromoterLogo, formatCleanLocation } from '../../../utils/bandProfileUtils';
+import { getEmbedUrl, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
 import { isBandUnclaimedSeeded, isBandClaimPending, isBandVerified } from '../../../utils/bandClaimUtils';
 import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
@@ -39,6 +37,11 @@ import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntities
 import { FestivalLineupCard } from '../../social/cards/FestivalLineupCard';
 import { getEntityByIdOrSlug } from '../../../services/networkEntitiesService';
 import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
+import {
+  normalizeScopeId,
+  readScopedStorageItem,
+  writeScopedStorageItem,
+} from '../../../utils/scopedStorage';
 
 export type { ListenerMetric };
 export { calculateListenerMetrics };
@@ -158,12 +161,19 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     setShowStickyHeader(false);
     setCopiedShare(false);
   }, [selectedUserProfile?.id]);
+  const promoterCardScopeId = normalizeScopeId(
+    selectedUserProfile?.user_id ||
+      selectedUserProfile?.id ||
+      targetProfile?.user_id ||
+      targetProfile?.id ||
+      userProfile?.id
+  );
   const [promoterBioText, setPromoterBioText] = React.useState<string>(() => {
     const defaultPromoterBio = 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.';
     const personalBio = (userProfile as any)?.bio;
     const fromProfile = selectedUserProfile?.promoter_metadata?.bio || selectedUserProfile?.promoter_bio || (userProfile as any)?.promoter_metadata?.bio || (userProfile as any)?.promoter_bio;
     if (fromProfile && fromProfile !== personalBio && !fromProfile.toLowerCase().includes('booking management')) return fromProfile;
-    const stored = typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_bio') : null;
+    const stored = readScopedStorageItem('nexus_promoter_bio', promoterCardScopeId);
     if (stored && stored !== personalBio && !stored.toLowerCase().includes('booking management')) return stored;
     return defaultPromoterBio;
   });
@@ -175,11 +185,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       setPromoterBioText(fromProfile);
       return;
     }
-    const stored = typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_bio') : null;
+    const stored = readScopedStorageItem('nexus_promoter_bio', promoterCardScopeId);
     if (stored && stored !== personalBio && !stored.toLowerCase().includes('booking management')) {
       setPromoterBioText(stored);
     }
-  }, [fetchedPromoterRecord?.bio, fetchedProfileData?.promoter_metadata?.bio, fetchedProfileData?.promoter_bio, selectedUserProfile?.promoter_metadata?.bio, selectedUserProfile?.promoter_bio, userProfile?.promoter_metadata?.bio, userProfile?.promoter_bio]);
+  }, [promoterCardScopeId, fetchedPromoterRecord?.bio, fetchedProfileData?.promoter_metadata?.bio, fetchedProfileData?.promoter_bio, selectedUserProfile?.promoter_metadata?.bio, selectedUserProfile?.promoter_bio, userProfile?.promoter_metadata?.bio, userProfile?.promoter_bio]);
   const [isEditingTopSong, setIsEditingTopSong] = React.useState(false);
 
   const initialAnthemUrl = (fetchedPromoterRecord?.top_song_url || fetchedProfileData?.top_song_url || selectedUserProfile?.top_song_url || selectedUserProfile?.featured_youtube_url || selectedUserProfile?.promoter_metadata?.top_song_url || selectedUserProfile?.promoter_metadata?.featured_video_url || (userProfile as any)?.promoter_metadata?.top_song_url || (userProfile as any)?.promoter_metadata?.featured_video_url || (userProfile as any)?.top_song_url || (userProfile as any)?.featured_youtube_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_top_song_url') : '') || '') as string;
@@ -789,7 +799,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     baseTarget?.logo ||
     baseTarget?.avatar_url ||
     baseTarget?.avatar ||
-    (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null) ||
+    readScopedStorageItem('nexus_promoter_logo', baseTarget?.user_id || baseTarget?.id || userProfile?.id) ||
     resolvePromoterLogo(baseTarget || userProfile)
   );
 
@@ -1768,7 +1778,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                    const hasBand = !isCurrentProfileBand && hasBandWorkspace;
 
-                   const promoterRefLogo = effTarget?.promoter_logo || effTarget?.promoter_metadata?.logo_url || (isTargetSelf ? (userProfile?.promoter_logo || userProfile?.promoter_metadata?.logo_url) : null) || (isTargetSelf && typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null);
+                   const promoterRefLogo = effTarget?.promoter_logo || effTarget?.promoter_metadata?.logo_url || (isTargetSelf ? (userProfile?.promoter_logo || userProfile?.promoter_metadata?.logo_url) : null) || (isTargetSelf ? readScopedStorageItem('nexus_promoter_logo', userProfile?.id) : null);
 
                    const isLogoPromoterLogo = (candidateLogo?: string | null) => {
                      if (!candidateLogo) return false;
@@ -1777,7 +1787,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                      if (effTarget?.promoter_metadata?.logo_url && candidateLogo === effTarget.promoter_metadata.logo_url) return true;
                      if (isTargetSelf && userProfile?.promoter_logo && candidateLogo === userProfile.promoter_logo) return true;
                      if (isTargetSelf && userProfile?.promoter_metadata?.logo_url && candidateLogo === userProfile.promoter_metadata.logo_url) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_promoter_logo') === candidateLogo) return true;
+                     if (isTargetSelf && readScopedStorageItem('nexus_promoter_logo', userProfile?.id) === candidateLogo) return true;
                      return false;
                    };
 
@@ -2462,7 +2472,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                              setIsEditingBio(false);
                              const cleanVal = (promoterBioText || '').trim();
                              try {
-                               localStorage.setItem('nexus_promoter_bio', cleanVal);
+                               writeScopedStorageItem('nexus_promoter_bio', userProfile?.id || promoterCardScopeId, cleanVal);
                              } catch(e) {}
                              const supabase = getSupabase();
                              if (supabase && userProfile?.id) {
@@ -2504,7 +2514,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                            });
                          }
                          try {
-                           localStorage.setItem('nexus_promoter_bio', val);
+                           writeScopedStorageItem('nexus_promoter_bio', userProfile?.id || promoterCardScopeId, val);
                          } catch(err){}
                        }}
                        onBlur={() => {
@@ -2563,7 +2573,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                            effTarget?.bio ||
                            (userProfile as any)?.promoter_metadata?.bio ||
                            (userProfile as any)?.promoter_bio ||
-                           (typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_bio') : null) ||
+                           readScopedStorageItem('nexus_promoter_bio', effTarget?.user_id || effTarget?.id || userProfile?.id) ||
                            ''
                          ).trim();
 
@@ -2634,7 +2644,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   }
                   if (rawList.length === 0 && typeof window !== 'undefined') {
                     try {
-                      const stored = localStorage.getItem('nexus_promoter_genres') || localStorage.getItem('nexus_user_genres');
+                      const stored =
+                        readScopedStorageItem('nexus_promoter_genres', effTarget?.user_id || effTarget?.id || userProfile?.id) ||
+                        readScopedStorageItem('nexus_user_genres', effTarget?.user_id || effTarget?.id || userProfile?.id);
                       if (stored) {
                         const parsed = JSON.parse(stored);
                         if (Array.isArray(parsed)) rawList = [...parsed];
@@ -3212,7 +3224,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       {(() => {
                         let customStored: any[] = [];
                         try {
-                          const stored = localStorage.getItem('nexus_promoter_custom_events');
+                          const stored = readScopedStorageItem(
+                            'nexus_promoter_custom_events',
+                            effTarget?.user_id || effTarget?.id || userProfile?.id
+                          );
                           if (stored) customStored = JSON.parse(stored);
                         } catch (_) {}
 

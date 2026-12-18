@@ -50,6 +50,7 @@ export function sanitizeInventoryItemForDb(item: any): any {
     'sku',
     'barcode',
     'initial_batch_size',
+    'shipping_class',
     'variants',
   ];
 

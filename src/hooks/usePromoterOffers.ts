@@ -5,6 +5,12 @@ import { offersStore } from '../utils/indexedDB';
 import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, ensureUUID } from '../supabase';
 import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { ensureBlackBookVenueStub } from '../services/venueStubService';
+import { useRef } from 'react';
+import {
+  normalizeScopeId,
+  readScopedStorageItem,
+  writeScopedStorageItem,
+} from '../utils/scopedStorage';
 
 interface UsePromoterOffersOptions {
   isHydrated: boolean;
@@ -137,6 +143,8 @@ export function usePromoterOffers({
   addLog,
 }: UsePromoterOffersOptions) {
   const { offers, setOffers, blockedPromoters, setBlockedPromoters } = useOffersManagement();
+  const activeScopeId = normalizeScopeId(userProfile?.id);
+  const lastHydratedBlockedScopeRef = useRef<string | null>(null);
 
   const persistOfferToSupabase = useCallback(async (offer: Offer) => {
     const supabase = getSupabase();
@@ -226,11 +234,11 @@ export function usePromoterOffers({
     if (!isHydrated) return;
     try {
       offersStore.setItem('nexus_master_offers', JSON.stringify(offers)).catch((e) => console.warn(e));
-      localStorage.setItem('nexus_core_offers_offline', JSON.stringify(offers));
+      writeScopedStorageItem('nexus_core_offers_offline', activeScopeId, JSON.stringify(offers));
     } catch (e) {
       console.error('Failed to save offers:', e);
     }
-  }, [offers, isHydrated]);
+  }, [offers, isHydrated, activeScopeId]);
 
   // Hydrate offers directly from public.booking_offers on Supabase
   useEffect(() => {
@@ -302,11 +310,28 @@ export function usePromoterOffers({
     };
   }, [isHydrated, activeBandId, activeTab, userProfile?.id, userProfile?.email, userProfile?.active_workspace, userProfile?.account_type, setOffers]);
 
-  // Sync blocked promoters persistence
+  // Hydrate & sync blocked promoters persistence strictly scoped by active userId
   useEffect(() => {
     if (!isHydrated) return;
-    localStorage.setItem('nexus_core_blocked_promoters', JSON.stringify(blockedPromoters));
-  }, [blockedPromoters, isHydrated]);
+    if (!activeScopeId) {
+      lastHydratedBlockedScopeRef.current = null;
+      return;
+    }
+    if (lastHydratedBlockedScopeRef.current !== activeScopeId) {
+      lastHydratedBlockedScopeRef.current = activeScopeId;
+      try {
+        const stored = readScopedStorageItem('nexus_core_blocked_promoters', activeScopeId);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            setBlockedPromoters(parsed);
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+    writeScopedStorageItem('nexus_core_blocked_promoters', activeScopeId, JSON.stringify(blockedPromoters));
+  }, [blockedPromoters, isHydrated, activeScopeId, setBlockedPromoters]);
 
   const handoffAcceptedOfferToShow = useCallback(
     (offer: Offer) => {
@@ -345,7 +370,7 @@ export function usePromoterOffers({
           nextShows = [newShow, ...(sPrev || [])];
         }
         try {
-          localStorage.setItem('nexus_core_shows_offline', JSON.stringify(nextShows));
+          writeScopedStorageItem('nexus_core_shows_offline', activeScopeId, JSON.stringify(nextShows));
         } catch {}
         return nextShows;
       });
@@ -363,7 +388,7 @@ export function usePromoterOffers({
       }
       return newShow.id;
     },
-    [setShows, persistAcceptedShowToSupabase]
+    [setShows, persistAcceptedShowToSupabase, activeScopeId]
   );
 
   const notifyTargetBandOfOffer = useCallback(

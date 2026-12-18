@@ -6,8 +6,10 @@ import { ensureUUID, executeWithSchemaResilience, registerSchemaSanitizers } fro
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import {
   RELEASE_LIST_COLUMNS,
+  RELEASE_LIST_CORE_COLUMNS,
   cachedSupabaseQuery,
   invalidateSupabaseQueryCache,
+  isMissingColumnQueryError,
 } from '../lib/supabaseQueryCache';
 
 
@@ -49,6 +51,8 @@ export interface CatalogRelease {
     [key: string]: any;
   };
   digital?: any[];
+  price?: number;
+  variants?: any[];
   audio_vault_path?: string;
   band_id?: string;
   label_id?: string;
@@ -140,6 +144,7 @@ export function sanitizeReleaseForDb(release: any): any {
     'distributor',
     'sync_status',
     'price',
+    'variants',
     'spotify_url',
     'apple_music_url',
     'bandcamp_url',
@@ -579,6 +584,18 @@ function mapDbRowToRelease(row: any): CatalogRelease {
     ? row.formats
     : safeJsonParse<Record<string, any>>(row.formats, {});
   const parsedDigital = Array.isArray(row.digital) ? row.digital : safeJsonParse<any[]>(row.digital, []);
+  const parsedVariants = Array.isArray(row.variants)
+    ? row.variants
+    : safeJsonParse<any[]>(
+        row.variants,
+        Array.isArray(parsedFormats?.meta?.variants) ? parsedFormats.meta.variants : []
+      );
+  const resolvedPrice =
+    row.price !== undefined && row.price !== null
+      ? Number(row.price)
+      : parsedFormats?.meta?.retailPrice !== undefined && parsedFormats?.meta?.retailPrice !== null
+        ? Number(parsedFormats.meta.retailPrice)
+        : undefined;
 
   return {
     id: row.id,
@@ -598,6 +615,7 @@ function mapDbRowToRelease(row: any): CatalogRelease {
     tracks: Array.isArray(parsedTracks) ? parsedTracks : [],
     formats: typeof parsedFormats === 'object' && parsedFormats && !Array.isArray(parsedFormats) ? parsedFormats : {},
     digital: Array.isArray(parsedDigital) ? parsedDigital : [],
+    variants: Array.isArray(parsedVariants) && parsedVariants.length > 0 ? parsedVariants : undefined,
     audio_vault_path: row.audio_vault_path,
     band_id: row.band_id,
     band: row.band || row.band_name || row.artist || row.artist_name || '',
@@ -613,7 +631,7 @@ function mapDbRowToRelease(row: any): CatalogRelease {
     distributor: row.distributor || undefined,
     syncStatus: row.sync_status || row.syncStatus || undefined,
     sync_status: row.sync_status || row.syncStatus || undefined,
-    price: row.price !== undefined && row.price !== null ? Number(row.price) : undefined,
+    price: resolvedPrice,
     spotify_url: row.spotify_url || row.spotifyUrl || undefined,
     apple_music_url: row.apple_music_url || row.appleMusicUrl || undefined,
     bandcamp_url: row.bandcamp_url || row.bandcampUrl || undefined,
@@ -636,15 +654,21 @@ export async function fetchReleasesFromDatabase(
     async () => {
       try {
         const client = getActiveSupabase(portalType);
-        let query = client
-          .from('releases')
-          .select(RELEASE_LIST_COLUMNS)
-          .order('created_at', { ascending: false })
-          .limit(200);
-        if (bandId) {
-          query = query.eq('band_id', bandId);
+        const runReleaseQuery = async (cols: string) => {
+          let q = client
+            .from('releases')
+            .select(cols)
+            .order('created_at', { ascending: false })
+            .limit(200);
+          if (bandId) {
+            q = q.eq('band_id', bandId);
+          }
+          return await q;
+        };
+        let { data, error } = await runReleaseQuery(RELEASE_LIST_COLUMNS);
+        if (error && isMissingColumnQueryError(error)) {
+          ({ data, error } = await runReleaseQuery(RELEASE_LIST_CORE_COLUMNS));
         }
-        const { data, error } = await query;
 
         if (!error && data && Array.isArray(data) && data.length > 0) {
           const { deduped } = deduplicateCatalogReleases<CatalogRelease>(data.map(mapDbRowToRelease), {
@@ -782,7 +806,18 @@ export async function upsertReleaseToDatabase(
       coverImage: finalCoverUrl,
       coverUrl: finalCoverUrl,
       tracks: release.tracks || [],
-      formats: release.formats || {},
+      formats: {
+        ...(release.formats && typeof release.formats === 'object' ? release.formats : {}),
+        ...(Array.isArray(release.variants) && release.variants.length > 0
+          ? {
+              meta: {
+                ...((release.formats as any)?.meta || {}),
+                variants: release.variants,
+              },
+            }
+          : {}),
+      },
+      variants: Array.isArray(release.variants) ? release.variants : undefined,
       digital: release.digital || [],
       upc: (release as any).upc || null,
       isrc_batch: (release as any).isrc_batch || (release as any).isrcBatch || null,
@@ -1111,7 +1146,22 @@ export async function upsertReleasesBatchToDatabase(
         coverImage: finalCoverUrl,
         coverUrl: finalCoverUrl,
         tracks: Array.isArray(release.tracks) ? release.tracks : [],
-        formats: typeof release.formats === 'object' && release.formats ? release.formats : {},
+        formats: {
+          ...(typeof release.formats === 'object' && release.formats ? release.formats : {}),
+          ...(Array.isArray(release.variants) && release.variants.length > 0
+            ? {
+                meta: {
+                  ...((release.formats as any)?.meta || {}),
+                  variants: release.variants,
+                },
+              }
+            : {}),
+        },
+        variants: Array.isArray(release.variants) ? release.variants : undefined,
+        price:
+          release.price !== undefined && release.price !== null && Number.isFinite(Number(release.price))
+            ? Number(release.price)
+            : undefined,
         digital: Array.isArray(release.digital) ? release.digital : [],
         audio_vault_path: release.audio_vault_path || null,
         status: release.status || 'active',

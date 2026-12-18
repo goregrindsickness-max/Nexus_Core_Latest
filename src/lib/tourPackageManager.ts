@@ -5,6 +5,11 @@ import { isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
 import { fetchCachedShowsList, invalidateSupabaseQueryCache } from './supabaseQueryCache';
 import { ensureShowFlyerUploaded } from '../services/schemaResilienceService';
 import { TourRouteConfig } from '../types';
+import {
+  normalizeScopeId,
+  resolveActiveAuthScopeId,
+  scopedKey,
+} from '../utils/scopedStorage';
 
 export interface TourVehicle {
   id: string;
@@ -115,6 +120,7 @@ export interface TourPackageRecord {
 
 export interface PromoterTourFilterOptions {
   promoterId?: string | null;
+  promoterIds?: string[];
   userId?: string | null;
   includeInactive?: boolean;
 }
@@ -173,7 +179,9 @@ export function deriveLineupBandIds(bands?: TourPackageBand[], explicitIds?: str
 
 /**
  * Strict Promoter ownership filter:
- * Loads ONLY tour packages where organizer_promoter_id === activePromoter.id OR creator_id === userProfile.id.
+ * Loads ONLY tour packages explicitly organized/operated by this promoter (`organizer_promoter_id`).
+ * Never matches solely on `creator_id === userId`, so tours entered for community bands by the same
+ * account never leak onto the Promoter routing map.
  * Hides CANCELED and ARCHIVED tours unless includeInactive is true.
  */
 export function isTourVisibleToPromoter(
@@ -181,21 +189,24 @@ export function isTourVisibleToPromoter(
   options: PromoterTourFilterOptions
 ): boolean {
   if (!tour || isCommunityTourPackage(tour) || isLegacyMockSeedTour(tour)) return false;
+  if ((tour as any).is_community_submitted === true || (tour as any).source === 'community') {
+    return false;
+  }
   const status = normalizeTourStatus(tour.status);
   if (!options.includeInactive && (status === 'CANCELED' || status === 'ARCHIVED')) {
     return false;
   }
-  const promoterId = (options.promoterId || '').trim();
-  const userId = (options.userId || '').trim();
-  if (!promoterId && !userId) return false;
+  const allowedIds = new Set(
+    [options.promoterId, options.userId, ...(options.promoterIds || [])]
+      .filter(Boolean)
+      .map((v) => String(v).trim())
+  );
+  if (allowedIds.size === 0) return false;
 
   const tourOrganizerId = (tour.organizer_promoter_id || '').trim();
-  const tourCreatorId = (tour.creator_id || '').trim();
+  if (!tourOrganizerId) return false;
 
-  if (promoterId && tourOrganizerId && tourOrganizerId === promoterId) return true;
-  if (userId && tourCreatorId && tourCreatorId === userId) return true;
-  if (userId && tourOrganizerId && tourOrganizerId === userId) return true;
-  return false;
+  return allowedIds.has(tourOrganizerId);
 }
 
 /**
@@ -249,8 +260,8 @@ export function isTourVisibleToBand(
   return false;
 }
 
-const LOCAL_STORAGE_KEY_ALL_TOURS = 'tm_all_tour_packages_v2';
-const LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID = 'tm_active_tour_package_id_v2';
+const LOCAL_STORAGE_KEY_ALL_TOURS_BASE = 'tm_all_tour_packages_v2';
+const LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID_BASE = 'tm_active_tour_package_id_v2';
 
 /**
  * Filter to determine whether a tour package was mistakenly created from a community directory show.
@@ -429,10 +440,41 @@ class TourPackageManagerService {
   private memoryTours: TourPackageRecord[] = [];
   private activeTourId: string = '';
   private hasInitialized: boolean = false;
+  private scopeUserId: string | null = null;
   private syncDebounceTimers: Map<string, any> = new Map();
 
   constructor() {
     this.init();
+  }
+
+  private resolveScopeUserId(explicitUserId?: string | null): string | null {
+    return (
+      normalizeScopeId(explicitUserId) ||
+      normalizeScopeId(this.scopeUserId) ||
+      resolveActiveAuthScopeId()
+    );
+  }
+
+  public setScopeUser(userId?: string | null) {
+    const nextScope = normalizeScopeId(userId);
+    if (nextScope === this.scopeUserId && this.hasInitialized) return;
+    this.scopeUserId = nextScope;
+    this.memoryTours = [];
+    this.activeTourId = '';
+    this.init(nextScope);
+    this.notifyChanges();
+  }
+
+  private ensureScope(userId?: string | null) {
+    const nextScope = normalizeScopeId(userId);
+    if (nextScope && nextScope !== this.scopeUserId) {
+      this.scopeUserId = nextScope;
+      this.memoryTours = [];
+      this.activeTourId = '';
+      this.init(nextScope);
+    } else if (!this.hasInitialized) {
+      this.init(nextScope);
+    }
   }
 
   private normalizeTour(raw: any): TourPackageRecord {
@@ -499,10 +541,21 @@ class TourPackageManagerService {
     };
   }
 
-  private init() {
+  private init(explicitScopeUserId?: string | null) {
     if (typeof window === 'undefined') return;
+    const scopeId = this.resolveScopeUserId(explicitScopeUserId);
+    const allToursKey = scopedKey(LOCAL_STORAGE_KEY_ALL_TOURS_BASE, scopeId);
+    const activeTourKey = scopedKey(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID_BASE, scopeId);
+    if (!allToursKey || !activeTourKey) {
+      // Refuse to fall back to 'default' or unscoped keys when userId is missing during hydration
+      this.memoryTours = [];
+      this.activeTourId = '';
+      this.hasInitialized = false;
+      return;
+    }
+
     try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_KEY_ALL_TOURS);
+      const stored = localStorage.getItem(allToursKey);
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -519,18 +572,18 @@ class TourPackageManagerService {
         this.memoryTours = [];
       }
 
-      const activeId = localStorage.getItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID);
+      const activeId = localStorage.getItem(activeTourKey);
       if (activeId && this.memoryTours.some(t => t.id === activeId) && !isExcludedTourPackage({ id: activeId })) {
         this.activeTourId = activeId;
       } else if (this.memoryTours.length > 0) {
         this.activeTourId = this.memoryTours[0].id;
         try {
-          localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID, this.activeTourId);
+          localStorage.setItem(activeTourKey, this.activeTourId);
         } catch (_) {}
       } else {
         this.activeTourId = '';
         try {
-          localStorage.removeItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID);
+          localStorage.removeItem(activeTourKey);
         } catch (_) {}
       }
     } catch {
@@ -558,12 +611,12 @@ class TourPackageManagerService {
   }
 
   public getToursForPromoter(options: PromoterTourFilterOptions): TourPackageRecord[] {
-    if (!this.hasInitialized) this.init();
+    this.ensureScope(options.userId || options.promoterId);
     return this.memoryTours.filter(t => isTourVisibleToPromoter(t, options));
   }
 
   public getToursForBand(options: BandTourFilterOptions): TourPackageRecord[] {
-    if (!this.hasInitialized) this.init();
+    this.ensureScope(options.userId);
     return this.memoryTours.filter(t => isTourVisibleToBand(t, options));
   }
 
@@ -577,9 +630,15 @@ class TourPackageManagerService {
   public setActiveTourId(id: string) {
     if (this.memoryTours.some(t => t.id === id)) {
       this.activeTourId = id;
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID, id);
-      } catch {}
+      const activeTourKey = scopedKey(
+        LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID_BASE,
+        this.resolveScopeUserId()
+      );
+      if (activeTourKey) {
+        try {
+          localStorage.setItem(activeTourKey, id);
+        } catch {}
+      }
       this.notifyChanges();
     }
   }
@@ -848,10 +907,13 @@ class TourPackageManagerService {
       // not booked tour packages, and must NEVER be imported as tour packages or map tour layers.
       const isCommunityOnly = Boolean(
         s.is_community_submitted === true ||
+        s.is_community_flyer === true ||
         s.is_community === true ||
         s.source === 'community' ||
+        s.source === 'events_directory' ||
         s.band_id === 'community_hub' ||
-        (typeof s.id === 'string' && (s.id.includes('sh_comm_') || s.id.includes('df000'))) ||
+        (s.band_id && String(s.band_id).startsWith('community')) ||
+        (typeof s.id === 'string' && (s.id.includes('sh_comm_') || s.id.includes('df000') || s.id.startsWith('evt_'))) ||
         (s.headliner && (s.headliner.toLowerCase().includes('dying fetus') || s.headliner.toLowerCase().includes('dying'))) ||
         (s.festival_name && (s.festival_name.toLowerCase().includes('us and canada') || s.festival_name.toLowerCase().includes('canada tour'))) ||
         (s.show_name && (s.show_name.toLowerCase().includes('dying fetus') || s.show_name.toLowerCase().includes('dying'))) ||
@@ -1112,9 +1174,9 @@ class TourPackageManagerService {
               tour_id: tour.id,
               tour_title: tour.title,
               tour_status: tour.status || 'ACTIVE',
-              organizer_promoter_id: tour.organizer_promoter_id || null,
-              creator_id: tour.creator_id || sessionUserId || null,
-              tour_manager_id: tour.tour_manager_id || null,
+              ...(tour.organizer_promoter_id ? { organizer_promoter_id: tour.organizer_promoter_id } : {}),
+              ...((tour.creator_id || sessionUserId) ? { creator_id: tour.creator_id || sessionUserId } : {}),
+              ...(tour.tour_manager_id ? { tour_manager_id: tour.tour_manager_id } : {}),
               lineup_band_ids: deriveLineupBandIds(tour.bands, tour.lineup_band_ids),
               stop_id: stop.id,
               load_in_time: stop.loadInTime,
@@ -1152,9 +1214,9 @@ class TourPackageManagerService {
         publication_status: enrichedTour.publicationStatus,
         embargo_until_date: enrichedTour.embargoUntilDate,
         status: enrichedTour.status,
-        organizer_promoter_id: enrichedTour.organizer_promoter_id || null,
-        creator_id: enrichedTour.creator_id || null,
-        tour_manager_id: enrichedTour.tour_manager_id || null,
+        ...(enrichedTour.organizer_promoter_id ? { organizer_promoter_id: enrichedTour.organizer_promoter_id } : {}),
+        ...(enrichedTour.creator_id ? { creator_id: enrichedTour.creator_id } : {}),
+        ...(enrichedTour.tour_manager_id ? { tour_manager_id: enrichedTour.tour_manager_id } : {}),
         lineup_band_ids: lineupIds,
         bands: enrichedTour.bands,
         stops: enrichedTour.stops,
@@ -1218,10 +1280,135 @@ class TourPackageManagerService {
     } catch (_) {}
   }
 
+  public subscribeToTourRealtime(
+    tourId: string | null | undefined,
+    onRemoteChange?: (payload: any) => void
+  ): () => void {
+    const cleanTourId = normalizeScopeId(tourId);
+    if (!cleanTourId || !supabase) return () => {};
+
+    const channelName = `staged_tours_${cleanTourId}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'tour_packages',
+          filter: `id=eq.${cleanTourId}`,
+        },
+        (payload: any) => {
+          try {
+            if (payload?.eventType === 'DELETE') {
+              const removedId = String(payload?.old?.id || cleanTourId);
+              this.memoryTours = this.memoryTours.filter((t) => t.id !== removedId);
+              if (this.activeTourId === removedId) {
+                this.activeTourId = this.memoryTours[0]?.id || '';
+              }
+              this.saveToLocal();
+              this.notifyChanges();
+              onRemoteChange?.(payload);
+              return;
+            }
+            if (payload?.new) {
+              const incoming = this.normalizeTour(payload.new);
+              if (isExcludedTourPackage(incoming)) return;
+              const existingIdx = this.memoryTours.findIndex((t) => t.id === incoming.id);
+              if (existingIdx >= 0) {
+                const localTime = new Date(this.memoryTours[existingIdx].updatedAt || 0).getTime();
+                const remoteTime = new Date(incoming.updatedAt || 0).getTime();
+                if (remoteTime >= localTime) {
+                  this.memoryTours[existingIdx] = incoming;
+                }
+              } else {
+                this.memoryTours.unshift(incoming);
+              }
+              this.saveToLocal();
+              this.notifyChanges();
+              onRemoteChange?.(payload);
+            }
+          } catch (err) {
+            console.warn('[tourPackageManager] Realtime staged_tours update error:', err);
+          }
+        }
+      )
+      .on('broadcast', { event: 'tour_updated' }, (payload: any) => {
+        void this.pullFromCloud()
+          .then(() => onRemoteChange?.(payload))
+          .catch(() => {});
+      })
+      .subscribe();
+
+    return () => {
+      try {
+        supabase.removeChannel(channel);
+      } catch (_) {}
+    };
+  }
+
+  public subscribeToPromoterToursRealtime(
+    promoterId: string | null | undefined,
+    onRemoteChange?: () => void
+  ): () => void {
+    const cleanPromoterId = normalizeScopeId(promoterId);
+    if (!cleanPromoterId || !supabase) return () => {};
+
+    const channel = supabase
+      .channel(`staged_tours_promoter_${cleanPromoterId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'tour_packages',
+          filter: `organizer_promoter_id=eq.${cleanPromoterId}`,
+        },
+        (payload: any) => {
+          try {
+            if (payload?.eventType === 'DELETE') {
+              const removedId = String(payload?.old?.id || '');
+              if (removedId) {
+                this.memoryTours = this.memoryTours.filter((t) => t.id !== removedId);
+                this.saveToLocal();
+                this.notifyChanges();
+                onRemoteChange?.();
+              }
+              return;
+            }
+            if (payload?.new) {
+              const incoming = this.normalizeTour(payload.new);
+              if (isExcludedTourPackage(incoming)) return;
+              const idx = this.memoryTours.findIndex((t) => t.id === incoming.id);
+              if (idx >= 0) {
+                this.memoryTours[idx] = incoming;
+              } else {
+                this.memoryTours.unshift(incoming);
+              }
+              this.saveToLocal();
+              this.notifyChanges();
+              onRemoteChange?.();
+            }
+          } catch (_) {}
+        }
+      )
+      .subscribe();
+
+    return () => {
+      try {
+        supabase.removeChannel(channel);
+      } catch (_) {}
+    };
+  }
+
   private saveToLocal() {
+    const scopeId = this.resolveScopeUserId();
+    const allToursKey = scopedKey(LOCAL_STORAGE_KEY_ALL_TOURS_BASE, scopeId);
+    const activeTourKey = scopedKey(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID_BASE, scopeId);
+    if (!allToursKey || !activeTourKey) return;
     try {
-      localStorage.setItem(LOCAL_STORAGE_KEY_ALL_TOURS, JSON.stringify(this.memoryTours));
-      localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_TOUR_ID, this.activeTourId);
+      localStorage.setItem(allToursKey, JSON.stringify(this.memoryTours));
+      localStorage.setItem(activeTourKey, this.activeTourId);
     } catch {}
   }
 

@@ -186,6 +186,7 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
     liveEvents={props.liveEvents}
     fulfillmentMap={props.fulfillmentMap}
     setFulfillmentMap={props.setFulfillmentMap}
+    bands={props.bands}
   />
   {/* Stripe Cart Checkout Modal */}
       {showStripeCartCheckout && cartItems.length > 0 && (

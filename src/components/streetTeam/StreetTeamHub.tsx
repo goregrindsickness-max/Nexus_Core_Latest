@@ -18,6 +18,8 @@ import {
   Sparkles,
   X,
   ExternalLink,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { authFetch, getApiEndpoint } from '../../utils/apiConfig';
 import { compressImageViaCanvas, MAX_UPLOAD_SIZE_BYTES } from '../../lib/uploadGuard';
@@ -133,11 +135,11 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
   },
   open: {
     label: 'Open Run',
-    className: 'bg-[#00ffcc]/10 text-[#00ffcc] border-[#00ffcc]/35',
+    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
   },
   claimed: {
     label: 'In Progress',
-    className: 'bg-[#A855F7]/15 text-purple-300 border-[#A855F7]/40',
+    className: 'bg-violet-500/15 text-violet-300 border-violet-500/40',
   },
   submitted: {
     label: 'Pending Review (48h)',
@@ -149,7 +151,7 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
   },
   disputed: {
     label: 'Disputed',
-    className: 'bg-[#E11D48]/15 text-rose-300 border-[#E11D48]/40',
+    className: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
   },
   cancelled: {
     label: 'Cancelled',
@@ -265,6 +267,16 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
   const [payoutAmount, setPayoutAmount] = useState<string>('');
   const [perksDescription, setPerksDescription] = useState<string>('');
   const [postingGig, setPostingGig] = useState<boolean>(false);
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = useCallback((field: string) => {
+    setFormErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }, []);
 
   const formatCapturedTimestamp = useCallback(
     (iso?: string | null) => {
@@ -346,9 +358,11 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
     if (!title.trim()) {
       const label = matched.venue || matched.title || matched.band_name || 'Upcoming Show';
       setTitle(`Flyer Run — ${label}`);
+      clearFieldError('title');
     }
     if (!city.trim() && matched.city) {
       setCity(String(matched.city));
+      clearFieldError('city');
     }
     if (!stateProvince.trim() && (matched.state_province || matched.state)) {
       setStateProvince(String(matched.state_province || matched.state));
@@ -361,6 +375,7 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
     }
     if (!pickupAddress.trim() && matched.venue) {
       setPickupAddress(`${matched.venue} Box Office`);
+      clearFieldError('pickupAddress');
     }
   };
 
@@ -376,6 +391,38 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
 
   const handleCreateGig = async (e: React.FormEvent) => {
     e.preventDefault();
+    const minPayout = zeroDecimalGig ? 500 : 5;
+    const maxPayout = zeroDecimalGig ? 1500000 : 10000;
+    const parsedFlyers = Number(flyerCount);
+    const parsedPayout = Number(payoutAmount);
+    const nextErrors: Record<string, string> = {};
+
+    if (!title.trim()) {
+      nextErrors.title = 'Enter a gig title.';
+    }
+    if (!city.trim()) {
+      nextErrors.city = 'Enter a city.';
+    }
+    if (!targetZone.trim()) {
+      nextErrors.targetZone = 'Enter a target zone.';
+    }
+    if (!pickupAddress.trim()) {
+      nextErrors.pickupAddress = 'Enter a pickup address.';
+    }
+    if (!flyerCount.trim() || !Number.isFinite(parsedFlyers) || parsedFlyers < 10 || parsedFlyers > 50000) {
+      nextErrors.flyerCount = 'Enter 10–50,000 flyers.';
+    }
+    if (!payoutAmount.trim() || !Number.isFinite(parsedPayout) || parsedPayout < minPayout || parsedPayout > maxPayout) {
+      nextErrors.payoutAmount = `Enter ${minPayout.toLocaleString()}–${maxPayout.toLocaleString()} ${gigCurrency}.`;
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFormErrors(nextErrors);
+      setErrorMsg('Please complete the highlighted required fields before funding.');
+      return;
+    }
+
+    setFormErrors({});
     setPostingGig(true);
     setErrorMsg(null);
     try {
@@ -391,8 +438,8 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
           currency: normalizeCurrencyCode(gigCurrency, 'USD'),
           targetZone: targetZone.trim(),
           pickupAddress: pickupAddress.trim(),
-          flyerCount: Number(flyerCount),
-          payoutAmount: Number(payoutAmount),
+          flyerCount: parsedFlyers,
+          payoutAmount: parsedPayout,
           perksDescription: perksDescription.trim(),
           posterEntityType,
           posterEntityId,
@@ -642,96 +689,87 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
   };
 
   return (
-    <div className="w-full space-y-5 text-zinc-100">
-      {/* Header Bar */}
-      <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#A855F7]/15 border border-[#A855F7]/40 text-[#A855F7]">
+    <div className="w-full space-y-3 text-zinc-100">
+      {/* Compact Obsidian Header Card + Single-Line Pill Sub-Tabs */}
+      <div className="bg-[#090a0f] border border-zinc-800/90 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-500/35 text-violet-300 shrink-0">
               <MapPin className="w-4 h-4" />
             </span>
-            <h3 className="text-base sm:text-lg font-mono font-black uppercase tracking-wider text-white">
-              Street Team Flyer Runs
-            </h3>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-mono font-black uppercase tracking-wider text-white truncate">
+                Street Team Flyer Runs
+              </h3>
+              <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+                Protected payouts lock at checkout and release 92.23% net upon verification or after 48h undisputed.
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-zinc-400 max-w-2xl">
-            Post funded physical flyer runs or claim local street team gigs. Protected payouts lock at checkout and release 92.23% net to the runner upon verification or after 48 hours undisputed.
-          </p>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {mode !== 'fan' && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('post_review');
-                setShowPostForm(true);
-              }}
-              className="px-3.5 py-2 rounded-xl bg-[#A855F7] hover:bg-purple-500 text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Post Flyer Gig
-            </button>
-          )}
           <button
             type="button"
             onClick={fetchGigs}
             disabled={loading}
-            className="p-2 rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer transition-colors"
+            className="p-2 rounded-xl bg-[#0d1017] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer transition-colors shrink-0"
             title="Refresh Street Team runs"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[#00ffcc]' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
           </button>
+        </div>
+
+        {/* Crisp Single-Line Sub-Tab Pill Row */}
+        <div
+          className={`grid ${
+            mode !== 'fan' ? 'grid-cols-3' : 'grid-cols-2'
+          } gap-1.5 bg-[#0d1017] border border-zinc-800/90 rounded-xl p-1 select-none`}
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('open')}
+            className={`py-2 px-1.5 sm:px-3 rounded-lg text-[10px] sm:text-[11px] font-mono font-black uppercase tracking-wider whitespace-nowrap flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeTab === 'open'
+                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.12)]'
+                : 'text-zinc-400 border border-transparent hover:text-zinc-200'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+            <span>OPEN RUNS</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('my_runs')}
+            className={`py-2 px-1.5 sm:px-3 rounded-lg text-[10px] sm:text-[11px] font-mono font-black uppercase tracking-wider whitespace-nowrap flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeTab === 'my_runs'
+                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40 shadow-[0_0_12px_rgba(245,158,11,0.12)]'
+                : 'text-zinc-400 border border-transparent hover:text-zinc-200'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+            <span>MY GIGS</span>
+          </button>
+
+          {mode !== 'fan' && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('post_review')}
+              className={`py-2 px-1.5 sm:px-3 rounded-lg text-[10px] sm:text-[11px] font-mono font-black uppercase tracking-wider whitespace-nowrap flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                activeTab === 'post_review'
+                  ? 'bg-violet-500/20 text-violet-300 border border-violet-500/45 shadow-[0_0_12px_rgba(139,92,246,0.16)]'
+                  : 'text-zinc-400 border border-transparent hover:text-zinc-200'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
+              <span>POST &amp; REVIEW</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Sub-Navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-zinc-800 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab('open')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-            activeTab === 'open'
-              ? 'bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/40'
-              : 'bg-[#18181b] text-zinc-400 border border-zinc-800 hover:text-white'
-          }`}
-        >
-          <Globe className="w-3.5 h-3.5" />
-          Open Runs
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('my_runs')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-            activeTab === 'my_runs'
-              ? 'bg-[#A855F7]/20 text-purple-300 border border-[#A855F7]/50'
-              : 'bg-[#18181b] text-zinc-400 border border-zinc-800 hover:text-white'
-          }`}
-        >
-          <Camera className="w-3.5 h-3.5" />
-          My Gigs
-        </button>
-
-        {mode !== 'fan' && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('post_review')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-              activeTab === 'post_review'
-                ? 'bg-[#E11D48]/15 text-rose-300 border border-[#E11D48]/40'
-                : 'bg-[#18181b] text-zinc-400 border border-zinc-800 hover:text-white'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Post & Review Gigs
-          </button>
-        )}
-      </div>
-
       {errorMsg && (
-        <div className="bg-[#E11D48]/10 border border-[#E11D48]/40 rounded-xl px-4 py-3 text-xs font-mono text-rose-300 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0 text-[#E11D48]" />
+        <div className="bg-rose-500/10 border border-rose-500/35 rounded-xl px-3.5 py-2.5 text-xs font-mono text-rose-300 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
           <span>{errorMsg}</span>
         </div>
       )}
@@ -1084,337 +1122,455 @@ export const StreetTeamHub: React.FC<StreetTeamHubProps> = ({
 
       {/* TAB 3: POST & REVIEW GIGS (PROMOTER / BAND) */}
       {activeTab === 'post_review' && (
-        <div className="space-y-5">
+        <div className="space-y-3 animate-fadeIn">
           {/* Create & Fund Flyer Gig Form */}
-          <div className="bg-[#18181b] border border-zinc-800 rounded-2xl overflow-hidden">
+          <div className="bg-[#090a0f] border border-zinc-800/90 rounded-2xl overflow-hidden shadow-2xl">
             <button
               type="button"
               onClick={() => setShowPostForm((prev) => !prev)}
-              className="w-full px-5 py-3.5 flex items-center justify-between bg-[#121216] border-b border-zinc-800 cursor-pointer"
+              aria-expanded={showPostForm}
+              className="w-full px-3.5 sm:px-4 py-3.5 flex items-center justify-between gap-2 bg-[#0d1017] hover:bg-zinc-900/70 transition-colors cursor-pointer"
             >
-              <span className="text-xs font-mono font-black uppercase tracking-wider text-white flex items-center gap-2">
-                <Plus className="w-4 h-4 text-[#A855F7]" />
-                Post & Fund a Street Team Flyer Gig
+              <span className="text-[11px] sm:text-xs font-mono font-black uppercase tracking-wider text-white flex items-center gap-2 text-left min-w-0">
+                <Plus className="w-4 h-4 text-violet-400 shrink-0" />
+                <span className="truncate">POST &amp; FUND A STREET TEAM FLYER GIG</span>
               </span>
-              <span className="text-[10px] font-mono text-zinc-400 uppercase">
-                {showPostForm ? 'Hide Form' : 'Expand Form'}
+              <span
+                className="w-7 h-7 rounded-lg bg-[#090a0f] border border-zinc-800 flex items-center justify-center text-zinc-400 shrink-0"
+                aria-label={showPostForm ? 'Collapse form' : 'Expand form'}
+              >
+                {showPostForm ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
               </span>
             </button>
 
             {showPostForm && (
-              <form onSubmit={handleCreateGig} className="p-5 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="md:col-span-2">
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                      Link to Upcoming Show (Optional)
+              <form onSubmit={handleCreateGig} noValidate className="p-3.5 sm:p-4 space-y-3 border-t border-zinc-800/80">
+                {/* Linked Show (Optional) */}
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+                    LINK TO UPCOMING SHOW (OPTIONAL)
+                  </label>
+                  <select
+                    value={selectedShowId}
+                    onChange={(e) => handleSelectShow(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-[#0d1017] border border-zinc-800 rounded-xl text-xs font-mono text-zinc-100 focus:outline-none focus:border-violet-400 cursor-pointer"
+                  >
+                    <option value="" className="bg-[#090a0f]">Standalone Flyer Run (No Linked Show)</option>
+                    {shows.map((s) => (
+                      <option key={String(s.id)} value={String(s.id)} className="bg-[#090a0f]">
+                        {s.date ? `${s.date} — ` : ''}
+                        {s.venue || s.title || 'Show'} ({s.city || 'TBD'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Gig Title */}
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+                    GIG TITLE *
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      clearFieldError('title');
+                    }}
+                    placeholder="e.g. Record stores & dive bars"
+                    className={`w-full px-3 py-2.5 bg-[#0d1017] border rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none transition-colors ${
+                      formErrors.title
+                        ? 'border-rose-500/80 focus:border-rose-400'
+                        : 'border-zinc-800 focus:border-violet-400'
+                    }`}
+                  />
+                  {formErrors.title && (
+                    <p className="text-[10.5px] font-mono text-rose-400 flex items-center gap-1 pt-0.5">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span>{formErrors.title}</span>
+                    </p>
+                  )}
+                </div>
+
+                {/* Row: CITY * + STATE / REGION */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+                      CITY *
+                    </label>
+                    <input
+                      type="text"
+                      value={city}
+                      onChange={(e) => {
+                        setCity(e.target.value);
+                        clearFieldError('city');
+                      }}
+                      placeholder="e.g. Austin"
+                      className={`w-full px-3 py-2.5 bg-[#0d1017] border rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none transition-colors ${
+                        formErrors.city
+                          ? 'border-rose-500/80 focus:border-rose-400'
+                          : 'border-zinc-800 focus:border-violet-400'
+                      }`}
+                    />
+                    {formErrors.city && (
+                      <p className="text-[10.5px] font-mono text-rose-400 flex items-center gap-1 pt-0.5">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{formErrors.city}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+                      STATE / REGION
+                    </label>
+                    <input
+                      type="text"
+                      value={stateProvince}
+                      onChange={(e) => setStateProvince(e.target.value)}
+                      placeholder="e.g. TX / Province"
+                      className="w-full px-3 py-2.5 bg-[#0d1017] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-violet-400 transition-colors"
+                    />
+                  </div>
+                </div>
+
+                {/* Row: COUNTRY + PAYOUT CURRENCY * */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+                      COUNTRY
                     </label>
                     <select
-                      value={selectedShowId}
-                      onChange={(e) => handleSelectShow(e.target.value)}
-                      className="w-full px-3 py-2.5 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                      value={country}
+                      onChange={(e) => setCountry(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#0d1017] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-violet-400 cursor-pointer"
                     >
-                      <option value="">Standalone Flyer Run (No Linked Show)</option>
-                      {shows.map((s) => (
-                        <option key={String(s.id)} value={String(s.id)}>
-                          {s.date ? `${s.date} — ` : ''}
-                          {s.venue || s.title || 'Show'} ({s.city || 'TBD'})
+                      <option value="" className="bg-[#090a0f]">Any / Global</option>
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code} className="bg-[#090a0f]">
+                          {c.name} ({c.code})
                         </option>
                       ))}
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                      Gig Title *
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+                      PAYOUT CURRENCY *
                     </label>
-                    <input
-                      type="text"
-                      required
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="e.g. East Side Record Stores & Dive Bars Flyer Run"
-                      className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                        City *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={city}
-                        onChange={(e) => setCity(e.target.value)}
-                        placeholder="e.g. Berlin, Tokyo, Austin"
-                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                        State / Region (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={stateProvince}
-                        onChange={(e) => setStateProvince(e.target.value)}
-                        placeholder="Region / Province"
-                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                        Country (Optional)
-                      </label>
-                      <select
-                        value={country}
-                        onChange={(e) => setCountry(e.target.value)}
-                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
-                      >
-                        <option value="">Any / Global</option>
-                        {COUNTRIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.name} ({c.code})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                      Target Zone *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={targetZone}
-                      onChange={(e) => setTargetZone(e.target.value)}
-                      placeholder="Record shops, rehearsal spaces & live music venues"
-                      className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                      Flyer Pickup Address *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={pickupAddress}
-                      onChange={(e) => setPickupAddress(e.target.value)}
-                      placeholder="Venue Box Office / Print Shop Desk"
-                      className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#A855F7]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                      Flyer Count *
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      min={10}
-                      max={50000}
-                      value={flyerCount}
-                      onChange={(e) => setFlyerCount(e.target.value)}
-                      placeholder="250"
-                      className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-[#A855F7]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                        Payout Currency *
-                      </label>
-                      <select
-                        value={gigCurrency}
-                        onChange={(e) => setGigCurrency(normalizeCurrencyCode(e.target.value, 'USD'))}
-                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#00ffcc]"
-                      >
-                        {SUPPORTED_CURRENCIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                        Payout Budget ({gigCurrency}) *
-                      </label>
-                      <input
-                        type="number"
-                        required
-                        min={zeroDecimalGig ? 500 : 5}
-                        max={zeroDecimalGig ? 1500000 : 10000}
-                        step={zeroDecimalGig ? '100' : '1'}
-                        value={payoutAmount}
-                        onChange={(e) => setPayoutAmount(e.target.value)}
-                        placeholder={zeroDecimalGig ? '8000' : '60'}
-                        className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-[#00ffcc]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="md:col-span-2">
-                    <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
-                      Bonus Perks (Guest List, Merch, Drink Tickets)
-                    </label>
-                    <input
-                      type="text"
-                      value={perksDescription}
-                      onChange={(e) => setPerksDescription(e.target.value)}
-                      placeholder="2x guest list spots + free merch tee"
-                      className="w-full px-3 py-2 bg-[#09090b] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-[#A855F7]"
-                    />
+                    <select
+                      value={gigCurrency}
+                      onChange={(e) => {
+                        setGigCurrency(normalizeCurrencyCode(e.target.value, 'USD'));
+                        clearFieldError('payoutAmount');
+                      }}
+                      className="w-full px-3 py-2.5 bg-[#0d1017] border border-zinc-800 rounded-xl text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-400 cursor-pointer"
+                    >
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code} className="bg-[#090a0f] text-white">
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
-                {/* Protected Payout Fee Breakdown */}
-                <div className="bg-[#09090b] border border-zinc-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
-                  <div className="space-y-0.5">
-                    <div className="text-zinc-400">
-                      Protected Payout Lock: <strong className="text-white">{formatGigMoney(grossPreviewCents, gigCurrency)}</strong>
+                {/* Target Zone */}
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+                    TARGET ZONE *
+                  </label>
+                  <input
+                    type="text"
+                    value={targetZone}
+                    onChange={(e) => {
+                      setTargetZone(e.target.value);
+                      clearFieldError('targetZone');
+                    }}
+                    placeholder="e.g. Downtown / venue corridor"
+                    className={`w-full px-3 py-2.5 bg-[#0d1017] border rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none transition-colors ${
+                      formErrors.targetZone
+                        ? 'border-rose-500/80 focus:border-rose-400'
+                        : 'border-zinc-800 focus:border-violet-400'
+                    }`}
+                  />
+                  {formErrors.targetZone && (
+                    <p className="text-[10.5px] font-mono text-rose-400 flex items-center gap-1 pt-0.5">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span>{formErrors.targetZone}</span>
+                    </p>
+                  )}
+                </div>
+
+                {/* Pickup Address */}
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+                    FLYER PICKUP ADDRESS *
+                  </label>
+                  <input
+                    type="text"
+                    value={pickupAddress}
+                    onChange={(e) => {
+                      setPickupAddress(e.target.value);
+                      clearFieldError('pickupAddress');
+                    }}
+                    placeholder="e.g. Venue box office / print shop"
+                    className={`w-full px-3 py-2.5 bg-[#0d1017] border rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none transition-colors ${
+                      formErrors.pickupAddress
+                        ? 'border-rose-500/80 focus:border-rose-400'
+                        : 'border-zinc-800 focus:border-violet-400'
+                    }`}
+                  />
+                  {formErrors.pickupAddress && (
+                    <p className="text-[10.5px] font-mono text-rose-400 flex items-center gap-1 pt-0.5">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span>{formErrors.pickupAddress}</span>
+                    </p>
+                  )}
+                </div>
+
+                {/* Row: FLYER COUNT * + PAYOUT BUDGET * */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+                      FLYER COUNT *
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={50000}
+                      value={flyerCount}
+                      onChange={(e) => {
+                        setFlyerCount(e.target.value);
+                        clearFieldError('flyerCount');
+                      }}
+                      placeholder="250"
+                      className={`w-full px-3 py-2.5 bg-[#0d1017] border rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none transition-colors ${
+                        formErrors.flyerCount
+                          ? 'border-rose-500/80 focus:border-rose-400'
+                          : 'border-zinc-800 focus:border-violet-400'
+                      }`}
+                    />
+                    {formErrors.flyerCount && (
+                      <p className="text-[10.5px] font-mono text-rose-400 flex items-center gap-1 pt-0.5">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{formErrors.flyerCount}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-300">
+                      PAYOUT BUDGET ({gigCurrency}) *
+                    </label>
+                    <input
+                      type="number"
+                      min={zeroDecimalGig ? 500 : 5}
+                      max={zeroDecimalGig ? 1500000 : 10000}
+                      step={zeroDecimalGig ? '100' : '1'}
+                      value={payoutAmount}
+                      onChange={(e) => {
+                        setPayoutAmount(e.target.value);
+                        clearFieldError('payoutAmount');
+                      }}
+                      placeholder={zeroDecimalGig ? '8000' : '60'}
+                      className={`w-full px-3 py-2.5 bg-[#0d1017] border rounded-xl text-xs font-mono text-emerald-300 font-bold placeholder-zinc-600 focus:outline-none transition-colors ${
+                        formErrors.payoutAmount
+                          ? 'border-rose-500/80 focus:border-rose-400'
+                          : 'border-zinc-800 focus:border-emerald-400'
+                      }`}
+                    />
+                    {formErrors.payoutAmount && (
+                      <p className="text-[10.5px] font-mono text-rose-400 flex items-center gap-1 pt-0.5">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{formErrors.payoutAmount}</span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Bonus Perks */}
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+                    BONUS PERKS (OPTIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    value={perksDescription}
+                    onChange={(e) => setPerksDescription(e.target.value)}
+                    placeholder="e.g. 2x guest list + free merch tee"
+                    className="w-full px-3 py-2.5 bg-[#0d1017] border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-violet-400 transition-colors"
+                  />
+                </div>
+
+                {/* Protected Payout Lock Breakdown + Full-Width Primary Violet CTA */}
+                <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-3.5 space-y-3 font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
+                      Protected Payout Lock
+                    </span>
+                    <strong className="text-sm font-black text-white">
+                      {formatGigMoney(grossPreviewCents, gigCurrency)}
+                    </strong>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800/80 text-[11px]">
+                    <div className="bg-[#090a0f] border border-zinc-800/80 rounded-lg px-2.5 py-1.5">
+                      <span className="text-[9.5px] uppercase text-zinc-500 block">Platform Fee (7.77%)</span>
+                      <span className="font-bold text-zinc-300">
+                        {formatGigMoney(feePreviewCents, gigCurrency)}
+                      </span>
                     </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Platform Fee (7.77%): {formatGigMoney(feePreviewCents, gigCurrency)} • Runner Net Payout (92.23%):{' '}
-                      <span className="text-[#00ffcc] font-bold">{formatGigMoney(netPreviewCents, gigCurrency)}</span>
+                    <div className="bg-[#090a0f] border border-emerald-500/25 rounded-lg px-2.5 py-1.5">
+                      <span className="text-[9.5px] uppercase text-emerald-400/80 block">Runner Net (92.23%)</span>
+                      <span className="font-black text-emerald-300">
+                        {formatGigMoney(netPreviewCents, gigCurrency)}
+                      </span>
                     </div>
                   </div>
+
                   <button
                     type="submit"
                     disabled={postingGig}
-                    className="px-4 py-2.5 rounded-xl bg-[#A855F7] hover:bg-purple-500 text-white text-xs font-mono font-black uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors"
+                    className="w-full py-3 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-xs font-mono font-black uppercase tracking-wider whitespace-nowrap flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-[0_0_16px_rgba(139,92,246,0.28)]"
                   >
-                    <DollarSign className="w-4 h-4" />
-                    {postingGig ? 'Opening Stripe Checkout...' : 'Fund & Publish Flyer Gig'}
+                    <DollarSign className="w-4 h-4 shrink-0" />
+                    <span>{postingGig ? 'OPENING CHECKOUT...' : 'FUND & PUBLISH FLYER GIG'}</span>
                   </button>
                 </div>
               </form>
             )}
           </div>
 
-          {/* Posted Gigs & Proof Review Queue */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-mono font-black uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[#00ffcc]" />
-              Posted Flyer Gigs & Verification Queue ({gigs.length})
-            </h4>
+          {/* Posted Gigs & Verification Queue */}
+          <div className="bg-[#090a0f] border border-zinc-800/90 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
+              <h4 className="text-[11px] sm:text-xs font-mono font-black uppercase tracking-wider text-zinc-200 flex items-center gap-2 whitespace-nowrap truncate">
+                <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>POSTED GIGS &amp; QUEUE ({gigs.length})</span>
+              </h4>
+            </div>
 
             {loading ? (
               <div className="py-10 text-center text-xs font-mono text-zinc-500">
                 Loading posted gigs...
               </div>
             ) : gigs.length === 0 ? (
-              <div className="bg-[#121216] border border-zinc-800 rounded-2xl p-8 text-center text-xs font-mono text-zinc-500">
-                You have not posted any Street Team flyer gigs yet.
+              <div className="bg-[#0d1017]/80 border border-dashed border-zinc-800 rounded-xl p-6 text-center space-y-1.5">
+                <div className="text-xs font-mono font-bold text-zinc-300 uppercase">
+                  No Flyer Gigs Posted Yet
+                </div>
+                <p className="text-[11px] text-zinc-500 max-w-sm mx-auto">
+                  Publish a funded flyer run above to recruit local runners and track GPS-stamped photo checkpoints here.
+                </p>
               </div>
             ) : (
-              gigs.map((gig) => {
-                const badge = STATUS_BADGE[gig.status] || STATUS_BADGE.open;
-                const netCents = computeRunnerNetCents(gig.payout_amount_cents);
-                return (
-                  <div
-                    key={gig.id}
-                    className="bg-[#18181b] border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold uppercase ${badge.className}`}>
-                            {badge.label}
-                          </span>
-                          <span className="text-[11px] font-mono text-zinc-400">
-                            {gig.city}
-                            {gig.state_province ? `, ${gig.state_province}` : ''}
-                            {gig.country ? ` (${normalizeCountryCode(gig.country, gig.country)})` : ''} • {gig.flyer_count} flyers
-                          </span>
-                        </div>
-                        <h5 className="text-sm font-mono font-black text-white">{gig.title}</h5>
-                        <div className="text-xs text-zinc-400">
-                          Zone: {gig.target_zone} • Runner:{' '}
-                          <span className="text-zinc-200 font-semibold">
-                            {gig.runner_name || 'Unclaimed'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="text-left sm:text-right shrink-0">
-                        <div className="text-base font-mono font-black text-white">
-                          {formatGigMoney(gig.payout_amount_cents, gig.currency)}
-                        </div>
-                        <div className="text-[10px] font-mono text-[#00ffcc]">
-                          Runner Net: {formatGigMoney(netCents, gig.currency)}
-                        </div>
-                      </div>
-                    </div>
-
-                    {(gig.status === 'claimed' ||
-                      gig.status === 'submitted' ||
-                      gig.status === 'approved' ||
-                      gig.status === 'disputed') &&
-                      renderCheckpointGallery(gig)}
-
-                    {gig.status === 'submitted' && (
-                      <div className="pt-3 border-t border-zinc-800 flex flex-col gap-3">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="text-xs font-mono text-amber-300">
-                            <Clock className="w-3.5 h-3.5 inline mr-1.5" />
-                            {formatAutoReleaseCountdown(gig.auto_approve_at)}
-                          </div>
+              <div className="space-y-3">
+                {gigs.map((gig) => {
+                  const badge = STATUS_BADGE[gig.status] || STATUS_BADGE.open;
+                  const netCents = computeRunnerNetCents(gig.payout_amount_cents);
+                  return (
+                    <div
+                      key={gig.id}
+                      className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-3.5 sm:p-4 space-y-3"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <button
-                              type="button"
-                              disabled={busyGigId === gig.id}
-                              onClick={() => handleApprovePayout(gig)}
-                              className="px-4 py-2 rounded-xl bg-[#00ffcc] hover:bg-teal-300 text-black text-xs font-mono font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                              {busyGigId === gig.id ? 'Releasing...' : 'Approve & Release Payout'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDisputeOpenGigId((prev) => (prev === gig.id ? null : gig.id))
-                              }
-                              className="px-3 py-2 rounded-xl bg-[#E11D48]/15 hover:bg-[#E11D48]/25 border border-[#E11D48]/40 text-rose-300 text-xs font-mono font-bold uppercase flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Flag className="w-3.5 h-3.5" />
-                              Dispute
-                            </button>
+                            <span className={`px-2 py-0.5 rounded-full border text-[10px] font-mono font-bold uppercase whitespace-nowrap ${badge.className}`}>
+                              {badge.label}
+                            </span>
+                            <span className="text-[11px] font-mono text-zinc-400">
+                              {gig.city}
+                              {gig.state_province ? `, ${gig.state_province}` : ''}
+                              {gig.country ? ` (${normalizeCountryCode(gig.country, gig.country)})` : ''} • {gig.flyer_count} flyers
+                            </span>
+                          </div>
+                          <h5 className="text-sm font-mono font-black text-white">{gig.title}</h5>
+                          <div className="text-xs text-zinc-400">
+                            Zone: {gig.target_zone} • Runner:{' '}
+                            <span className="text-zinc-200 font-semibold">
+                              {gig.runner_name || 'Unclaimed'}
+                            </span>
                           </div>
                         </div>
 
-                        {disputeOpenGigId === gig.id && (
-                          <div className="bg-[#09090b] border border-[#E11D48]/40 rounded-xl p-3 flex flex-col sm:flex-row gap-2">
-                            <input
-                              type="text"
-                              value={disputeReason}
-                              onChange={(e) => setDisputeReason(e.target.value)}
-                              placeholder="Explain why proof photos are incomplete or outside target zone..."
-                              className="flex-1 px-3 py-2 bg-[#121216] border border-zinc-800 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-[#E11D48]"
-                            />
-                            <button
-                              type="button"
-                              disabled={busyGigId === gig.id}
-                              onClick={() => handleDisputeGig(gig)}
-                              className="px-3.5 py-2 rounded-lg bg-[#E11D48] hover:bg-rose-600 text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-1.5 cursor-pointer"
-                            >
-                              <Send className="w-3.5 h-3.5" />
-                              Submit Dispute
-                            </button>
+                        <div className="text-left sm:text-right shrink-0">
+                          <div className="text-base font-mono font-black text-white">
+                            {formatGigMoney(gig.payout_amount_cents, gig.currency)}
                           </div>
-                        )}
+                          <div className="text-[10px] font-mono text-emerald-400">
+                            Runner Net: {formatGigMoney(netCents, gig.currency)}
+                          </div>
+                        </div>
                       </div>
-                    )}
-                  </div>
-                );
-              })
+
+                      {(gig.status === 'claimed' ||
+                        gig.status === 'submitted' ||
+                        gig.status === 'approved' ||
+                        gig.status === 'disputed') &&
+                        renderCheckpointGallery(gig)}
+
+                      {gig.status === 'submitted' && (
+                        <div className="pt-3 border-t border-zinc-800 flex flex-col gap-3">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="text-xs font-mono text-amber-300">
+                              <Clock className="w-3.5 h-3.5 inline mr-1.5" />
+                              {formatAutoReleaseCountdown(gig.auto_approve_at)}
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                disabled={busyGigId === gig.id}
+                                onClick={() => handleApprovePayout(gig)}
+                                className="px-4 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-neutral-950 text-xs font-mono font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                {busyGigId === gig.id ? 'Releasing...' : 'Approve & Release Payout'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDisputeOpenGigId((prev) => (prev === gig.id ? null : gig.id))
+                                }
+                                className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-mono font-bold uppercase flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Flag className="w-3.5 h-3.5" />
+                                Dispute
+                              </button>
+                            </div>
+                          </div>
+
+                          {disputeOpenGigId === gig.id && (
+                            <div className="bg-[#090a0f] border border-rose-500/40 rounded-xl p-3 flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="text"
+                                value={disputeReason}
+                                onChange={(e) => setDisputeReason(e.target.value)}
+                                placeholder="Explain why proof photos are incomplete or outside target zone..."
+                                className="flex-1 px-3 py-2 bg-[#0d1017] border border-zinc-800 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-rose-400"
+                              />
+                              <button
+                                type="button"
+                                disabled={busyGigId === gig.id}
+                                onClick={() => handleDisputeGig(gig)}
+                                className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                Submit Dispute
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -13,6 +14,7 @@ import {
   Plus,
   QrCode,
   Search,
+  ShieldCheck,
   Sparkles,
   Ticket,
   Trash2,
@@ -20,6 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import QRCode from 'react-qr-code';
 import type { Band, GuestListItem, Show } from '../../../types';
 import { getSupabase } from '../../../supabase';
 import { authFetch } from '../../../utils/apiConfig';
@@ -29,17 +32,22 @@ import {
   GUEST_TIER_META,
   GUEST_TIER_ORDER,
   MASTER_VIP_LIST_ID,
+  buildGuestPassQrPayload,
   computeGuestAllocationStats,
   extractBandRosterNames,
   filterGuestsForBand,
   formatGuestListForDoorClipboard,
+  generateGuestPassToken,
   isShowEligibleForBand,
   mergeGuestsIntoTargetList,
   normalizeGuestPassTier,
   readScopedCompCap,
   readScopedMasterVipList,
   readScopedShowGuestlist,
+  resolveGuestPassShowMeta,
   sortGuestsAlphabetically,
+  validateGuestDispatchEmail,
+  verifyAndCheckInGuestPassLocal,
   writeScopedCompCap,
   writeScopedMasterVipList,
   writeScopedShowGuestlist,
@@ -83,6 +91,7 @@ export default function GuestlistsView({
   }, [shows, resolvedBandName, resolvedBandId]);
 
   // Active target list: real show ID or MASTER_VIP_LIST_ID
+  const userSelectedVipRef = useRef(false);
   const [activeListId, setActiveListId] = useState<string>(() => {
     if (initialShowId && eligibleShows.some((s) => s.id === initialShowId)) {
       return initialShowId;
@@ -104,6 +113,7 @@ export default function GuestlistsView({
 
   // Sync Master VIP & reset transient state when switching bands
   useEffect(() => {
+    userSelectedVipRef.current = false;
     setMasterVipList(readScopedMasterVipList(resolvedBandId));
     setSearchQuery('');
     setDoorSearchQuery('');
@@ -120,6 +130,9 @@ export default function GuestlistsView({
       return;
     }
     if (activeListId === MASTER_VIP_LIST_ID) {
+      if (!userSelectedVipRef.current && eligibleShows.length > 0) {
+        setActiveListId(eligibleShows[0].id);
+      }
       return;
     }
     if (!eligibleShows.some((s) => s.id === activeListId)) {
@@ -167,6 +180,12 @@ export default function GuestlistsView({
   const [isDoorViewOpen, setIsDoorViewOpen] = useState(false);
   const [doorSearchQuery, setDoorSearchQuery] = useState('');
   const [doorStatusFilter, setDoorStatusFilter] = useState<'all' | 'pending' | 'checked_in'>('all');
+  const [doorScanInput, setDoorScanInput] = useState('');
+  const [doorScanResult, setDoorScanResult] = useState<{
+    valid: boolean;
+    message: string;
+  } | null>(null);
+  const [isVerifyingDoorScan, setIsVerifyingDoorScan] = useState(false);
 
   // Access Pass QR Transmit modal states
   const [selectedGuest, setSelectedGuest] = useState<GuestListItem | null>(null);
@@ -175,6 +194,8 @@ export default function GuestlistsView({
   const [testPhone, setTestPhone] = useState('');
   const [isTransmitting, setIsTransmitting] = useState(false);
   const [transmitSuccess, setTransmitSuccess] = useState(false);
+  const [transmitError, setTransmitError] = useState('');
+  const [transmitStatusNote, setTransmitStatusNote] = useState('');
 
   useEffect(() => {
     if (eligibleShows.length > 0 && !eligibleShows.some((s) => s.id === copyTargetShowId)) {
@@ -250,7 +271,7 @@ export default function GuestlistsView({
         let query = supabase
           .from('guestlists')
           .select(
-            'id, show_id, band_id, name, additional_count, access_type, added_by, email, phone, checked_in, checked_in_at, confirmed_sent, confirmed_sent_at, confirmed_sent_via'
+            'id, show_id, band_id, name, additional_count, access_type, added_by, email, phone, pass_token, pass_sent_at, status, checked_in, checked_in_at, confirmed_sent, confirmed_sent_at, confirmed_sent_via'
           )
           .eq('show_id', activeListId)
           .limit(150);
@@ -261,7 +282,7 @@ export default function GuestlistsView({
 
         let { data, error } = await query;
 
-        // Graceful fallback if remote table lacks extended columns (band_id / checked_in / added_by)
+        // Graceful fallback if remote table lacks extended columns
         if (error && (error.code === '42703' || String(error.message || '').includes('column'))) {
           const fallback = await supabase
             .from('guestlists')
@@ -275,28 +296,38 @@ export default function GuestlistsView({
         }
 
         if (!cancelled && !error && Array.isArray(data)) {
-          // Merge local check-in/added_by metadata if remote didn't store them
+          // Merge local check-in/token metadata if remote didn't store all extended columns
           const localById = new Map(
             readScopedShowGuestlist(activeListId, resolvedBandId).map((g) => [g.id, g])
           );
 
           const mappedGuests: GuestListItem[] = data.map((d: any) => {
             const localItem = localById.get(d.id);
+            const isCheckedIn =
+              typeof d.checked_in === 'boolean'
+                ? d.checked_in
+                : d.status === 'checked_in' || Boolean(localItem?.checked_in);
+            const isSent = Boolean(d.confirmed_sent || d.pass_sent_at || d.confirmed_sent_at || localItem?.confirmed_sent);
             return {
               id: d.id,
+              show_id: d.show_id || activeListId,
               band_id: d.band_id || resolvedBandId || undefined,
               name: d.name,
               additional_count: Number(d.additional_count) || 0,
               access_type: normalizeGuestPassTier(d.access_type),
               added_by: d.added_by || localItem?.added_by || undefined,
-              email: d.email || undefined,
-              phone: d.phone || undefined,
-              checked_in:
-                typeof d.checked_in === 'boolean' ? d.checked_in : Boolean(localItem?.checked_in),
+              email: d.email || localItem?.email || undefined,
+              phone: d.phone || localItem?.phone || undefined,
+              pass_token: d.pass_token || localItem?.pass_token || undefined,
+              pass_sent_at: d.pass_sent_at || d.confirmed_sent_at || localItem?.pass_sent_at || undefined,
+              status:
+                d.status ||
+                (isCheckedIn ? 'checked_in' : isSent ? 'sent' : localItem?.status || 'pending'),
+              checked_in: isCheckedIn,
               checked_in_at: d.checked_in_at || localItem?.checked_in_at || undefined,
-              confirmed_sent: Boolean(d.confirmed_sent),
-              confirmed_sent_at: d.confirmed_sent_at || undefined,
-              confirmed_sent_via: d.confirmed_sent_via || undefined,
+              confirmed_sent: isSent,
+              confirmed_sent_at: d.confirmed_sent_at || d.pass_sent_at || localItem?.confirmed_sent_at || undefined,
+              confirmed_sent_via: d.confirmed_sent_via || localItem?.confirmed_sent_via || undefined,
               is_synced: true,
             };
           });
@@ -357,8 +388,12 @@ export default function GuestlistsView({
       return;
     }
 
+    const guestId = `g_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const passToken = generateGuestPassToken(guestId, activeListId);
+
     const newGuest: GuestListItem = {
-      id: `g_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: guestId,
+      ...(isMasterVipMode ? {} : { show_id: activeListId }),
       ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
       name: name.trim(),
       additional_count: Math.max(0, Number(additionalCount) || 0),
@@ -366,6 +401,8 @@ export default function GuestlistsView({
       added_by: addedBy.trim() || undefined,
       email: email.trim() || undefined,
       phone: phone.trim() || undefined,
+      pass_token: passToken,
+      status: 'pending',
       checked_in: false,
       confirmed_sent: false,
       is_synced: isMasterVipMode ? true : Boolean(navigator.onLine),
@@ -394,6 +431,8 @@ export default function GuestlistsView({
             ...basePayload,
             ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
             ...(newGuest.added_by ? { added_by: newGuest.added_by } : {}),
+            pass_token: passToken,
+            status: 'pending',
             checked_in: false,
           };
 
@@ -426,8 +465,9 @@ export default function GuestlistsView({
   };
 
   const handleToggleCheckIn = async (guest: GuestListItem) => {
-    const nextCheckedIn = !guest.checked_in;
+    const nextCheckedIn = !(guest.checked_in || guest.status === 'checked_in');
     const checkedInAt = nextCheckedIn ? new Date().toISOString() : undefined;
+    const nextStatus = nextCheckedIn ? 'checked_in' : guest.confirmed_sent || guest.pass_sent_at ? 'sent' : 'pending';
 
     const updated = guestList.map((item) =>
       item.id === guest.id
@@ -435,6 +475,7 @@ export default function GuestlistsView({
             ...item,
             checked_in: nextCheckedIn,
             checked_in_at: checkedInAt,
+            status: nextStatus,
           }
         : item
     );
@@ -445,13 +486,23 @@ export default function GuestlistsView({
       const supabase = getSupabase();
       if (supabase && navigator.onLine) {
         try {
-          await supabase
+          const { error } = await supabase
             .from('guestlists')
             .update({
+              status: nextStatus,
               checked_in: nextCheckedIn,
               checked_in_at: checkedInAt || null,
             })
             .eq('id', guest.id);
+          if (error && (error.code === '42703' || String(error.message || '').includes('column'))) {
+            await supabase
+              .from('guestlists')
+              .update({
+                checked_in: nextCheckedIn,
+                checked_in_at: checkedInAt || null,
+              })
+              .eq('id', guest.id);
+          }
         } catch {
           // Safe local persistence if remote column isn't present
         }
@@ -461,6 +512,78 @@ export default function GuestlistsView({
     triggerNotification(
       nextCheckedIn ? `✓ ${guest.name} checked in` : `Reset check-in for ${guest.name}`
     );
+  };
+
+  const handleDoorTokenCheckIn = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const raw = doorScanInput.trim();
+    if (!raw) return;
+
+    setIsVerifyingDoorScan(true);
+    setDoorScanResult(null);
+
+    try {
+      // Try authoritative server verification first when linked to a show
+      if (!isMasterVipMode && navigator.onLine) {
+        const res = await authFetch('/api/guestlist/verify-checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            showId: activeListId,
+            bandId: resolvedBandId,
+            qrInput: raw,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          setDoorScanResult({ valid: false, message: data.message || 'Pass already checked in — reuse blocked.' });
+          triggerNotification(data.message || 'Pass already checked in');
+          return;
+        }
+        if (res.ok && data.valid && data.guest) {
+          const nowIso = data.guest.checked_in_at || new Date().toISOString();
+          const updated = guestList.map((item) =>
+            item.id === data.guest.id
+              ? { ...item, checked_in: true, status: 'checked_in', checked_in_at: nowIso }
+              : item
+          );
+          saveGuestListForTarget(activeListId, updated);
+          setDoorScanInput('');
+          setDoorScanResult({ valid: true, message: data.message || `${data.guest.name} verified & checked in.` });
+          triggerNotification(data.message || `${data.guest.name} checked in!`);
+          return;
+        }
+      }
+
+      // Local verification & reuse check (for offline or Master VIP or newly staged tokens)
+      const localCheck = verifyAndCheckInGuestPassLocal(guestList, raw, activeListId);
+      setDoorScanResult({ valid: localCheck.valid, message: localCheck.message });
+      triggerNotification(localCheck.message);
+
+      if (localCheck.valid && localCheck.guest) {
+        saveGuestListForTarget(activeListId, localCheck.updatedGuests);
+        setDoorScanInput('');
+        if (!isMasterVipMode) {
+          const supabase = getSupabase();
+          if (supabase && navigator.onLine) {
+            await supabase
+              .from('guestlists')
+              .update({
+                status: 'checked_in',
+                checked_in: true,
+                checked_in_at: localCheck.guest.checked_in_at,
+              })
+              .eq('id', localCheck.guest.id);
+          }
+        }
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to verify pass token.';
+      setDoorScanResult({ valid: false, message: msg });
+      triggerNotification(`Error: ${msg}`);
+    } finally {
+      setIsVerifyingDoorScan(false);
+    }
   };
 
   const handleDeleteGuest = async (id: string, guestName: string) => {
@@ -589,91 +712,218 @@ export default function GuestlistsView({
     }
   };
 
+  const activeTransmitShowMeta = useMemo(
+    () =>
+      resolveGuestPassShowMeta({
+        activeShow,
+        guest: selectedGuest,
+        eligibleShows,
+        isMasterVipMode,
+      }),
+    [activeShow, selectedGuest, eligibleShows, isMasterVipMode]
+  );
+
+  const activeTransmitToken = useMemo(() => {
+    if (!selectedGuest) return '';
+    return selectedGuest.pass_token || generateGuestPassToken(selectedGuest.id, activeTransmitShowMeta.showId);
+  }, [selectedGuest, activeTransmitShowMeta.showId]);
+
+  const activeTransmitQrPayload = useMemo(() => {
+    if (!selectedGuest || !activeTransmitToken) return '';
+    const emailCheck = validateGuestDispatchEmail(testEmail);
+    return buildGuestPassQrPayload({
+      guestId: selectedGuest.id,
+      showId: activeTransmitShowMeta.showId,
+      passToken: activeTransmitToken,
+      bandName: resolvedBandName,
+      guestName: selectedGuest.name,
+      showDate: activeTransmitShowMeta.showDate,
+      venueName: activeTransmitShowMeta.venueName,
+      passType: normalizeGuestPassTier(selectedGuest.access_type),
+      email: emailCheck.valid ? emailCheck.cleanEmail : undefined,
+    });
+  }, [selectedGuest, activeTransmitToken, activeTransmitShowMeta, resolvedBandName, testEmail]);
+
   const handleOpenTransmit = (guest: GuestListItem, medium: 'email' | 'sms') => {
-    setSelectedGuest(guest);
+    const showMeta = resolveGuestPassShowMeta({
+      activeShow,
+      guest,
+      eligibleShows,
+      isMasterVipMode,
+    });
+    const ensuredToken = guest.pass_token || generateGuestPassToken(guest.id, showMeta.showId);
+    const hydratedGuest: GuestListItem =
+      guest.pass_token === ensuredToken
+        ? guest
+        : { ...guest, pass_token: ensuredToken, show_id: guest.show_id || (showMeta.isLinkedToShow ? showMeta.showId : undefined) };
+
+    if (!guest.pass_token) {
+      const updated = guestList.map((item) => (item.id === guest.id ? hydratedGuest : item));
+      saveGuestListForTarget(activeListId, updated);
+    }
+
+    setSelectedGuest(hydratedGuest);
     setTransmitMedium(medium);
-    setTestEmail(
-      guest.email || `${guest.name.toLowerCase().replace(/\s+/g, '')}@example.com`
-    );
-    setTestPhone(guest.phone || '+1 (555) 019-9231');
+    setTestEmail(guest.email || '');
+    setTestPhone(guest.phone || '');
     setIsTransmitting(false);
     setTransmitSuccess(false);
+    setTransmitStatusNote('');
+    if (medium === 'email' && guest.email) {
+      const check = validateGuestDispatchEmail(guest.email);
+      setTransmitError(check.valid ? '' : check.error || '');
+    } else {
+      setTransmitError('');
+    }
   };
 
   const triggerTransmit = async () => {
+    if (!selectedGuest) return;
+    setTransmitError('');
+
+    const showMeta = activeTransmitShowMeta;
+    const passToken = activeTransmitToken || generateGuestPassToken(selectedGuest.id, showMeta.showId);
+
+    if (transmitMedium === 'email') {
+      const emailCheck = validateGuestDispatchEmail(testEmail);
+      if (!emailCheck.valid) {
+        const msg = emailCheck.error || 'Enter a valid guest email address.';
+        setTransmitError(msg);
+        triggerNotification(msg);
+        return;
+      }
+    } else if (!testPhone.trim() || testPhone.replace(/\D/g, '').length < 7) {
+      const msg = 'Enter a valid mobile phone number before dispatching an SMS pass.';
+      setTransmitError(msg);
+      triggerNotification(msg);
+      return;
+    }
+
     setIsTransmitting(true);
 
     let sendSuccess = true;
-    if (transmitMedium === 'email' && selectedGuest) {
-      try {
-        const showDateRaw = activeShow?.date || 'ADVANCE LIST';
+    let statusNote = '';
+    const sentAtIso = new Date().toISOString();
+    const cleanRecipientEmail = transmitMedium === 'email' ? testEmail.trim() : selectedGuest.email;
+    const cleanRecipientPhone = transmitMedium === 'sms' ? testPhone.trim() : selectedGuest.phone;
+
+    try {
+      // Persist unique pass token + sent status to Supabase guestlists table
+      if (!isMasterVipMode && showMeta.isLinkedToShow) {
+        const supabase = getSupabase();
+        if (supabase && navigator.onLine) {
+          const fullPatch: Record<string, any> = {
+            pass_token: passToken,
+            pass_sent_at: sentAtIso,
+            status: selectedGuest.checked_in ? 'checked_in' : 'sent',
+            confirmed_sent: true,
+            confirmed_sent_at: sentAtIso,
+            confirmed_sent_via: transmitMedium,
+            ...(cleanRecipientEmail ? { email: cleanRecipientEmail } : {}),
+            ...(cleanRecipientPhone ? { phone: cleanRecipientPhone } : {}),
+          };
+          const { error: sbErr } = await supabase
+            .from('guestlists')
+            .update(fullPatch)
+            .eq('id', selectedGuest.id);
+
+          if (sbErr && (sbErr.code === '42703' || String(sbErr.message || '').includes('column'))) {
+            await supabase
+              .from('guestlists')
+              .update({
+                confirmed_sent: true,
+                confirmed_sent_at: sentAtIso,
+                confirmed_sent_via: transmitMedium,
+                ...(cleanRecipientEmail ? { email: cleanRecipientEmail } : {}),
+                ...(cleanRecipientPhone ? { phone: cleanRecipientPhone } : {}),
+              })
+              .eq('id', selectedGuest.id);
+          }
+        }
+      }
+
+      if (transmitMedium === 'email') {
         const response = await authFetch('/api/emails/guestlist', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            email: testEmail,
+            bandId: resolvedBandId,
+            guestId: selectedGuest.id,
+            showId: showMeta.showId,
+            passToken,
+            email: cleanRecipientEmail,
             guestName: selectedGuest.name,
             bandName: resolvedBandName,
-            showDate: showDateRaw,
-            venueName: activeShow?.festival_name || activeShow?.name || 'Master VIP Advance',
+            showDate: showMeta.showDate,
+            venueName: showMeta.venueName,
             passType: normalizeGuestPassTier(selectedGuest.access_type),
             additionalCount: selectedGuest.additional_count || 0,
           }),
         });
 
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(result.error?.message || result.error || 'Failed to send guestlist email');
+          throw new Error(result.error?.message || result.error || 'Failed to dispatch guestlist email.');
         }
-      } catch (e: any) {
-        console.error(e);
-        triggerNotification(`Error: ${e.message}`);
-        sendSuccess = false;
+        if (result.simulated) {
+          statusNote = 'Token persisted to Supabase (email provider in simulation mode).';
+        }
+      } else {
+        const response = await authFetch('/api/guestlist/dispatch', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            bandId: resolvedBandId,
+            guestId: selectedGuest.id,
+            showId: showMeta.showId,
+            passToken,
+            medium: 'sms',
+            phone: cleanRecipientPhone,
+          }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(result.error?.message || result.error || 'Failed to dispatch SMS access pass.');
+        }
+        statusNote = 'Pass token persisted for SMS handoff.';
       }
-    } else if (transmitMedium === 'sms') {
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+    } catch (e: any) {
+      console.error('Access pass dispatch error:', e);
+      const errMsg = e?.message || 'Unable to dispatch access pass.';
+      setTransmitError(errMsg);
+      triggerNotification(`Error: ${errMsg}`);
+      sendSuccess = false;
     }
 
     setIsTransmitting(false);
 
     if (sendSuccess && selectedGuest) {
       setTransmitSuccess(true);
-      const updatedList = guestList.map((g) => {
-        if (g.id !== selectedGuest.id) return g;
-        const updatedG: GuestListItem = {
-          ...g,
-          confirmed_sent: true,
-          confirmed_sent_at: new Date().toISOString(),
-          confirmed_sent_via: transmitMedium,
-          email: transmitMedium === 'email' ? testEmail : g.email,
-          phone: transmitMedium === 'sms' ? testPhone : g.phone,
-        };
-
-        if (!isMasterVipMode) {
-          const supabase = getSupabase();
-          if (supabase && navigator.onLine) {
-            supabase
-              .from('guestlists')
-              .update({
-                confirmed_sent: updatedG.confirmed_sent,
-                confirmed_sent_at: updatedG.confirmed_sent_at,
-                confirmed_sent_via: updatedG.confirmed_sent_via,
-                email: updatedG.email,
-                phone: updatedG.phone,
-              })
-              .eq('id', g.id)
-              .then(({ error }) => {
-                if (error) console.error('Supabase guest transmission update failed:', error);
-              });
-          }
-        }
-        return updatedG;
-      });
+      setTransmitStatusNote(statusNote);
+      const updatedGuest: GuestListItem = {
+        ...selectedGuest,
+        pass_token: passToken,
+        pass_sent_at: sentAtIso,
+        status: selectedGuest.checked_in ? 'checked_in' : 'sent',
+        confirmed_sent: true,
+        confirmed_sent_at: sentAtIso,
+        confirmed_sent_via: transmitMedium,
+        email: cleanRecipientEmail,
+        phone: cleanRecipientPhone,
+      };
+      setSelectedGuest(updatedGuest);
+      const updatedList = guestList.map((g) => (g.id === selectedGuest.id ? updatedGuest : g));
       saveGuestListForTarget(activeListId, updatedList);
-      addLog(`Sent pass via ${transmitMedium.toUpperCase()} to "${selectedGuest.name}"`);
-      triggerNotification('Entry Pass transmitted successfully!');
+      addLog(`Dispatched ${passToken} via ${transmitMedium.toUpperCase()} to "${selectedGuest.name}"`);
+      triggerNotification(
+        statusNote
+          ? `Entry Pass token saved — ${statusNote}`
+          : 'Entry Pass & QR token dispatched successfully!'
+      );
     }
   };
 
@@ -763,7 +1013,9 @@ export default function GuestlistsView({
             id="guestlist-target-select"
             value={activeListId}
             onChange={(e) => {
-              setActiveListId(e.target.value);
+              const nextVal = e.target.value;
+              userSelectedVipRef.current = nextVal === MASTER_VIP_LIST_ID;
+              setActiveListId(nextVal);
               setSearchQuery('');
               setConfirmDeleteId(null);
             }}
@@ -1332,8 +1584,45 @@ export default function GuestlistsView({
             </button>
           </div>
 
-          {/* Search & filter controls */}
+          {/* Search, QR Token Verify & Filter Controls */}
           <div className="p-3.5 bg-[#090b11] border-b border-zinc-800/80 space-y-2.5">
+            <form onSubmit={handleDoorTokenCheckIn} className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <QrCode className="w-4 h-4 text-emerald-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Scan or paste guest pass token / QR URL..."
+                  value={doorScanInput}
+                  onChange={(e) => setDoorScanInput(e.target.value)}
+                  className="w-full bg-[#090a0f] border border-emerald-500/40 focus:border-emerald-400 rounded-xl py-2.5 pl-9 pr-3 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isVerifyingDoorScan || !doorScanInput.trim()}
+                className="px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-black text-[11px] uppercase tracking-wider cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {isVerifyingDoorScan ? 'VERIFYING...' : 'VERIFY QR'}
+              </button>
+            </form>
+
+            {doorScanResult && (
+              <div
+                className={`p-2.5 rounded-xl border text-xs font-mono flex items-center gap-2 ${
+                  doorScanResult.valid
+                    ? 'bg-emerald-950/35 border-emerald-500/50 text-emerald-300'
+                    : 'bg-rose-950/35 border-rose-500/50 text-rose-300'
+                }`}
+              >
+                {doorScanResult.valid ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                )}
+                <span>{doorScanResult.message}</span>
+              </div>
+            )}
+
             <div className="relative">
               <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1434,45 +1723,57 @@ export default function GuestlistsView({
 
       {/* DISPATCH / TRANSMIT ENTRY PASS MODAL */}
       {selectedGuest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
-          <div className="bg-[#11131a] border-2 border-zinc-800 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl flex flex-col relative text-left p-5 space-y-4">
-            <div className="flex justify-between items-center bg-transparent border-b border-zinc-900 pb-2.5">
-              <span className="text-[10.5px] font-mono text-[#00ffcc] font-black tracking-widest uppercase flex items-center gap-1.5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-[#090a0f] border border-emerald-500/40 rounded-3xl w-full max-w-sm overflow-hidden shadow-[0_0_55px_rgba(16,185,129,0.18),0_0_28px_rgba(139,92,246,0.16)] flex flex-col relative text-left p-5 space-y-4 my-auto">
+            <div className="flex justify-between items-center border-b border-zinc-800/80 pb-2.5">
+              <span className="text-[10.5px] font-mono text-emerald-400 font-black tracking-widest uppercase flex items-center gap-1.5">
                 <Ticket className="w-4 h-4" />
                 TRANSMIT ACCESS PASS
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedGuest(null)}
-                className="p-1 rounded bg-[#1e2330] text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                aria-label="Close Transmit Access Pass modal"
+                className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-[#0c0e12] border border-[#2e3545] rounded-2xl p-4 space-y-4 relative overflow-hidden flex flex-col items-center text-center shadow-inner select-none">
-              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-cyan-400 to-purple-600" />
+            <div className="bg-[#0d1018] border border-violet-500/25 rounded-2xl p-4 space-y-4 relative overflow-hidden flex flex-col items-center text-center shadow-inner">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-400 via-teal-400 to-violet-500" />
 
-              <div className="w-full flex justify-between items-center text-[8px] font-mono text-zinc-500 uppercase tracking-widest font-black">
+              <div className="w-full flex justify-between items-center gap-2 text-[8px] font-mono text-zinc-400 uppercase tracking-widest font-black">
                 <span>OFFICIAL ACCESS PASS</span>
-                <span>{resolvedBandName.toUpperCase()}</span>
+                <span className="truncate text-violet-300">{resolvedBandName.toUpperCase()}</span>
               </div>
 
-              <div className="bg-[#151923] p-4 rounded-xl border border-teal-500/20 shadow-md flex flex-col items-center justify-center relative space-y-2 mt-1">
-                <div className="relative w-24 h-24 bg-white/95 rounded-lg border border-zinc-800 p-1 flex items-center justify-center">
-                  <QrCode className="w-full h-full text-black stroke-[1.5]" />
+              <div className="bg-[#090a0f] p-3.5 rounded-xl border border-emerald-500/30 shadow-md flex flex-col items-center justify-center relative space-y-2 mt-1">
+                <div
+                  className="bg-white rounded-lg p-2 flex items-center justify-center shadow"
+                  style={{ width: '136px', height: '136px' }}
+                >
+                  <QRCode
+                    value={activeTransmitQrPayload || activeTransmitToken}
+                    size={256}
+                    level="M"
+                    style={{ height: 'auto', maxWidth: '100%', width: '100%' }}
+                    viewBox="0 0 256 256"
+                    fgColor="#090a0f"
+                    bgColor="#ffffff"
+                  />
                 </div>
-                <span className="text-[8px] font-mono text-zinc-400 uppercase tracking-widest block font-bold">
-                  NEON SCAN AUTHORIZED
+                <span className="text-[8px] font-mono text-emerald-400 uppercase tracking-widest block font-bold select-all">
+                  {activeTransmitToken}
                 </span>
               </div>
 
               <div className="w-full space-y-3 pt-1">
                 <div>
-                  <h4 className="text-sm font-black uppercase text-white tracking-wide">
+                  <h4 className="text-sm font-black uppercase text-white tracking-wide break-words">
                     {selectedGuest.name}
                   </h4>
-                  <span className="text-[9px] font-mono text-[#00ffcc] uppercase tracking-widest bg-[#152327] border border-[#006e57]/40 py-0.5 px-2.5 rounded-full inline-block mt-0.5 font-bold">
+                  <span className="text-[9px] font-mono text-emerald-300 uppercase tracking-widest bg-emerald-950/50 border border-emerald-500/35 py-0.5 px-2.5 rounded-full inline-block mt-1 font-bold">
                     {normalizeGuestPassTier(selectedGuest.access_type)}{' '}
                     {selectedGuest.additional_count > 0
                       ? `+ ${selectedGuest.additional_count} GUEST${
@@ -1482,21 +1783,24 @@ export default function GuestlistsView({
                   </span>
                 </div>
 
-                <div className="border-t border-dashed border-zinc-800 pt-3 flex justify-between text-left">
-                  <div>
+                <div className="border-t border-dashed border-zinc-800 pt-3 flex justify-between gap-3 text-left">
+                  <div className="min-w-0 flex-1">
                     <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">
                       VENUE / LIST
                     </span>
-                    <span className="text-[10px] font-sans font-bold text-zinc-200 truncate block max-w-[150px]">
-                      {activeShow?.festival_name || activeShow?.name || 'Master VIP Advance'}
+                    <span
+                      className="text-[10px] font-sans font-bold text-zinc-200 block break-words"
+                      title={activeTransmitShowMeta.venueName}
+                    >
+                      {activeTransmitShowMeta.venueName}
                     </span>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider block">
                       GIG DATE
                     </span>
-                    <span className="text-[10px] font-mono font-bold text-[#00ffcc]">
-                      {activeShow?.date || 'ADVANCE'}
+                    <span className="text-[10px] font-mono font-bold text-emerald-400">
+                      {activeTransmitShowMeta.showDate}
                     </span>
                   </div>
                 </div>
@@ -1504,31 +1808,34 @@ export default function GuestlistsView({
             </div>
 
             {isTransmitting ? (
-              <div className="bg-[#141b25] border border-[#232f3f] rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5">
-                <div className="w-7 h-7 rounded-full border-2 border-t-[#00ffcc] border-zinc-800 animate-spin" />
+              <div className="bg-[#0d111a] border border-violet-500/30 rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5">
+                <div className="w-7 h-7 rounded-full border-2 border-t-emerald-400 border-zinc-800 animate-spin" />
                 <div>
                   <p className="text-xs font-mono font-bold text-white uppercase tracking-widest">
                     TRANSMITTING ACCESS PASS
                   </p>
-                  <p className="text-[9px] font-mono text-zinc-500 mt-1">
-                    Generating QR pass credentials...
+                  <p className="text-[9px] font-mono text-zinc-400 mt-1">
+                    Persisting pass token &amp; dispatching credentials...
                   </p>
                 </div>
               </div>
             ) : transmitSuccess ? (
-              <div className="bg-[#122521] border border-emerald-900/40 rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2">
+              <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2">
                 <CheckCircle className="w-8 h-8 text-emerald-400" />
                 <div>
                   <h4 className="text-xs font-mono font-bold text-white uppercase tracking-widest">
                     TRANSMISSION SUCCESSFUL
                   </h4>
-                  <p className="text-[9.5px] text-zinc-400 mt-1">
+                  <p className="text-[9.5px] text-zinc-300 mt-1">
                     Pass sent to{' '}
-                    <span className="font-mono text-[#00ffcc] font-bold">
+                    <span className="font-mono text-emerald-400 font-bold break-all">
                       {transmitMedium === 'email' ? testEmail : testPhone}
                     </span>
                     .
                   </p>
+                  {transmitStatusNote && (
+                    <p className="text-[9px] font-mono text-violet-300 mt-1">{transmitStatusNote}</p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1540,10 +1847,10 @@ export default function GuestlistsView({
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-900 flex items-start gap-2.5">
-                  <Info className="w-4 h-4 text-zinc-400 flex-shrink-0 mt-0.5" />
+                <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800/80 flex items-start gap-2.5">
+                  <Info className="w-4 h-4 text-violet-400 flex-shrink-0 mt-0.5" />
                   <p className="text-[10px] text-zinc-400 font-sans leading-relaxed">
-                    Send an entry pass notification with QR credentials for fast door verification.
+                    Dispatches a verifiable QR access pass linked to this show for single-use door check-in.
                   </p>
                 </div>
 
@@ -1555,30 +1862,49 @@ export default function GuestlistsView({
                     <input
                       type="email"
                       value={testEmail}
-                      onChange={(e) => setTestEmail(e.target.value)}
-                      className="w-full bg-[#181d26] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-[#00ffcc] font-mono"
-                      placeholder="guest-recipient@site.com"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setTestEmail(val);
+                        if (transmitError) {
+                          const check = validateGuestDispatchEmail(val);
+                          setTransmitError(check.valid ? '' : check.error || '');
+                        }
+                      }}
+                      className={`w-full bg-[#111521] border text-xs text-white rounded-xl p-3 focus:outline-none font-mono ${
+                        transmitError ? 'border-rose-500/70 focus:border-rose-400' : 'border-zinc-800 focus:border-emerald-400'
+                      }`}
+                      placeholder="guest@real-domain.com"
                     />
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    <label className="text-[9.5px] font-mono text-[#00ffcc] font-bold uppercase tracking-wider block">
+                    <label className="text-[9.5px] font-mono text-emerald-400 font-bold uppercase tracking-wider block">
                       SMS MOBILE NUMBER
                     </label>
                     <input
                       type="tel"
                       value={testPhone}
-                      onChange={(e) => setTestPhone(e.target.value)}
-                      className="w-full bg-[#181d26] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-[#00ffcc] font-mono"
-                      placeholder="+1 (555) 012-9430"
+                      onChange={(e) => {
+                        setTestPhone(e.target.value);
+                        if (transmitError) setTransmitError('');
+                      }}
+                      className="w-full bg-[#111521] border border-zinc-800 text-xs text-white rounded-xl p-3 focus:outline-none focus:border-emerald-400 font-mono"
+                      placeholder="+1 (555) 234-5678"
                     />
+                  </div>
+                )}
+
+                {transmitError && (
+                  <div className="p-2.5 rounded-xl bg-rose-950/35 border border-rose-500/50 text-[10.5px] font-mono text-rose-300 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{transmitError}</span>
                   </div>
                 )}
 
                 <button
                   type="button"
                   onClick={triggerTransmit}
-                  className="w-full py-3 mt-1.5 text-center font-mono font-bold tracking-widest bg-gradient-to-r from-emerald-500 to-cyan-400 text-black text-xs hover:brightness-110 rounded-xl transition-all cursor-pointer uppercase shadow-md active:scale-95"
+                  className="w-full py-3 mt-1.5 text-center font-mono font-bold tracking-widest bg-gradient-to-r from-emerald-500 to-violet-500 text-black text-xs hover:brightness-110 rounded-xl transition-all cursor-pointer uppercase shadow-md active:scale-95"
                 >
                   Confirm &amp; Dispatch Entry Pass
                 </button>

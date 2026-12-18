@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { UserProfile, BILLING_TIER_LIMITS, SubscriptionTier } from '../types';
-import { PROMOTER_BILLING_MATRIX } from '../config/promoterBilling';
+import { PROMOTER_BILLING_MATRIX, normalizePromoterTierKey } from '../config/promoterBilling';
 import { ArrowLeft, ChevronLeft, Check, Lock, RefreshCw, Sparkles, Building, Landmark, Settings } from 'lucide-react';
 import { motion } from 'motion/react';
 import { safeSetLocalStorageItem } from '../utils/safeStorage';
@@ -28,16 +28,28 @@ export default function BillingSettingsView({
   const hasHome = userProfile?.promoter_metadata?.home_venue?.name ? 1 : 0;
   const activeVenuesCount = numSaved + hasHome;
 
-  const currentTier = userProfile?.sub_tier || 'free_for_life';
-  const statusMessage = currentTier === 'local_booking_agent' ? 'LIFETIME FREE ACCESS ACTIVE' : 'PREMIUM SUBSCRIPTION ACTIVE';
-  const statusColor = currentTier === 'local_booking_agent' ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : 'text-purple-400 bg-purple-500/10 border-purple-500/20';
+  const rawTier = userProfile?.sub_tier || 'free_for_life';
+  const currentTier = normalizePromoterTierKey(rawTier);
+  const isPaidPromoterTier =
+    currentTier === 'local_booking_agent' ||
+    currentTier === 'regional_talent_buyer' ||
+    currentTier === 'enterprise_network';
+  const statusMessage = isPaidPromoterTier
+    ? 'FOUNDING PROMOTER TIER ACTIVE'
+    : '30-DAY FREE TRIAL / FOUNDING RATE ELIGIBLE';
+  const statusColor = isPaidPromoterTier
+    ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+    : 'text-purple-400 bg-purple-500/10 border-purple-500/20';
 
   const isAnnual = billingCycle === 'yearly';
 
-  // Pricing calculations
-  const localAgentPrice = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.annualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.monthlyPrice;
-  const regionalBuyerPrice = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.annualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.monthlyPrice;
-  const enterpriseNetworkPrice = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.enterprise_network.annualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.enterprise_network.monthlyPrice;
+  // Pricing calculations (Founding Promoter active rate + Retail strikethrough)
+  const localAgentPrice = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.annualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.foundingPrice;
+  const localAgentRetail = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.retailAnnualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.retailPrice;
+  const regionalBuyerPrice = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.annualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.foundingPrice;
+  const regionalBuyerRetail = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.retailAnnualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.retailPrice;
+  const enterpriseNetworkPrice = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.enterprise_network.annualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.enterprise_network.foundingPrice;
+  const enterpriseNetworkRetail = isAnnual ? PROMOTER_BILLING_MATRIX.tiers.enterprise_network.retailAnnualMonthlyPrice : PROMOTER_BILLING_MATRIX.tiers.enterprise_network.retailPrice;
   const festivalPassPrice = PROMOTER_BILLING_MATRIX.oneOffUpgrades.single_festival_pass.price;
 
   const handleSelectPlan = async (tierId: string) => {
@@ -252,6 +264,9 @@ export default function BillingSettingsView({
 
             <div className="space-y-4">
               <div className="flex flex-col items-center justify-center text-center pt-2">
+                <span className="text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 mb-1.5">
+                  Founding Promoter Rate
+                </span>
                 <div className="text-2xl font-black text-white uppercase tracking-widest font-mono py-1">
                   Local Booking Agent
                 </div>
@@ -261,12 +276,18 @@ export default function BillingSettingsView({
               </div>
 
               {/* Pricing numbers */}
-              <div className="flex items-baseline gap-1 justify-center pt-1">
-                <span className="text-2xl font-black text-white">$</span>
-                <span className="text-4xl font-extrabold text-white tracking-tighter">
-                  {localAgentPrice.toFixed(2)}
-                </span>
-                <span className="text-zinc-500 text-xs font-bold">/mo</span>
+              <div className="flex flex-col items-center justify-center pt-1 gap-1">
+                <div className="flex items-baseline gap-1 justify-center">
+                  <span className="text-2xl font-black text-white">$</span>
+                  <span className="text-4xl font-extrabold text-white tracking-tighter">
+                    {localAgentPrice.toFixed(2)}
+                  </span>
+                  <span className="text-zinc-500 text-xs font-bold">/mo</span>
+                </div>
+                <div className="text-[10px] text-zinc-500 uppercase tracking-wider">
+                  <span className="line-through text-zinc-600 mr-1.5">${localAgentRetail.toFixed(2)}/mo retail</span>
+                  <span className="text-emerald-400 font-bold">Founding Lock</span>
+                </div>
               </div>
 
               <div className="text-center font-mono">
@@ -276,7 +297,7 @@ export default function BillingSettingsView({
                   </div>
                 ) : (
                   <div className="text-[10px] text-zinc-500 leading-normal uppercase">
-                    Billed ${PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.monthlyPrice.toFixed(2)} monthly
+                    Billed ${PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.foundingPrice.toFixed(2)} monthly (Retail ${PROMOTER_BILLING_MATRIX.tiers.local_booking_agent.retailPrice.toFixed(2)})
                   </div>
                 )}
               </div>
@@ -336,6 +357,9 @@ export default function BillingSettingsView({
 
             <div className="space-y-4">
               <div className="flex flex-col items-center justify-center text-center pt-2">
+                <span className="text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 mb-1.5">
+                  Founding Promoter Rate
+                </span>
                 <div className="text-2xl font-black text-white uppercase tracking-widest drop-shadow-[0_0_15px_rgba(168,85,247,0.95)] animate-pulse py-1">
                   Regional Talent Buyer
                 </div>
@@ -345,12 +369,18 @@ export default function BillingSettingsView({
               </div>
 
               {/* Pricing numbers */}
-              <div className="flex items-baseline gap-1 justify-center pt-1">
-                <span className="text-2xl font-black text-white">$</span>
-                <span className="text-4xl font-extrabold text-white tracking-tighter">
-                  {regionalBuyerPrice.toFixed(2)}
-                </span>
-                <span className="text-purple-400 text-xs font-bold">/mo</span>
+              <div className="flex flex-col items-center justify-center pt-1 gap-1">
+                <div className="flex items-baseline gap-1 justify-center">
+                  <span className="text-2xl font-black text-white">$</span>
+                  <span className="text-4xl font-extrabold text-white tracking-tighter">
+                    {regionalBuyerPrice.toFixed(2)}
+                  </span>
+                  <span className="text-purple-400 text-xs font-bold">/mo</span>
+                </div>
+                <div className="text-[10px] text-zinc-400 uppercase tracking-wider">
+                  <span className="line-through text-zinc-500 mr-1.5">${regionalBuyerRetail.toFixed(2)}/mo retail</span>
+                  <span className="text-purple-300 font-bold">Founding Lock</span>
+                </div>
               </div>
 
               <div className="text-center font-mono">
@@ -360,7 +390,7 @@ export default function BillingSettingsView({
                   </div>
                 ) : (
                   <div className="text-[10px] text-zinc-500 leading-normal uppercase">
-                    Billed ${PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.monthlyPrice.toFixed(2)} monthly
+                    Billed ${PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.foundingPrice.toFixed(2)} monthly (Retail ${PROMOTER_BILLING_MATRIX.tiers.regional_talent_buyer.retailPrice.toFixed(2)})
                   </div>
                 )}
               </div>
@@ -423,6 +453,9 @@ export default function BillingSettingsView({
           >
             <div className="space-y-4">
               <div className="flex flex-col items-center justify-center text-center pt-2">
+                <span className="text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 mb-1.5">
+                  Founding Promoter Rate
+                </span>
                 <div className="text-2xl font-black text-white uppercase tracking-widest font-mono py-1">
                   Enterprise Network
                 </div>
@@ -432,12 +465,18 @@ export default function BillingSettingsView({
               </div>
 
               {/* Pricing numbers */}
-              <div className="flex items-baseline gap-1 justify-center pt-1">
-                <span className="text-2xl font-black text-white">$</span>
-                <span className="text-4xl font-extrabold text-white tracking-tighter">
-                  {enterpriseNetworkPrice.toFixed(2)}
-                </span>
-                <span className="text-emerald-400 text-xs font-bold">/mo</span>
+              <div className="flex flex-col items-center justify-center pt-1 gap-1">
+                <div className="flex items-baseline gap-1 justify-center">
+                  <span className="text-2xl font-black text-white">$</span>
+                  <span className="text-4xl font-extrabold text-white tracking-tighter">
+                    {enterpriseNetworkPrice.toFixed(2)}
+                  </span>
+                  <span className="text-emerald-400 text-xs font-bold">/mo</span>
+                </div>
+                <div className="text-[10px] text-zinc-400 uppercase tracking-wider">
+                  <span className="line-through text-zinc-500 mr-1.5">${enterpriseNetworkRetail.toFixed(2)}/mo retail</span>
+                  <span className="text-emerald-400 font-bold">Founding Lock</span>
+                </div>
               </div>
 
               <div className="text-center font-mono">
@@ -447,7 +486,7 @@ export default function BillingSettingsView({
                   </div>
                 ) : (
                   <div className="text-[10px] text-zinc-500 leading-normal uppercase">
-                    Billed ${PROMOTER_BILLING_MATRIX.tiers.enterprise_network.monthlyPrice.toFixed(2)} monthly
+                    Billed ${PROMOTER_BILLING_MATRIX.tiers.enterprise_network.foundingPrice.toFixed(2)} monthly (Retail ${PROMOTER_BILLING_MATRIX.tiers.enterprise_network.retailPrice.toFixed(2)})
                   </div>
                 )}
               </div>

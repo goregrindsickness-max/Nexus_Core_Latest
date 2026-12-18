@@ -131,8 +131,11 @@ export interface CommunityBandRecord {
   isSplitUp?: boolean;
 }
 
-import { INITIAL_COMMUNITY_BANDS } from '../../server/seeds/seedBandsData';
-export { INITIAL_COMMUNITY_BANDS };
+/**
+ * Empty client-side fallback so the server-only seed catalog (`server/seeds/seedBandsData.ts`)
+ * is never pulled into the frontend JS bundle. Live community bands load from Supabase / backend APIs.
+ */
+export const INITIAL_COMMUNITY_BANDS: CommunityBandRecord[] = [];
 export function isCommunityBandRecord(_idOrName?: string): boolean {
   return false;
 }

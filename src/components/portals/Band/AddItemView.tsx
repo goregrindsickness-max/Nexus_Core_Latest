@@ -22,8 +22,9 @@ import {
   X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { InventoryItem } from '../../../types';
+import { InventoryItem, ShippingClass } from '../../../types';
 import { generateUUID, uploadInventoryItemImage, resolveInventoryImageUrl, INVENTORY_STORAGE_BUCKET } from '../../../supabase';
+import { normalizeShippingClass } from '../../../services/shopCommerceService';
 import { useLocalePreferences, formatCurrency, getCurrencySymbol, isZeroDecimalCurrency } from '../../../utils/localePreferences';
 
 interface AddItemViewProps {
@@ -94,15 +95,61 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
   const applyStandardPresets = () => {
     const standardSizes = ['Small', 'Medium', 'Large', 'XL', '2XL', '3XL'];
     const existingMap = new Map(
-      variants.map(v => [String(v.size || '').trim().toLowerCase(), v.stock])
+      variants.map(v => [String(v.size || '').trim().toLowerCase(), v])
     );
-    const newVariants = standardSizes.map((size, index) => ({
-      id: `preset_${index}_${Date.now()}`,
-      size,
-      stock: existingMap.get(size.toLowerCase()) ?? ''
-    }));
+    const defaultShip = normalizeShippingClass(shippingClass, category);
+    const newVariants = standardSizes.map((size, index) => {
+      const existing = existingMap.get(size.toLowerCase());
+      return {
+        id: existing?.id || `preset_${index}_${Date.now()}`,
+        size,
+        stock: existing?.stock ?? '',
+        price: existing?.price ?? retailPrice,
+        shipping_class: existing?.shipping_class || defaultShip,
+        enabled: existing?.enabled !== false,
+      };
+    });
     setVariants(newVariants);
-    triggerNotification('Standard presets applied (existing matching size quantities preserved)!');
+    triggerNotification('Apparel size presets applied!');
+  };
+
+  const applyMusicFormatPresets = () => {
+    const templates: Array<{
+      size: string;
+      format: string;
+      label: string;
+      price: string;
+      stock: string;
+      shipping_class: ShippingClass;
+      is_unlimited?: boolean;
+    }> = [
+      { size: 'Digital', format: 'Digital', label: 'Lossless Digital', price: '10', stock: '', shipping_class: 'digital', is_unlimited: true },
+      { size: 'CD', format: 'CD', label: 'CD Digipak', price: '15', stock: '50', shipping_class: 'standard' },
+      { size: 'Cassette', format: 'Cassette', label: 'Pro-Tape', price: '12', stock: '50', shipping_class: 'standard' },
+      { size: 'Vinyl', format: 'Vinyl', label: 'Standard Black', price: '25', stock: '50', shipping_class: 'heavy' },
+    ];
+    const existingMap = new Map(
+      variants.map(v => [String(v.format || v.size || '').trim().toLowerCase(), v])
+    );
+    const next = templates.map((tpl, idx) => {
+      const existing = existingMap.get(tpl.format.toLowerCase());
+      return {
+        id: existing?.id || `music_fmt_${idx}_${Date.now()}`,
+        size: tpl.size,
+        format: tpl.format,
+        label: existing?.label || tpl.label,
+        price: existing?.price || tpl.price,
+        stock: tpl.shipping_class === 'digital' ? '' : (existing?.stock ?? tpl.stock),
+        shipping_class: existing?.shipping_class || tpl.shipping_class,
+        enabled: existing?.enabled !== false,
+        is_unlimited: tpl.shipping_class === 'digital',
+      };
+    });
+    setCategory('MUSIC');
+    setShippingClass('heavy');
+    setVariants(next);
+    if (!retailPrice) setRetailPrice('10');
+    triggerNotification('Music format presets applied (Digital / CD / Cassette / Vinyl)!');
   };
 
   const generateRandomSku = () => {
@@ -223,6 +270,12 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
   // Shipping States
   const [unitWeight, setUnitWeight] = useState(initialItem?.unit_weight || '');
   const [packageType, setPackageType] = useState(initialItem?.package_type || 'Standard Polybag');
+  const [shippingClass, setShippingClass] = useState<ShippingClass>(() =>
+    normalizeShippingClass(
+      (initialItem as any)?.shipping_class,
+      `${initialItem?.item_type || ''} ${initialItem?.name || ''}`
+    )
+  );
 
   // Derived Pricing Calculations
   const retail = parseFloat(retailPrice) || 0;
@@ -232,11 +285,32 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
   const profitMarginPercent = retail > 0 ? Math.round((profit / retail) * 100) : 0;
 
   // Sizes & Variants
-  const [variants, setVariants] = useState<{id: string, size: string, stock: string}[]>(() => {
+  type EditableVariantRow = {
+    id: string;
+    size: string;
+    stock: string;
+    format?: string;
+    label?: string;
+    price?: string;
+    shipping_class?: ShippingClass;
+    enabled?: boolean;
+    is_unlimited?: boolean;
+  };
+  const [variants, setVariants] = useState<EditableVariantRow[]>(() => {
     if (initialItem?.variants && initialItem.variants.length > 0) {
-      return initialItem.variants;
+      return initialItem.variants.map((v: any, idx: number) => ({
+        id: String(v.id || `v_${idx}`),
+        size: String(v.size || v.format || v.label || ''),
+        stock: v.stock === null || v.is_unlimited ? '' : String(v.stock ?? ''),
+        format: v.format,
+        label: v.label,
+        price: v.price !== undefined && v.price !== null ? String(v.price) : undefined,
+        shipping_class: v.shipping_class,
+        enabled: v.enabled !== false,
+        is_unlimited: Boolean(v.is_unlimited || v.stock === null),
+      }));
     }
-    return [{ id: '1', size: 'Medium', stock: initialItem?.van_stock !== undefined ? String(initialItem.van_stock) : '' }];
+    return [{ id: '1', size: 'Medium', stock: initialItem?.van_stock !== undefined ? String(initialItem.van_stock) : '', enabled: true }];
   });
   const [lowStockAlert, setLowStockAlert] = useState(initialItem?.low_threshold || 10);
   const [criticalStockAlert, setCriticalStockAlert] = useState<number>((initialItem as any)?.critical_threshold || 3);
@@ -254,13 +328,51 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
     Array.isArray((initialItem as any)?.tags) ? (initialItem as any).tags : []
   );
 
-  const totalStartingStock = variants.reduce((sum, v) => sum + (parseInt(v.stock) || 0), 0);
+  const totalStartingStock = variants.reduce(
+    (sum, v) => (v.enabled === false || v.is_unlimited || v.shipping_class === 'digital' ? sum : sum + (parseInt(v.stock) || 0)),
+    0
+  );
 
   const [isStorefrontActive, setIsStorefrontActive] = useState<boolean>(
     initialItem ? ((initialItem as any)?.isStorefrontActive !== false && (initialItem as any)?.is_storefront_active !== false) : true
   );
   const [isSaving, setIsSaving] = useState(false);
   const [confirmDeletePending, setConfirmDeletePending] = useState(false);
+
+  const buildNormalizedSavedVariants = (forceNewIds = false) => {
+    const fallbackRetail = parseFloat(retailPrice) || 0;
+    return variants.map((v, idx) => {
+      const resolvedSize = String(v.size || v.format || v.label || `Variant ${idx + 1}`).trim();
+      const rowShipClass =
+        v.shipping_class || normalizeShippingClass(shippingClass, `${resolvedSize} ${category}`);
+      const isDigitalRow = rowShipClass === 'digital' || Boolean(v.is_unlimited);
+      const parsedVarPrice =
+        v.price !== undefined && v.price !== '' && Number.isFinite(Number(v.price))
+          ? Math.max(0, Number(v.price))
+          : fallbackRetail;
+      return {
+        ...v,
+        id: forceNewIds ? `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}` : v.id,
+        size: resolvedSize,
+        ...(v.format ? { format: v.format } : {}),
+        ...(v.label?.trim() ? { label: v.label.trim() } : {}),
+        price: parsedVarPrice,
+        stock: isDigitalRow ? null : String(Math.max(0, parseInt(v.stock, 10) || 0)),
+        shipping_class: rowShipClass,
+        enabled: v.enabled !== false,
+        ...(isDigitalRow ? { is_unlimited: true } : {}),
+      };
+    });
+  };
+
+  const resolveEffectiveBasePrice = (savedVars: any[]) => {
+    const explicit = parseFloat(retailPrice);
+    if (Number.isFinite(explicit) && explicit > 0) return explicit;
+    const enabledPrices = savedVars
+      .filter((v) => v.enabled !== false && Number.isFinite(Number(v.price)) && Number(v.price) >= 0)
+      .map((v) => Number(v.price));
+    return enabledPrices.length > 0 ? Math.min(...enabledPrices) : 0;
+  };
 
   const handleSave = async () => {
     if (!itemName) {
@@ -270,12 +382,14 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
     
     setIsSaving(true);
     const resolvedBandId = initialItem?.band_id || activeBand?.id || localStorage.getItem('nexus_core_active_band_id') || localStorage.getItem('nexus_active_band_id') || undefined;
+    const savedVariants = buildNormalizedSavedVariants(false);
+    const effectivePrice = resolveEffectiveBasePrice(savedVariants);
     const newItem: Partial<InventoryItem> = {
       ...initialItem,
       id: initialItem?.id || generateUUID(),
       band_id: resolvedBandId,
       name: itemName,
-      price: parseFloat(retailPrice) || 0,
+      price: effectivePrice,
       currency: activeCurrency,
       item_type: category,
       table_stock: initialItem ? initialItem.table_stock : 0, // Preserve for edit, default to 0 for new
@@ -291,7 +405,8 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
       sku: sku || undefined,
       unit_weight: unitWeight || undefined,
       package_type: packageType || undefined,
-      variants,
+      shipping_class: shippingClass,
+      variants: savedVariants as any,
       tags: selectedTags,
       isStorefrontActive,
       is_storefront_active: isStorefrontActive,
@@ -330,12 +445,14 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
     }
     setIsSaving(true);
     const resolvedBandId = initialItem?.band_id || activeBand?.id || localStorage.getItem('nexus_core_active_band_id') || localStorage.getItem('nexus_active_band_id') || undefined;
+    const savedVariants = buildNormalizedSavedVariants(true);
+    const effectivePrice = resolveEffectiveBasePrice(savedVariants);
     const newItem: Partial<InventoryItem> = {
       ...initialItem,
       id: generateUUID(), // Force new ID
       band_id: resolvedBandId,
       name: `${itemName} (Copy)`,
-      price: parseFloat(retailPrice) || 0,
+      price: effectivePrice,
       currency: activeCurrency,
       item_type: category,
       table_stock: 0, // Duplicated items start as new with 0 Table Stock
@@ -351,7 +468,8 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
       sku: sku || undefined,
       unit_weight: unitWeight || undefined,
       package_type: packageType || undefined,
-      variants: variants.map(v => ({ ...v, id: Date.now().toString() + Math.random().toString() })),
+      shipping_class: shippingClass,
+      variants: savedVariants as any,
       tags: selectedTags,
       isStorefrontActive,
       is_storefront_active: isStorefrontActive,
@@ -400,14 +518,24 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
   };
 
   const addVariant = () => {
-    setVariants([...variants, { id: Date.now().toString(), size: '', stock: '' }]);
+    setVariants([
+      ...variants,
+      {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        size: '',
+        stock: '',
+        price: retailPrice,
+        shipping_class: shippingClass,
+        enabled: true,
+      },
+    ]);
   };
 
   const removeVariant = (id: string) => {
     setVariants(variants.filter(v => v.id !== id));
   };
 
-  const updateVariant = (id: string, field: 'size' | 'stock', value: string) => {
+  const updateVariant = (id: string, field: keyof EditableVariantRow, value: any) => {
     setVariants(variants.map(v => v.id === id ? { ...v, [field]: value } : v));
   };
 
@@ -746,43 +874,106 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
                 exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden space-y-3"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex gap-4 text-sm font-bold text-[#0a84ff]">
-                    <button type="button" onClick={addVariant} className="flex items-center gap-1 hover:text-blue-400"><Plus className="w-4 h-4"/> Add</button>
-                    <button type="button" onClick={applyStandardPresets} className="flex items-center gap-1 text-[#00ffcc] hover:text-[#00ffcc]/85 transition-colors font-bold"><ListPlus className="w-4 h-4"/> Presets</button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-3 text-xs sm:text-sm font-bold text-[#0a84ff]">
+                    <button type="button" onClick={addVariant} className="flex items-center gap-1 hover:text-blue-400 cursor-pointer"><Plus className="w-4 h-4"/> Add Row</button>
+                    <button type="button" onClick={applyStandardPresets} className="flex items-center gap-1 text-[#00ffcc] hover:text-[#00ffcc]/85 transition-colors font-bold cursor-pointer"><ListPlus className="w-4 h-4"/> Apparel Sizes</button>
+                    <button type="button" onClick={applyMusicFormatPresets} className="flex items-center gap-1 text-violet-400 hover:text-violet-300 transition-colors font-bold cursor-pointer"><ListPlus className="w-4 h-4"/> Music Formats</button>
                   </div>
                 </div>
                 
-                <div className="space-y-2">
-                  {variants.map((v, i) => (
-                    <div key={`variant-${v.id || 'v'}-${i}`} className="flex gap-2 items-center">
-                      <div className="flex-1">
-                         {i === 0 && <label className="text-zinc-400 text-[10px] mb-1 block">Size / Variant</label>}
-                         <input 
-                           type="text" 
-                           value={v.size}
-                           onChange={(e) => updateVariant(v.id, 'size', e.target.value)}
-                           placeholder="Medium"
-                           className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2.5 text-white font-sans focus:outline-none focus:border-emerald-700 transition-colors"
-                         />
+                <div className="space-y-2.5">
+                  {variants.map((v, i) => {
+                    const rowIsDigital = v.shipping_class === 'digital' || Boolean(v.is_unlimited);
+                    return (
+                      <div key={`variant-${v.id || 'v'}-${i}`} className={`p-2.5 rounded-xl border space-y-2 ${v.enabled !== false ? 'bg-[#090a0f] border-emerald-900/50' : 'bg-zinc-950/60 border-zinc-900 opacity-60'}`}>
+                        <div className="flex flex-wrap gap-2 items-center">
+                          <label className="inline-flex items-center gap-1 cursor-pointer shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={v.enabled !== false}
+                              onChange={(e) => updateVariant(v.id, 'enabled', e.target.checked)}
+                              className="accent-emerald-400 w-3.5 h-3.5"
+                            />
+                            <span className="text-[9px] font-mono text-zinc-400 uppercase">On</span>
+                          </label>
+                          <div className="flex-1 min-w-[110px]">
+                            <input 
+                              type="text" 
+                              value={v.size}
+                              onChange={(e) => updateVariant(v.id, 'size', e.target.value)}
+                              placeholder="Format / Size (e.g. Vinyl)"
+                              className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2 text-xs text-white font-sans focus:outline-none focus:border-emerald-700 transition-colors"
+                            />
+                          </div>
+                          <div className="flex-1 min-w-[110px]">
+                            <input 
+                              type="text" 
+                              value={v.label || ''}
+                              onChange={(e) => updateVariant(v.id, 'label', e.target.value)}
+                              placeholder="Edition / Colorway"
+                              className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2 text-xs text-white font-sans focus:outline-none focus:border-violet-600 transition-colors"
+                            />
+                          </div>
+                          <button type="button" onClick={() => removeVariant(v.id)} className="p-2 text-rose-500 hover:bg-rose-500/10 rounded cursor-pointer">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-zinc-400 text-[9px] font-mono uppercase mb-0.5 block">Price ({currencySymbol})</label>
+                            <input 
+                              type="number" 
+                              min="0"
+                              step={isZeroDecimalCurrency(activeCurrency) ? '1' : '0.01'}
+                              value={v.price ?? ''}
+                              onChange={(e) => updateVariant(v.id, 'price', e.target.value)}
+                              placeholder={retailPrice || '0.00'}
+                              className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2 text-xs text-[#00ffcc] font-mono focus:outline-none focus:border-emerald-700 transition-colors"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-zinc-400 text-[9px] font-mono uppercase mb-0.5 block">Van Stock</label>
+                            {rowIsDigital ? (
+                              <div className="w-full bg-emerald-950/30 border border-emerald-500/30 rounded-lg p-2 text-center text-[10px] font-mono font-bold text-emerald-300 uppercase">
+                                Unlimited
+                              </div>
+                            ) : (
+                              <input 
+                                type="number" 
+                                min="0"
+                                value={v.stock}
+                                onChange={(e) => updateVariant(v.id, 'stock', e.target.value)}
+                                placeholder="0"
+                                className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-700 transition-colors"
+                              />
+                            )}
+                          </div>
+                          <div>
+                            <label className="text-zinc-400 text-[9px] font-mono uppercase mb-0.5 block">Ship Class</label>
+                            <select
+                              value={v.shipping_class || shippingClass}
+                              onChange={(e) => {
+                                const sc = e.target.value as ShippingClass;
+                                setVariants(variants.map(row => row.id === v.id ? {
+                                  ...row,
+                                  shipping_class: sc,
+                                  is_unlimited: sc === 'digital',
+                                  stock: sc === 'digital' ? '' : row.stock,
+                                } : row));
+                              }}
+                              className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2 text-[11px] text-violet-300 font-mono focus:outline-none focus:border-violet-600 transition-colors"
+                            >
+                              <option value="digital">Digital ($0)</option>
+                              <option value="standard">Standard</option>
+                              <option value="heavy">Heavy</option>
+                            </select>
+                          </div>
+                        </div>
                       </div>
-                      <div className="w-1/3">
-                         {i === 0 && <label className="text-zinc-400 text-[10px] mb-1 block">Van Stock</label>}
-                         <input 
-                           type="number" 
-                           value={v.stock}
-                           onChange={(e) => updateVariant(v.id, 'stock', e.target.value)}
-                           placeholder="0"
-                           className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2.5 text-white font-mono focus:outline-none focus:border-emerald-700 transition-colors"
-                         />
-                      </div>
-                      <div className={`flex flex-col justify-end ${i === 0 ? 'h-[50px] pb-1' : ''}`}>
-                         <button onClick={() => removeVariant(v.id)} className="p-2 text-rose-500 hover:bg-rose-500/10 rounded">
-                           <Trash2 className="w-4 h-4" />
-                         </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="bg-[#13161d] border border-zinc-800 rounded-lg p-3 mt-4 flex flex-col gap-1.5">
@@ -937,7 +1128,19 @@ export default function AddItemView({ onBack, onSave, onDelete, triggerNotificat
                 exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden"
               >
-                <div className="grid grid-cols-2 gap-2 p-3 bg-zinc-900/30 border border-zinc-900 rounded">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 bg-zinc-900/30 border border-zinc-900 rounded">
+                  <div>
+                    <label className="text-zinc-400 text-[10px] mb-1 block">Shipping Class</label>
+                    <select
+                      value={shippingClass}
+                      onChange={(e) => setShippingClass(e.target.value as ShippingClass)}
+                      className="w-full bg-[#132422] border border-emerald-900/50 rounded-lg p-2.5 text-violet-300 font-mono focus:outline-none focus:border-violet-600 transition-colors text-xs"
+                    >
+                      <option value="standard">Standard (CD / Tape / Tee)</option>
+                      <option value="heavy">Heavy (Vinyl LP / Hoodie)</option>
+                      <option value="digital">Digital ($0 Shipping)</option>
+                    </select>
+                  </div>
                   <div>
                     <label className="text-zinc-400 text-[10px] mb-1 block">Unit Weight</label>
                     <input 

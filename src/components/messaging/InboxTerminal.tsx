@@ -11,6 +11,7 @@ import {
   fetchCachedUserNexusChats,
   fetchCachedProfilesDirectory,
   invalidateSupabaseQueryCache,
+  selectProfilesSafe,
 } from '../../lib/supabaseQueryCache';
 import {
   Search,
@@ -108,6 +109,7 @@ import {
   readCachedConversations,
   writeCachedConversations,
   deriveAudioPeaks,
+  resolveInboxDisplayName,
 } from '../../utils/groupMessagingUtils';
 
 export type { InboxConversation };
@@ -413,11 +415,15 @@ const InboxConversationRow: React.FC<{
         </div>
 
         {/* Clean unboxed secondary metadata line */}
-        {(chat.isGroup || chat.roleBadge || isOnline) && (
-          <p className="text-[10px] text-zinc-500 mt-0.5 truncate uppercase tracking-wider font-medium">
+        {(chat.isGroup || chat.roleBadge || chat.handle || isOnline) && (
+          <p className="text-[10px] text-zinc-500 mt-0.5 truncate tracking-wider font-medium">
             {chat.isGroup
-              ? `Group · ${Math.max(2, chat.members?.length || 2)} members`
-              : `${chat.roleBadge || 'Member'}${isOnline ? ' · Active now' : ''}`}
+              ? `GROUP · ${Math.max(2, chat.members?.length || 2)} members`
+              : `${
+                  chat.handle && chat.handle.toLowerCase() !== displayName.toLowerCase()
+                    ? `${chat.handle} · `
+                    : ''
+                }${(chat.roleBadge || 'Member').toUpperCase()}${isOnline ? ' · Active now' : ''}`}
           </p>
         )}
       </div>
@@ -430,12 +436,17 @@ interface InboxTerminalProps {
   userProfile?: any;
   activeBand?: any;
   portalRole?: string;
+  scope?: 'personal' | 'promoter';
+  promoterId?: string | null;
   allProfiles?: any[];
   discoverProfiles?: any[];
   onSelectProfile?: (profile: any) => void;
   handleReportSubmit?: (targetId: string, reason: string, type: string, details?: string) => void | Promise<void>;
   triggerNotification?: (msg: string) => void;
   onActiveThreadChange?: (threadId: string | null) => void;
+  embedded?: boolean;
+  accentVariant?: 'default' | 'promoter';
+  onConversationsChange?: (summary: { total: number; unread: number }) => void;
 }
 
 export const InboxTerminal: React.FC<InboxTerminalProps> = ({
@@ -443,23 +454,59 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   userProfile: initialUserProfile,
   activeBand,
   portalRole,
+  scope = 'personal',
+  promoterId,
   allProfiles = [],
   discoverProfiles = [],
   onSelectProfile,
   handleReportSubmit,
   triggerNotification,
   onActiveThreadChange,
+  embedded = false,
+  accentVariant = 'default',
+  onConversationsChange,
 }) => {
+  const isPromoterScope = scope === 'promoter';
+  const isPromoterAccent = accentVariant === 'promoter' || isPromoterScope;
   const [currentUserId, setCurrentUserId] = useState<string | null>(initialUserProfile?.id || null);
   const [myValidUuids, setMyValidUuids] = useState<string[]>(() =>
     initialUserProfile?.id && isValidUuid(initialUserProfile.id) ? [initialUserProfile.id] : []
   );
   const [userProfile, setUserProfile] = useState<any>(initialUserProfile || null);
 
-  // Strict Band vs. Personal / Industry Pro Workspace Scope
+  const resolvedPromoterId = useMemo(
+    () =>
+      isPromoterScope
+        ? promoterId ||
+          initialUserProfile?.promoter_id ||
+          initialUserProfile?.registered_promoter_id ||
+          initialUserProfile?.promoter_metadata?.id ||
+          currentUserId ||
+          initialUserProfile?.id ||
+          null
+        : null,
+    [
+      isPromoterScope,
+      promoterId,
+      initialUserProfile?.promoter_id,
+      initialUserProfile?.registered_promoter_id,
+      initialUserProfile?.promoter_metadata?.id,
+      currentUserId,
+      initialUserProfile?.id,
+    ]
+  );
+
+  // Strict Band vs. Promoter Booking vs. Personal / Industry Pro Workspace Scope
   const workspaceScope: InboxWorkspaceScope = useMemo(
-    () => buildInboxScopeKey(portalRole, activeBand?.id, currentUserId || initialUserProfile?.id),
-    [portalRole, activeBand?.id, currentUserId, initialUserProfile?.id]
+    () =>
+      buildInboxScopeKey(
+        portalRole,
+        activeBand?.id,
+        currentUserId || initialUserProfile?.id,
+        isPromoterScope ? 'promoter' : 'personal',
+        resolvedPromoterId
+      ),
+    [portalRole, activeBand?.id, currentUserId, initialUserProfile?.id, isPromoterScope, resolvedPromoterId]
   );
   const workspaceScopeRef = useRef<InboxWorkspaceScope>(workspaceScope);
   workspaceScopeRef.current = workspaceScope;
@@ -467,7 +514,20 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
   const [conversations, setConversations] = useState<InboxConversation[]>(() => {
     const bootIds = [initialUserProfile?.id, initialUserProfile?.email].filter(Boolean) as string[];
-    const bootScope = buildInboxScopeKey(portalRole, activeBand?.id, initialUserProfile?.id);
+    const bootScope = buildInboxScopeKey(
+      portalRole,
+      activeBand?.id,
+      initialUserProfile?.id,
+      isPromoterScope ? 'promoter' : 'personal',
+      isPromoterScope
+        ? promoterId ||
+          initialUserProfile?.promoter_id ||
+          initialUserProfile?.registered_promoter_id ||
+          initialUserProfile?.promoter_metadata?.id ||
+          initialUserProfile?.id ||
+          null
+        : null
+    );
     return readCachedConversations(bootIds, bootScope.scopeKey);
   });
   const [loading, setLoading] = useState(() => conversations.length === 0);
@@ -653,9 +713,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     whoCanReachMe,
   ]);
 
+  const defaultThemeId = isPromoterAccent ? 'venom' : undefined;
   const activeThreadTheme = useMemo(
-    () => getThreadTheme(selectedContact ? threadThemes[selectedContact.contactId] : undefined),
-    [selectedContact, threadThemes]
+    () => getThreadTheme((selectedContact ? threadThemes[selectedContact.contactId] : undefined) || defaultThemeId),
+    [selectedContact, threadThemes, defaultThemeId]
   );
 
   const handleSetThreadTheme = useCallback((contactId: string, themeId: string) => {
@@ -739,14 +800,28 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Active sender identity respects activeBand when posting in band workspace
+  // Active sender identity respects activeBand when posting in band workspace, or promoter brand in promoter portal
   const myThreadDisplayName = isBandWorkspace
     ? activeBand?.name ||
       activeBand?.band_name ||
       userProfile?.full_name ||
       userProfile?.name ||
       'Band'
-    : userProfile?.full_name || userProfile?.name || userProfile?.console_handle || 'You';
+    : portalRole === 'promoter'
+      ? userProfile?.promoter_metadata?.brand_name ||
+        userProfile?.promoter_metadata?.agency_name ||
+        userProfile?.promoter_metadata?.business_name ||
+        userProfile?.promoter_agency ||
+        userProfile?.display_name ||
+        userProfile?.full_name ||
+        userProfile?.name ||
+        userProfile?.console_handle ||
+        'Promoter'
+      : userProfile?.display_name ||
+        userProfile?.full_name ||
+        userProfile?.name ||
+        userProfile?.console_handle ||
+        'You';
 
   const myThreadAvatar = isBandWorkspace
     ? activeBand?.logo_url ||
@@ -755,7 +830,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       userProfile?.avatar_url ||
       userProfile?.avatar ||
       undefined
-    : userProfile?.avatar_url || userProfile?.avatar || initialUserProfile?.avatar_url || undefined;
+    : userProfile?.promoter_logo ||
+      userProfile?.avatar_url ||
+      userProfile?.avatar ||
+      initialUserProfile?.avatar_url ||
+      undefined;
 
   const threadPresenceKey = useMemo(
     () =>
@@ -852,11 +931,19 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     }
   }, [matchedThreadMsgIds, activeMatchIdx]);
 
+  const prevScrolledContactRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!loadingOlderMessages) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [threadMessages.length, loadingOlderMessages]);
+    if (loadingOlderMessages || !selectedContact?.contactId) return;
+    const isThreadSwitch = prevScrolledContactRef.current !== selectedContact.contactId;
+    prevScrolledContactRef.current = selectedContact.contactId;
+    const raf = requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({
+        behavior: isThreadSwitch ? 'auto' : 'smooth',
+        block: 'end',
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [threadMessages.length, selectedContact?.contactId, threadLoading, loadingOlderMessages]);
 
   useEffect(() => {
     if (toastMessage) {
@@ -1172,6 +1259,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       if (!primaryUid || String(initProf.id).toLowerCase() === String(primaryUid).toLowerCase()) {
         if (!primaryUid) primaryUid = initProf.id;
         collectId(initProf.id);
+        if (portalRole === 'promoter' && initProf?.promoter_id && isValidUuid(initProf.promoter_id)) {
+          collectId(initProf.promoter_id);
+        }
       }
     }
     if (initProf?.email) {
@@ -1339,11 +1429,34 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
         const missingUuidArr = Array.from(missingIds).filter((id) => isValidUuid(id));
         if (missingUuidArr.length > 0) {
-          const { data: extraProfiles } = await supabase
-            .from('profiles')
-            .select('id, email, full_name, console_handle, avatar_url, account_type')
-            .in('id', missingUuidArr.slice(0, 40));
+          const { data: extraProfiles } = await selectProfilesSafe((cols) =>
+            supabase.from('profiles').select(cols).in('id', missingUuidArr.slice(0, 40))
+          );
           (extraProfiles || []).forEach(registerProfile);
+
+          // Fallback to bands table when a DM partner ID corresponds to a band record
+          const unresolvedBandIds = missingUuidArr.filter(
+            (id) => !profileMap.has(id) && !profileMap.has(id.toLowerCase())
+          );
+          if (unresolvedBandIds.length > 0) {
+            try {
+              const { data: bandRows } = await supabase
+                .from('bands')
+                .select('id, creator_id, band_name, logo_url, avatar_url, custom_slug')
+                .in('id', unresolvedBandIds.slice(0, 40));
+              (bandRows || []).forEach((b: any) => {
+                if (!b?.id) return;
+                registerProfile({
+                  id: b.id,
+                  band_name: b.band_name,
+                  full_name: b.band_name,
+                  console_handle: b.custom_slug || undefined,
+                  avatar_url: b.logo_url || b.avatar_url || undefined,
+                  account_type: 'BAND',
+                });
+              });
+            } catch (_) {}
+          }
         }
 
         const aggregated = aggregateInboxConversations(
@@ -1358,8 +1471,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               if (!p) return m;
               return {
                 ...m,
-                name: m.name || p.full_name || p.console_handle || 'Member',
-                avatarUrl: m.avatarUrl || p.avatar_url || undefined,
+                name: resolveInboxDisplayName(p, m.name, m.id),
+                avatarUrl: m.avatarUrl || p.avatar_url || p.logo_url || undefined,
                 role: m.role || (p.account_type || 'USER').toUpperCase(),
                 email: m.email || p.email,
               };
@@ -2075,6 +2188,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         senderName: senderDisplayName,
         senderAvatar,
         bandId: activeScope.bandId,
+        promoterId: activeScope.promoterId,
+        threadType: activeScope.workspaceType === 'promoter' ? 'booking' : undefined,
         workspaceType: activeScope.workspaceType,
         text: opts.text,
         mediaUrl: safeMediaUrl,
@@ -2457,7 +2572,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           opts.offerCard ||
           sentAttachment ||
           opts.reactionUpdate ||
-          activeScope.workspaceType === 'band'
+          activeScope.workspaceType === 'band' ||
+          activeScope.workspaceType === 'promoter'
       );
 
       const previewSummary =
@@ -2541,6 +2657,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             offerCard: opts.offerCard,
             reactionUpdate: opts.reactionUpdate,
             bandId: activeScope.bandId,
+            promoterId: activeScope.promoterId,
+            threadType:
+              activeScope.workspaceType === 'promoter'
+                ? opts.offerCard
+                  ? 'offer'
+                  : 'booking'
+                : undefined,
             workspaceType: activeScope.workspaceType,
             senderName: senderDisplayName,
             senderAvatar,
@@ -2566,6 +2689,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 senderName: senderDisplayName,
                 senderAvatar,
                 bandId: activeScope.bandId,
+                promoterId: activeScope.promoterId,
+                threadType:
+                  activeScope.workspaceType === 'promoter'
+                    ? opts.offerCard
+                      ? 'offer'
+                      : 'booking'
+                    : undefined,
                 workspaceType: activeScope.workspaceType,
               }),
             });
@@ -3145,17 +3275,28 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           if (unread <= 0) return false;
         }
 
-        if (threadFilter === 'groups' && !chat.isGroup) return false;
+        if (threadFilter === 'groups') {
+          if (isPromoterScope) {
+            const isOfferOrGroup =
+              Boolean(chat.isGroup) ||
+              chat.threadType === 'offer' ||
+              String(chat.lastMessage || '').startsWith('📋');
+            if (!isOfferOrGroup) return false;
+          } else if (!chat.isGroup) {
+            return false;
+          }
+        }
 
         if (!q) return true;
         const nameMatch = (threadNicknames[chat.contactId] || chat.profileName)
           .toLowerCase()
           .includes(q);
+        const handleMatch = (chat.handle || '').toLowerCase().includes(q);
         const msgMatch = (chat.lastMessage || '').toLowerCase().includes(q);
         const memberMatch = (chat.members || []).some((m) =>
           (m.name || '').toLowerCase().includes(q)
         );
-        return nameMatch || msgMatch || memberMatch;
+        return nameMatch || handleMatch || msgMatch || memberMatch;
       })
       .sort((a, b) => {
         const aPinned = pinnedThreads[a.contactId] ? 1 : 0;
@@ -3171,7 +3312,33 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     pinnedThreads,
     archivedThreads,
     deletedThreads,
+    isPromoterScope,
   ]);
+
+  useEffect(() => {
+    if (!onConversationsChange) return;
+    const scopedActiveThreads = conversations.filter((chat) => {
+      const deletedAt = deletedThreads[chat.contactId];
+      if (deletedAt) {
+        const lastTs = new Date(chat.timestamp || 0).getTime();
+        if (!lastTs || lastTs <= deletedAt) return false;
+      }
+      return !archivedThreads[chat.contactId];
+    });
+    const total = scopedActiveThreads.length;
+    const unread = scopedActiveThreads.reduce((acc, chat) => {
+      const count =
+        typeof chat.unreadCount === 'number'
+          ? chat.unreadCount
+          : typeof chat.unread === 'number'
+            ? chat.unread
+            : chat.isRead
+              ? 0
+              : 1;
+      return acc + count;
+    }, 0);
+    onConversationsChange({ total, unread });
+  }, [conversations, deletedThreads, archivedThreads, onConversationsChange]);
 
   // Helper to resolve sender metadata inside group threads
   const getSenderMetaForMessage = useCallback(
@@ -3199,11 +3366,21 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   );
 
   return (
-    <div className="w-full flex-1 min-h-0 bg-[#090a0f] text-white flex flex-col lg:flex-row rounded-none sm:rounded-xl border-x-0 sm:border border-white/[0.07] overflow-hidden shadow-2xl relative font-sans">
+    <div
+      className={`w-full flex-1 min-h-0 bg-[#090a0f] text-white flex flex-col lg:flex-row overflow-hidden relative font-sans ${
+        embedded
+          ? 'rounded-none border-0 shadow-none'
+          : 'rounded-none sm:rounded-xl border-x-0 sm:border border-white/[0.07] shadow-2xl'
+      }`}
+    >
       {/* Subtle Toast */}
       {toastMessage && (
-        <div className="fixed sm:absolute top-4 right-4 z-[10090] bg-[#141720] border border-[#00ffcc]/30 text-zinc-100 text-xs px-3.5 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 max-w-[90vw] sm:max-w-sm">
-          <Sparkles className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
+        <div
+          className={`fixed sm:absolute top-4 right-4 z-[10090] bg-[#141720] text-zinc-100 text-xs px-3.5 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 max-w-[90vw] sm:max-w-sm border ${
+            isPromoterAccent ? 'border-amber-500/40' : 'border-[#00ffcc]/30'
+          }`}
+        >
+          <Sparkles className={`w-3.5 h-3.5 shrink-0 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
           <span>{toastMessage}</span>
         </div>
       )}
@@ -3215,7 +3392,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         }`}
       >
         {/* Header */}
-        <div className="px-4 pt-4 pb-3 border-b border-white/[0.07] bg-[#090a0f] flex flex-col gap-3 shrink-0 inbox-laser-scanline">
+        <div
+          className={`px-4 ${embedded ? 'pt-3 pb-2.5' : 'pt-4 pb-3'} border-b border-white/[0.07] bg-[#090a0f] flex flex-col gap-2.5 shrink-0 inbox-laser-scanline`}
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               {onBack && (
@@ -3230,17 +3409,29 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 </button>
               )}
               <div className="min-w-0">
-                <h2 className="text-xl font-bold tracking-tight text-white truncate">Messages</h2>
-                <p className="text-[11px] text-zinc-400 truncate mt-0.5 flex items-center gap-1.5">
+                {!embedded && (
+                  <h2 className="text-xl font-bold tracking-tight text-white truncate">Messages</h2>
+                )}
+                <p
+                  className={`${
+                    embedded ? 'text-xs font-semibold text-zinc-200' : 'text-[11px] text-zinc-400 mt-0.5'
+                  } truncate flex items-center gap-1.5`}
+                >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      isBandWorkspace ? 'bg-violet-400' : 'bg-[#00ffcc]'
+                      isBandWorkspace
+                        ? 'bg-violet-400'
+                        : isPromoterAccent
+                          ? 'bg-emerald-400'
+                          : 'bg-[#00ffcc]'
                     }`}
                   />
                   <span>
                     {isBandWorkspace
                       ? `Band Inbox · ${activeBand?.name || activeBand?.band_name || 'Active Band'}`
-                      : 'Personal & Industry Inbox'}
+                      : isPromoterAccent
+                        ? 'Active Booking Threads'
+                        : 'Personal & Industry Inbox'}
                   </span>
                 </p>
               </div>
@@ -3250,7 +3441,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               <button
                 type="button"
                 onClick={() => setIsNewMessageModalOpen(true)}
-                className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] transition-opacity flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer shadow-sm"
+                className={`${
+                  embedded ? 'min-h-[38px] px-2.5' : 'min-w-[44px] min-h-[44px] px-3'
+                } rounded-xl text-[#090a0f] transition-opacity flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer shadow-sm hover:opacity-95 ${
+                  isPromoterAccent
+                    ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                    : 'bg-gradient-to-r from-[#00ffcc] to-violet-500'
+                }`}
                 title="New Message or Group"
               >
                 <SquarePen className="w-4 h-4" />
@@ -3265,17 +3462,25 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   fetchRealProfilesForStories();
                 }}
                 disabled={refreshing}
-                className="w-11 h-11 rounded-xl hover:bg-white/[0.06] text-zinc-400 hover:text-white transition-colors flex items-center justify-center cursor-pointer"
+                className={`${
+                  embedded ? 'w-9 h-9' : 'w-11 h-11'
+                } rounded-xl hover:bg-white/[0.06] text-zinc-400 hover:text-white transition-colors flex items-center justify-center cursor-pointer`}
                 title="Sync Conversations"
                 aria-label="Sync conversations"
               >
-                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#00ffcc]' : ''}`} />
+                <RefreshCw
+                  className={`w-4 h-4 ${
+                    refreshing ? (isPromoterAccent ? 'animate-spin text-amber-400' : 'animate-spin text-[#00ffcc]') : ''
+                  }`}
+                />
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
-                className="w-11 h-11 rounded-xl hover:bg-white/[0.06] text-zinc-400 hover:text-white transition-colors flex items-center justify-center cursor-pointer"
+                className={`${
+                  embedded ? 'w-9 h-9' : 'w-11 h-11'
+                } rounded-xl hover:bg-white/[0.06] text-zinc-400 hover:text-white transition-colors flex items-center justify-center cursor-pointer`}
                 title="Inbox Preferences"
                 aria-label="Inbox preferences"
               >
@@ -3292,7 +3497,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               placeholder="Search messages or group members..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-[#141720] border border-white/[0.07] rounded-xl py-2.5 pl-10 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/50 transition-colors"
+              className={`w-full bg-[#141720] border border-white/[0.07] rounded-xl py-2 pl-10 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
+                isPromoterAccent ? 'focus:border-amber-500/50' : 'focus:border-[#00ffcc]/50'
+              }`}
             />
             {searchQuery && (
               <button
@@ -3312,7 +3519,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               [
                 { id: 'all', label: 'All' },
                 { id: 'unread', label: 'Unread' },
-                { id: 'groups', label: 'Groups' },
+                { id: 'groups', label: isPromoterScope ? 'Offers/Groups' : 'Groups' },
                 {
                   id: 'archived',
                   label: archivedCount > 0 ? `Archived (${archivedCount})` : 'Archived',
@@ -3327,7 +3534,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   onClick={() => setThreadFilter(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
                     active
-                      ? 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/35'
+                      ? isPromoterAccent
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                        : 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/35'
                       : 'bg-[#141720] text-zinc-400 hover:text-white border-white/[0.06]'
                   }`}
                 >
@@ -3338,7 +3547,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           </div>
         </div>
 
-        {/* Active Thoughts / Scene Notes Strip */}
+        {/* Active Thoughts / Scene Notes Strip (Personal & Band Inboxes Only — hidden in Promoter Booking Mode) */}
+        {!isPromoterScope && (
         <div className="w-full border-b border-white/[0.07] bg-[#0a0c10] shrink-0 pt-2.5 pb-2 px-3">
           <div className="flex items-center justify-between px-1 mb-1">
             <span className="text-[11px] font-medium text-zinc-400">Active scene notes</span>
@@ -3521,13 +3731,22 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               })}
           </div>
         </div>
+        )}
 
-        {/* Conversations Scroll List (pb-24 on mobile to clear bottom nav & tucked radio player) */}
-        <div className="flex-1 overflow-y-auto min-h-0 p-2 pb-24 lg:pb-3 space-y-1 no-scrollbar">
+        {/* Conversations Scroll List (pb-24 on full-page mobile to clear bottom nav & tucked radio player) */}
+        <div
+          className={`flex-1 overflow-y-auto min-h-0 p-2 ${
+            embedded ? 'pb-4' : 'pb-24 lg:pb-3'
+          } space-y-1 no-scrollbar`}
+        >
           {loading && conversations.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-zinc-500 gap-2.5">
-              <RefreshCw className="w-5 h-5 animate-spin text-[#00ffcc]" />
-              <span className="text-xs font-medium text-zinc-400">Syncing conversations…</span>
+              <RefreshCw
+                className={`w-5 h-5 animate-spin ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`}
+              />
+              <span className="text-xs font-medium text-zinc-400">
+                {isPromoterScope ? 'Syncing booking threads…' : 'Syncing conversations…'}
+              </span>
             </div>
           ) : filteredConversations.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-center text-zinc-500 gap-3 px-6">
@@ -3537,16 +3756,24 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               <div>
                 <p className="text-sm font-semibold text-zinc-200">
                   {threadFilter === 'archived'
-                    ? 'No archived threads'
+                    ? isPromoterScope
+                      ? 'No archived booking threads'
+                      : 'No archived threads'
                     : threadFilter === 'unread'
                     ? 'All caught up'
                     : threadFilter === 'groups'
-                    ? 'No group threads yet'
+                    ? isPromoterScope
+                      ? 'No offers or booking groups yet'
+                      : 'No group threads yet'
+                    : isPromoterScope
+                    ? 'No booking inquiries yet'
                     : 'No conversations yet'}
                 </p>
                 <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
                   {threadFilter === 'archived'
                     ? 'Threads you archive will stay tucked here until you unarchive them.'
+                    : isPromoterScope
+                    ? 'Direct band inquiries, routing offers, and promoter booking threads will appear here.'
                     : 'Start a 1-on-1 message or pick multiple contacts to create a private group thread.'}
                 </p>
               </div>
@@ -3554,10 +3781,14 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsNewMessageModalOpen(true)}
-                  className="px-4 min-h-[44px] rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2"
+                  className={`px-4 min-h-[44px] rounded-xl text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2 hover:opacity-95 ${
+                    isPromoterAccent
+                      ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                      : 'bg-gradient-to-r from-[#00ffcc] to-violet-500'
+                  }`}
                 >
                   <SquarePen className="w-3.5 h-3.5" />
-                  <span>Start a Message or Group</span>
+                  <span>{isPromoterScope ? 'New Booking Inquiry' : 'Start a Message or Group'}</span>
                 </button>
               )}
             </div>
@@ -3578,7 +3809,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   key={chat.contactId ? `chat-${chat.contactId}-${cIdx}` : `chat-${cIdx}`}
                   chat={chat}
                   displayName={displayName}
-                  theme={getThreadTheme(threadThemes[chat.contactId])}
+                  theme={getThreadTheme(threadThemes[chat.contactId] || defaultThemeId)}
                   isSelected={selectedContact?.contactId === chat.contactId}
                   isMuted={mutedThreads[chat.contactId]}
                   isPinned={pinnedThreads[chat.contactId]}
@@ -3602,22 +3833,32 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       >
         {!selectedContact ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-[#00ffcc] mb-4">
-              <Users className="w-6 h-6" />
+            <div
+              className={`w-14 h-14 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mb-4 ${
+                isPromoterAccent ? 'text-emerald-400' : 'text-[#00ffcc]'
+              }`}
+            >
+              {isPromoterScope ? <MessageSquare className="w-6 h-6" /> : <Users className="w-6 h-6" />}
             </div>
             <h3 className="text-base font-bold text-white tracking-tight">
-              Your Messages &amp; Group Threads
+              {isPromoterScope ? 'Booking Message Center' : 'Your Messages & Group Threads'}
             </h3>
             <p className="text-xs text-zinc-400 max-w-sm mt-1.5 leading-relaxed">
-              Select a conversation from the left, or start a private group chat with any number of scene contacts.
+              {isPromoterScope
+                ? 'Select a booking thread from the left, or start a new inquiry with bands, agents, or venue partners.'
+                : 'Select a conversation from the left, or start a private group chat with any number of scene contacts.'}
             </p>
             <button
               type="button"
               onClick={() => setIsNewMessageModalOpen(true)}
-              className="mt-5 px-5 min-h-[44px] rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2 shadow-lg"
+              className={`mt-5 px-5 min-h-[44px] rounded-xl hover:opacity-95 text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2 shadow-lg ${
+                isPromoterAccent
+                  ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                  : 'bg-gradient-to-r from-[#00ffcc] to-violet-500'
+              }`}
             >
               <SquarePen className="w-4 h-4" />
-              <span>New Message or Group</span>
+              <span>{isPromoterScope ? 'New Booking Inquiry' : 'New Message or Group'}</span>
             </button>
           </div>
         ) : (
@@ -3631,11 +3872,22 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedContact(null)}
-                  className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 rounded-xl hover:bg-white/[0.06] text-zinc-300 hover:text-white transition-colors flex items-center justify-center cursor-pointer shrink-0"
+                  className={`lg:hidden min-h-[40px] rounded-xl hover:bg-white/[0.08] text-zinc-200 hover:text-white transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                    embedded
+                      ? 'px-2.5 bg-white/[0.05] border border-white/[0.08] text-xs font-semibold'
+                      : 'min-w-[44px] min-h-[44px] -ml-1.5'
+                  }`}
                   title="Back to Conversations"
                   aria-label="Back to conversations"
                 >
-                  <ChevronLeft className="w-5 h-5" />
+                  {embedded ? (
+                    <>
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                      <span>Back</span>
+                    </>
+                  ) : (
+                    <ChevronLeft className="w-5 h-5" />
+                  )}
                 </button>
 
                 {selectedContact.isGroup ? (
@@ -3688,6 +3940,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                       </span>
                     ) : (
                       <>
+                        {selectedContact.handle &&
+                        selectedContact.handle.toLowerCase() !==
+                          (threadNicknames[selectedContact.contactId] || selectedContact.profileName).toLowerCase()
+                          ? `${selectedContact.handle} · `
+                          : ''}
                         {selectedContact.roleBadge ? `${selectedContact.roleBadge}` : 'Member'}
                         {globalActiveStatus && (
                           <>
@@ -3973,7 +4230,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
             {/* Thread Messages Container */}
             <div
-              className="flex-1 overflow-y-auto min-h-0 px-3 sm:px-5 py-4 space-y-1.5 no-scrollbar bg-[#090a0f] transition-colors duration-300"
+              className="flex-1 overflow-y-auto min-h-0 px-3 sm:px-5 pt-4 pb-6 space-y-1.5 no-scrollbar bg-[#090a0f] transition-colors duration-300"
               style={activeThreadTheme.canvasAtmosphereStyle}
             >
               {hasMoreThreadMessages && threadMessages.length > 0 && (
@@ -4485,7 +4742,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 })
               )}
 
-              <div ref={messagesEndRef} />
+              <div ref={messagesEndRef} className="h-2 shrink-0" />
             </div>
 
             {/* Live Typing Indicator Strip */}
@@ -4705,7 +4962,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               className={`px-3 py-2.5 border-t border-white/[0.07] bg-[#090a0f] flex items-center gap-2 shrink-0 z-10 ${
                 keyboardOffsetPx > 0
                   ? 'pb-2.5'
-                  : 'pb-[max(5.5rem,env(safe-area-inset-bottom))] lg:pb-3'
+                  : embedded
+                    ? 'pb-3'
+                    : 'pb-[max(5.5rem,env(safe-area-inset-bottom))] lg:pb-3'
               }`}
               style={keyboardOffsetPx > 0 ? { marginBottom: `${keyboardOffsetPx}px` } : undefined}
             >

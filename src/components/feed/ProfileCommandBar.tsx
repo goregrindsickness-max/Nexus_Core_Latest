@@ -182,6 +182,7 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
   ).toLowerCase();
   const isLabel = effectiveRole === 'label';
   const isBand = effectiveRole === 'band';
+  const isPromoter = effectiveRole === 'promoter';
 
   const effectiveName = portalRole === 'band'
     ? resolveBandName(activeBand, userProfile)
@@ -218,9 +219,12 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
     if (typeof window === 'undefined') return;
 
     if (portalRole === 'band') {
+      const bandObj = activeBand as any;
+      const resolvedBandId = bandObj?.id || (!bandObj?.name ? userProfile?.band_id : null) || null;
       const bandName = resolveBandName(activeBand, userProfile);
       const bandHandle = resolveBandHandle(activeBand, userProfile);
       const normalizedHandle = bandHandle.startsWith('@') ? bandHandle : `@${bandHandle}`;
+      const rawSlug = bandObj?.custom_slug || bandObj?.slug || normalizedHandle.replace(/^@/, '');
       const bandLogo = resolveBandLogo(activeBand, userProfile);
       const bandCover = resolveBandCover(activeBand, userProfile);
       const bandBio = resolveBandBio(activeBand, userProfile);
@@ -229,9 +233,15 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
       window.dispatchEvent(
         new CustomEvent('openPublicProfile', {
           detail: {
-            id: activeBand?.id || userProfile?.band_id || 'band:active',
+            id: resolvedBandId || 'band:active',
+            band_id: resolvedBandId || undefined,
+            raw_id: resolvedBandId || undefined,
             name: bandName,
+            band_name: bandName,
+            bandName: bandName,
             legalName: bandName,
+            custom_slug: rawSlug || undefined,
+            slug: rawSlug || undefined,
             handle: normalizedHandle,
             console_handle: normalizedHandle,
             username: normalizedHandle,
@@ -244,15 +254,30 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
             cover: bandCover,
             cover_url: bandCover,
             location: bandLocation,
+            homebase: bandObj?.homebase || bandLocation,
+            city: bandObj?.city,
+            state_province: bandObj?.state_province,
+            country: bandObj?.country,
+            genre: bandObj?.genre,
+            genres: bandObj?.genres,
+            micro_genres: bandObj?.micro_genres,
+            genre_tags: bandObj?.genre_tags,
+            founded_year: bandObj?.founded_year,
+            record_label: bandObj?.record_label,
+            lineup: bandObj?.lineup || bandObj?.members || [],
+            verification_status: bandObj?.verification_status,
+            is_verified: bandObj?.is_verified,
             role: 'Band / Artist',
             account_type: 'band',
             type: 'band',
+            portalRole: 'band',
             isPersonal: false,
             isBandProfile: true,
             isYou: true,
             badges: ['⚡ Band Core', '🎵 Metal'],
             customBadges: ['⚡ Band Core', '🎵 Metal'],
             bio: bandBio,
+            band_bio: bandBio,
           },
         })
       );
@@ -609,13 +634,15 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
             handleOpenPublicProfile();
           }
         }}
-        className={`w-full max-w-[344px] sm:max-w-2xl h-[80px] sm:h-[84px] bg-[#06060b] border ${
+        className={`w-full max-w-[344px] sm:max-w-2xl h-[80px] sm:h-[84px] bg-[#090a0f] border ${
           isLabel
             ? 'border-orange-500/50 hover:border-amber-400/80 shadow-[0_0_24px_rgba(249,115,22,0.28),0_0_16px_rgba(245,158,11,0.16)]'
+            : isPromoter
+            ? 'border-amber-500/55 hover:border-yellow-400/85 shadow-[0_0_22px_rgba(245,158,11,0.26),0_0_14px_rgba(234,179,8,0.16)]'
             : isBand
             ? 'border-[#39ff14]/70 hover:border-[#39ff14] shadow-[0_0_24px_rgba(57,255,20,0.3),0_0_14px_rgba(16,185,129,0.2)]'
             : 'border-violet-500/45 hover:border-teal-400/75 shadow-[0_0_24px_rgba(109,40,217,0.32),0_0_16px_rgba(20,184,166,0.18)]'
-        } rounded-2xl overflow-hidden ${isBand ? '' : currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
+        } rounded-2xl overflow-hidden ${isBand || isPromoter ? '' : currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
       >
         {/* Subtle darkened banner background texture */}
         <div className="absolute inset-0 w-full h-full z-0 overflow-hidden pointer-events-none">
@@ -630,6 +657,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
             <div className={`w-full h-full bg-gradient-to-r ${
               isLabel
                 ? 'from-orange-950/50 via-[#0c0805] to-amber-950/40'
+                : isPromoter
+                ? 'from-amber-950/45 via-[#090a0f] to-yellow-950/35'
                 : isBand
                 ? 'from-[#39ff14]/15 via-[#060b07] to-emerald-950/45'
                 : 'from-violet-950/55 via-[#090812] to-teal-950/45'
@@ -638,6 +667,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
           <div className={`absolute inset-0 bg-gradient-to-r ${
             isLabel
               ? 'from-[#080604]/92 via-[#090705]/75 to-[#0b0804]/92'
+              : isPromoter
+              ? 'from-[#090a0f]/92 via-[#0b0a08]/76 to-[#090a0f]/92'
               : isBand
               ? 'from-[#040905]/92 via-[#060c07]/75 to-[#040b06]/92'
               : 'from-[#05050a]/92 via-[#070710]/75 to-[#050b10]/92'
@@ -645,6 +676,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
           <div className={`absolute inset-0 ${
             isLabel
               ? 'bg-[radial-gradient(ellipse_at_left,rgba(249,115,22,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(245,158,11,0.14),transparent_55%)]'
+              : isPromoter
+              ? 'bg-[radial-gradient(ellipse_at_left,rgba(245,158,11,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(234,179,8,0.14),transparent_55%)]'
               : isBand
               ? 'bg-[radial-gradient(ellipse_at_left,rgba(57,255,20,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(16,185,129,0.14),transparent_55%)]'
               : 'bg-[radial-gradient(ellipse_at_left,rgba(139,92,246,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(20,184,166,0.16),transparent_55%)]'
@@ -652,7 +685,7 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
         </div>
 
         {/* Compact Horizontal Command Bar Contents */}
-        <div className="relative z-10 h-full px-3 sm:px-5 flex items-center justify-between gap-2.5 sm:gap-3">
+        <div className="relative z-10 h-full px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
           {/* Left: Glowing Avatar + Display Name + @handle • Role */}
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 text-left">
             <div
@@ -700,13 +733,15 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
                 </h3>
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isProRole && currentTheme?.textClass
+                    isPromoter
+                      ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.75)]'
+                      : isProRole && currentTheme?.textClass
                       ? currentTheme.textClass.replace('text-', 'bg-')
                       : 'bg-teal-400'
                   } animate-pulse`}
                 />
               </HeaderMarqueeText>
-              <p className="text-[10px] sm:text-[11px] text-zinc-300/90 font-mono tracking-wider uppercase truncate leading-tight mt-0.5 flex items-center gap-1.5">
+              <p className="text-[9.5px] sm:text-[10.5px] text-zinc-300/90 font-mono tracking-normal sm:tracking-wide uppercase truncate leading-tight mt-0.5 flex items-center gap-1">
                 <span className="truncate">{secondaryText}</span>
                 {pioneerUnlocked && (
                   <span
@@ -727,9 +762,11 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
               e.stopPropagation();
               handleOpenPublicProfile();
             }}
-            className={`shrink-0 inline-flex items-center justify-center rounded-full px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide text-white bg-zinc-950/90 ${
+            className={`shrink-0 inline-flex items-center justify-center rounded-full px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[10.5px] sm:text-xs font-bold tracking-wide text-white bg-zinc-950/90 ${
               isLabel
                 ? 'hover:bg-orange-950/85 border border-orange-500/60 hover:border-amber-400 shadow-[0_0_14px_rgba(249,115,22,0.28),0_0_12px_rgba(245,158,11,0.18)]'
+                : isPromoter
+                ? 'hover:bg-amber-950/85 border border-amber-500/60 hover:border-yellow-400 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.28),0_0_10px_rgba(234,179,8,0.18)]'
                 : isBand
                 ? 'hover:bg-emerald-950/85 border border-[#39ff14]/70 hover:border-[#39ff14] shadow-[0_0_14px_rgba(57,255,20,0.28),0_0_10px_rgba(16,185,129,0.18)]'
                 : 'hover:bg-violet-950/90 border border-teal-400/55 hover:border-teal-300 shadow-[0_0_14px_rgba(20,184,166,0.22),0_0_14px_rgba(139,92,246,0.25)]'
@@ -744,6 +781,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
           className={`absolute bottom-0 left-0 w-full h-[2px] bg-gradient-to-r ${
             isBand
               ? 'from-[#39ff14]/90 via-emerald-400/85 to-[#39ff14]/90'
+              : isPromoter
+              ? 'from-amber-500/90 via-yellow-400/90 to-amber-500/90'
               : currentTheme?.stripClass && portalRole && !['industry_pro', ''].includes(portalRole)
               ? currentTheme.stripClass
               : 'from-violet-600/85 via-teal-400/80 to-purple-600/85'

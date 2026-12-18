@@ -13,5 +13,193 @@
     },
     "created_at": "2026-12-11T17:31:18.806Z",
     "last_used_at": "2026-12-15T06:46:46.843Z"
+  },
+  {
+    "id": "sub_1797547726611_0iirap",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/fFkXjAZOepg:APA91bGHiSSHX9KmY6nEFolv4TsIxe7w-HHLK9iY49O2NZENcjmM_ypW01lG0KweSIAUGjX1sjrYZkgSknrDWVzz1-Dd3QT7dDopd4duBCByDCZVTspNpmq3hIZrIp4CJuSfhCtUztKl",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BBKKiLsgCKyGASUoiRrxLm7r-99pbHpdtUs19Rmt9h8Eh82W8lFEEYqRuQGKcEiz08y6NYSFwQmWS-qAZh47fnA",
+        "auth": "jU1nk_l7c3TSU9tuB73jQA"
+      }
+    },
+    "created_at": "2026-12-17T22:48:46.435Z",
+    "last_used_at": "2026-12-17T22:48:46.435Z"
+  },
+  {
+    "id": "sub_1797547726615_pjoldq",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/eNeae4bFAG8:APA91bFv8yy_-D2Wig5mTFdU2DLEG9BLHFBF1kDLtlMafj6M3wTbkr6VnrWzL0NE33VN3kpDBSiGaVD-hKXo3vONWQUAsx1_GQ5RdtUd5TTROPHVtHcqZ8ZRJjn_Ub2A7syxDhy4Sina",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BEunO4RS48Qhcfl5lx5tLAd9ALNBrL-Ql9lnvfaxvFqmpr-PT93KofirAhdbQZd0-YH60OCAlgQUJQwCr1U06W8",
+        "auth": "YxHVbab7kzMjThK0iMRJjA"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:46.451Z",
+    "last_used_at": "2026-12-17T22:48:46.451Z"
+  },
+  {
+    "id": "sub_1797547726653_9foeb3",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/cytUYKvp5WY:APA91bFmQmf1QMFL2KokP3otbdBox3AwvPk6BRMyiknuYL24MOCG8ddjMd9GA0p6uwqEyT6rTW4C3_gHojVNRfdPKYV_bhyatsy1rklWr3ZI01OOtK9EzrVGTB_E8LMacmr5DGF_oOee",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BOWsckB26jutxHNR2zK3NxQpzDUilZpg-BhxtVEqucrzriIha_z0drqgJP_I27XE3fjpbQiY4jzmzGE7lyRREG4",
+        "auth": "b0HKYtEfDvcWOx1nKKCQmw"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:46.467Z",
+    "last_used_at": "2026-12-17T22:48:46.467Z"
+  },
+  {
+    "id": "sub_1797547726655_y6gum4",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/fkuaCmaGSTY:APA91bFwTI0iHzNEgSUNt7lHwT61iYC6AXfGgfeGdZb6Bndw2pH4XvRLVim9zQmWIPkFG5cM-sMW-e2TnwYatEBKkLGa7mprJ3NUNwJW_2PjZJ-dOSpFJBc_VdqEBDTiKJ2YEJ9PmKTW",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BB9UPsGRhyQ8baRZ2wHP1_6x4VhFczhwm7ZInivDX453tCFDkDTKCKXFBpCWZjywKa4-Y0DL5TNY0lCng6k00AU",
+        "auth": "xFlqrmuJEtvdvHrije4kmw"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:46.454Z",
+    "last_used_at": "2026-12-17T22:48:46.454Z"
+  },
+  {
+    "id": "sub_1797547726665_laykbg",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/dsU3rcyijns:APA91bHEqznjqoBTgjAqH6fWtCVu6D8GQIyLZPZle9O3Kllii20R-vINqtHP01cW421ArM9AL2YV0EacqyFggv7IifqYl8VjlQsh6aJYgQogh7jz60KBeHDppGixKU0dUvKs9tY_7ZcQ",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BGcYKZS8Hj5vI1WOcy6XNqhXiZXsy-N3HYb3L6WpVm4SW1df23HJEzbI7rPfmVD5Wp7ZkSMERewg4LOLjf-WhJ4",
+        "auth": "xRjo37mWXQ9doKnEs4M3aQ"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:46.527Z",
+    "last_used_at": "2026-12-17T22:48:46.527Z"
+  },
+  {
+    "id": "sub_1797547726697_iphgfe",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/dpiJq5pGObg:APA91bG2Dt3hpSVRQ22di2Z5Sw-lxm59wpbTZr-Xua-455eB1qimDp27RoxhX_EwFg-zC6bPzVNXo3zgtHWgSb7uNc_ngG1O8_cGj9DjQTXcYesbJm_On-lhMbQJeLq69SdQvQFnSLzL",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BCVa5vxArKjDr4Cq21XISQvnSRQBpnNm45PXyjc55e47tVliz1ko_tpgB8dL7Vd_CTfOz5wUoMgWToRFYKks1i8",
+        "auth": "Fag9aap0uMRWqn9s1pJHNQ"
+      }
+    },
+    "created_at": "2026-12-17T22:48:46.499Z",
+    "last_used_at": "2026-12-17T22:48:46.499Z"
+  },
+  {
+    "id": "sub_1797547737059_z90349",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/dbW4PV1Z4QM:APA91bGStk3NY4CpbFm0H1IGNlksB_P3bJfambvCXZ7V1mW4ft7z6dWJ79RJnQ5Ycsv7EeVM-xYBCldmumvNhIRlJHFAB9aTPcFUFC67aLt98vnCrDlZ87ydVbUgZZ3sZ60drvom4aaL",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BLAGQIykkzOl19s3U_AHGyLgCOP_VKkQGlp-kx0UKc4TksSiNIA3h5ttq_FqkwYeJFOtOWaaWWXkS0JsTod7yh4",
+        "auth": "TYtk1N-gJIWMCAkC2xsfNA"
+      }
+    },
+    "created_at": "2026-12-17T22:48:56.907Z",
+    "last_used_at": "2026-12-17T22:48:56.907Z"
+  },
+  {
+    "id": "sub_1797547737063_wxamp2",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/d0TsLl--2N4:APA91bEP31MENzBhMZq8Z9PTOZrgQ4h5vcGRQBKP4w8fRafCh6kNUlQmTJNU-wSoVO3mOhFcjMHAYbHEGWEUstHBjiV6EFQZG7xqAlBSILws2utD7BRoe_EccHkSZhnZQHm_eyCzvs3a",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BFwc6HF8eOkX5OvYvC8OqXqxIXG8ks_hD1FcCRCBPToS4UyJt8nlrquaKozzDs8YMl7RQHCocmm0LhGpzDYJ6Cw",
+        "auth": "w90Qprpxx7n3v0jUTz9Y9w"
+      }
+    },
+    "created_at": "2026-12-17T22:48:56.906Z",
+    "last_used_at": "2026-12-17T22:48:56.906Z"
+  },
+  {
+    "id": "sub_1797547737069_hi6dfk",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/d1-VnDJjYzQ:APA91bH6HD0IQoJ6m7hqcHkxEologVZKsQ0_kAUOiCiywViUsJaP5qznkzkMSQGWqLV-ylugjvfQmChK8YhxfFBH0rr8BECwi8vkrFzf8dIeqzJlrNwBAN1R11p6a-i7UCu5QeXLeC9y",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BDPseG07Lfr2ML_mkwXQnN6TGVjY-eb9DQPqicLnDueZEF4yTfJ_zOb38LpKnvZXLRhybHHLdOsY4Y4ZguxVEbQ",
+        "auth": "AjSq3KYAMlTjCHWB2O6kjQ"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:56.909Z",
+    "last_used_at": "2026-12-17T22:48:56.909Z"
+  },
+  {
+    "id": "sub_1797547737080_29ua4u",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/fVyfF_BANEI:APA91bHJRAnwHrLeMFx0yThskfHqzvwg3D-WcPrmitYVTSON3nNG6ucesuIRkFUk53S2kkNYEkWFscJlkoCQLG_M1bVh--KEKeV_x7cQvhS3_8vPe6BI_TC_fSFOYFltUs_Fd49JUdGF",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BANeyYu_2y3d_kItDGIi3r7XeaGWOqz-uewfZX7q7ASX5vUNiD0Enzl0aMjrIwezGQMz5tSgnExDQE68leZiziE",
+        "auth": "ifjmTHePzN2caiw7jhKwpA"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:56.909Z",
+    "last_used_at": "2026-12-17T22:48:56.909Z"
+  },
+  {
+    "id": "sub_1797547737089_wtz7u2",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/fdWpEpONSx4:APA91bHuXeUferhosAnXl8OQl_0n55nnSi3-TREz4GbICdDi7gwfy76VmeInOCClxSfb2stYaR3rzUaqV7FO7rqGR051HPxtSxrGuZlkKgcv-oWnx2JYcjEIrnJPq4rTpt81RR9FPYZU",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BAAp0k_DI2uhBgaVfAThEKGVF7hpG70h9mqWxPwstkGVcC18fZtSjKPvrIuj1mUqljHswbjvKYGNgCBsaQ4G-Ms",
+        "auth": "RHqjXcGHUtxsFc1x7787hQ"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:56.918Z",
+    "last_used_at": "2026-12-17T22:48:56.918Z"
+  },
+  {
+    "id": "sub_1797547737148_6a11cy",
+    "userId": "5403162d-1947-43aa-b5f6-38a1bd2a1b80",
+    "userEmail": "goregrindsickness@gmail.com",
+    "subscription": {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/ckJVa47qpPA:APA91bG4UTThjXhk33XaOmc5NWYLgzSd5T1DsgC_GHTmK6VXLo7asQzgEGMAAqTClHT1GRfLRvXPAsQ6WmfHVihBjO7EpJVd8DC97YqxR0KglYnqdyc80rLIstgvik1jpWv0SFfqHIFV",
+      "expirationTime": null,
+      "keys": {
+        "p256dh": "BOjxkKDmC4I-P6ppJWej9jVGe6VIqmBqH0BCm1dpvS8wMAY0yDJgmLvwDRnYH7eELd6ta6gyvq7yI5QTf3jXnn0",
+        "auth": "91ZePGEZtqnjEHIqvkex4w"
+      }
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "created_at": "2026-12-17T22:48:56.908Z",
+    "last_used_at": "2026-12-17T22:48:56.908Z"
   }
 ]

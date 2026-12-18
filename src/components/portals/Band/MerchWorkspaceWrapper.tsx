@@ -8,10 +8,24 @@ import { syncBandDiscographyToPhysicalAndDigital } from '../../../services/disco
 import { getScopedLabelCatalogKey } from '../../../services/labelService';
 import { deduplicateCatalogReleases } from '../../../services/releasesService';
 import {
+  Truck,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Package,
+} from 'lucide-react';
+import {
   readBandStorefrontConfig,
   writeBandStorefrontConfig,
+  resolveBandShippingSettings,
+  saveBandShippingSettingsToSupabase,
+  getCurrencyShippingDefaults,
   type BandStorefrontSettings,
+  type BandShippingSettings,
 } from '../../../services/shopCommerceService';
+import { normalizeCurrencyCode, getCurrencySymbol, formatCurrency } from '../../../utils/localePreferences';
 
 interface MerchWorkspaceWrapperProps {
   filteredInventory: any[];
@@ -107,19 +121,98 @@ export default function MerchWorkspaceWrapper({
     ? `nexus_core_${activeBandId}_van_apparel_stocks`
     : 'label_van_apparel_stocks';
 
+  const activeBandCurrency = normalizeCurrencyCode(
+    activeBand?.default_currency || activeBand?.currency || userProfile?.preferred_currency,
+    'USD'
+  );
+  const currencySymbol = getCurrencySymbol(activeBandCurrency);
+
   const [bandStorefrontConfig, setBandStorefrontConfig] = useState<BandStorefrontSettings>(() =>
     readBandStorefrontConfig(activeBandId, activeBand)
   );
+  const [shippingSettings, setShippingSettings] = useState<BandShippingSettings>(() =>
+    resolveBandShippingSettings(activeBandId, activeBand, activeBandCurrency)
+  );
+  const [isShippingPanelOpen, setIsShippingPanelOpen] = useState(false);
+  const [isSavingShipping, setIsSavingShipping] = useState(false);
 
   useEffect(() => {
     setBandStorefrontConfig(readBandStorefrontConfig(activeBandId, activeBand));
-  }, [activeBandId, activeBand]);
+    setShippingSettings(resolveBandShippingSettings(activeBandId, activeBand, activeBandCurrency));
+  }, [activeBandId, activeBand, activeBandCurrency]);
+
+  useEffect(() => {
+    const onShippingUpdated = (e: any) => {
+      if (e?.detail?.bandId && activeBandId && String(e.detail.bandId) !== String(activeBandId)) return;
+      setBandStorefrontConfig(readBandStorefrontConfig(activeBandId, activeBand));
+      setShippingSettings(resolveBandShippingSettings(activeBandId, activeBand, activeBandCurrency));
+    };
+    window.addEventListener('nexus_band_shipping_updated', onShippingUpdated);
+    return () => window.removeEventListener('nexus_band_shipping_updated', onShippingUpdated);
+  }, [activeBandId, activeBand, activeBandCurrency]);
 
   const handleSaveStorefrontConfig = (nextConfig: BandStorefrontSettings) => {
     const persisted = activeBandId
       ? writeBandStorefrontConfig(activeBandId, nextConfig)
       : nextConfig;
     setBandStorefrontConfig(persisted);
+    setShippingSettings(resolveBandShippingSettings(activeBandId, activeBand, activeBandCurrency));
+  };
+
+  const handleSaveShippingSettings = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!activeBandId) {
+      triggerNotification('Select an active band before saving shipping rules.');
+      return;
+    }
+    setIsSavingShipping(true);
+    try {
+      const normalized: BandShippingSettings = {
+        ...shippingSettings,
+        base_flat_rate: Math.max(0, Number(shippingSettings.base_flat_rate) || 0),
+        free_shipping_threshold: Math.max(0, Number(shippingSettings.free_shipping_threshold) || 0),
+        free_shipping_enabled: Boolean(shippingSettings.free_shipping_enabled),
+        digital_only_free: Boolean(shippingSettings.digital_only_free),
+        standard_cd_tape_surcharge: Math.max(0, Number(shippingSettings.standard_cd_tape_surcharge) || 0),
+        heavy_vinyl_hoodie_surcharge: Math.max(0, Number(shippingSettings.heavy_vinyl_hoodie_surcharge) || 0),
+        international_flat: Math.max(0, Number(shippingSettings.international_flat) || 0),
+        tax_rate: Math.min(40, Math.max(0, Number(shippingSettings.tax_rate) || 0)),
+        carrier_provider: shippingSettings.carrier_provider || 'flat_rules',
+      };
+      const result = await saveBandShippingSettingsToSupabase(activeBandId, normalized, activeBandCurrency);
+      setShippingSettings(result.settings);
+      setBandStorefrontConfig(readBandStorefrontConfig(activeBandId, activeBand));
+      addLog?.(`Saved shipping rules for band ${activeBand?.band_name || activeBand?.name || activeBandId}.`);
+      triggerNotification(
+        `Saved shipping rules (${formatCurrency(result.settings.base_flat_rate, activeBandCurrency)} base${
+          result.settings.free_shipping_enabled
+            ? `, free at ${formatCurrency(result.settings.free_shipping_threshold, activeBandCurrency)}+`
+            : ', free threshold off'
+        })`
+      );
+    } finally {
+      setIsSavingShipping(false);
+    }
+  };
+
+  const handleResetShippingDefaults = async () => {
+    const defaults = getCurrencyShippingDefaults(activeBandCurrency);
+    const resetSettings: BandShippingSettings = {
+      base_flat_rate: defaults.flatRate,
+      free_shipping_threshold: defaults.freeThreshold,
+      free_shipping_enabled: true,
+      digital_only_free: true,
+      standard_cd_tape_surcharge: 0,
+      heavy_vinyl_hoodie_surcharge: 0,
+      international_flat: defaults.flatRate * 3,
+      tax_rate: 0,
+      carrier_provider: 'flat_rules',
+    };
+    setShippingSettings(resetSettings);
+    if (activeBandId) {
+      await saveBandShippingSettingsToSupabase(activeBandId, resetSettings, activeBandCurrency);
+    }
+    triggerNotification('Reset shipping rules to currency defaults.');
   };
 
   // Auto-sync band discography to physical release inventory and music catalog on activeBand change
@@ -368,11 +461,16 @@ export default function MerchWorkspaceWrapper({
   };
 
   const storefrontConfig = (activeBand as any)?.storefront_config || (activeBand as any)?.metadata?.storefront || {};
-  const effectiveTaxRate = bandStorefrontConfig.taxRate ?? storefrontConfig.taxRate;
+  const effectiveTaxRate =
+    shippingSettings.tax_rate ?? bandStorefrontConfig.taxRate ?? storefrontConfig.taxRate;
   const effectiveFlatShippingRate =
-    bandStorefrontConfig.flatShippingRate ?? storefrontConfig.flatShippingRate;
+    shippingSettings.base_flat_rate ??
+    bandStorefrontConfig.flatShippingRate ??
+    storefrontConfig.flatShippingRate;
   const effectiveFreeShippingThreshold =
-    bandStorefrontConfig.freeShippingThreshold ?? storefrontConfig.freeShippingThreshold;
+    shippingSettings.free_shipping_threshold ??
+    bandStorefrontConfig.freeShippingThreshold ??
+    storefrontConfig.freeShippingThreshold;
 
   return (
     <div className="flex flex-col gap-4 bg-[#090a0f] w-full pb-6">
@@ -408,6 +506,281 @@ export default function MerchWorkspaceWrapper({
           setStagedDistroItems={setStagedDistroItems}
           bandViewMode={bandViewMode}
         />
+      </div>
+
+      {/* SECTION 1B: BAND SHIPPING & CARRIER RULES */}
+      <div className="mx-3 sm:mx-4 rounded-2xl bg-[#090a0f] border border-emerald-500/25 overflow-hidden shadow-[0_0_24px_rgba(16,185,129,0.08)]">
+        <button
+          type="button"
+          onClick={() => setIsShippingPanelOpen((prev) => !prev)}
+          aria-expanded={isShippingPanelOpen}
+          className="w-full px-4 py-3.5 flex items-center justify-between gap-3 bg-[#0c0e15] hover:bg-[#10131d] transition-colors cursor-pointer text-left"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex items-center justify-center text-emerald-400 shrink-0">
+              <Truck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-xs font-mono font-black uppercase tracking-wider text-white">
+                  Shipping Rules &amp; Carrier Engine
+                </h3>
+                <span className="px-2 py-0.5 rounded bg-violet-500/15 border border-violet-500/35 text-[9px] font-mono font-bold uppercase text-violet-300">
+                  {shippingSettings.carrier_provider === 'shippo'
+                    ? 'Shippo Connector'
+                    : shippingSettings.carrier_provider === 'easypost'
+                      ? 'EasyPost Connector'
+                      : 'Flat Rules Engine'}
+                </span>
+              </div>
+              <p className="text-[10px] font-mono text-zinc-400 truncate mt-0.5 tabular-nums">
+                Base {formatCurrency(shippingSettings.base_flat_rate, activeBandCurrency)} ·{' '}
+                {shippingSettings.free_shipping_enabled
+                  ? `Free at ${formatCurrency(shippingSettings.free_shipping_threshold, activeBandCurrency)}+`
+                  : 'Free threshold disabled'}
+                {shippingSettings.digital_only_free ? ' · Digital $0' : ''}
+                {shippingSettings.heavy_vinyl_hoodie_surcharge > 0
+                  ? ` · Heavy +${formatCurrency(shippingSettings.heavy_vinyl_hoodie_surcharge, activeBandCurrency)}`
+                  : ''}
+              </p>
+            </div>
+          </div>
+          {isShippingPanelOpen ? (
+            <ChevronUp className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+          )}
+        </button>
+
+        {isShippingPanelOpen && (
+          <form
+            onSubmit={handleSaveShippingSettings}
+            className="p-4 border-t border-zinc-800/80 bg-[#090a0f] space-y-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block space-y-1">
+                <span className="block text-[10px] font-mono uppercase text-zinc-400">
+                  Base Flat Rate ({currencySymbol})
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={shippingSettings.base_flat_rate}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      base_flat_rate: Math.max(0, parseFloat(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full bg-[#0d1017] border border-zinc-800 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase text-zinc-400">
+                    Free Threshold ({currencySymbol})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShippingSettings((prev) => ({
+                        ...prev,
+                        free_shipping_enabled: !prev.free_shipping_enabled,
+                      }))
+                    }
+                    className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase border cursor-pointer ${
+                      shippingSettings.free_shipping_enabled
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                    }`}
+                  >
+                    {shippingSettings.free_shipping_enabled ? 'Enabled' : 'Disabled'}
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  disabled={!shippingSettings.free_shipping_enabled}
+                  value={shippingSettings.free_shipping_threshold}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      free_shipping_threshold: Math.max(0, parseFloat(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full bg-[#0d1017] border border-zinc-800 focus:border-emerald-400 disabled:opacity-40 rounded-xl px-3 py-2 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="block text-[10px] font-mono uppercase text-zinc-400">
+                  Sales Tax Rate (%)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={40}
+                  step="0.1"
+                  value={shippingSettings.tax_rate ?? 0}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      tax_rate: Math.min(40, Math.max(0, parseFloat(e.target.value) || 0)),
+                    }))
+                  }
+                  className="w-full bg-[#0d1017] border border-zinc-800 focus:border-violet-400 rounded-xl px-3 py-2 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block space-y-1">
+                <span className="block text-[10px] font-mono uppercase text-zinc-400">
+                  CD / Cassette Surcharge ({currencySymbol})
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={shippingSettings.standard_cd_tape_surcharge}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      standard_cd_tape_surcharge: Math.max(0, parseFloat(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full bg-[#0d1017] border border-zinc-800 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase text-zinc-400">
+                    Heavy Vinyl / Hoodie ({currencySymbol})
+                  </span>
+                  {shippingSettings.heavy_vinyl_hoodie_surcharge === 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setShippingSettings((prev) => ({
+                          ...prev,
+                          heavy_vinyl_hoodie_surcharge: 3,
+                        }))
+                      }
+                      className="text-[9px] font-mono text-violet-300 hover:text-violet-200 underline cursor-pointer"
+                    >
+                      +3.00
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={shippingSettings.heavy_vinyl_hoodie_surcharge}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      heavy_vinyl_hoodie_surcharge: Math.max(0, parseFloat(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full bg-[#0d1017] border border-zinc-800 focus:border-violet-400 rounded-xl px-3 py-2 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="block text-[10px] font-mono uppercase text-zinc-400">
+                  International Flat ({currencySymbol})
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={shippingSettings.international_flat}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      international_flat: Math.max(0, parseFloat(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full bg-[#0d1017] border border-zinc-800 focus:border-violet-400 rounded-xl px-3 py-2 text-xs font-mono text-white tabular-nums focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0c0e15] border border-zinc-800">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-mono font-bold text-white flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                    Digital-Only Carts Free ({formatCurrency(0, activeBandCurrency)})
+                  </div>
+                  <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                    Skip shipping fees automatically when all items are digital downloads.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={shippingSettings.digital_only_free}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      digital_only_free: e.target.checked,
+                    }))
+                  }
+                  className="accent-emerald-400 w-4 h-4 shrink-0 cursor-pointer"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0c0e15] border border-zinc-800">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-mono font-bold text-white flex items-center gap-1.5">
+                    <Package className="w-3.5 h-3.5 text-violet-400" />
+                    Carrier Calculation Provider
+                  </div>
+                  <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                    Pluggable engine ready for live Shippo / EasyPost rates.
+                  </p>
+                </div>
+                <select
+                  value={shippingSettings.carrier_provider || 'flat_rules'}
+                  onChange={(e) =>
+                    setShippingSettings((prev) => ({
+                      ...prev,
+                      carrier_provider: e.target.value,
+                    }))
+                  }
+                  className="bg-[#090a0f] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-[10px] font-mono text-violet-300 focus:outline-none focus:border-violet-400"
+                >
+                  <option value="flat_rules">Built-in Class Rules</option>
+                  <option value="shippo">Shippo Adapter (Fallback Rules)</option>
+                  <option value="easypost">EasyPost Adapter (Fallback Rules)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-800/80">
+              <button
+                type="button"
+                onClick={handleResetShippingDefaults}
+                className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-mono font-bold uppercase text-zinc-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reset Defaults
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingShipping}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black text-[11px] font-mono font-black uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer shadow-[0_0_16px_rgba(16,185,129,0.25)]"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {isSavingShipping ? 'Saving...' : 'Save Band Shipping Rules'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* SECTION 2: MUSIC CATALOG (COLLAPSIBLE) */}

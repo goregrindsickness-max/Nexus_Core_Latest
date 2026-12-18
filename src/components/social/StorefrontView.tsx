@@ -50,6 +50,13 @@ import {
   isPhysicalMediaItem,
   resolveItemTracks,
   deduplicateStorefrontItems,
+  extractReleaseFormatMeta,
+  getNormalizedReleaseVariants,
+  getVariantSelectionKey,
+  getItemFormatPriceRange,
+  resolveItemShippingClass,
+  resolveBandShippingSettings,
+  getCanonicalFormatPillLabel,
   type ListingOfferRecord,
 } from '../../services/shopCommerceService';
 import { AddMarketplaceItemModal, SCENE_EXCHANGE_SUBCATEGORIES } from '../profile/AddMarketplaceItemModal';
@@ -243,9 +250,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   const [, setNowTick] = useState<number>(() => Date.now());
   const hasLoadedOnOpenRef = useRef<boolean>(false);
 
-  // PDP Modal state
+  // PDP Modal & card variant selection state
   const [selectedShopItem, setSelectedShopItem] = useState<any>(null);
   const [selectedSize, setSelectedSize] = useState<string>('');
+  const [selectedCardVariantById, setSelectedCardVariantById] = useState<Record<string, string>>({});
   const [pdpQty, setPdpQty] = useState<number>(1);
   const [pdpImageIdx, setPdpImageIdx] = useState<number>(0);
   const [isImageZoomed, setIsImageZoomed] = useState<boolean>(false);
@@ -275,26 +283,33 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       nameLower.includes('cassette') ||
       Boolean(m.formats) ||
       (Array.isArray(m.tracks) && m.tracks.length > 0);
+    const enabledVariants = Array.isArray(m.variants)
+      ? m.variants.filter((v: any) => v && v.enabled !== false)
+      : [];
+    const derivedSizes =
+      enabledVariants.length > 0
+        ? enabledVariants.map((v: any) => getVariantSelectionKey(v))
+        : Array.isArray(m.sizes) && m.sizes.length > 0
+          ? m.sizes
+          : isPhysical
+            ? ['Vinyl LP', 'CD Digipak', 'Cassette Tape']
+            : ['S', 'M', 'L', 'XL', '2XL'];
     return {
       ...m,
       id: String(m.id),
       name: m.name,
       price: Number(m.price) || 0,
       currency: m.currency ? String(m.currency).toUpperCase() : undefined,
+      shipping_class: m.shipping_class || resolveItemShippingClass(m),
       category: isPhysical ? 'media' : 'apparel',
       subcategory: resolveCanonicalSubcategory(m),
       rawCategory: m.category,
       condition: m.condition || 'New',
       description: m.description || '',
-      sizes:
-        Array.isArray(m.sizes) && m.sizes.length > 0
-          ? m.sizes
-          : isPhysical
-            ? ['Vinyl LP', 'CD Digipak', 'Cassette Tape']
-            : ['S', 'M', 'L', 'XL', '2XL'],
+      sizes: derivedSizes,
       thumbnail: m.thumbnail,
       images: Array.isArray(m.images) && m.images.length > 0 ? m.images : m.thumbnail ? [m.thumbnail] : [],
-      stock: m.stock !== undefined ? Number(m.stock) : 25,
+      stock: m.stock !== undefined ? m.stock : 25,
       variants: m.variants,
       variantStocks: m.variantStocks,
       formats: m.formats,
@@ -302,7 +317,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       tracks: m.tracks,
       pressingInfo: m.pressingInfo,
       isPreOrder: Boolean(m.isPreOrder),
-      isLimited: Boolean(m.is_timed || (m.stock !== undefined && Number(m.stock) <= 25)),
+      isLimited: Boolean(m.is_timed || (m.stock !== undefined && m.stock !== null && Number(m.stock) <= 25)),
       seller: m.seller_name || m.band_name || 'Nexus Merchant',
       seller_name: m.seller_name || m.band_name || 'Nexus Merchant',
       brand: m.band_name || m.seller_name || 'Nexus Merchant',
@@ -417,25 +432,33 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
               itemTypeStr.includes('vinyl') ||
               itemTypeStr.includes('cd') ||
               itemTypeStr.includes('cassette') ||
+              itemTypeStr.includes('digital') ||
               itemTypeStr.includes('media') ||
               itemTypeStr.includes('lp');
             const totalStock =
               item.stock !== undefined
-                ? Number(item.stock)
+                ? (item.stock === null ? null : Number(item.stock))
                 : item.table_stock !== undefined || item.van_stock !== undefined
                   ? Number(item.table_stock || 0) + Number(item.van_stock || 0)
                   : 25;
             const variantsList = Array.isArray(item.variants) ? item.variants : [];
+            const enabledVariantsList = variantsList.filter((v: any) => v && v.enabled !== false);
             const sizes =
-              variantsList.length > 0
-                ? variantsList.map((v: any) => String(v.size || v.label || '').trim()).filter(Boolean)
+              enabledVariantsList.length > 0
+                ? enabledVariantsList.map((v: any) => getVariantSelectionKey(v)).filter(Boolean)
                 : isPhysical
                   ? ['Vinyl LP', 'CD', 'Cassette']
                   : ['S', 'M', 'L', 'XL', '2XL'];
-            const variantStocks: Record<string, number> = {};
-            variantsList.forEach((v: any) => {
-              const k = String(v.size || v.label || '').trim();
-              if (k) variantStocks[k] = Math.max(0, Number(v.stock) || 0);
+            const variantStocks: Record<string, number | null> = {};
+            enabledVariantsList.forEach((v: any) => {
+              const k = getVariantSelectionKey(v);
+              if (k) {
+                const isDigitalVariant =
+                  String(v.shipping_class || '').toLowerCase() === 'digital' ||
+                  String(v.format || '').toLowerCase().includes('digital') ||
+                  v.stock === null;
+                variantStocks[k] = isDigitalVariant ? null : Math.max(0, Number(v.stock) || 0);
+              }
             });
 
             const id = String(item.id || `inv_${(item.name || item.title).replace(/\s+/g, '_')}`);
@@ -451,7 +474,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
             loaded.push({
               id,
               name: item.name || item.title,
-              price: Number(item.price) || 25,
+              price: Number(item.price) > 0 ? Number(item.price) : 25,
+              shipping_class: item.shipping_class || resolveItemShippingClass(item),
               category: isPhysical ? 'media' : 'apparel',
               subcategory: isPhysical ? 'Vinyl & CDs' : 'Merch',
               description:
@@ -495,17 +519,30 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           seenIds.add(id);
           const matchedBand = findMatchingBandForItem(rel.band_id, rel.artist || rel.band);
           const relComingSoon = Boolean(matchedBand && isBandCatalogComingSoon(matchedBand));
+          const fmtMeta = extractReleaseFormatMeta(rel);
+          const normalizedVariants = getNormalizedReleaseVariants({
+            ...rel,
+            formatPrices: fmtMeta.formatPrices,
+            variantStocks: fmtMeta.variantStocks,
+          });
+          const enabledVariants = normalizedVariants.filter((v) => v.enabled !== false);
           loaded.push({
             id,
             name: rel.title || rel.name,
-            price: Number(rel.price) || 24,
+            price: Number(rel.price) > 0 ? Number(rel.price) : fmtMeta.basePrice,
+            variants: normalizedVariants.length > 0 ? normalizedVariants : rel.variants,
+            formatPrices: fmtMeta.formatPrices,
+            ...(fmtMeta.variantStocks ? { variantStocks: fmtMeta.variantStocks } : {}),
+            shipping_class: rel.shipping_class || resolveItemShippingClass({ ...rel, variants: normalizedVariants }),
             category: 'media',
             subcategory: 'Vinyl & CDs',
             description: rel.description || `Official physical release by ${rel.artist || rel.band || 'Artist'}.`,
             thumbnail: rel.cover_url || rel.artwork_url || rel.coverUrl || rel.image || '',
             images: rel.cover_url ? [rel.cover_url] : [],
-            sizes: [rel.format || 'Vinyl LP', 'CD Digipak'],
-            stock: rel.stock !== undefined ? Number(rel.stock) : 30,
+            sizes: enabledVariants.length > 0
+              ? enabledVariants.map((v) => getVariantSelectionKey(v))
+              : [rel.format || 'Vinyl LP', 'CD Digipak'],
+            stock: fmtMeta.totalPhysicalStock ?? (rel.stock !== undefined ? Number(rel.stock) : 30),
             tracks: Array.isArray(rel.tracks) ? rel.tracks : undefined,
             isPreOrder: Boolean(rel.isPreOrder),
             pressingInfo: rel.pressing || 'Official Catalog Pressing · Digital Download Included',
@@ -537,17 +574,30 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
         if (!cover) return;
         seenIds.add(id);
         const bandTitle = b.band_name || b.name || 'Artist';
+        const fmtMeta = extractReleaseFormatMeta(rel);
+        const normalizedVariants = getNormalizedReleaseVariants({
+          ...rel,
+          formatPrices: fmtMeta.formatPrices,
+          variantStocks: fmtMeta.variantStocks,
+        });
+        const enabledVariants = normalizedVariants.filter((v) => v.enabled !== false);
         loaded.push({
           id,
           name: `${bandTitle} — ${rel.title}`,
-          price: Number(rel.price) || 22,
+          price: Number(rel.price) > 0 ? Number(rel.price) : fmtMeta.basePrice,
+          variants: normalizedVariants.length > 0 ? normalizedVariants : rel.variants,
+          formatPrices: fmtMeta.formatPrices,
+          ...(fmtMeta.variantStocks ? { variantStocks: fmtMeta.variantStocks } : {}),
+          shipping_class: rel.shipping_class || resolveItemShippingClass({ ...rel, variants: normalizedVariants }),
           category: 'media',
           subcategory: 'Vinyl & CDs',
           description: rel.description || `${rel.type || 'Release'} (${rel.year || 'Catalog'}) by ${bandTitle}. Includes instant digital unlock.`,
           thumbnail: cover,
           images: [cover],
-          sizes: ['Vinyl LP', 'CD Digipak', 'Cassette'],
-          stock: 25,
+          sizes: enabledVariants.length > 0
+            ? enabledVariants.map((v) => getVariantSelectionKey(v))
+            : ['Vinyl LP', 'CD Digipak', 'Cassette'],
+          stock: fmtMeta.totalPhysicalStock ?? 25,
           tracks: Array.isArray(rel.tracks) ? rel.tracks : undefined,
           pressingInfo: `${rel.year || 'Official'} Catalog Edition · Includes Digital Copy`,
           brand: bandTitle,
@@ -928,11 +978,24 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
           item.shipping_scope === 'Local Pick-up Only' || item.deliveryOption === 'local_meetup';
         if (isLocalOnly) return false;
         const itemCur = normalizeCurrencyCode(item.currency || localePrefs.currency);
-        const { freeThreshold } = getCurrencyShippingDefaults(itemCur);
         if (item.sourceTable === 'user_marketplace_items') {
           if (Number(item.shipping_price || 0) > 0) return false;
-        } else if (Number(item.price || 0) < freeThreshold) {
-          return false;
+        } else {
+          const matchedBand = findMatchingBandForItem(
+            item.band_id || item.bandId,
+            item.bandName || item.band_name || item.artist || item.brand
+          );
+          const bandSettings = resolveBandShippingSettings(
+            item.band_id || item.bandId || matchedBand?.id,
+            matchedBand,
+            itemCur
+          );
+          const itemShipClass = resolveItemShippingClass(item);
+          const qualifiesDigitalFree = bandSettings.digital_only_free && itemShipClass === 'digital';
+          const qualifiesThreshold =
+            bandSettings.free_shipping_enabled !== false &&
+            Number(item.price || 0) >= bandSettings.free_shipping_threshold;
+          if (!qualifiesDigitalFree && !qualifiesThreshold) return false;
         }
       }
 
@@ -1151,6 +1214,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
     const effectiveSize = chosenSize || item.size || undefined;
     const resolvedPrice = getItemFormatPrice(item, effectiveSize);
     const resolvedCurrency = normalizeCurrencyCode(item.currency || localePrefs.currency);
+    const stockCheck = getItemAvailableStock(item, effectiveSize);
+    const maxStock = !stockCheck.isUnlimited ? stockCheck.variantStock ?? stockCheck.totalStock : null;
     return {
       ...item,
       id: item.id,
@@ -1159,6 +1224,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
       marketplaceItemId: isCloset ? item.marketplaceItemId || item.id : undefined,
       sourceTable: item.sourceTable,
       size: effectiveSize,
+      shipping_class: resolveItemShippingClass(item, effectiveSize),
+      maxStock,
       quantity: isCloset ? 1 : qty,
       sizes: Array.isArray(item.sizes) && item.sizes.length > 0 ? item.sizes : effectiveSize ? [effectiveSize] : [],
       sellerId: item.seller_id || item.sellerId || item.band_id || item.bandId || '',
@@ -1841,8 +1908,30 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                 const shippingNum = Number(item.shipping_price || 0);
                 const isLocalOnly = item.shipping_scope === 'Local Pick-up Only';
                 const defaultVariant = getDefaultVariantForItem(item);
-                const resolvedCardPrice = getItemFormatPrice(item, defaultVariant);
+                const enabledVariants = Array.isArray(item.variants)
+                  ? item.variants.filter((v: any) => v && v.enabled !== false && (v.format || v.size))
+                  : [];
+                const isMusicRelease = !isCloset && (isPhysicalMediaItem(item) || enabledVariants.some((v: any) => Boolean(v.format)));
+                const formatPillKeys: string[] = isMusicRelease
+                  ? enabledVariants.length > 0
+                    ? enabledVariants.map((v: any) => getVariantSelectionKey(v))
+                    : Array.isArray(item.sizes)
+                      ? item.sizes
+                      : []
+                  : [];
+                const explicitSelection = selectedCardVariantById[idStr];
+                const activeCardVariant =
+                  explicitSelection && formatPillKeys.includes(explicitSelection)
+                    ? explicitSelection
+                    : formatPillKeys[0] || defaultVariant;
+                const activeVariantStock = activeCardVariant
+                  ? getItemAvailableStock(item, activeCardVariant)
+                  : stockInfo;
+                const resolvedCardPrice = getItemFormatPrice(item, activeCardVariant);
                 const cardCurrency = normalizeCurrencyCode(item.currency || localePrefs.currency);
+                const cardPriceDisplay = explicitSelection
+                  ? formatCurrency(resolvedCardPrice, cardCurrency)
+                  : getItemFormatPriceRange(item, cardCurrency);
                 const isCardOwner = Boolean(currentUserId && item.seller_id === currentUserId);
                 const isComingSoon = isItemComingSoon(item);
 
@@ -1850,6 +1939,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                   const sizesArr: string[] = Array.isArray(item.sizes) ? item.sizes : [];
                   if (isPhysicalMediaItem(item)) {
                     const tags: string[] = [];
+                    if (sizesArr.some((s) => /digital/i.test(s))) tags.push('DIGI');
                     if (sizesArr.some((s) => /vinyl|lp/i.test(s))) tags.push('LP');
                     if (sizesArr.some((s) => /cd|digipak/i.test(s))) tags.push('CD');
                     if (sizesArr.some((s) => /cassette|tape/i.test(s))) tags.push('CS');
@@ -1865,7 +1955,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                 return (
                   <div
                     key={`shop-card-${idStr}-${itmIdx}`}
-                    onClick={() => openProductModal(item)}
+                    onClick={() => {
+                      openProductModal(item);
+                      if (explicitSelection) {
+                        setSelectedSize(explicitSelection);
+                      }
+                    }}
                     className="bg-[#18181b] border border-zinc-800 hover:border-[#A855F7]/60 rounded-xl overflow-hidden transition-colors flex flex-col h-full cursor-pointer group"
                   >
                     {/* Image Frame */}
@@ -1941,19 +2036,50 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           {item.name}
                         </h3>
 
-                        {(formatSummary || (isCloset && (item.condition || locationText))) && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-mono text-zinc-400">
-                            {formatSummary && <span className="text-zinc-300">{formatSummary}</span>}
-                            {isCloset && item.condition && (
-                              <span className="text-zinc-300">{item.condition}</span>
-                            )}
-                            {isCloset && locationText && (
-                              <span className="inline-flex items-center gap-0.5 text-zinc-400">
-                                <MapPin className="w-2.5 h-2.5 text-[#A855F7]" />
-                                {locationText}
-                              </span>
-                            )}
+                        {isMusicRelease && formatPillKeys.length > 0 && !isComingSoon ? (
+                          <div className="flex flex-wrap gap-1 mt-2" onClick={(e) => e.stopPropagation()}>
+                            {formatPillKeys.map((pillKey) => {
+                              const vStock = getItemAvailableStock(item, pillKey);
+                              const isSelectedPill =
+                                explicitSelection === pillKey || (!explicitSelection && pillKey === formatPillKeys[0]);
+                              const hasCustomEdition = pillKey.includes('·');
+                              const pillText = hasCustomEdition ? pillKey : getCanonicalFormatPillLabel(pillKey);
+                              return (
+                                <button
+                                  type="button"
+                                  key={`${idStr}-pill-${pillKey}`}
+                                  disabled={vStock.isVariantSoldOut}
+                                  title={pillKey}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedCardVariantById((prev) => ({ ...prev, [idStr]: pillKey }));
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase transition-colors cursor-pointer disabled:opacity-35 disabled:line-through ${
+                                    isSelectedPill
+                                      ? 'bg-[#00ffcc]/15 border-[#00ffcc] text-[#00ffcc]'
+                                      : 'bg-[#09090b] border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-white'
+                                  }`}
+                                >
+                                  {pillText}
+                                </button>
+                              );
+                            })}
                           </div>
+                        ) : (
+                          (formatSummary || (isCloset && (item.condition || locationText))) && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-mono text-zinc-400">
+                              {formatSummary && <span className="text-zinc-300">{formatSummary}</span>}
+                              {isCloset && item.condition && (
+                                <span className="text-zinc-300">{item.condition}</span>
+                              )}
+                              {isCloset && locationText && (
+                                <span className="inline-flex items-center gap-0.5 text-zinc-400">
+                                  <MapPin className="w-2.5 h-2.5 text-[#A855F7]" />
+                                  {locationText}
+                                </span>
+                              )}
+                            </div>
+                          )
                         )}
                       </div>
 
@@ -1972,7 +2098,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           <>
                             <div className="min-w-0">
                               <div className="text-sm font-black text-[#00ffcc]">
-                                {formatCurrency(resolvedCardPrice, cardCurrency)}
+                                {cardPriceDisplay}
                               </div>
                               <div className="text-[10px] truncate text-zinc-400">
                                 {isCloset ? (
@@ -1987,20 +2113,25 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                   <span className="text-amber-400">{countdown}</span>
                                 ) : item.isPreOrder ? (
                                   <span className="text-sky-400">Pre-Order</span>
+                                ) : activeVariantStock.isUnlimited ? (
+                                  <span className="text-emerald-400">Unlimited Digital</span>
+                                ) : activeVariantStock.variantStock !== null && activeVariantStock.variantStock <= 5 ? (
+                                  <span className="text-rose-400">Only {activeVariantStock.variantStock} left</span>
                                 ) : isPhysicalMediaItem(item) ? (
                                   <span className="text-zinc-400">+ Digital</span>
                                 ) : null}
                               </div>
                             </div>
 
-                            {!isSoldOut && !isCardOwner && (
+                            {!activeVariantStock.isVariantSoldOut && !isCardOwner && (
                               <button
                                 type="button"
                                 aria-label={`Quick add ${item.name} to bag`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const payload = buildCheckoutPayload(item, defaultVariant, 1);
-                                  addToCart(payload, defaultVariant, 1);
+                                  const chosen = activeCardVariant || defaultVariant;
+                                  const payload = buildCheckoutPayload(item, chosen, 1);
+                                  addToCart(payload, chosen, 1);
                                 }}
                                 className="px-2.5 py-1.5 rounded-lg bg-[#09090b] hover:bg-purple-600 border border-zinc-700 hover:border-[#A855F7] text-zinc-200 hover:text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                               >
@@ -2281,13 +2412,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                     {/* Size / Format selector */}
                     {Array.isArray(selectedShopItem.sizes) && selectedShopItem.sizes.length > 0 && (
                       <div>
-                        <span className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-2">
-                          Size / Variant
-                        </span>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                            Size / Variant
+                          </span>
+                          {modalStockInfo.isUnlimited ? (
+                            <span className="text-[11px] font-mono text-[#00ffcc]">Unlimited Digital</span>
+                          ) : modalStockInfo.variantStock !== null ? (
+                            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                              {modalStockInfo.variantStock} left
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
                           {selectedShopItem.sizes.map((size: string) => {
                             const vStock = getItemAvailableStock(selectedShopItem, size);
                             const vPrice = getItemFormatPrice(selectedShopItem, size);
+                            const showVariantPrice = modalIsMedia || Array.isArray(selectedShopItem.variants);
                             return (
                               <button
                                 type="button"
@@ -2301,7 +2442,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                 }`}
                               >
                                 <span>{size}</span>
-                                {modalIsMedia && !modalIsComingSoon && (
+                                {showVariantPrice && !modalIsComingSoon && (
                                   <span className="ml-1.5 opacity-80">
                                     {formatCurrency(vPrice, modalCurrency)}
                                   </span>

@@ -9,7 +9,11 @@ import { purgeDeletedAndZombieBands, communityBandManager } from './lib/communit
 import './index.css';
 import './focus-overrides.css';
 import { bugMonitor } from './services/bugMonitorService';
-import { recoverFromChunkLoadError } from './utils/lazyWithRetry';
+import {
+  canAttemptChunkReload,
+  markChunkReloadAttempted,
+  recoverFromChunkLoadError,
+} from './utils/lazyWithRetry';
 
 // Initialize Shake & Instabug autonomous bug observation engine
 try {
@@ -24,7 +28,9 @@ try {
   }
 } catch (e) {}
 
-// Immediate Service Worker update activation for iOS Safari & Home Screen PWAs
+const isViteDev = Boolean(typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV);
+
+// Immediate Service Worker update activation for production PWAs; unregister leftover SWs in dev mode
 try {
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     const isNativeCapacitor = Boolean(
@@ -37,25 +43,37 @@ try {
       (window.location.origin === 'https://localhost' && !window.location.port)
     );
 
-    if (!isNativeCapacitor) {
+    if (isViteDev || isNativeCapacitor) {
+      if (typeof navigator.serviceWorker.getRegistrations === 'function') {
+        navigator.serviceWorker.getRegistrations()
+          .then((regs) => regs.forEach((reg) => reg.unregister().catch(() => {})))
+          .catch(() => {});
+      }
+    } else {
       const hadInitialController = Boolean(navigator.serviceWorker.controller);
       let isRefreshing = false;
 
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadInitialController || isRefreshing) return;
+        if (!canAttemptChunkReload()) return;
         isRefreshing = true;
+        markChunkReloadAttempted();
         window.location.reload();
       });
     }
   }
 } catch (_) {}
 
-// Recover automatically from Vite dynamic module preload failures after a fresh deploy
+// Recover automatically from Vite dynamic module preload failures after a fresh production deploy
 try {
   if (typeof window !== 'undefined') {
     window.addEventListener('vite:preloadError', (event: Event) => {
       const preloadEvent = event as Event & { payload?: unknown };
       event.preventDefault();
+      if (isViteDev) {
+        console.warn('[Vite dev preload notice] Dynamic module load interrupted:', preloadEvent.payload);
+        return;
+      }
       void recoverFromChunkLoadError(
         preloadEvent.payload || new Error('Failed to fetch dynamically imported module')
       );

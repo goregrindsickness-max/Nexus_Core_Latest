@@ -30,8 +30,6 @@ import { useAuthSession } from "./hooks/useAuthSession";
 import { useFeedPosts } from "./hooks/useFeedPosts";
 import { useShows } from "./hooks/useShows";
 import { useUserEntities } from "./hooks/useUserEntities";
-import { IndustryProPortal } from "./components/portals/IndustryProPortal";
-import { FanPortal } from "./components/portals/FanPortal";
 import { tourPackageManager } from './lib/tourPackageManager';
 import {
   PROMOTER_CARD_COLUMNS,
@@ -85,7 +83,6 @@ import {
   saveWorkspacePreference,
 } from './utils/workspacePreference';
 import { issueTicketPassesForOrder } from './services/ticketPassService';
-import MyTicketsModal from './components/sales/MyTicketsModal';
 import { 
   Menu, 
   ChevronDown, 
@@ -208,10 +205,22 @@ import { useOfflineSync } from './hooks/useOfflineSync';
 import { useSubscriptionTimer } from './hooks/useSubscriptionTimer';
 import SplashView from './components/SplashView';
 import { GENRE_REACTION_MATRICES } from './data/socialFeedMockData';
-import { FloatingChatHead } from './components/messaging/FloatingChatHead';
-import { AvatarPopupOverlay } from './components/messaging/AvatarPopupOverlay';
 import { FLAGS } from './types';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+
+const FanPortal = lazyWithRetry(() =>
+  import('./components/portals/FanPortal').then((m) => ({ default: m.FanPortal }))
+);
+const IndustryProPortal = lazyWithRetry(() =>
+  import('./components/portals/IndustryProPortal').then((m) => ({ default: m.IndustryProPortal }))
+);
+const MyTicketsModal = lazyWithRetry(() => import('./components/sales/MyTicketsModal'));
+const FloatingChatHead = lazyWithRetry(() =>
+  import('./components/messaging/FloatingChatHead').then((m) => ({ default: m.FloatingChatHead }))
+);
+const AvatarPopupOverlay = lazyWithRetry(() =>
+  import('./components/messaging/AvatarPopupOverlay').then((m) => ({ default: m.AvatarPopupOverlay }))
+);
 
 const ArtistBandPortal = lazyWithRetry(() =>
   import('./components/portals/ArtistBandPortal').then((m) => ({ default: m.ArtistBandPortal }))
@@ -4112,16 +4121,32 @@ export default function App() {
     }
 
     if (activeWs === 'band' && activeBand) {
-      const bandName = activeBand?.name || 'Band';
-      const bandHandle = (activeBand as any)?.custom_slug || (activeBand as any)?.slug || '@band';
-      const bandLogo = (activeBand as any)?.logo_url || null;
-      const bandCover = (activeBand as any)?.banner_url || (activeBand as any)?.cover_url || null;
-      const bandBio = activeBand?.bio || 'Band profile.';
+      const bandObj = activeBand as any;
+      const bandName = bandObj?.name || 'Band';
+      const rawSlug = bandObj?.custom_slug || bandObj?.slug || '';
+      const bandHandle = rawSlug || '@band';
+      const normalizedHandle = bandHandle.startsWith('@') ? bandHandle : `@${bandHandle}`;
+      const bandLogo = bandObj?.logo_url || null;
+      const bandCover = bandObj?.banner_url || bandObj?.cover_url || null;
+      const bandBio = bandObj?.bio || `${bandName} official artist profile on Nexus Core.`;
+      const bandLocation =
+        bandObj?.homebase ||
+        bandObj?.location ||
+        [bandObj?.city, bandObj?.state_province, bandObj?.country].filter(Boolean).join(', ') ||
+        'Global';
       const detailPayload = {
-        id: activeBand?.id || 'band:active',
+        id: bandObj?.id || 'band:active',
+        band_id: bandObj?.id || undefined,
+        raw_id: bandObj?.id || undefined,
         name: bandName,
+        band_name: bandName,
+        bandName: bandName,
         legalName: bandName,
-        handle: bandHandle.startsWith('@') ? bandHandle : `@${bandHandle}`,
+        custom_slug: rawSlug || undefined,
+        slug: rawSlug || undefined,
+        handle: normalizedHandle,
+        console_handle: normalizedHandle,
+        username: normalizedHandle,
         avatar: bandLogo,
         avatar_url: bandLogo,
         logo: bandLogo,
@@ -4130,7 +4155,20 @@ export default function App() {
         banner_url: bandCover,
         cover: bandCover,
         cover_url: bandCover,
-        location: activeBand?.homebase || 'Global',
+        location: bandLocation,
+        homebase: bandObj?.homebase || bandLocation,
+        city: bandObj?.city,
+        state_province: bandObj?.state_province,
+        country: bandObj?.country,
+        genre: bandObj?.genre,
+        genres: bandObj?.genres,
+        micro_genres: bandObj?.micro_genres,
+        genre_tags: bandObj?.genre_tags,
+        founded_year: bandObj?.founded_year,
+        record_label: bandObj?.record_label,
+        lineup: bandObj?.lineup || bandObj?.members || [],
+        verification_status: bandObj?.verification_status,
+        is_verified: bandObj?.is_verified,
         role: 'Band / Artist',
         account_type: 'band',
         type: 'band',
@@ -4139,7 +4177,8 @@ export default function App() {
         isBandProfile: true,
         isYou: true,
         badges: ['⚡ Band Core', '🎵 Metal'],
-        bio: bandBio
+        bio: bandBio,
+        band_bio: bandBio
       };
 
       setActiveTab('social');
@@ -6184,7 +6223,7 @@ list.push({
       <Suspense fallback={null}>
       <div className="flex-1 w-full flex flex-col relative">
         {showSplash ? (
-          <div className="fixed inset-0 z-[9999] bg-[#07080a] overflow-y-auto custom-scrollbar">
+          <div className="fixed inset-0 z-[9999] bg-[#090a0f] overflow-y-auto custom-scrollbar">
             <SplashView 
               isLoggedOut={isLoggedOut}
               onGoToDashboard={() => {
@@ -7165,15 +7204,21 @@ list.push({
       />
 
       {/* Real-time overlay portals */}
-      <FloatingChatHead />
-      <AvatarPopupOverlay />
+      {!showSplash && !isLoggedOut && userProfile && (
+        <>
+          <FloatingChatHead />
+          <AvatarPopupOverlay />
+        </>
+      )}
 
       {/* Global My Tickets & QR Passes Drawer */}
-      <MyTicketsModal
-        isOpen={isMyTicketsOpen}
-        onClose={() => setIsMyTicketsOpen(false)}
-        userProfile={userProfile}
-      />
+      {isMyTicketsOpen && (
+        <MyTicketsModal
+          isOpen={isMyTicketsOpen}
+          onClose={() => setIsMyTicketsOpen(false)}
+          userProfile={userProfile}
+        />
+      )}
 
       {/* Autonomous Shake & Instabug Bug Monitor (Private Owner Console) */}
       <BugMonitorDrawer

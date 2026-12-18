@@ -1,15 +1,95 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
-  X, Trash, Copy, Activity, DollarSign, ArrowUp, ArrowDown, GripVertical, AlertTriangle, Clock, FileText, Receipt
+  X, Trash, Copy, Activity, DollarSign, ArrowUp, ArrowDown, GripVertical, AlertTriangle, Clock, FileText, Receipt, ChevronDown, UserPlus, Users, Ticket, BookmarkCheck, Download, CopyPlus, ClipboardCheck, Megaphone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import PromoterFinancials from './PromoterFinancials';
+import type { TicketTier } from '../../../types';
+import {
+  normalizeScopeId,
+  readScopedStorageItem,
+  resolveActiveAuthScopeId,
+  writeScopedStorageItem,
+} from '../../../utils/scopedStorage';
 import {
   useLocalePreferences,
+  SUPPORTED_CURRENCIES,
+  CurrencyCode,
   formatCurrency,
   getCurrencySymbol,
   normalizeCurrencyCode,
+  formatDateWithPreference,
+  formatTimeRangeWithPreference,
 } from '../../../utils/localePreferences';
+
+interface VenueDefaultTemplate {
+  venueKey: string;
+  venueName: string;
+  capacity: number;
+  doorsOpen: string;
+  showStart: string;
+  curfewTime: string;
+  defaultStages: string[];
+  defaultStage: string;
+  expenses: Array<{ name: string; amount: string; category: string }>;
+  updatedAt: string;
+}
+
+const VENUE_DEFAULTS_STORAGE_BASE = 'nexus_promoter_venue_defaults_v1';
+
+interface TimePickerInputProps {
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel: string;
+  borderClass?: string;
+}
+
+const TimePickerInput: React.FC<TimePickerInputProps> = ({
+  value,
+  onChange,
+  ariaLabel,
+  borderClass = 'border-zinc-800 focus-within:border-amber-400/70',
+}) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const openNativePicker = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    try {
+      if (typeof (el as any).showPicker === 'function') {
+        (el as any).showPicker();
+        return;
+      }
+    } catch {
+      // Fallback for WebViews that restrict programmatic showPicker()
+    }
+    el.focus();
+    el.click();
+  };
+
+  return (
+    <div className={`flex items-center w-full min-w-0 bg-black border rounded-lg overflow-hidden transition-colors ${borderClass}`}>
+      <input
+        ref={inputRef}
+        type="time"
+        aria-label={ariaLabel}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ colorScheme: 'dark' }}
+        className="nexus-time-input flex-1 min-w-0 w-full bg-transparent pl-2 pr-1 py-2 text-amber-300 focus:outline-none text-xs font-mono"
+      />
+      <button
+        type="button"
+        onClick={openNativePicker}
+        aria-label={`Open clock picker for ${ariaLabel}`}
+        title={`Pick ${ariaLabel}`}
+        className="shrink-0 px-2 py-2 text-amber-400/85 hover:text-amber-300 hover:bg-amber-500/10 border-l border-zinc-800/80 transition-colors cursor-pointer flex items-center justify-center"
+      >
+        <Clock className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+};
 
 export interface WorkspaceSubmitPayload {
   sessionDate: string;
@@ -18,7 +98,9 @@ export interface WorkspaceSubmitPayload {
   curfewTime: string;
   manualCapacity: number;
   ticketPrice: number;
+  ticketTiers?: TicketTier[];
   proposedBudget: number;
+  currency?: CurrencyCode;
   selectedVenueIndex: number;
   status: 'draft' | 'active';
 }
@@ -54,8 +136,11 @@ interface EventWorkspaceViewProps {
   initialCurfew?: string;
   initialCapacity?: number;
   initialTicketPrice?: number;
+  initialTicketTiers?: TicketTier[];
   initialBudget?: number;
+  initialCurrency?: string;
   editingEventId?: string | null;
+  previousShows?: any[];
   onOpenDaySheet?: (snapshot: {
     sessionDate: string;
     doorsOpen: string;
@@ -72,6 +157,32 @@ interface EventWorkspaceViewProps {
     capacity: number;
     ticketPrice: number;
     proposedBudget: number;
+    currency?: CurrencyCode;
+    selectedVenueIndex: number;
+  }) => void;
+  onOpenGuestList?: (snapshot: {
+    sessionDate: string;
+    doorsOpen: string;
+    showStart: string;
+    curfewTime: string;
+    capacity: number;
+    selectedVenueIndex: number;
+  }) => void;
+  onOpenAdvancing?: (snapshot: {
+    sessionDate: string;
+    doorsOpen: string;
+    showStart: string;
+    curfewTime: string;
+    capacity: number;
+    selectedVenueIndex: number;
+  }) => void;
+  onOpenPromoKit?: (snapshot: {
+    sessionDate: string;
+    doorsOpen: string;
+    showStart: string;
+    curfewTime: string;
+    capacity: number;
+    ticketPrice: number;
     selectedVenueIndex: number;
   }) => void;
 }
@@ -104,16 +215,36 @@ export default function EventWorkspaceView({
   initialCurfew = '23:30',
   initialCapacity = 0,
   initialTicketPrice = 25,
+  initialTicketTiers,
   initialBudget = 0,
+  initialCurrency,
   editingEventId = null,
+  previousShows = [],
   onOpenDaySheet,
   onOpenSettlement,
+  onOpenGuestList,
+  onOpenAdvancing,
+  onOpenPromoKit,
 }: EventWorkspaceViewProps) {
   const { prefs: localePrefs } = useLocalePreferences();
-  const activeCurrency = normalizeCurrencyCode(localePrefs.currency);
+  const [showCurrency, setShowCurrency] = useState<CurrencyCode>(() =>
+    normalizeCurrencyCode(initialCurrency || localePrefs.currency)
+  );
+  useEffect(() => {
+    if (initialCurrency) {
+      setShowCurrency(normalizeCurrencyCode(initialCurrency));
+    } else if (!editingEventId) {
+      setShowCurrency(normalizeCurrencyCode(localePrefs.currency));
+    }
+  }, [initialCurrency, editingEventId, localePrefs.currency]);
+
+  const activeCurrency = showCurrency;
   const currencySymbol = getCurrencySymbol(activeCurrency);
   const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
   const [use24Hour, setUse24Hour] = useState<boolean>(() => localePrefs.timeFormat === '24h');
+  useEffect(() => {
+    setUse24Hour(localePrefs.timeFormat === '24h');
+  }, [localePrefs.timeFormat]);
   const [workspaceVenueIndex, setWorkspaceVenueIndex] = useState<number>(() => {
     if (typeof initialVenueIndex === 'number' && initialVenueIndex >= 0 && activeAllVenues[initialVenueIndex] && !activeAllVenues[initialVenueIndex].isFallback) {
       return initialVenueIndex;
@@ -123,6 +254,21 @@ export default function EventWorkspaceView({
   const [manualCapacity, setManualCapacity] = useState<number>(initialCapacity || 0);
   
   const [ticketPrice, setTicketPrice] = useState<number>(initialTicketPrice || 25);
+  const [useTicketTiers, setUseTicketTiers] = useState<boolean>(() =>
+    Array.isArray(initialTicketTiers) && initialTicketTiers.length > 0
+  );
+  const [advancePrice, setAdvancePrice] = useState<number>(() => {
+    const adv = initialTicketTiers?.find((t) => /adv|presale|early/i.test(t.name));
+    return adv && adv.price > 0 ? adv.price : Math.max(5, (initialTicketPrice || 25) - 5);
+  });
+  const [vipPrice, setVipPrice] = useState<number>(() => {
+    const vip = initialTicketTiers?.find((t) => /vip/i.test(t.name));
+    return vip && vip.price > 0 ? vip.price : 0;
+  });
+  const [vipCap, setVipCap] = useState<number>(() => {
+    const vip = initialTicketTiers?.find((t) => /vip/i.test(t.name));
+    return vip && vip.capacity ? vip.capacity : 0;
+  });
   const [proposedBudget, setProposedBudget] = useState<number>(initialBudget || 0);
 
   useEffect(() => {
@@ -142,31 +288,27 @@ export default function EventWorkspaceView({
   }, [initialTicketPrice]);
 
   useEffect(() => {
+    if (Array.isArray(initialTicketTiers) && initialTicketTiers.length > 0) {
+      setUseTicketTiers(true);
+      const adv = initialTicketTiers.find((t) => /adv|presale|early/i.test(t.name));
+      const door = initialTicketTiers.find((t) => /door|ga|general/i.test(t.name));
+      const vip = initialTicketTiers.find((t) => /vip/i.test(t.name));
+      if (door && door.price > 0) setTicketPrice(door.price);
+      if (adv && adv.price > 0) setAdvancePrice(adv.price);
+      setVipPrice(vip && vip.price > 0 ? vip.price : 0);
+      setVipCap(vip && vip.capacity ? vip.capacity : 0);
+    } else if (!editingEventId) {
+      setUseTicketTiers(false);
+    }
+  }, [initialTicketTiers, editingEventId]);
+
+  useEffect(() => {
     if (initialBudget) setProposedBudget(initialBudget);
   }, [initialBudget]);
 
-  const formatSingleTimeStr = (singleTimeStr: string) => {
-    const match = singleTimeStr.trim().match(/^(\d{1,2}):(\d{2})/);
-    if (!match) return singleTimeStr;
-    
-    let hours = parseInt(match[1], 10);
-    const minutes = match[2];
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12;
-    hours = hours ? hours : 12;
-    return `${hours}:${minutes} ${ampm}`;
-  };
-
   const formatTimeStr = (timeStr: string) => {
     if (!timeStr) return 'TBA';
-    if (use24Hour) return timeStr;
-    
-    if (timeStr.includes('-')) {
-      const parts = timeStr.split('-').map(p => p.trim());
-      return parts.map(part => formatSingleTimeStr(part)).join(' - ');
-    }
-    
-    return formatSingleTimeStr(timeStr);
+    return formatTimeRangeWithPreference(timeStr, use24Hour ? '24h' : '12h') || 'TBA';
   };
   
   // Step 1 local states
@@ -199,10 +341,14 @@ export default function EventWorkspaceView({
 
   // Step 2 local states
   const [addBandId, setAddBandId] = useState('');
+  const [isUnlistedAct, setIsUnlistedAct] = useState(false);
+  const [unlistedActName, setUnlistedActName] = useState('');
+  const [unlistedActContact, setUnlistedActContact] = useState('');
   const [addGuarantee, setAddGuarantee] = useState('');
   const [addDealType, setAddDealType] = useState<'flat_guarantee' | 'door_split' | 'guarantee_vs_split'>('flat_guarantee');
   const [addSplitPct, setAddSplitPct] = useState('70');
   const [addStage, setAddStage] = useState('Main Stage');
+  const [customDefaultStages, setCustomDefaultStages] = useState<string[]>([]);
   const [addSetStart, setAddSetStart] = useState('21:00');
   const [addSetEnd, setAddSetEnd] = useState('22:00');
   const [addLoadIn, setAddLoadIn] = useState('18:00');
@@ -224,8 +370,76 @@ export default function EventWorkspaceView({
   const [newCostAmount, setNewCostAmount] = useState('');
   const [newCostCategory, setNewCostCategory] = useState('Sound/Audio');
 
+  // Quick-Clone & Venue Defaults menu state
+  const [showDefaultsMenu, setShowDefaultsMenu] = useState(false);
+  const defaultsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showDefaultsMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (defaultsMenuRef.current && !defaultsMenuRef.current.contains(e.target as Node)) {
+        setShowDefaultsMenu(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowDefaultsMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [showDefaultsMenu]);
+
   const activeVenue = workspaceVenueIndex >= 0 ? (activeAllVenues[workspaceVenueIndex] || null) : null;
   const venueCapacity = activeVenue ? (parseInt(activeVenue?.capacity || '0', 10) || 0) : manualCapacity;
+
+  const promoterScopeId = useMemo(
+    () =>
+      normalizeScopeId(userProfile?.id || userProfile?.promoter_id) ||
+      resolveActiveAuthScopeId(),
+    [userProfile?.id, userProfile?.promoter_id]
+  );
+
+  const normalizeVenueStorageKey = (venueObj?: any): string => {
+    const rawId = venueObj?.id ? String(venueObj.id).trim() : '';
+    const rawName = venueObj?.name ? String(venueObj.name).trim().toLowerCase() : '';
+    const seed = rawId && rawId !== 'no-stages-placeholder' ? rawId : rawName || 'custom_room';
+    return seed.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 64);
+  };
+
+  const activeVenueStorageKey = useMemo(
+    () => normalizeVenueStorageKey(activeVenue),
+    [activeVenue]
+  );
+
+  const [savedVenueDefaults, setSavedVenueDefaults] = useState<Record<string, VenueDefaultTemplate>>(() => {
+    const raw = readScopedStorageItem(VENUE_DEFAULTS_STORAGE_BASE, promoterScopeId);
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    const raw = readScopedStorageItem(VENUE_DEFAULTS_STORAGE_BASE, promoterScopeId);
+    if (!raw) {
+      setSavedVenueDefaults({});
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      setSavedVenueDefaults(parsed && typeof parsed === 'object' ? parsed : {});
+    } catch {
+      setSavedVenueDefaults({});
+    }
+  }, [promoterScopeId]);
+
+  const activeVenueDefault = savedVenueDefaults[activeVenueStorageKey] || null;
 
   const availableStages = useMemo(() => {
     const base = ['Main Stage'];
@@ -239,8 +453,11 @@ export default function EventWorkspaceView({
     } else {
       base.push('Second Room / Side Stage');
     }
+    customDefaultStages.forEach((st) => {
+      if (st && !base.includes(st)) base.push(st);
+    });
     return base;
-  }, [activeVenue, plannerShowType]);
+  }, [activeVenue, plannerShowType, customDefaultStages]);
 
   // Time parsing utilities for Reverse Set-Time Calculator & Overlap Detection
   const parseTimeToMinutes = (raw?: string): number | null => {
@@ -447,18 +664,262 @@ export default function EventWorkspaceView({
     };
   }, [plannerLineup, showStart, doorsOpen, curfewTime, changeoverMins]);
   
-  // Calculations
-  const breakEvenTix = ticketPrice > 0 ? Math.ceil(proposedBudget / ticketPrice) : 0;
-  const breakEvenPercent = venueCapacity > 0 ? Math.min(100, Math.round((breakEvenTix / venueCapacity) * 100)) : 0;
+  // Calculations (Single Door Price vs. Blended Advance / Door / VIP Tiers)
+  const pricingProjection = useMemo(() => {
+    const safeDoor = Math.max(0, Number(ticketPrice) || 0);
+    const safeAdv = Math.max(0, Number(advancePrice) || 0);
+    const safeVip = Math.max(0, Number(vipPrice) || 0);
+    const safeVipCap = Math.max(0, Math.floor(Number(vipCap) || 0));
+
+    if (!useTicketTiers) {
+      const tix = safeDoor > 0 ? Math.ceil(proposedBudget / safeDoor) : 0;
+      const pct = venueCapacity > 0 ? Math.round((tix / venueCapacity) * 100) : 0;
+      return {
+        effectiveAvgPrice: safeDoor,
+        breakEvenTix: tix,
+        breakEvenPercent: pct,
+        advBreakEven: 0,
+        doorBreakEven: tix,
+        vipBreakEven: 0,
+        hasVip: false,
+      };
+    }
+
+    const activeAdv = safeAdv > 0 ? safeAdv : safeDoor;
+    const activeDoor = safeDoor > 0 ? safeDoor : activeAdv;
+    const hasVip = safeVip > 0;
+    const gaBlended = activeAdv * 0.6 + activeDoor * 0.4;
+
+    let effectiveAvgPrice = gaBlended;
+    if (hasVip) {
+      if (safeVipCap > 0 && venueCapacity > 0) {
+        const clampedVip = Math.min(safeVipCap, venueCapacity);
+        const remainingGa = Math.max(0, venueCapacity - clampedVip);
+        effectiveAvgPrice = (clampedVip * safeVip + remainingGa * gaBlended) / venueCapacity;
+      } else {
+        effectiveAvgPrice = activeAdv * 0.55 + activeDoor * 0.35 + safeVip * 0.1;
+      }
+    }
+
+    const breakEvenTix = effectiveAvgPrice > 0 ? Math.ceil(proposedBudget / effectiveAvgPrice) : 0;
+    const breakEvenPercent = venueCapacity > 0 ? Math.round((breakEvenTix / venueCapacity) * 100) : 0;
+    const advBreakEven = activeAdv > 0 ? Math.ceil(proposedBudget / activeAdv) : 0;
+    const doorBreakEven = activeDoor > 0 ? Math.ceil(proposedBudget / activeDoor) : 0;
+    const vipBreakEven = hasVip && safeVip > 0 ? Math.ceil(proposedBudget / safeVip) : 0;
+
+    return {
+      effectiveAvgPrice,
+      breakEvenTix,
+      breakEvenPercent,
+      advBreakEven,
+      doorBreakEven,
+      vipBreakEven,
+      hasVip,
+    };
+  }, [useTicketTiers, ticketPrice, advancePrice, vipPrice, vipCap, proposedBudget, venueCapacity]);
+
+  const breakEvenTix = pricingProjection.breakEvenTix;
+  const breakEvenPercent = pricingProjection.breakEvenPercent;
   
   const actualSpent = plannerCostLedger.reduce((sum, item) => sum + (parseFloat(item.amount ?? item.estimated_cost) || 0), 0) + 
                       plannerLineup.reduce((sum, item) => sum + (parseFloat(item.guarantee_amount ?? item.guarantee) || 0), 0);
   const remainingReserve = proposedBudget - actualSpent;
 
+  const buildActiveTicketTiers = (): TicketTier[] | undefined => {
+    if (!useTicketTiers) return undefined;
+    const tiers: TicketTier[] = [];
+    const safeAdv = Math.max(0, Number(advancePrice) || 0);
+    const safeDoor = Math.max(0, Number(ticketPrice) || 0);
+    const safeVip = Math.max(0, Number(vipPrice) || 0);
+    const safeVipCap = Math.max(0, Math.floor(Number(vipCap) || 0));
+
+    if (safeAdv > 0) {
+      tiers.push({
+        id: 'tier_advance',
+        name: 'Advance / Presale',
+        price: safeAdv,
+        capacity: venueCapacity > 0 ? Math.max(0, venueCapacity - safeVipCap) : undefined,
+        sold: 0,
+        description: 'Early / advance online presale admission',
+      });
+    }
+    if (safeDoor > 0) {
+      tiers.push({
+        id: 'tier_door',
+        name: 'Door / General Admission',
+        price: safeDoor,
+        capacity: venueCapacity > 0 ? Math.max(0, venueCapacity - safeVipCap) : undefined,
+        sold: 0,
+        description: 'Day-of-show door ticket',
+      });
+    }
+    if (safeVip > 0) {
+      tiers.push({
+        id: 'tier_vip',
+        name: 'VIP Package',
+        price: safeVip,
+        capacity: safeVipCap > 0 ? safeVipCap : undefined,
+        sold: 0,
+        description: safeVipCap > 0 ? `Limited VIP allocation (${safeVipCap} cap)` : 'VIP upgrade & priority entry',
+      });
+    }
+    return tiers.length > 0 ? tiers : undefined;
+  };
+
+  const handleSaveVenueDefault = () => {
+    const venueName = activeVenue?.name || 'Custom Room';
+    const template: VenueDefaultTemplate = {
+      venueKey: activeVenueStorageKey,
+      venueName,
+      capacity: venueCapacity,
+      doorsOpen,
+      showStart,
+      curfewTime,
+      defaultStages: availableStages,
+      defaultStage: addStage || 'Main Stage',
+      expenses: plannerCostLedger.map((item) => ({
+        name: String(item.name || 'Expense'),
+        amount: String(item.amount ?? item.estimated_cost ?? '0'),
+        category: String(item.category || 'Other'),
+      })),
+      updatedAt: new Date().toISOString(),
+    };
+    const nextMap = { ...savedVenueDefaults, [activeVenueStorageKey]: template };
+    setSavedVenueDefaults(nextMap);
+    const saved = writeScopedStorageItem(
+      VENUE_DEFAULTS_STORAGE_BASE,
+      promoterScopeId,
+      JSON.stringify(nextMap)
+    );
+    playLocalBeep(820, 'sine', 0.03);
+    setShowDefaultsMenu(false);
+    triggerNotification?.(
+      saved
+        ? `Saved "${venueName}" venue default (${template.capacity} cap, ${template.expenses.length} expenses).`
+        : `Saved "${venueName}" default for this session.`
+    );
+  };
+
+  const handleLoadVenueDefault = (template: VenueDefaultTemplate) => {
+    if (!template) return;
+    const matchedIdx = activeAllVenues.findIndex((v) => !v?.isFallback && normalizeVenueStorageKey(v) === template.venueKey);
+    if (matchedIdx >= 0) {
+      setWorkspaceVenueIndex(matchedIdx);
+      setSelectedVenueIndex(matchedIdx);
+    } else if (template.capacity > 0) {
+      setManualCapacity(template.capacity);
+    }
+    if (template.capacity > 0) setManualCapacity(template.capacity);
+    if (template.doorsOpen) setDoorsOpen(template.doorsOpen);
+    if (template.showStart) setShowStart(template.showStart);
+    if (template.curfewTime) setCurfewTime(template.curfewTime);
+    if (Array.isArray(template.defaultStages) && template.defaultStages.length > 0) {
+      setCustomDefaultStages(template.defaultStages);
+    }
+    if (template.defaultStage) setAddStage(template.defaultStage);
+    if (Array.isArray(template.expenses) && template.expenses.length > 0) {
+      setPlannerCostLedger(
+        template.expenses.map((exp, idx) => ({
+          id: `vdef-${Date.now()}-${idx}`,
+          name: exp.name,
+          amount: exp.amount,
+          type: 'expense',
+          category: exp.category || 'Other',
+        }))
+      );
+    }
+    playLocalBeep(760, 'sine', 0.03);
+    setShowDefaultsMenu(false);
+    triggerNotification?.(`Loaded venue defaults for "${template.venueName}".`);
+  };
+
+  const cloneablePreviousShows = useMemo(() => {
+    if (!Array.isArray(previousShows)) return [];
+    return previousShows
+      .filter((s) => s && s.id && s.id !== editingEventId)
+      .slice(0, 6);
+  }, [previousShows, editingEventId]);
+
+  const handleClonePreviousShow = (show: any) => {
+    if (!show) return;
+    const orig = show.original || show;
+    const targetVenueId = orig.venue_id;
+    const targetVenueName = String(show.venueName || orig.venue_name || '').toLowerCase();
+    const matchedVenueIdx = activeAllVenues.findIndex((v: any) => {
+      if (v?.isFallback) return false;
+      if (targetVenueId && v.id && String(v.id) === String(targetVenueId)) return true;
+      const vn = String(v.name || '').toLowerCase();
+      return Boolean(targetVenueName && vn && (vn.includes(targetVenueName) || targetVenueName.includes(vn)));
+    });
+    if (matchedVenueIdx >= 0) {
+      setWorkspaceVenueIndex(matchedVenueIdx);
+      setSelectedVenueIndex(matchedVenueIdx);
+    }
+    const clonedCap = Number(orig.capacity || 0) || 0;
+    if (clonedCap > 0) setManualCapacity(clonedCap);
+
+    const clonedDoors = show.times?.doors || orig.doors_time;
+    const clonedStart = show.times?.set_time || orig.show_start || orig.set_time;
+    const clonedCurfew = show.times?.curfew || orig.curfew_time;
+    if (clonedDoors) setDoorsOpen(clonedDoors);
+    if (clonedStart) setShowStart(clonedStart);
+    if (clonedCurfew) setCurfewTime(clonedCurfew);
+
+    const clonedPrice = Number(orig.ticket_price || 0);
+    if (clonedPrice > 0) setTicketPrice(clonedPrice);
+
+    const clonedBudget = Number(orig.proposed_budget || orig.breakeven_expenses || 0);
+    if (clonedBudget > 0) setProposedBudget(clonedBudget);
+
+    if (Array.isArray(orig.ticket_tiers) && orig.ticket_tiers.length > 0) {
+      setUseTicketTiers(true);
+      const adv = orig.ticket_tiers.find((t: any) => /adv|presale|early/i.test(String(t?.name || '')));
+      const door = orig.ticket_tiers.find((t: any) => /door|ga|general/i.test(String(t?.name || '')));
+      const vip = orig.ticket_tiers.find((t: any) => /vip/i.test(String(t?.name || '')));
+      if (door?.price) setTicketPrice(Number(door.price));
+      if (adv?.price) setAdvancePrice(Number(adv.price));
+      setVipPrice(vip?.price ? Number(vip.price) : 0);
+      setVipCap(vip?.capacity ? Number(vip.capacity) : 0);
+    }
+
+    if (Array.isArray(orig.cost_ledger) && orig.cost_ledger.length > 0) {
+      setPlannerCostLedger(
+        orig.cost_ledger.map((item: any, idx: number) => ({
+          id: `clone-${Date.now()}-${idx}`,
+          name: item.name || 'Expense',
+          amount: String(item.amount ?? item.estimated_cost ?? '0'),
+          type: item.type || 'expense',
+          category: item.category || 'Other',
+        }))
+      );
+    }
+
+    if (Array.isArray(orig.lineup) && orig.lineup.length > 0) {
+      const stages = Array.from(
+        new Set(orig.lineup.map((a: any) => String(a?.stage || '').trim()).filter(Boolean))
+      ) as string[];
+      if (stages.length > 0) {
+        setCustomDefaultStages(stages);
+        setAddStage(stages[0]);
+      }
+    }
+
+    playLocalBeep(860, 'sine', 0.03);
+    setShowDefaultsMenu(false);
+    triggerNotification?.(`Cloned logistics, pricing & expenses from "${show.name || orig.name || 'previous show'}".`);
+  };
+
   const handleAddBand = () => {
-    if (!addBandId && !addGuarantee) return;
-    const band = bands.find(b => b.id === addBandId);
-    const bandDisplayName = band ? band.name : 'TBA Artist';
+    if (isUnlistedAct) {
+      if (!unlistedActName.trim()) return;
+    } else if (!addBandId && !addGuarantee) {
+      return;
+    }
+
+    const band = !isUnlistedAct ? bands.find(b => b.id === addBandId) : null;
+    const bandDisplayName = isUnlistedAct
+      ? unlistedActName.trim()
+      : (band ? band.name : 'TBA Artist');
     const numericGuarantee = parseFloat(addGuarantee) || 0;
     const numericSplit = Math.min(100, Math.max(0, parseFloat(addSplitPct) || 70));
     const normalizedStatus: 'pending' | 'accepted' | 'renegotiating' =
@@ -476,12 +937,15 @@ export default function EventWorkspaceView({
     const activeDayNum = activeDayFilter.startsWith('Day ')
       ? parseInt(activeDayFilter.replace('Day ', ''), 10) || 1
       : 1;
+    const trimmedUnlistedContact = isUnlistedAct ? unlistedActContact.trim() : '';
 
     const newAct = {
       id: Date.now().toString(),
-      band_id: addBandId || `external_${Date.now()}`,
+      band_id: isUnlistedAct ? `unlisted_${Date.now()}` : (addBandId || `external_${Date.now()}`),
       band_name: bandDisplayName,
       custom_name: bandDisplayName,
+      is_unlisted: isUnlistedAct,
+      unlisted_contact: trimmedUnlistedContact,
       guarantee: addGuarantee,
       guarantee_amount: numericGuarantee,
       deal_type: addDealType,
@@ -496,7 +960,7 @@ export default function EventWorkspaceView({
       primary_contact_method: normalizedContact,
       contact_method: addContactMethod,
       auto_contract: addAutoContract,
-      contact_details: '',
+      contact_details: trimmedUnlistedContact,
       travel: '',
       rider: '',
       notes: '',
@@ -505,6 +969,8 @@ export default function EventWorkspaceView({
     const nextList = [...plannerLineup, newAct];
     setPlannerLineup(autoRecalcReverse ? computeReverseSchedule(nextList) : nextList);
     setAddBandId('');
+    setUnlistedActName('');
+    setUnlistedActContact('');
     setAddGuarantee('');
     setAddSetStart('21:00');
     setAddSetEnd('22:00');
@@ -549,15 +1015,22 @@ export default function EventWorkspaceView({
     triggerNotification?.('📋 Running order copied to clipboard.');
   };
 
-  const formattedSessionHeaderDate = (() => {
-    if (sessionDate) {
-      const parsed = new Date(`${sessionDate}T00:00:00`);
-      if (!isNaN(parsed.getTime())) {
-        return parsed.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
-      }
-    }
-    return calendarSelectedDate.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
-  })();
+  const formattedSessionHeaderDate = formatDateWithPreference(
+    sessionDate || calendarSelectedDate,
+    localePrefs.dateFormat,
+    'weekday-long'
+  );
+
+  const compactStatusDate = formatDateWithPreference(
+    sessionDate || calendarSelectedDate,
+    localePrefs.dateFormat,
+    'short'
+  );
+
+  const formattedLiveRemaining =
+    remainingReserve >= 0
+      ? `${formatCurrency(remainingReserve, activeCurrency, { maximumFractionDigits: 0 })} Left`
+      : `-${formatCurrency(Math.abs(remainingReserve), activeCurrency, { maximumFractionDigits: 0 })} Over`;
 
   const filteredRosterLineup = plannerLineup.filter((act) => {
     if (plannerShowType !== 'festival' || activeDayFilter === 'All Days') return true;
@@ -572,22 +1045,29 @@ export default function EventWorkspaceView({
     curfewTime,
     manualCapacity,
     ticketPrice,
+    ticketTiers: buildActiveTicketTiers(),
     proposedBudget,
+    currency: activeCurrency,
     selectedVenueIndex: workspaceVenueIndex,
     status,
   });
 
+  const selectedAnchorVenue =
+    workspaceVenueIndex >= 0 && activeAllVenues[workspaceVenueIndex] && !activeAllVenues[workspaceVenueIndex].isFallback
+      ? activeAllVenues[workspaceVenueIndex]
+      : null;
+
   return (
-    <div className="w-full min-h-0 flex-1 bg-neutral-950 flex flex-col p-4 pb-2 font-sans text-yellow-400 border border-zinc-900 rounded-xl overflow-hidden relative">
+    <div className="w-full min-h-0 flex-1 bg-[#090a0f] flex flex-col p-4 font-sans text-amber-300 border border-zinc-800/90 rounded-2xl overflow-hidden relative">
       <div className="absolute inset-0 bg-[radial-gradient(#eab30805_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
       
       {/* Top Header */}
-      <div className="flex justify-between items-center mb-6 relative z-10">
-        <button onClick={onClose} className="text-zinc-500 hover:text-yellow-400 transition-colors">
+      <div className="flex justify-between items-center mb-4 relative z-10">
+        <button onClick={onClose} className="text-zinc-500 hover:text-amber-400 transition-colors cursor-pointer">
           <X className="w-6 h-6" />
         </button>
-        <div className="text-center flex-1">
-          <h2 className="text-3xl font-mono uppercase tracking-widest font-black text-center text-yellow-400 mb-1">
+        <div className="text-center flex-1 min-w-0 px-2">
+          <h2 className="text-2xl sm:text-3xl font-mono uppercase tracking-widest font-black text-center text-amber-400 mb-0.5 truncate">
             {plannerEventName || 'UNTITLED GIG'}
           </h2>
           <p className="text-xs text-zinc-500 font-mono tracking-widest uppercase">
@@ -600,7 +1080,7 @@ export default function EventWorkspaceView({
               setUse24Hour(!use24Hour);
               playLocalBeep(600, 'sine', 0.02);
             }}
-            className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-yellow-400 transition-all text-[10px] font-mono font-bold tracking-wider"
+            className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-amber-400 transition-all text-[10px] font-mono font-bold tracking-wider cursor-pointer"
             title="Toggle Time Format (12h/24h)"
           >
             {use24Hour ? '24HR' : '12HR'}
@@ -610,28 +1090,57 @@ export default function EventWorkspaceView({
         )}
       </div>
 
-      {/* Wizard Navigation Anchor Bar */}
-      <div className="flex w-full border-b border-zinc-900 bg-zinc-950 text-xs mb-6 relative z-10 rounded shadow-lg overflow-hidden">
-        {[
-          { step: 1, label: 'Gig Basics' },
-          { step: 2, label: 'Lineup & Running Order' },
-          { step: 3, label: 'Financial Runway' }
-        ].map((s, sIdx) => (
-          <button
-            key={`${s.step}-${sIdx}`}
-            onClick={() => { setActiveStep(s.step as 1|2|3); playLocalBeep(400 + s.step * 100, 'sine', 0.02); }}
-            className={`flex-1 py-3 px-2 text-center transition-all duration-300 font-bold uppercase tracking-widest ${
-              activeStep === s.step 
-                ? 'bg-yellow-500/10 text-yellow-400 border-b-2 border-yellow-400' 
-                : 'text-zinc-600 hover:text-yellow-500 hover:bg-yellow-950/20'
-            }`}
-          >
-            Step {s.step}: {s.label}
-          </button>
-        ))}
+      {/* Sticky Navigation + Live Status Bar (Visible Across All 3 Tabs) */}
+      <div className="sticky top-0 z-20 bg-[#090a0f]/95 backdrop-blur-sm pb-3 shrink-0 space-y-2">
+        <div className="grid grid-cols-3 w-full border border-zinc-800/90 bg-[#0d1017] text-[11px] sm:text-xs rounded-xl shadow-lg overflow-hidden">
+          {[
+            { step: 1, label: '1. BASICS' },
+            { step: 2, label: '2. LINEUP' },
+            { step: 3, label: '3. BUDGET' }
+          ].map((s, sIdx) => (
+            <button
+              key={`${s.step}-${sIdx}`}
+              type="button"
+              onClick={() => { setActiveStep(s.step as 1|2|3); playLocalBeep(400 + s.step * 100, 'sine', 0.02); }}
+              className={`py-2.5 px-2 text-center transition-all duration-200 font-mono font-black uppercase tracking-wider whitespace-nowrap cursor-pointer ${
+                activeStep === s.step 
+                  ? 'bg-amber-500/15 text-amber-300 border-b-2 border-amber-400' 
+                  : 'text-zinc-500 hover:text-amber-300 hover:bg-amber-950/20'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Live Single-Line Summary Bar */}
+        <div
+          aria-live="polite"
+          className="w-full overflow-x-auto no-scrollbar rounded-lg border border-zinc-800/80 bg-[#0d1017]/95 px-3 py-1.5"
+        >
+          <div className="flex items-center justify-center sm:justify-between gap-2 text-[10.5px] sm:text-[11px] font-mono whitespace-nowrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-zinc-300">
+              <span className="text-amber-300 font-bold">{compactStatusDate}</span>
+              <span className="text-zinc-600">•</span>
+              <span className="tabular-nums text-zinc-200">{venueCapacity} Cap</span>
+              <span className="text-zinc-600">•</span>
+              <span className="tabular-nums text-zinc-200">
+                {plannerLineup.length} {plannerLineup.length === 1 ? 'Act' : 'Acts'}
+              </span>
+              <span className="text-zinc-600 sm:hidden">•</span>
+            </div>
+            <span
+              className={`font-black tabular-nums ${
+                remainingReserve >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              {formattedLiveRemaining}
+            </span>
+          </div>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto relative z-10 custom-scrollbar pb-6">
+      <div className="flex-1 overflow-y-auto relative z-10 custom-scrollbar pb-4">
         <AnimatePresence mode="wait">
           {activeStep === 1 && (
             <motion.div 
@@ -641,7 +1150,119 @@ export default function EventWorkspaceView({
             >
               <div className="space-y-3">
                 <div className="bg-zinc-950 p-4 border border-zinc-900 rounded-lg shadow-inner">
-                  <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1.5 font-bold">Event Name</label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-[10px] text-zinc-500 uppercase tracking-widest font-bold">Event Name</label>
+                    {/* Quick-Clone & Venue Defaults Dropdown */}
+                    <div ref={defaultsMenuRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDefaultsMenu((prev) => !prev);
+                          playLocalBeep(540, 'sine', 0.015);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
+                          showDefaultsMenu
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                            : 'bg-[#0d1017] border-zinc-800 text-zinc-300 hover:border-amber-500/40 hover:text-amber-300'
+                        }`}
+                      >
+                        <CopyPlus className="w-3 h-3 shrink-0" />
+                        <span>Clone / Defaults</span>
+                        <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${showDefaultsMenu ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {showDefaultsMenu && (
+                        <div className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-2.5rem)] bg-[#0d1017] border border-zinc-700/90 rounded-xl shadow-2xl p-2 z-30 space-y-1.5">
+                          <div className="px-2 py-1 text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500">
+                            Venue Defaults ({activeVenue?.name || 'Custom Room'})
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleSaveVenueDefault}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[11px] font-mono text-amber-300 hover:bg-amber-500/10 border border-transparent hover:border-amber-500/25 transition-colors cursor-pointer"
+                          >
+                            <BookmarkCheck className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                            <div className="min-w-0 flex-1">
+                              <div className="font-bold truncate">Save as Venue Default</div>
+                              <div className="text-[9px] text-zinc-500 truncate">
+                                Cap, times, stages &amp; {plannerCostLedger.length} expense{plannerCostLedger.length === 1 ? '' : 's'}
+                              </div>
+                            </div>
+                          </button>
+
+                          {activeVenueDefault ? (
+                            <button
+                              type="button"
+                              onClick={() => handleLoadVenueDefault(activeVenueDefault)}
+                              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[11px] font-mono text-emerald-300 hover:bg-emerald-500/10 border border-emerald-500/20 transition-colors cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                              <div className="min-w-0 flex-1">
+                                <div className="font-bold truncate">Load Venue Default</div>
+                                <div className="text-[9px] text-zinc-400 truncate">
+                                  {activeVenueDefault.capacity} Cap • {activeVenueDefault.doorsOpen} Doors • {activeVenueDefault.expenses.length} exp
+                                </div>
+                              </div>
+                            </button>
+                          ) : (
+                            <div className="px-2.5 py-1.5 text-[10px] font-mono text-zinc-600">
+                              No saved default for this venue yet.
+                            </div>
+                          )}
+
+                          {Object.values(savedVenueDefaults).filter((d) => d.venueKey !== activeVenueStorageKey).length > 0 && (
+                            <div className="pt-1 border-t border-zinc-800/80 space-y-1">
+                              <div className="px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500">
+                                Other Saved Venues
+                              </div>
+                              {Object.values(savedVenueDefaults)
+                                .filter((d) => d.venueKey !== activeVenueStorageKey)
+                                .slice(0, 4)
+                                .map((tpl) => (
+                                  <button
+                                    key={tpl.venueKey}
+                                    type="button"
+                                    onClick={() => handleLoadVenueDefault(tpl)}
+                                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[10.5px] font-mono text-zinc-300 hover:bg-zinc-800/80 transition-colors cursor-pointer"
+                                  >
+                                    <span className="truncate">{tpl.venueName}</span>
+                                    <span className="text-[9px] text-zinc-500 shrink-0">{tpl.capacity} cap</span>
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+
+                          {cloneablePreviousShows.length > 0 && (
+                            <div className="pt-1 border-t border-zinc-800/80 space-y-1">
+                              <div className="px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-widest text-zinc-500">
+                                Clone Previous Show
+                              </div>
+                              <div className="max-h-40 overflow-y-auto custom-scrollbar space-y-0.5">
+                                {cloneablePreviousShows.map((show) => (
+                                  <button
+                                    key={show.id}
+                                    type="button"
+                                    onClick={() => handleClonePreviousShow(show)}
+                                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[10.5px] font-mono text-zinc-300 hover:bg-zinc-800/80 hover:text-amber-300 transition-colors cursor-pointer"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="truncate font-bold">{show.name || show.original?.name || 'Untitled Show'}</div>
+                                      <div className="text-[9px] text-zinc-500 truncate">
+                                        {show.venueName || show.original?.venue_name || 'Venue TBA'}
+                                      </div>
+                                    </div>
+                                    <span className="text-[9px] text-zinc-500 shrink-0">
+                                      {show.dateString || show.original?.date || ''}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                   <input
                     type="text"
                     value={plannerEventName}
@@ -651,53 +1272,43 @@ export default function EventWorkspaceView({
                   />
                 </div>
 
-                <div className="bg-zinc-900/20 border border-zinc-900/80 rounded-xl p-4 my-3">
-                  <div className="text-[10px] font-mono tracking-widest text-zinc-500 uppercase mb-2">⚡ CORE LOGISTICS FRAME</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Session Date</label>
+                <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-3.5 space-y-2.5">
+                  <div className="text-[10px] font-mono font-bold tracking-widest text-zinc-400 uppercase">⚡ CORE LOGISTICS FRAME</div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                    <div className="min-w-0">
+                      <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold whitespace-nowrap truncate">Session Date</label>
                       <input 
                         type="date"
                         value={sessionDate}
                         onChange={(e) => setSessionDate(e.target.value)}
-                        className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 focus:outline-none focus:border-yellow-500/50 text-xs font-mono"
+                        style={{ colorScheme: 'dark' }}
+                        className="nexus-date-input w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Doors Open</label>
-                      <input 
-                        type="time"
+                    <div className="min-w-0">
+                      <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold whitespace-nowrap truncate">Doors Open</label>
+                      <TimePickerInput
                         value={doorsOpen}
-                        onChange={(e) => setDoorsOpen(e.target.value)}
-                        className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 focus:outline-none focus:border-yellow-500/50 text-xs font-mono text-center"
+                        onChange={setDoorsOpen}
+                        ariaLabel="Doors Open"
                       />
-                      <div className="text-[9px] text-zinc-500 font-mono mt-1 text-center">
-                        Active: <span className="text-yellow-500/80">{formatTimeStr(doorsOpen)}</span>
-                      </div>
                     </div>
-                    <div>
-                      <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Show Start</label>
-                      <input 
-                        type="time"
+                    <div className="min-w-0">
+                      <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold whitespace-nowrap truncate">Show Start</label>
+                      <TimePickerInput
                         value={showStart}
-                        onChange={(e) => setShowStart(e.target.value)}
-                        className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 focus:outline-none focus:border-yellow-500/50 text-xs font-mono text-center"
+                        onChange={setShowStart}
+                        ariaLabel="Show Start"
                       />
-                      <div className="text-[9px] text-zinc-500 font-mono mt-1 text-center">
-                        Active: <span className="text-yellow-500/80">{formatTimeStr(showStart)}</span>
-                      </div>
                     </div>
-                    <div>
-                      <label className="block text-[9px] text-amber-500 uppercase tracking-widest mb-1 font-bold">Venue Curfew</label>
-                      <input 
-                        type="time"
+                    <div className="min-w-0">
+                      <label className="block text-[9px] text-amber-400 uppercase tracking-widest mb-1 font-bold whitespace-nowrap truncate">Venue Curfew</label>
+                      <TimePickerInput
                         value={curfewTime}
-                        onChange={(e) => setCurfewTime(e.target.value)}
-                        className="w-full bg-black border border-amber-500/40 rounded px-3 py-2 text-amber-300 focus:outline-none focus:border-amber-400 text-xs font-mono text-center"
+                        onChange={setCurfewTime}
+                        ariaLabel="Venue Curfew"
+                        borderClass="border-amber-500/40 focus-within:border-amber-400"
                       />
-                      <div className="text-[9px] text-zinc-500 font-mono mt-1 text-center">
-                        Hard Stop: <span className="text-amber-400">{formatTimeStr(curfewTime)}</span>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -739,52 +1350,103 @@ export default function EventWorkspaceView({
                   </div>
                 )}
 
-                <div className="bg-zinc-950 p-4 border border-zinc-900 rounded-lg shadow-inner space-y-3">
+                <div className="bg-[#0d1017] p-3.5 border border-zinc-800/90 rounded-xl shadow-inner space-y-2.5">
                   <div>
-                    <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1.5 font-bold">Venue Anchor</label>
-                    <select
-                      value={workspaceVenueIndex}
-                      onChange={(e) => {
-                        const idx = Number(e.target.value);
-                        setWorkspaceVenueIndex(idx);
-                        if (idx >= 0) {
-                          setSelectedVenueIndex(idx);
-                        }
-                      }}
-                      className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 focus:outline-none focus:border-yellow-500/50 text-sm font-mono appearance-none"
-                    >
-                      <option value={-1}>Select Venue or Enter Capacity...</option>
-                      {activeAllVenues
-                        .map((v, i) => ({ v, i }))
-                        .filter(({ v }) => !v?.isFallback)
-                        .map(({ v, i }) => (
-                          <option key={`venue-opt-${v.id || i}-${i}`} value={i}>{v.name} (Cap: {v.capacity || 0})</option>
-                        ))}
-                    </select>
+                    <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1.5 font-bold">Venue Anchor</label>
+                    <div className="flex items-center gap-2">
+                      <div className="relative min-w-0 flex-1">
+                        <select
+                          value={workspaceVenueIndex}
+                          onChange={(e) => {
+                            const idx = Number(e.target.value);
+                            setWorkspaceVenueIndex(idx);
+                            if (idx >= 0) {
+                              setSelectedVenueIndex(idx);
+                            }
+                          }}
+                          className="w-full min-w-0 bg-black border border-zinc-800 rounded-lg pl-3 pr-8 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-sm font-mono appearance-none truncate"
+                        >
+                          <option value={-1}>Select Venue or Enter Capacity...</option>
+                          {activeAllVenues
+                            .map((v, i) => ({ v, i }))
+                            .filter(({ v }) => !v?.isFallback)
+                            .map(({ v, i }) => (
+                              <option key={`venue-opt-${v.id || i}-${i}`} value={i}>{v.name}</option>
+                            ))}
+                        </select>
+                        <ChevronDown className="w-4 h-4 text-zinc-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                      </div>
+                      {selectedAnchorVenue && (
+                        <span className="shrink-0 whitespace-nowrap px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono font-bold">
+                          Cap: {selectedAnchorVenue.capacity || 0}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   {workspaceVenueIndex < 0 && (
                     <div>
-                      <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Room Capacity (Optional)</label>
+                      <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Room Capacity (Optional)</label>
                       <input
                         type="number"
                         min={0}
                         value={manualCapacity || ''}
                         onChange={(e) => setManualCapacity(Math.max(0, parseInt(e.target.value, 10) || 0))}
                         placeholder="0"
-                        className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 placeholder-zinc-600 focus:outline-none focus:border-yellow-500/50 text-sm font-mono"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-sm font-mono"
                       />
                     </div>
                   )}
                 </div>
 
-                {/* Break-Even Estimation Inline Capsule */}
-                <div className="bg-zinc-950/40 border border-zinc-900 p-4 rounded-lg relative overflow-hidden">
-                  <div className="absolute top-0 right-0 p-3 opacity-20"><Activity className="w-12 h-12 text-yellow-400" /></div>
-                  <label className="block text-[10px] text-yellow-600 uppercase tracking-widest mb-3 font-bold flex items-center gap-2">
-                    <DollarSign className="w-3 h-3" /> Break-Even Tix Projection
-                  </label>
+                {/* Break-Even Estimation Inline Capsule (with Optional Presale / VIP Tiers) */}
+                <div className="bg-zinc-950/40 border border-zinc-900 p-4 rounded-xl relative overflow-hidden">
+                  <div className="absolute top-0 right-0 p-3 opacity-15 pointer-events-none"><Activity className="w-12 h-12 text-yellow-400" /></div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 relative z-10">
+                    <label className="text-[10px] text-amber-400 uppercase tracking-widest font-bold flex items-center gap-1.5">
+                      <DollarSign className="w-3 h-3" /> Break-Even Tix Projection
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Show currency"
+                        value={activeCurrency}
+                        onChange={(e) => {
+                          setShowCurrency(normalizeCurrencyCode(e.target.value));
+                          playLocalBeep(620, 'sine', 0.02);
+                        }}
+                        className="bg-[#0d1017] border border-zinc-800 hover:border-amber-500/40 focus:border-amber-400 rounded-lg px-2 py-1 text-[10px] font-mono font-bold text-amber-300 uppercase tracking-wider focus:outline-none cursor-pointer"
+                        title="Per-show currency (does not change global account settings)"
+                      >
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.code} ({c.symbol})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUseTicketTiers((prev) => {
+                            const next = !prev;
+                            if (next && (!advancePrice || advancePrice >= ticketPrice)) {
+                              setAdvancePrice(Math.max(5, ticketPrice - 5));
+                            }
+                            return next;
+                          });
+                          playLocalBeep(620, 'sine', 0.02);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                          useTicketTiers
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                            : 'bg-[#0d1017] border-zinc-800 text-zinc-400 hover:text-amber-300 hover:border-amber-500/40'
+                        }`}
+                      >
+                        <Ticket className="w-3 h-3 shrink-0" />
+                        <span>{useTicketTiers ? 'Presale / VIP Active' : 'Add Presale / VIP Tiers'}</span>
+                      </button>
+                    </div>
+                  </div>
                   
-                  <div className="flex flex-col sm:flex-row gap-6 mb-4 relative z-10">
+                  <div className="flex flex-col sm:flex-row gap-5 mb-3.5 relative z-10">
                     <div className="flex-1">
                       <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1">Door Price ({currencySymbol})</label>
                       <input
@@ -804,20 +1466,80 @@ export default function EventWorkspaceView({
                         value={proposedBudget || ''}
                         onChange={(e) => setProposedBudget(Math.max(0, Number(e.target.value) || 0))}
                         placeholder="0"
-                        className="w-full bg-black border border-zinc-800 rounded px-3 py-1.5 text-yellow-400 placeholder-zinc-600 focus:outline-none focus:border-yellow-500/50 text-sm font-mono"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-1.5 text-yellow-400 placeholder-zinc-600 focus:outline-none focus:border-yellow-500/50 text-sm font-mono"
                       />
                     </div>
                   </div>
 
+                  {useTicketTiers && (
+                    <div className="mb-3.5 p-3 rounded-xl bg-[#0d1017] border border-zinc-800/90 space-y-2.5 relative z-10">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        <div className="min-w-0">
+                          <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold truncate">
+                            Advance / Presale ({currencySymbol})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={advancePrice || ''}
+                            onChange={(e) => setAdvancePrice(Math.max(0, Number(e.target.value) || 0))}
+                            placeholder="e.g. 20"
+                            className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold truncate">
+                            VIP Price ({currencySymbol}, Opt)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={vipPrice || ''}
+                            onChange={(e) => setVipPrice(Math.max(0, Number(e.target.value) || 0))}
+                            placeholder="e.g. 60"
+                            className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-emerald-300 placeholder-zinc-600 focus:outline-none focus:border-emerald-400/60 text-xs font-mono"
+                          />
+                        </div>
+                        <div className="col-span-2 sm:col-span-1 min-w-0">
+                          <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold truncate">
+                            VIP Cap / Alloc (Opt)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={vipCap || ''}
+                            onChange={(e) => setVipCap(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                            placeholder="e.g. 25"
+                            className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono text-zinc-400 pt-1 border-t border-zinc-800/70">
+                        <span className="text-amber-300 font-bold">
+                          Blended Avg {formatCurrency(pricingProjection.effectiveAvgPrice, activeCurrency)}
+                        </span>
+                        <span>Adv: {pricingProjection.advBreakEven} tix</span>
+                        <span>Door: {pricingProjection.doorBreakEven} tix</span>
+                        {pricingProjection.hasVip && (
+                          <span className="text-emerald-400">
+                            VIP: {pricingProjection.vipBreakEven} tix{vipCap > 0 ? ` (${vipCap} cap)` : ''}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="w-full bg-black rounded-full h-2.5 mt-2 overflow-hidden border border-zinc-800">
                     <div 
-                      className={`h-2.5 rounded-full transition-all duration-500 ${breakEvenPercent > 100 ? 'bg-red-500' : 'bg-yellow-400'}`} 
+                      className={`h-2.5 rounded-full transition-all duration-500 ${breakEvenPercent > 100 ? 'bg-rose-500' : 'bg-amber-400'}`} 
                       style={{ width: `${Math.min(100, breakEvenPercent)}%` }}
                     />
                   </div>
                   <div className="flex justify-between text-[10px] font-mono mt-2 text-zinc-400">
-                    <span>{breakEvenTix} Tix to Breakeven</span>
-                    <span className={breakEvenPercent > 100 ? 'text-red-400 font-bold' : ''}>
+                    <span>
+                      {useTicketTiers ? `~${breakEvenTix} Blended Tix to Breakeven` : `${breakEvenTix} Tix to Breakeven`}
+                    </span>
+                    <span className={breakEvenPercent > 100 ? 'text-rose-400 font-bold' : ''}>
                       {breakEvenPercent}% of Cap ({venueCapacity})
                     </span>
                   </div>
@@ -903,13 +1625,13 @@ export default function EventWorkspaceView({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
-                  <div>
-                    <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-mono font-bold">Curfew</label>
-                    <input
-                      type="time"
+                  <div className="min-w-0">
+                    <label className="block text-[9px] text-amber-400 uppercase tracking-widest mb-1 font-mono font-bold">Curfew</label>
+                    <TimePickerInput
                       value={curfewTime}
-                      onChange={(e) => setCurfewTime(e.target.value)}
-                      className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-amber-300 text-xs font-mono text-center"
+                      onChange={setCurfewTime}
+                      ariaLabel="Lineup Curfew"
+                      borderClass="border-amber-500/40 focus-within:border-amber-400"
                     />
                   </div>
                   <div>
@@ -969,54 +1691,105 @@ export default function EventWorkspaceView({
                 </label>
               </div>
 
-              {/* Compress Artist Intake */}
-              <div className="bg-zinc-950 border border-zinc-900 p-4 rounded-xl mb-4 space-y-3 shadow-inner">
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <div className="sm:col-span-5">
-                    <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Artist</label>
-                    <select
-                      value={addBandId}
-                      onChange={(e) => setAddBandId(e.target.value)}
-                      className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-yellow-400 focus:outline-none text-xs font-mono"
-                    >
-                      <option value="">Select Band...</option>
-                      {bands.map((b, bIdx) => (
-                        <option key={`${b.id}-${bIdx}`} value={b.id}>{b.name}</option>
-                      ))}
-                    </select>
+              {/* Compact Artist Intake */}
+              <div className="bg-[#0d1017] border border-zinc-800/90 p-3.5 rounded-xl mb-4 space-y-3 shadow-inner">
+                <div className="space-y-2.5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-[9px] text-zinc-400 uppercase tracking-widest font-bold">
+                        {isUnlistedAct ? 'Unlisted Act' : 'Artist'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUnlistedAct((prev) => !prev);
+                          playLocalBeep(580, 'sine', 0.015);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[9.5px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                          isUnlistedAct
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                            : 'bg-black border-zinc-800 text-zinc-400 hover:text-amber-300 hover:border-amber-500/40'
+                        }`}
+                      >
+                        {isUnlistedAct ? (
+                          <>
+                            <Users className="w-3 h-3 shrink-0" />
+                            <span>Registered Roster</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3 h-3 shrink-0" />
+                            <span>+ Add Unlisted Act</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {isUnlistedAct ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={unlistedActName}
+                          onChange={(e) => setUnlistedActName(e.target.value)}
+                          placeholder="Act Name (Required)"
+                          className="w-full bg-black border border-amber-500/40 rounded-lg px-2.5 py-2 text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-400 text-xs font-mono"
+                        />
+                        <input
+                          type="text"
+                          value={unlistedActContact}
+                          onChange={(e) => setUnlistedActContact(e.target.value)}
+                          placeholder="Email or @Social Handle (Optional)"
+                          className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                        />
+                      </div>
+                    ) : (
+                      <select
+                        value={addBandId}
+                        onChange={(e) => setAddBandId(e.target.value)}
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                      >
+                        <option value="">Select Band...</option>
+                        {bands.map((b, bIdx) => (
+                          <option key={`${b.id}-${bIdx}`} value={b.id}>{b.name}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
-                  <div className="sm:col-span-3">
-                    <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Stage</label>
-                    <select
-                      value={addStage}
-                      onChange={(e) => setAddStage(e.target.value)}
-                      className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-zinc-300 focus:outline-none text-xs font-mono"
-                    >
-                      {availableStages.map((st) => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="sm:col-span-4">
-                    <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Guarantee ($)</label>
-                    <input
-                      type="number"
-                      value={addGuarantee}
-                      onChange={(e) => setAddGuarantee(e.target.value)}
-                      placeholder="e.g. 1000"
-                      className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-yellow-400 focus:outline-none text-xs font-mono"
-                    />
+
+                  {/* STAGE + GUARANTEE ($) side-by-side */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="min-w-0">
+                      <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Stage</label>
+                      <select
+                        value={addStage}
+                        onChange={(e) => setAddStage(e.target.value)}
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                      >
+                        {availableStages.map((st) => (
+                          <option key={st} value={st}>{st}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="min-w-0">
+                      <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Guarantee ({currencySymbol})</label>
+                      <input
+                        type="number"
+                        value={addGuarantee}
+                        onChange={(e) => setAddGuarantee(e.target.value)}
+                        placeholder="e.g. 1000"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                      />
+                    </div>
                   </div>
                 </div>
 
                 {promoterViewMode !== 'simple' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Deal Structure</label>
+                  <div className={`grid gap-2 ${addDealType !== 'flat_guarantee' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    <div className="min-w-0">
+                      <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Deal Structure</label>
                       <select
                         value={addDealType}
                         onChange={(e) => setAddDealType(e.target.value as any)}
-                        className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-zinc-300 focus:outline-none text-xs font-mono"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                       >
                         <option value="flat_guarantee">Flat Guarantee</option>
                         <option value="door_split">Door Split %</option>
@@ -1024,8 +1797,8 @@ export default function EventWorkspaceView({
                       </select>
                     </div>
                     {addDealType !== 'flat_guarantee' && (
-                      <div>
-                        <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Door Split (%)</label>
+                      <div className="min-w-0">
+                        <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Door Split (%)</label>
                         <input
                           type="number"
                           min={0}
@@ -1033,105 +1806,95 @@ export default function EventWorkspaceView({
                           value={addSplitPct}
                           onChange={(e) => setAddSplitPct(e.target.value)}
                           placeholder="70"
-                          className="w-full bg-black border border-zinc-800 rounded px-2 py-1.5 text-amber-300 focus:outline-none text-xs font-mono"
+                          className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                         />
                       </div>
                     )}
                   </div>
                 )}
 
-                <div className="space-y-4">
+                <div className="space-y-2.5">
                   <div>
-                    <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1.5 font-bold">Set Window (Start & End Times)</label>
-                    <div className="flex gap-2 items-center">
-                      <div className="flex-1">
-                        <input
-                          type="time"
+                    <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Set Window (Start &amp; End)</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="min-w-0">
+                        <TimePickerInput
                           value={addSetStart}
-                          onChange={(e) => setAddSetStart(e.target.value)}
-                          className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 focus:outline-none focus:border-yellow-500/50 text-xs font-mono text-center"
+                          onChange={setAddSetStart}
+                          ariaLabel="Set Start Time"
                         />
                         <div className="text-[8px] text-zinc-500 text-center mt-1 uppercase tracking-wider">Start</div>
                       </div>
-                      <span className="text-zinc-600 font-bold font-mono self-start pt-2">-</span>
-                      <div className="flex-1">
-                        <input
-                          type="time"
+                      <div className="min-w-0">
+                        <TimePickerInput
                           value={addSetEnd}
-                          onChange={(e) => setAddSetEnd(e.target.value)}
-                          className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 focus:outline-none focus:border-yellow-500/50 text-xs font-mono text-center"
+                          onChange={setAddSetEnd}
+                          ariaLabel="Set End Time"
                         />
                         <div className="text-[8px] text-zinc-500 text-center mt-1 uppercase tracking-wider">End</div>
                       </div>
                     </div>
-                    <div className="text-[10px] text-zinc-400 font-mono mt-1.5 text-center bg-zinc-950 border border-zinc-900/60 py-1 rounded">
-                      Selected Set: <span className="text-yellow-400 font-bold">{formatTimeStr(`${addSetStart} - ${addSetEnd}`)}</span>
-                    </div>
                   </div>
 
                   <div>
-                    <label className="block text-[10px] text-zinc-500 uppercase tracking-widest mb-1.5 font-bold">Load-In Time</label>
-                    <input
-                      type="time"
+                    <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Load-In Time</label>
+                    <TimePickerInput
                       value={addLoadIn}
-                      onChange={(e) => setAddLoadIn(e.target.value)}
-                      className="w-full bg-black border border-zinc-800 rounded px-3 py-2 text-yellow-400 focus:outline-none focus:border-yellow-500/50 text-xs font-mono text-center"
+                      onChange={setAddLoadIn}
+                      ariaLabel="Load-In Time"
                     />
-                    <div className="text-[10px] text-zinc-400 font-mono mt-1.5 text-center bg-zinc-950 border border-zinc-900/60 py-1 rounded">
-                      Selected Load-In: <span className="text-yellow-400 font-bold">{formatTimeStr(addLoadIn)}</span>
-                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-2 items-center justify-center text-center">
-                  <div className="flex flex-col items-center">
-                    <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Contract State</label>
+                {/* CONTRACT STATE + CONTACT METHOD side-by-side */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="min-w-0">
+                    <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Contract State</label>
                     <select
                       value={addContractState}
                       onChange={(e) => setAddContractState(e.target.value)}
-                      className="w-full max-w-[200px] bg-black border border-zinc-800 rounded px-3 py-1.5 text-zinc-400 focus:outline-none text-xs font-mono text-center"
+                      className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                     >
                       <option value="Pending">Contract: Pending</option>
                       <option value="Issued">Contract: Issued</option>
                       <option value="Signed">Contract: Signed</option>
                     </select>
                   </div>
-                  <div className="flex flex-col items-center">
-                    <label className="block text-[9px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Contact Method</label>
+                  <div className="min-w-0">
+                    <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Contact Method</label>
                     <select
                       value={addContactMethod}
                       onChange={(e) => setAddContactMethod(e.target.value)}
-                      className="w-full max-w-[200px] bg-black border border-zinc-800 rounded px-3 py-1.5 text-zinc-400 focus:outline-none text-xs font-mono text-center"
+                      className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                     >
                       <option value="Email">Contact via Email</option>
                       <option value="SMS">Contact via SMS</option>
                       <option value="Agent">Contact via Agent</option>
                     </select>
                   </div>
-                  <div className="flex flex-col sm:col-span-2 md:col-span-1 items-center justify-center pt-2 sm:pt-0">
-                    <label className="text-[9px] text-zinc-500 uppercase tracking-widest font-bold mb-1">Auto-Contract</label>
-                    <div className="flex items-center gap-2 bg-black/40 px-3 py-1.5 rounded-lg border border-zinc-900">
-                      <input
-                        type="checkbox"
-                        id="autoContractChk"
-                        checked={addAutoContract}
-                        onChange={(e) => setAddAutoContract(e.target.checked)}
-                        className="w-4 h-4 accent-yellow-500 bg-zinc-800 border-zinc-700 rounded cursor-pointer"
-                      />
-                      <label htmlFor="autoContractChk" className="text-[10px] text-zinc-400 font-mono cursor-pointer select-none">
-                        Enabled
-                      </label>
-                    </div>
-                  </div>
                 </div>
+
+                <label htmlFor="autoContractChk" className="flex items-center justify-between gap-2 bg-black/50 px-3 py-2 rounded-lg border border-zinc-800/80 cursor-pointer select-none">
+                  <span className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider font-bold">Auto-Contract</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="autoContractChk"
+                      checked={addAutoContract}
+                      onChange={(e) => setAddAutoContract(e.target.checked)}
+                      className="w-4 h-4 accent-amber-400 bg-zinc-800 border-zinc-700 rounded cursor-pointer"
+                    />
+                    <span className="text-[10px] text-zinc-300 font-mono">Enabled</span>
+                  </div>
+                </label>
                 
                 <button
                   type="button"
                   onClick={handleAddBand}
-                  disabled={!addBandId && !addGuarantee}
-                  className="w-full bg-yellow-500/10 hover:bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 rounded py-2 mt-2 text-xs font-bold uppercase tracking-widest transition-all disabled:opacity-50"
+                  disabled={isUnlistedAct ? !unlistedActName.trim() : (!addBandId && !addGuarantee)}
+                  className="w-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 rounded-xl py-2.5 text-xs font-mono font-black uppercase tracking-widest transition-all disabled:opacity-50 cursor-pointer"
                 >
-                  + ADD ACT
+                  {isUnlistedAct ? '+ ADD UNLISTED ACT' : '+ ADD ACT'}
                 </button>
               </div>
 
@@ -1200,6 +1963,11 @@ export default function EventWorkspaceView({
                               }`}>
                                 {isHeadliner ? 'HEADLINER' : isDirectSupport ? 'DIRECT SUPPORT' : `OPENER ${index + 1}`}
                               </span>
+                              {(act.is_unlisted || String(act.band_id || '').startsWith('unlisted_')) && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider bg-zinc-800/90 text-zinc-300 border border-zinc-700/80">
+                                  UNLISTED
+                                </span>
+                              )}
                               {hasConflict && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500 text-amber-300 text-[9px] font-mono font-black uppercase tracking-wider">
                                   <AlertTriangle className="w-3 h-3" />
@@ -1207,6 +1975,11 @@ export default function EventWorkspaceView({
                                 </span>
                               )}
                             </div>
+                            {(act.is_unlisted || String(act.band_id || '').startsWith('unlisted_')) && (act.unlisted_contact || act.contact_details) && (
+                              <div className="text-[10px] font-mono text-zinc-400 mt-0.5 truncate">
+                                Contact: <span className="text-zinc-300">{act.unlisted_contact || act.contact_details}</span>
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
                               <div className="flex items-center gap-1">
                                 <span className="text-[10px] text-zinc-500 font-mono">⌚</span>
@@ -1284,28 +2057,28 @@ export default function EventWorkspaceView({
                 <button 
                   type="button"
                   onClick={copyRunningOrder}
-                  className="text-[10px] text-zinc-400 hover:text-yellow-400 flex items-center gap-1.5 uppercase font-mono tracking-widest border border-transparent hover:border-yellow-900/50 bg-zinc-950 px-3 py-1.5 rounded transition-all ml-auto"
+                  className="text-[10px] text-zinc-300 hover:text-amber-300 flex items-center gap-1.5 uppercase font-mono font-bold tracking-wider border border-zinc-800 hover:border-amber-500/40 bg-[#0d1017] px-3 py-1.5 rounded-lg transition-all ml-auto cursor-pointer whitespace-nowrap"
                 >
-                  <Copy className="w-3 h-3" />
-                  📋 Copy Running Order to Clipboard
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                  <span>Copy Running Order to Clipboard</span>
                 </button>
               </div>
 
               {/* Lower Summary Blocks */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
-                <div className="bg-zinc-950 border border-zinc-900 p-4 rounded-xl">
-                  <div className="text-[10px] text-zinc-500 uppercase tracking-widest font-bold mb-3 border-b border-zinc-800 pb-2">📋 SCHEDULE SUMMARY</div>
-                  <div className="flex justify-between text-xs font-mono mb-2">
+                <div className="bg-[#0d1017] border border-zinc-800/90 p-4 rounded-xl">
+                  <div className="text-[10px] text-zinc-400 uppercase tracking-widest font-bold mb-3 border-b border-zinc-800 pb-2">📋 SCHEDULE SUMMARY</div>
+                  <div className="flex justify-between items-center gap-3 text-xs font-mono mb-2">
                     <span className="text-zinc-400">Total Booked Acts</span>
-                    <span className="text-yellow-400">{plannerLineup.length}</span>
+                    <span className="text-amber-300 font-bold whitespace-nowrap shrink-0">{plannerLineup.length}</span>
                   </div>
-                  <div className="flex justify-between text-xs font-mono mb-2">
+                  <div className="flex justify-between items-center gap-3 text-xs font-mono mb-2">
                     <span className="text-zinc-400">Est. Total Runtime (incl. changeovers)</span>
-                    <span className="text-yellow-400">{scheduleAudit.totalRuntimeMins} mins</span>
+                    <span className="text-amber-300 font-bold whitespace-nowrap shrink-0">{scheduleAudit.totalRuntimeMins} mins</span>
                   </div>
-                  <div className="flex justify-between text-xs font-mono">
+                  <div className="flex justify-between items-center gap-3 text-xs font-mono">
                     <span className="text-zinc-400">Same-Stage Overlaps</span>
-                    <span className={scheduleAudit.conflictPairs.length > 0 ? 'text-amber-400 font-bold' : 'text-emerald-400'}>
+                    <span className={`whitespace-nowrap shrink-0 ${scheduleAudit.conflictPairs.length > 0 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold'}`}>
                       {scheduleAudit.conflictPairs.length}
                     </span>
                   </div>
@@ -1346,29 +2119,73 @@ export default function EventWorkspaceView({
             <motion.div 
               key="step3"
               initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 10 }}
-              className="space-y-6 max-w-4xl mx-auto"
+              className="space-y-4 max-w-4xl mx-auto"
             >
-              {/* Financial Data Header Matrix */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="bg-zinc-950 border border-zinc-800 p-4 rounded text-center shadow-inner">
-                  <div className="text-[10px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Proposed Budget</div>
-                  <div className="text-xl font-mono text-zinc-300">{formatCurrency(proposedBudget, activeCurrency)}</div>
+              {/* Compact 3-Column Horizontal KPI Strip */}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="bg-[#0d1017] border border-zinc-800/90 px-2.5 py-2.5 sm:p-3 rounded-xl text-center shadow-inner">
+                  <div className="text-[9px] text-zinc-400 uppercase tracking-widest mb-0.5 font-mono font-bold">BUDGET</div>
+                  <div className="text-sm sm:text-lg font-mono font-black text-zinc-100 tabular-nums whitespace-nowrap truncate">
+                    {formatCurrency(proposedBudget, activeCurrency)}
+                  </div>
                 </div>
-                <div className="bg-zinc-950 border border-zinc-800 p-4 rounded text-center shadow-inner">
-                  <div className="text-[10px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Actual Spent</div>
-                  <div className="text-xl font-mono text-yellow-500">{formatCurrency(actualSpent, activeCurrency)}</div>
+                <div className="bg-[#0d1017] border border-amber-500/25 px-2.5 py-2.5 sm:p-3 rounded-xl text-center shadow-inner">
+                  <div className="text-[9px] text-amber-400/90 uppercase tracking-widest mb-0.5 font-mono font-bold">SPENT</div>
+                  <div className="text-sm sm:text-lg font-mono font-black text-amber-300 tabular-nums whitespace-nowrap truncate">
+                    {formatCurrency(actualSpent, activeCurrency)}
+                  </div>
                 </div>
-                <div className="bg-zinc-950 border border-zinc-800 p-4 rounded text-center shadow-inner">
-                  <div className="text-[10px] text-zinc-500 uppercase tracking-widest mb-1 font-bold">Remaining Allocation Reserve</div>
-                  <div className={`text-xl font-mono ${remainingReserve < 0 ? 'text-red-500' : 'text-emerald-400'}`}>
+                <div className={`bg-[#0d1017] border px-2.5 py-2.5 sm:p-3 rounded-xl text-center shadow-inner ${remainingReserve < 0 ? 'border-rose-500/35' : 'border-emerald-500/25'}`}>
+                  <div className="text-[9px] text-zinc-400 uppercase tracking-widest mb-0.5 font-mono font-bold">REMAINING</div>
+                  <div className={`text-sm sm:text-lg font-mono font-black tabular-nums whitespace-nowrap truncate ${remainingReserve < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
                     {formatCurrency(remainingReserve, activeCurrency)}
                   </div>
                 </div>
               </div>
 
+              {/* Ticket Pricing & Break-Even Runway Strip */}
+              <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] font-mono">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-zinc-300">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-amber-400">
+                    <Ticket className="w-3.5 h-3.5" />
+                    {useTicketTiers ? 'Ticket Tiers:' : 'Door Price:'}
+                  </span>
+                  {useTicketTiers ? (
+                    <>
+                      <span>Adv <strong className="text-amber-300">{formatCurrency(advancePrice || ticketPrice, activeCurrency, { maximumFractionDigits: 0 })}</strong></span>
+                      <span className="text-zinc-600">•</span>
+                      <span>Door <strong className="text-amber-300">{formatCurrency(ticketPrice, activeCurrency, { maximumFractionDigits: 0 })}</strong></span>
+                      {pricingProjection.hasVip && (
+                        <>
+                          <span className="text-zinc-600">•</span>
+                          <span className="text-emerald-300">
+                            VIP <strong>{formatCurrency(vipPrice, activeCurrency, { maximumFractionDigits: 0 })}</strong>
+                            {vipCap > 0 ? ` (${vipCap} cap)` : ''}
+                          </span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <strong className="text-amber-300">{formatCurrency(ticketPrice, activeCurrency, { maximumFractionDigits: 0 })}</strong>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0 text-[10.5px]">
+                  <span className={breakEvenPercent > 100 ? 'text-rose-400 font-bold' : 'text-zinc-300'}>
+                    {useTicketTiers ? `~${breakEvenTix} blended tix` : `${breakEvenTix} tix`} ({breakEvenPercent}% cap)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setActiveStep(1); playLocalBeep(500, 'sine', 0.015); }}
+                    className="px-2 py-0.5 rounded-md border border-zinc-800 hover:border-amber-500/40 text-zinc-400 hover:text-amber-300 text-[9.5px] uppercase font-bold tracking-wider transition-colors cursor-pointer"
+                  >
+                    Edit Tiers
+                  </button>
+                </div>
+              </div>
+
               {/* Production Ledger List */}
-              <div className="bg-zinc-950 border border-zinc-900 rounded-lg p-4">
-                <h3 className="text-xs font-bold uppercase tracking-widest text-yellow-600 mb-4 flex items-center gap-2 border-b border-zinc-800 pb-2">
+              <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-4">
+                <h3 className="text-xs font-mono font-black uppercase tracking-widest text-amber-400 mb-3.5 flex items-center gap-2 border-b border-zinc-800 pb-2">
                   <DollarSign className="w-3.5 h-3.5" /> Production Ledger
                 </h3>
                 
@@ -1378,12 +2195,12 @@ export default function EventWorkspaceView({
                       value={newCostName}
                       onChange={(e) => setNewCostName(e.target.value)}
                       placeholder="Expense Name"
-                      className="w-full md:w-[50%] bg-black border border-zinc-800 rounded px-3 py-1.5 text-yellow-400 focus:outline-none text-xs font-mono"
+                      className="w-full md:w-[50%] bg-black border border-zinc-800 rounded-lg px-3 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                     />
                     <select
                       value={newCostCategory}
                       onChange={(e) => setNewCostCategory(e.target.value)}
-                      className="w-full md:w-[30%] bg-black border border-zinc-800 rounded px-3 py-1.5 text-zinc-400 focus:outline-none text-xs font-mono"
+                      className="w-full md:w-[30%] bg-black border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                     >
                       <option value="Sound/Audio">Sound/Audio</option>
                       <option value="Marketing">Marketing</option>
@@ -1396,36 +2213,46 @@ export default function EventWorkspaceView({
                       value={newCostAmount}
                       onChange={(e) => setNewCostAmount(e.target.value)}
                       placeholder={`Amount (${currencySymbol})`}
-                      className="w-full md:w-[20%] bg-black border border-zinc-800 rounded px-3 py-1.5 text-yellow-400 focus:outline-none text-xs font-mono"
+                      className="w-full md:w-[20%] bg-black border border-zinc-800 rounded-lg px-3 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                     />
                     <button
+                      type="button"
                       onClick={handleAddCost}
                       disabled={!newCostName || !newCostAmount}
-                      className="w-full md:w-auto bg-zinc-800 hover:bg-zinc-700 text-white rounded px-4 py-1.5 text-xs font-bold uppercase tracking-widest transition-all disabled:opacity-50"
+                      className="w-full md:w-auto bg-amber-400 hover:bg-amber-300 text-black rounded-lg px-4 py-2 text-xs font-mono font-black uppercase tracking-widest transition-all disabled:opacity-40 cursor-pointer"
                     >
                       ADD
                     </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-4">
                   {/* Left Side: EXPENSE ALLOCATIONS */}
-                  <div className="bg-black/40 border border-zinc-800/50 rounded-lg p-3">
-                    <div className="text-[10px] font-mono tracking-widest text-zinc-500 uppercase mb-3 border-b border-zinc-800 pb-2">EXPENSE ALLOCATIONS</div>
+                  <div className="bg-[#090a0f] border border-zinc-800/80 rounded-xl p-3">
+                    <div className="text-[10px] font-mono font-bold tracking-widest text-zinc-400 uppercase mb-3 border-b border-zinc-800 pb-2">EXPENSE ALLOCATIONS</div>
                     <div className="space-y-3">
                       {['Sound/Audio', 'Marketing', 'Security', 'Hospitality'].map((cat, idx) => {
-                        const catTotal = plannerCostLedger.filter(c => c.category === cat).reduce((sum, c) => sum + parseFloat(c.amount || '0'), 0);
+                        const catTotal = plannerCostLedger
+                          .filter((c) => {
+                            const raw = String(c.category || '').toLowerCase();
+                            if (cat === 'Sound/Audio') return raw.includes('sound') || raw.includes('audio') || raw.includes('light');
+                            if (cat === 'Marketing') return raw.includes('market') || raw.includes('promo') || raw.includes('flyer');
+                            if (cat === 'Security') return raw.includes('secur') || raw.includes('staff');
+                            if (cat === 'Hospitality') return raw.includes('hospit') || raw.includes('cater') || raw.includes('lodg');
+                            return c.category === cat;
+                          })
+                          .reduce((sum, c) => sum + (parseFloat(String(c.amount ?? c.actual_cost ?? c.estimated_cost ?? 0)) || 0), 0);
                         const pct = proposedBudget > 0 ? (catTotal / proposedBudget) * 100 : 0;
                         return (
                           <div key={`${cat}-${idx}`}>
-                            <div className="flex justify-between text-[10px] font-mono text-zinc-400 mb-1">
+                            <div className="flex justify-between text-[11px] font-mono text-zinc-300 mb-1">
                               <span>{cat}</span>
-                              <span className="text-yellow-500/80">{formatCurrency(catTotal, activeCurrency)}</span>
+                              <span className="text-amber-300 font-bold tabular-nums">{formatCurrency(catTotal, activeCurrency)}</span>
                             </div>
                             <div className="w-full bg-zinc-900 rounded-full h-1.5 overflow-hidden">
-                              <div className="bg-yellow-500/50 h-1.5 rounded-full" style={{ width: `${Math.min(100, pct)}%` }} />
+                              <div className="bg-amber-400/75 h-1.5 rounded-full transition-all duration-300" style={{ width: `${Math.min(100, pct)}%` }} />
                             </div>
                           </div>
-                        )
+                        );
                       })}
                     </div>
                   </div>
@@ -1439,13 +2266,13 @@ export default function EventWorkspaceView({
                   />
                 </div>
 
-                {/* Production Day Sheet & Night-of-Show Settlement Drawer Actions */}
-                {(onOpenDaySheet || onOpenSettlement) && (
-                  <div className="mt-5 pt-4 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">
+                {/* Production Day Sheet, Settlement, Guest List, Advancing & Promo Kit Actions */}
+                {(onOpenDaySheet || onOpenSettlement || onOpenGuestList || onOpenAdvancing || onOpenPromoKit) && (
+                  <div className="mt-5 pt-4 border-t border-zinc-800 space-y-2.5">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-zinc-400">
                       SHOW OPS PACKETS &amp; SETTLEMENT
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className={`grid gap-2 ${onOpenDaySheet && onOpenSettlement ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                       {onOpenDaySheet && (
                         <button
                           type="button"
@@ -1459,10 +2286,10 @@ export default function EventWorkspaceView({
                               selectedVenueIndex: workspaceVenueIndex,
                             })
                           }
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500 hover:text-black border border-amber-500/40 text-amber-300 font-mono text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer"
+                          className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-400 hover:text-black border border-amber-500/40 text-amber-300 font-mono text-[10.5px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer"
                         >
-                          <FileText className="w-3.5 h-3.5" />
-                          Generate &amp; Push Day Sheet
+                          <FileText className="w-3.5 h-3.5 shrink-0" />
+                          <span>Day Sheet &amp; Tech Pack</span>
                         </button>
                       )}
                       {onOpenSettlement && (
@@ -1477,16 +2304,80 @@ export default function EventWorkspaceView({
                               capacity: venueCapacity,
                               ticketPrice,
                               proposedBudget,
+                              currency: activeCurrency,
                               selectedVenueIndex: workspaceVenueIndex,
                             })
                           }
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500 hover:text-black border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer"
+                          className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-400 hover:text-black border border-emerald-500/40 text-emerald-300 font-mono text-[10.5px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer"
                         >
-                          <Receipt className="w-3.5 h-3.5" />
-                          Night-of-Show Settlement
+                          <Receipt className="w-3.5 h-3.5 shrink-0" />
+                          <span>Night-of-Show Settlement</span>
                         </button>
                       )}
                     </div>
+
+                    {(onOpenGuestList || onOpenAdvancing || onOpenPromoKit) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {onOpenGuestList && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenGuestList({
+                                sessionDate,
+                                doorsOpen,
+                                showStart,
+                                curfewTime,
+                                capacity: venueCapacity,
+                                selectedVenueIndex: workspaceVenueIndex,
+                              })
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0d1017] hover:bg-amber-500/15 border border-zinc-800 hover:border-amber-500/45 text-zinc-200 hover:text-amber-300 font-mono text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer"
+                          >
+                            <Users className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span>Guest List</span>
+                          </button>
+                        )}
+                        {onOpenAdvancing && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenAdvancing({
+                                sessionDate,
+                                doorsOpen,
+                                showStart,
+                                curfewTime,
+                                capacity: venueCapacity,
+                                selectedVenueIndex: workspaceVenueIndex,
+                              })
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0d1017] hover:bg-emerald-500/15 border border-zinc-800 hover:border-emerald-500/45 text-zinc-200 hover:text-emerald-300 font-mono text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span>Advancing</span>
+                          </button>
+                        )}
+                        {onOpenPromoKit && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenPromoKit({
+                                sessionDate,
+                                doorsOpen,
+                                showStart,
+                                curfewTime,
+                                capacity: venueCapacity,
+                                ticketPrice,
+                                selectedVenueIndex: workspaceVenueIndex,
+                              })
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0d1017] hover:bg-violet-500/15 border border-zinc-800 hover:border-violet-500/45 text-zinc-200 hover:text-violet-300 font-mono text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer"
+                          >
+                            <Megaphone className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                            <span>Promo Kit</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1496,20 +2387,20 @@ export default function EventWorkspaceView({
       </div>
 
       {/* Execution Finalizer */}
-      <div className="pt-4 border-t border-zinc-900 flex flex-col sm:flex-row gap-3 relative z-10 bg-neutral-950 shrink-0">
+      <div className="pt-3.5 border-t border-zinc-800/90 flex flex-col sm:flex-row gap-2.5 relative z-10 bg-[#090a0f] shrink-0">
         <button
           type="button"
           onClick={(e) => handleCalendarPlannerSubmit(e, buildWorkspacePayload('draft'))}
-          className="flex-1 bg-zinc-900/40 border border-zinc-800 text-zinc-400 hover:text-yellow-300 text-xs font-mono px-4 py-3 rounded-lg hover:bg-zinc-800 transition-colors uppercase tracking-widest cursor-pointer"
+          className="flex-1 bg-zinc-900/60 border border-zinc-800 hover:border-amber-500/40 text-zinc-300 hover:text-amber-300 text-xs font-mono font-bold px-4 py-3 rounded-xl hover:bg-zinc-900 transition-colors uppercase tracking-wider whitespace-nowrap cursor-pointer"
         >
-          💾 SAVE AS A DRAFT
+          SAVE AS DRAFT
         </button>
         <button
           type="button"
           onClick={(e) => handleCalendarPlannerSubmit(e, buildWorkspacePayload('active'))}
-          className="flex-[2] bg-yellow-500 hover:bg-yellow-400 text-neutral-950 font-bold font-mono text-xs py-3 px-6 rounded-lg uppercase tracking-widest transition-all shadow-[0_0_20px_rgba(234,179,8,0.15)] hover:shadow-[0_0_30px_rgba(234,179,8,0.3)] cursor-pointer"
+          className="flex-[2] bg-amber-400 hover:bg-amber-300 text-black font-black font-mono text-xs py-3 px-4 rounded-xl uppercase tracking-wider whitespace-nowrap transition-all shadow-[0_0_20px_rgba(245,158,11,0.18)] hover:shadow-[0_0_28px_rgba(245,158,11,0.32)] cursor-pointer"
         >
-          ⚡ CONFIRM EVENT AND SEND CONTRACTS
+          ⚡ CONFIRM &amp; SEND CONTRACTS
         </button>
       </div>
     </div>

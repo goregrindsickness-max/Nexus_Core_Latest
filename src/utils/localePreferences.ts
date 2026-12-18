@@ -17,11 +17,13 @@ export const SUPPORTED_CURRENCIES = [
 export type CurrencyCode = (typeof SUPPORTED_CURRENCIES)[number]['code'];
 export type DistanceUnit = 'mi' | 'km';
 export type TimeFormat = '12h' | '24h';
+export type DateFormat = 'MM/DD/YYYY' | 'DD/MM/YYYY';
 
 export interface LocalePreferences {
   currency: CurrencyCode;
   distanceUnit: DistanceUnit;
   timeFormat: TimeFormat;
+  dateFormat: DateFormat;
   timezone: string;
   country?: string;
 }
@@ -104,6 +106,7 @@ export function detectDefaultLocalePreferences(): LocalePreferences {
   const timezone = detectBrowserTimezone();
   let distanceUnit: DistanceUnit = 'mi';
   let timeFormat: TimeFormat = '12h';
+  let dateFormat: DateFormat = 'MM/DD/YYYY';
 
   let country: string | undefined;
 
@@ -118,6 +121,10 @@ export function detectDefaultLocalePreferences(): LocalePreferences {
     if (!upperLang.endsWith('-US') && !upperLang.endsWith('-GB') && upperLang !== 'EN-US') {
       distanceUnit = 'km';
     }
+    // DD/MM/YYYY outside US by default
+    if (!upperLang.endsWith('-US') && upperLang !== 'EN-US') {
+      dateFormat = 'DD/MM/YYYY';
+    }
     const hourCycle = (Intl.DateTimeFormat(lang, { hour: 'numeric' }).resolvedOptions() as any)?.hourCycle;
     if (hourCycle === 'h23' || hourCycle === 'h24') {
       timeFormat = '24h';
@@ -130,6 +137,7 @@ export function detectDefaultLocalePreferences(): LocalePreferences {
     currency: 'USD',
     distanceUnit,
     timeFormat,
+    dateFormat,
     timezone,
     ...(country ? { country } : {}),
   };
@@ -146,6 +154,7 @@ export function readStoredLocalePreferences(): Partial<LocalePreferences> {
         if (parsed.currency) result.currency = normalizeCurrencyCode(parsed.currency);
         if (parsed.distanceUnit === 'mi' || parsed.distanceUnit === 'km') result.distanceUnit = parsed.distanceUnit;
         if (parsed.timeFormat === '12h' || parsed.timeFormat === '24h') result.timeFormat = parsed.timeFormat;
+        if (parsed.dateFormat === 'MM/DD/YYYY' || parsed.dateFormat === 'DD/MM/YYYY') result.dateFormat = parsed.dateFormat;
         if (typeof parsed.timezone === 'string' && parsed.timezone.trim()) result.timezone = parsed.timezone.trim();
         if (typeof parsed.country === 'string' && parsed.country.trim()) result.country = parsed.country.trim().toUpperCase();
         return result;
@@ -217,6 +226,13 @@ export function resolveLocalePreferences(
     stored.timeFormat ||
     defaults.timeFormat;
 
+  const rawDateFormat =
+    activeBand?.date_format ||
+    userProfile?.date_format ||
+    userProfile?.promoter_metadata?.date_format ||
+    stored.dateFormat ||
+    defaults.dateFormat;
+
   const rawTimezone =
     activeBand?.timezone ||
     userProfile?.timezone ||
@@ -238,6 +254,7 @@ export function resolveLocalePreferences(
     currency: normalizeCurrencyCode(rawCurrency, defaults.currency),
     distanceUnit: rawDistance === 'km' ? 'km' : 'mi',
     timeFormat: rawTimeFormat === '24h' ? '24h' : '12h',
+    dateFormat: rawDateFormat === 'DD/MM/YYYY' ? 'DD/MM/YYYY' : 'MM/DD/YYYY',
     timezone: typeof rawTimezone === 'string' && rawTimezone.trim() ? rawTimezone.trim() : defaults.timezone,
     ...(normalizedCountry ? { country: normalizedCountry } : {}),
   };
@@ -564,6 +581,95 @@ export function formatTimeWithPreference(
   }
 }
 
+export function formatTimeRangeWithPreference(
+  timeInput?: string | null,
+  timeFormat?: TimeFormat
+): string {
+  if (!timeInput || !String(timeInput).trim()) return '';
+  const clean = String(timeInput).trim();
+  if (clean.includes('-')) {
+    return clean
+      .split('-')
+      .map((part) => formatClockTime(part.trim(), timeFormat))
+      .join(' - ');
+  }
+  return formatClockTime(clean, timeFormat);
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const LONG_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+export type DateDisplayStyle = 'numeric' | 'short' | 'medium' | 'weekday-short' | 'weekday-long';
+
+function parseCalendarDate(dateInput?: Date | string | number | null): Date | null {
+  if (dateInput === null || dateInput === undefined || dateInput === '') return null;
+  if (dateInput instanceof Date) {
+    return Number.isNaN(dateInput.getTime()) ? null : dateInput;
+  }
+  if (typeof dateInput === 'number') {
+    const d = new Date(dateInput);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const str = String(dateInput).trim();
+  if (!str) return null;
+  const isoDateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDateOnly) {
+    const year = parseInt(isoDateOnly[1], 10);
+    const month = parseInt(isoDateOnly[2], 10) - 1;
+    const day = parseInt(isoDateOnly[3], 10);
+    const localDate = new Date(year, month, day);
+    return Number.isNaN(localDate.getTime()) ? null : localDate;
+  }
+  const d = new Date(str);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Formats a date honoring the user's DD/MM/YYYY vs MM/DD/YYYY preference.
+ * Supports numeric ("18/12/2026" vs "12/18/2026") as well as short/medium/weekday labels.
+ */
+export function formatDateWithPreference(
+  dateInput?: Date | string | number | null,
+  dateFormat?: DateFormat,
+  style: DateDisplayStyle = 'numeric'
+): string {
+  const date = parseCalendarDate(dateInput);
+  if (!date) return typeof dateInput === 'string' ? dateInput : '';
+
+  const effectiveFormat: DateFormat =
+    dateFormat || readStoredLocalePreferences().dateFormat || detectDefaultLocalePreferences().dateFormat;
+
+  const dayNum = date.getDate();
+  const monthIdx = date.getMonth();
+  const year = date.getFullYear();
+  const dd = String(dayNum).padStart(2, '0');
+  const mm = String(monthIdx + 1).padStart(2, '0');
+  const monthShort = SHORT_MONTHS[monthIdx] || '';
+
+  if (style === 'numeric') {
+    return effectiveFormat === 'DD/MM/YYYY' ? `${dd}/${mm}/${year}` : `${mm}/${dd}/${year}`;
+  }
+  if (style === 'short') {
+    return effectiveFormat === 'DD/MM/YYYY' ? `${dayNum} ${monthShort}` : `${monthShort} ${dayNum}`;
+  }
+  if (style === 'medium') {
+    return effectiveFormat === 'DD/MM/YYYY'
+      ? `${dayNum} ${monthShort} ${year}`
+      : `${monthShort} ${dayNum}, ${year}`;
+  }
+  if (style === 'weekday-short') {
+    const wd = SHORT_WEEKDAYS[date.getDay()] || '';
+    return effectiveFormat === 'DD/MM/YYYY'
+      ? `${wd}, ${dayNum} ${monthShort} ${year}`
+      : `${wd}, ${monthShort} ${dayNum}, ${year}`;
+  }
+  const wdLong = LONG_WEEKDAYS[date.getDay()] || '';
+  return effectiveFormat === 'DD/MM/YYYY'
+    ? `${wdLong}, ${dayNum} ${monthShort} ${year}`
+    : `${wdLong}, ${monthShort} ${dayNum}, ${year}`;
+}
+
 export function formatDistanceWithUnit(miles: number, unit: DistanceUnit = 'mi'): string {
   const safeMiles = Number.isFinite(miles) ? miles : 0;
   if (unit === 'km') {
@@ -599,13 +705,16 @@ export function useLocalePreferences(
     activeBand?.default_currency,
     activeBand?.distance_unit,
     activeBand?.time_format,
+    activeBand?.date_format,
     activeBand?.timezone,
     userProfile?.id,
     userProfile?.preferred_currency,
     userProfile?.distance_unit,
     userProfile?.time_format,
+    userProfile?.date_format,
     userProfile?.timezone,
     userProfile?.promoter_metadata?.currency,
+    userProfile?.promoter_metadata?.date_format,
   ]);
 
   useEffect(() => {
@@ -638,6 +747,7 @@ export function useLocalePreferences(
           currency: patch.currency ? normalizeCurrencyCode(patch.currency, prev.currency) : prev.currency,
           distanceUnit: patch.distanceUnit === 'km' || patch.distanceUnit === 'mi' ? patch.distanceUnit : prev.distanceUnit,
           timeFormat: patch.timeFormat === '24h' || patch.timeFormat === '12h' ? patch.timeFormat : prev.timeFormat,
+          dateFormat: patch.dateFormat === 'DD/MM/YYYY' || patch.dateFormat === 'MM/DD/YYYY' ? patch.dateFormat : prev.dateFormat,
           timezone: patch.timezone !== undefined && patch.timezone.trim() ? patch.timezone.trim() : prev.timezone,
         };
         writeStoredLocalePreferences(next);
@@ -659,6 +769,12 @@ export function useLocalePreferences(
     [preferences.timeFormat, preferences.timezone]
   );
 
+  const fmtDate = useCallback(
+    (dateInput?: Date | string | number | null, style: DateDisplayStyle = 'numeric') =>
+      formatDateWithPreference(dateInput, preferences.dateFormat, style),
+    [preferences.dateFormat]
+  );
+
   const fmtDistance = useCallback(
     (miles: number) => formatDistanceWithUnit(miles, preferences.distanceUnit),
     [preferences.distanceUnit]
@@ -671,6 +787,7 @@ export function useLocalePreferences(
     updatePreferences,
     formatCurrency: fmtCurrency,
     formatTime: fmtTime,
+    formatDate: fmtDate,
     formatDistance: fmtDistance,
   };
 }

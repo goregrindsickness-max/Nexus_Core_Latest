@@ -161,6 +161,25 @@ export const getRoleAccentTheme = (portalRole?: string, activeWorkspace?: string
     };
   }
 
+  // Promoter = Amber / Yellow (must precede 'pro' check because 'promoter' starts with 'pro')
+  if (role.includes('promoter')) {
+    return {
+      name: 'yellow',
+      primaryBg: 'bg-amber-400 hover:bg-yellow-300 text-black font-black shadow-amber-950/80',
+      activeBadge: 'bg-amber-950/90 text-amber-300 border-amber-500/60',
+      subtleBg: 'bg-amber-950/40 border-amber-500/40 text-amber-300',
+      text: 'text-amber-400',
+      textBright: 'text-yellow-300',
+      border: 'border-amber-500/50',
+      ring: 'ring-amber-400/60',
+      glow: 'shadow-[0_0_20px_rgba(245,158,11,0.4)]',
+      progressFromTo: 'from-amber-500 via-yellow-400 to-amber-300',
+      playButton: 'bg-amber-400 hover:bg-yellow-300 text-black shadow-lg shadow-amber-500/35',
+      playIcon: 'fill-black text-black',
+      accentHex: '#f59e0b'
+    };
+  }
+
   // Industry Pro = Darker Purple
   if (role.includes('industry') || role.includes('pro')) {
     return {
@@ -177,25 +196,6 @@ export const getRoleAccentTheme = (portalRole?: string, activeWorkspace?: string
       playButton: 'bg-purple-800 hover:bg-purple-700 text-white shadow-lg shadow-purple-950/90',
       playIcon: 'fill-white text-white',
       accentHex: '#7e22ce'
-    };
-  }
-
-  // Promoter = Yellow
-  if (role.includes('promoter')) {
-    return {
-      name: 'yellow',
-      primaryBg: 'bg-yellow-400 hover:bg-yellow-300 text-black font-black shadow-yellow-950/80',
-      activeBadge: 'bg-yellow-950/90 text-yellow-300 border-yellow-500/60',
-      subtleBg: 'bg-yellow-950/40 border-yellow-500/40 text-yellow-300',
-      text: 'text-yellow-400',
-      textBright: 'text-yellow-300',
-      border: 'border-yellow-500/40',
-      ring: 'ring-yellow-500/60',
-      glow: 'shadow-[0_0_20px_rgba(234,179,8,0.4)]',
-      progressFromTo: 'from-yellow-500 via-amber-400 to-yellow-300',
-      playButton: 'bg-yellow-400 hover:bg-yellow-300 text-black shadow-lg shadow-yellow-950/80',
-      playIcon: 'fill-black text-black',
-      accentHex: '#eab308'
     };
   }
 
@@ -1791,11 +1791,15 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
               setIsTucked(false);
               setUserForceUntucked(true);
             }}
-            className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 sm:right-6 z-[9995] px-3.5 py-1.5 rounded-full bg-zinc-950/95 border border-rose-500/60 shadow-[0_4px_25px_rgba(225,29,72,0.4)] flex items-center gap-2 backdrop-blur-xl hover:border-rose-400 transition-all cursor-pointer group active:scale-95 overflow-hidden"
+            className={`fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 sm:right-6 z-[9995] px-3.5 py-1.5 rounded-full bg-[#090a0f]/95 border flex items-center gap-2 backdrop-blur-xl transition-all cursor-pointer group active:scale-95 overflow-hidden ${
+              theme.name === 'yellow'
+                ? 'border-amber-500/60 shadow-[0_4px_22px_rgba(245,158,11,0.35)] hover:border-yellow-400'
+                : 'border-rose-500/60 shadow-[0_4px_25px_rgba(225,29,72,0.4)] hover:border-rose-400'
+            }`}
             title="Restore Scene Radio Player"
           >
-            <span className={`w-2 h-2 rounded-full shrink-0 ${sceneRadioPlaying ? 'bg-rose-500 animate-ping' : 'bg-zinc-500'}`} />
-            <Radio className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+            <span className={`w-2 h-2 rounded-full shrink-0 ${sceneRadioPlaying ? (theme.name === 'yellow' ? 'bg-amber-400 animate-ping' : 'bg-rose-500 animate-ping') : 'bg-zinc-500'}`} />
+            <Radio className={`w-3.5 h-3.5 shrink-0 ${theme.name === 'yellow' ? 'text-amber-400' : 'text-rose-500'}`} />
             <div className="w-[140px] sm:w-[220px] overflow-hidden whitespace-nowrap text-[11px] font-mono font-bold text-zinc-200 uppercase tracking-wide flex items-center">
               {(() => {
                 const curTrack = playlistVideos[currentVideoIndex];
@@ -1825,7 +1829,11 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
           exit={{ y: 100, opacity: 0 }}
           className={`fixed bottom-0 left-0 right-0 pb-[env(safe-area-inset-bottom)] ${
             isRadioExpanded ? 'z-[9999]' : 'z-[9990]'
-          } w-full bg-[#09090b]/95 backdrop-blur-xl border-t border-zinc-800/80 shadow-[0_-4px_30px_rgba(0,0,0,0.85)] flex flex-col group transition-all duration-300 ${
+          } w-full bg-[#090a0f]/95 backdrop-blur-xl border-t ${
+            theme.name === 'yellow'
+              ? 'border-amber-500/40 shadow-[0_-4px_28px_rgba(245,158,11,0.18)]'
+              : 'border-zinc-800/80 shadow-[0_-4px_30px_rgba(0,0,0,0.85)]'
+          } flex flex-col group transition-all duration-300 ${
             traysHiddenOnMobile ? 'pointer-events-none opacity-0 translate-y-16' : 'opacity-100 translate-y-0'
           }`}
         >
@@ -2328,7 +2336,7 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = ({
               {/* Title & Channel Marquee */}
               <div className="min-w-0 flex flex-col justify-center">
                 <div className="flex items-center gap-1.5">
-                  <span className={`w-1.5 h-1.5 rounded-full animate-ping shrink-0 ${theme.text}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full animate-ping shrink-0 ${theme.name === 'yellow' ? 'bg-amber-400' : theme.text}`} />
                   <span className={`text-[8.5px] sm:text-[9.5px] font-black uppercase tracking-wider font-mono truncate ${theme.text}`}>
                     SCENE RADIO • {RADIO_PLAYLISTS[selectedRadioGenre].name} {duration > 0 && `[${formatTime(currentTime)} / ${formatTime(duration)}]`}
                   </span>

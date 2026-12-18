@@ -22,8 +22,11 @@ const PERSISTED_DIRECTORY_PREFIXES = [
 export const SHOW_LIST_COLUMNS =
   'id, creator_id, band_id, source_offer_id, show_name, festival_name, show_date, date, status, show_type, event_scope, headliner, venue, venue_name, venue_address, city, state_province, country, promoter_contact, doors_time, set_time, tables_provided, shore_power, wifi_network, wifi_password, emergency_medical_info, price, presale_price, day_of_show_price, age_restriction, capacity, venue_capacity, expected_attendance, guarantee_amount, settlement_currency, flyer_url, ticket_url, external_ticket_url, support_lineup, additional_notes, tour_group_slug, venue_id, genre_bucket, ticketing_enabled, ticket_capacity, tickets_sold, created_at';
 
-export const RELEASE_LIST_COLUMNS =
+export const RELEASE_LIST_CORE_COLUMNS =
   'id, band_id, label_id, title, catalog_id, type, release_date, label, genre, cover_image, cover_url, cover_color, tracks, formats, digital, audio_vault_path, status, created_by, created_at, updated_at';
+
+export const RELEASE_LIST_COLUMNS =
+  `${RELEASE_LIST_CORE_COLUMNS}, price, variants`;
 
 export const BAND_CARD_COLUMNS =
   'id, creator_id, band_name, custom_slug, logo_url, cover_url, avatar_url, banner_url, bio, founded_year, micro_genres, city, state_province, country, verification_platform, is_verified, status, is_split_up, created_at';

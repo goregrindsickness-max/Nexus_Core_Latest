@@ -28,6 +28,21 @@ self.addEventListener('fetch', (event) => {
 
   try {
     const reqUrl = new URL(event.request.url);
+    if (reqUrl.origin !== self.location.origin) {
+      return;
+    }
+
+    if (
+      reqUrl.pathname.startsWith('/api/') ||
+      reqUrl.pathname.startsWith('/@vite/') ||
+      reqUrl.pathname.startsWith('/@react-refresh') ||
+      reqUrl.pathname.startsWith('/@fs/') ||
+      reqUrl.pathname.startsWith('/src/') ||
+      reqUrl.pathname.startsWith('/node_modules/')
+    ) {
+      return;
+    }
+
     const isNavigation =
       event.request.mode === 'navigate' ||
       event.request.destination === 'document' ||
@@ -41,10 +56,15 @@ self.addEventListener('fetch', (event) => {
       return;
     }
 
-    if (reqUrl.pathname.startsWith('/assets/') || /\.(?:mjs|js|css|wasm)$/i.test(reqUrl.pathname)) {
+    if (
+      reqUrl.pathname.startsWith('/assets/') ||
+      /\.(?:mjs|js|ts|tsx|jsx|css|map|wasm)$/i.test(reqUrl.pathname)
+    ) {
       return;
     }
-  } catch (_) {}
+  } catch (_) {
+    return;
+  }
 
   event.respondWith(fetch(event.request));
 });

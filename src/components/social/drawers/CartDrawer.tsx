@@ -22,6 +22,7 @@ export interface CartDrawerProps {
   liveEvents?: any[];
   fulfillmentMap?: CartFulfillmentMap;
   setFulfillmentMap?: React.Dispatch<React.SetStateAction<CartFulfillmentMap>>;
+  bands?: any[];
 }
 
 const isSameCartLine = (a: any, b: any) =>
@@ -36,19 +37,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   liveEvents = [],
   fulfillmentMap: propFulfillmentMap,
   setFulfillmentMap: propSetFulfillmentMap,
+  bands = [],
 }) => {
   const [internalFulfillmentMap, setInternalFulfillmentMap] = useState<CartFulfillmentMap>({});
   const fulfillmentMap = propFulfillmentMap ?? internalFulfillmentMap;
   const setFulfillmentMap = propSetFulfillmentMap ?? setInternalFulfillmentMap;
+  const [shippingTick, setShippingTick] = useState<number>(0);
+
+  React.useEffect(() => {
+    const onUpdated = () => setShippingTick((t) => t + 1);
+    window.addEventListener('nexus_band_shipping_updated', onUpdated);
+    return () => window.removeEventListener('nexus_band_shipping_updated', onUpdated);
+  }, []);
+
   const { preferences: localePrefs } = useLocalePreferences();
   const activeCurrency = normalizeCurrencyCode(
     cartItems.find((i: any) => i?.currency)?.currency || localePrefs.currency
   );
 
-  const { groups, subtotal, shippingTotal, grandTotal, currencies, hasMixedCurrencies } = calculateCartShippingBreakdown(
-    cartItems,
-    fulfillmentMap,
-    activeCurrency
+  const { groups, subtotal, shippingTotal, grandTotal, currencies, hasMixedCurrencies } = React.useMemo(
+    () =>
+      calculateCartShippingBreakdown(cartItems, fulfillmentMap, activeCurrency, {
+        bands,
+      }),
+    [cartItems, fulfillmentMap, activeCurrency, bands, shippingTick]
   );
 
   const drawerContent = (
@@ -199,6 +211,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 ))}
                               </select>
                             </div>
+                          ) : group.shippingReason === 'digital_only_free' ? (
+                            <div className="flex items-center justify-between text-[10px] font-mono">
+                              <span className="text-emerald-300">Digital-only order · No shipping fee</span>
+                              <span className="text-emerald-400 font-bold">FREE</span>
+                            </div>
+                          ) : group.freeShippingEnabled === false ? (
+                            <div className="flex items-center justify-between text-[10px] font-mono">
+                              <span className="text-zinc-400">
+                                {group.appliedSurcharge > 0
+                                  ? `Flat shipping (incl. +${formatCurrency(group.appliedSurcharge, groupCurrency)} class surcharge)`
+                                  : 'Band flat-rate shipping'}
+                              </span>
+                              <span className={group.shippingFee === 0 ? 'text-emerald-400 font-bold' : 'text-zinc-300'}>
+                                {group.shippingFee === 0 ? 'FREE' : formatCurrency(group.shippingFee, groupCurrency)}
+                              </span>
+                            </div>
                           ) : (
                             <div className="space-y-1">
                               <div className="flex items-center justify-between text-[10px] font-mono">
@@ -206,6 +234,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                   {group.amountToFreeShipping > 0
                                     ? `Add ${formatCurrency(group.amountToFreeShipping, groupCurrency)} more for free shipping`
                                     : `Free shipping unlocked (${formatCurrency(group.freeThreshold, groupCurrency)}+)`}
+                                  {group.appliedSurcharge > 0 && group.shippingFee > 0
+                                    ? ` (+${formatCurrency(group.appliedSurcharge, groupCurrency)} heavy/class)`
+                                    : ''}
                                 </span>
                                 <span
                                   className={

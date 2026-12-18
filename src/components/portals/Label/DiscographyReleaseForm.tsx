@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { uploadAudioVault, uploadArtworkToVault } from '../../../lib/storage';
 import { getAudioFileDuration, universalAudioPlayer } from '../../../utils/audioEngine';
+import type { ReleaseVariant, ShippingClass } from '../../../types';
+import { getCurrencySymbol } from '../../../utils/localePreferences';
 
 export interface TrackItem {
   id: string;
@@ -121,7 +123,23 @@ interface DiscographyReleaseFormProps {
   isSavingRelease: boolean;
   handleAddFullReleaseSubmit: (e: React.FormEvent, bandId: string) => Promise<void>;
   selectedCatalogBandId: string;
+  newReleaseVariants?: ReleaseVariant[];
+  setNewReleaseVariants?: React.Dispatch<React.SetStateAction<ReleaseVariant[]>>;
+  activeCurrency?: string;
 }
+
+const DEFAULT_VARIANT_TEMPLATES: Array<{
+  format: ReleaseVariant['format'];
+  label: string;
+  price: number;
+  stock: number | null;
+  shipping_class: ShippingClass;
+}> = [
+  { format: 'Digital', label: 'Lossless Digital', price: 10, stock: null, shipping_class: 'digital' },
+  { format: 'CD', label: 'CD Digipak', price: 15, stock: 0, shipping_class: 'standard' },
+  { format: 'Cassette', label: 'Pro-Tape', price: 12, stock: 0, shipping_class: 'standard' },
+  { format: 'Vinyl', label: 'Standard Black', price: 25, stock: 0, shipping_class: 'heavy' },
+];
 
 export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
   isReleaseFormExpanded,
@@ -163,7 +181,10 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
   setNewReleaseBandcampUrl,
   isSavingRelease,
   handleAddFullReleaseSubmit,
-  selectedCatalogBandId
+  selectedCatalogBandId,
+  newReleaseVariants,
+  setNewReleaseVariants,
+  activeCurrency = 'USD',
 }) => {
   const [expandedLyricsIds, setExpandedLyricsIds] = useState<Record<string, boolean>>({});
   const [playingPreviewTrackId, setPlayingPreviewTrackId] = useState<string | null>(null);
@@ -1324,44 +1345,273 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
             </div>
           )}
 
-          {/* FIELD 8: PHYSICAL COPIES & ART ACCENT COLOR */}
-          <div className="space-y-2 border-t border-zinc-900 pt-3">
-            <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">8. PHYSICAL COPIES (WAREHOUSE STOCK)</label>
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="space-y-1">
-                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">VINYL PCS</label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={newReleaseVinylQty > 0 ? newReleaseVinylQty : ''}
-                  onChange={e => setNewReleaseVinylQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
-                />
+          {/* FIELD 8: FORMAT VARIANTS, PRICING & PHYSICAL COPIES */}
+          <div className="space-y-3 border-t border-zinc-900 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label className="text-[9px] font-mono text-emerald-400 block uppercase font-black tracking-wider">
+                  8. FORMAT VARIANTS &amp; PRICING (DIGITAL / CD / CASSETTE / VINYL)
+                </label>
+                <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
+                  Configure per-format prices, editions (e.g. Blood Splatter), stock, and shipping class.
+                </p>
               </div>
-              <div className="space-y-1">
-                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">CD PCS</label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={newReleaseCdQty > 0 ? newReleaseCdQty : ''}
-                  onChange={e => setNewReleaseCdQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">CASSETTE PCS</label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="0"
-                  value={newReleaseCassetteQty > 0 ? newReleaseCassetteQty : ''}
-                  onChange={e => setNewReleaseCassetteQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
-                />
-              </div>
+              {setNewReleaseVariants && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DEFAULT_VARIANT_TEMPLATES.map((tpl) => (
+                    <button
+                      key={`add-fmt-${tpl.format}`}
+                      type="button"
+                      onClick={() => {
+                        const newVar: ReleaseVariant = {
+                          id: `rel_var_${tpl.format.toLowerCase()}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                          format: tpl.format,
+                          label: tpl.label,
+                          price: tpl.price,
+                          stock: tpl.stock,
+                          shipping_class: tpl.shipping_class,
+                          enabled: true,
+                        };
+                        setNewReleaseVariants((prev) => [...prev, newVar]);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-[#090a0f] hover:bg-violet-950/40 border border-violet-500/35 text-[9px] font-mono font-bold text-violet-300 uppercase cursor-pointer flex items-center gap-1"
+                    >
+                      <Plus className="w-2.5 h-2.5 text-emerald-400" /> {tpl.format}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {setNewReleaseVariants && Array.isArray(newReleaseVariants) ? (
+              <div className="space-y-2">
+                {newReleaseVariants.map((variant, vIdx) => {
+                  const isDigitalFmt =
+                    String(variant.format).toLowerCase() === 'digital' ||
+                    variant.shipping_class === 'digital';
+                  const currSymbol = getCurrencySymbol(activeCurrency);
+                  const syncFormatTotals = (nextList: ReleaseVariant[]) => {
+                    const sumFor = (fmt: string) =>
+                      nextList
+                        .filter((x) => x.enabled !== false && String(x.format).toLowerCase() === fmt)
+                        .reduce((acc, x) => acc + Math.max(0, Number(x.stock || 0)), 0);
+                    setNewReleaseVinylQty(sumFor('vinyl'));
+                    setNewReleaseCdQty(sumFor('cd'));
+                    setNewReleaseCassetteQty(sumFor('cassette'));
+                  };
+
+                  return (
+                    <div
+                      key={variant.id || `rel-var-${vIdx}`}
+                      className={`p-2.5 rounded-xl border transition-colors space-y-2 ${
+                        variant.enabled !== false
+                          ? 'bg-[#090a0f] border-emerald-500/30'
+                          : 'bg-zinc-950/50 border-zinc-900 opacity-60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={variant.enabled !== false}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setNewReleaseVariants((prev) => {
+                                const next = prev.map((x, idx) =>
+                                  idx === vIdx ? { ...x, enabled: checked } : x
+                                );
+                                syncFormatTotals(next);
+                                return next;
+                              });
+                            }}
+                            className="accent-emerald-400 w-3.5 h-3.5"
+                          />
+                          <span className="text-[9px] font-mono uppercase text-zinc-400">On</span>
+                        </label>
+
+                        <select
+                          value={variant.format}
+                          onChange={(e) => {
+                            const fmt = e.target.value as ReleaseVariant['format'];
+                            const nextShip: ShippingClass =
+                              String(fmt).toLowerCase() === 'digital'
+                                ? 'digital'
+                                : String(fmt).toLowerCase() === 'vinyl'
+                                  ? 'heavy'
+                                  : 'standard';
+                            setNewReleaseVariants((prev) => {
+                              const next = prev.map((x, idx) =>
+                                idx === vIdx
+                                  ? {
+                                      ...x,
+                                      format: fmt,
+                                      shipping_class: nextShip,
+                                      stock: nextShip === 'digital' ? null : Math.max(0, Number(x.stock || 0)),
+                                    }
+                                  : x
+                              );
+                              syncFormatTotals(next);
+                              return next;
+                            });
+                          }}
+                          className="bg-black border border-zinc-800 rounded-lg px-2 py-1.5 text-[11px] font-mono font-bold text-white focus:outline-none focus:border-emerald-400"
+                        >
+                          <option value="Digital">Digital</option>
+                          <option value="CD">CD</option>
+                          <option value="Cassette">Cassette</option>
+                          <option value="Vinyl">Vinyl</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={variant.label || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNewReleaseVariants((prev) =>
+                              prev.map((x, idx) => (idx === vIdx ? { ...x, label: val } : x))
+                            );
+                          }}
+                          placeholder="Edition / Colorway (e.g. Blood Splatter)"
+                          className="flex-1 min-w-[140px] bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-violet-400"
+                        />
+
+                        {newReleaseVariants.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewReleaseVariants((prev) => {
+                                const next = prev.filter((_, idx) => idx !== vIdx);
+                                syncFormatTotals(next);
+                                return next;
+                              });
+                            }}
+                            className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-950/30 cursor-pointer"
+                            title="Remove variant"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[8px] font-mono text-zinc-500 uppercase block mb-0.5">
+                            Price ({currSymbol})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={variant.price}
+                            onChange={(e) => {
+                              const val = Math.max(0, parseFloat(e.target.value) || 0);
+                              setNewReleaseVariants((prev) =>
+                                prev.map((x, idx) => (idx === vIdx ? { ...x, price: val } : x))
+                              );
+                            }}
+                            className="w-full bg-black border border-zinc-800 text-emerald-300 text-[11px] font-mono font-bold rounded-lg px-2 py-1.5 tabular-nums focus:outline-none focus:border-emerald-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[8px] font-mono text-zinc-500 uppercase block mb-0.5">
+                            Stock Qty
+                          </label>
+                          {isDigitalFmt ? (
+                            <div className="w-full bg-emerald-950/25 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold rounded-lg px-2 py-1.5 text-center uppercase">
+                              Unlimited
+                            </div>
+                          ) : (
+                            <input
+                              type="number"
+                              min={0}
+                              value={variant.stock ?? 0}
+                              onChange={(e) => {
+                                const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                setNewReleaseVariants((prev) => {
+                                  const next = prev.map((x, idx) =>
+                                    idx === vIdx ? { ...x, stock: val } : x
+                                  );
+                                  syncFormatTotals(next);
+                                  return next;
+                                });
+                              }}
+                              className="w-full bg-black border border-zinc-800 text-white text-[11px] font-mono rounded-lg px-2 py-1.5 tabular-nums focus:outline-none focus:border-emerald-400"
+                            />
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="text-[8px] font-mono text-zinc-500 uppercase block mb-0.5">
+                            Shipping Class
+                          </label>
+                          <select
+                            value={variant.shipping_class}
+                            onChange={(e) => {
+                              const sc = e.target.value as ShippingClass;
+                              setNewReleaseVariants((prev) => {
+                                const next = prev.map((x, idx) =>
+                                  idx === vIdx
+                                    ? {
+                                        ...x,
+                                        shipping_class: sc,
+                                        stock: sc === 'digital' ? null : (x.stock ?? 0),
+                                      }
+                                    : x
+                                );
+                                syncFormatTotals(next);
+                                return next;
+                              });
+                            }}
+                            className="w-full bg-black border border-zinc-800 text-violet-300 text-[10px] font-mono rounded-lg px-2 py-1.5 focus:outline-none focus:border-violet-400"
+                          >
+                            <option value="digital">Digital ($0 Ship)</option>
+                            <option value="standard">Standard</option>
+                            <option value="heavy">Heavy (LP)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">VINYL PCS</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    value={newReleaseVinylQty > 0 ? newReleaseVinylQty : ''}
+                    onChange={e => setNewReleaseVinylQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                    className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">CD PCS</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    value={newReleaseCdQty > 0 ? newReleaseCdQty : ''}
+                    onChange={e => setNewReleaseCdQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                    className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[8px] font-mono text-zinc-500 block uppercase text-center font-black truncate">CASSETTE PCS</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    value={newReleaseCassetteQty > 0 ? newReleaseCassetteQty : ''}
+                    onChange={e => setNewReleaseCassetteQty(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                    className="w-full bg-black border border-zinc-850 text-white placeholder-zinc-600 text-[11px] font-mono rounded-lg p-2 text-center tabular-nums"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1 pt-2">
               <label className="text-[9px] font-mono text-zinc-500 block uppercase font-black">ART ACCENT COLOR THEME</label>

@@ -1,5 +1,6 @@
 import { getSupabase } from './clientService';
 import { inventoryStore } from '../utils/indexedDB';
+import { formatCurrency } from '../utils/localePreferences';
 
 export const FREE_SHIPPING_THRESHOLD_PER_BAND = 75;
 export const FLAT_SHIPPING_PER_BAND = 5;
@@ -136,6 +137,54 @@ function stripReleaseTitleSuffixes(rawTitle: string, artistCandidates: string[] 
   return { baseTitle: clean, titleWithoutArtist };
 }
 
+export type ShippingClass = 'digital' | 'standard' | 'heavy';
+
+export interface ReleaseVariant {
+  id: string;
+  format: 'Digital' | 'CD' | 'Cassette' | 'Vinyl' | string;
+  label?: string;
+  price: number;
+  stock: number | null;
+  shipping_class: ShippingClass;
+  enabled: boolean;
+}
+
+export function normalizeShippingClass(
+  val?: unknown,
+  formatOrCategoryHint?: string | null
+): ShippingClass {
+  const raw = String(val || '').trim().toLowerCase();
+  if (raw === 'digital') return 'digital';
+  if (raw === 'heavy') return 'heavy';
+  if (raw === 'standard') return 'standard';
+
+  const hint = String(formatOrCategoryHint || '').trim().toLowerCase();
+  if (hint) {
+    if (
+      hint.includes('digital') ||
+      hint.includes('mp3') ||
+      hint.includes('wav') ||
+      hint.includes('flac') ||
+      hint.includes('download')
+    ) {
+      return 'digital';
+    }
+    if (
+      hint.includes('vinyl') ||
+      hint.includes('12"') ||
+      hint.includes('7"') ||
+      /\blp\b/.test(hint) ||
+      hint.includes('hoodie') ||
+      hint.includes('pullover') ||
+      hint.includes('jacket') ||
+      hint.includes('heavy')
+    ) {
+      return 'heavy';
+    }
+  }
+  return 'standard';
+}
+
 export function resolvePhysicalFormatKey(formatLabel?: string | null): 'vinyl' | 'cd' | 'cassette' | 'digital' | null {
   const lower = String(formatLabel || '').trim().toLowerCase();
   if (!lower) return null;
@@ -154,10 +203,236 @@ export function resolvePhysicalFormatKey(formatLabel?: string | null): 'vinyl' |
   return null;
 }
 
+export function getCanonicalFormatPillLabel(formatOrSize?: string | null): string {
+  const fmt = resolvePhysicalFormatKey(formatOrSize);
+  if (fmt === 'digital') return 'Digital';
+  if (fmt === 'cd') return 'CD';
+  if (fmt === 'cassette') return 'Cassette';
+  if (fmt === 'vinyl') return 'Vinyl';
+  return String(formatOrSize || 'Standard').trim() || 'Standard';
+}
+
+export function getVariantSelectionKey(variant: {
+  format?: string;
+  label?: string;
+  size?: string;
+}): string {
+  const fmt = String(variant?.format || variant?.size || 'Standard').trim();
+  const lbl = String(variant?.label || '').trim();
+  if (lbl && lbl.toLowerCase() !== fmt.toLowerCase()) {
+    return `${fmt} · ${lbl}`;
+  }
+  return fmt;
+}
+
 function parsePositivePrice(val: unknown): number | null {
   if (val === undefined || val === null || val === '') return null;
   const num = Number(val);
   return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function parseNonNegativePrice(val: unknown): number | null {
+  if (val === undefined || val === null || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+export function getNormalizedReleaseVariants(
+  item: any,
+  options?: { includeDisabled?: boolean }
+): ReleaseVariant[] {
+  if (!item || typeof item !== 'object') return [];
+  const includeDisabled = Boolean(options?.includeDisabled);
+  const rawList: any[] | null = Array.isArray(item.variants)
+    ? item.variants
+    : Array.isArray(item.formats?.meta?.variants)
+      ? item.formats.meta.variants
+      : null;
+
+  if (rawList && rawList.length > 0) {
+    const normalized = rawList
+      .map((v: any, idx: number): ReleaseVariant | null => {
+        if (!v || typeof v !== 'object') return null;
+        const format = String(v.format || v.size || v.label || 'Standard').trim();
+        if (!format) return null;
+        const label =
+          v.label && String(v.label).trim().toLowerCase() !== format.toLowerCase()
+            ? String(v.label).trim()
+            : '';
+        const shippingClass = normalizeShippingClass(v.shipping_class || v.shippingClass, format);
+        const isUnlimitedFlag =
+          Boolean(v.is_unlimited) ||
+          v.stock === null ||
+          (shippingClass === 'digital' && (v.stock === undefined || v.stock === '' || v.stock === null));
+        const rawStockNum = Number(v.stock ?? v.qty);
+        const stock = isUnlimitedFlag
+          ? null
+          : Number.isFinite(rawStockNum)
+            ? Math.max(0, rawStockNum)
+            : typeof item.stock === 'number'
+              ? Math.max(0, item.stock)
+              : 25;
+        const explicitPrice =
+          parseNonNegativePrice(v.price) ??
+          (item.formatPrices && parseNonNegativePrice(item.formatPrices[getVariantSelectionKey({ format, label })])) ??
+          (item.formatPrices && parseNonNegativePrice(item.formatPrices[format]));
+        const fallbackPrice = parseNonNegativePrice(item.price) ?? 0;
+
+        return {
+          id: String(v.id || `var_${idx}_${format.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`),
+          format,
+          ...(label ? { label } : {}),
+          price: explicitPrice !== null ? explicitPrice : fallbackPrice,
+          stock,
+          shipping_class: shippingClass,
+          enabled: v.enabled !== false,
+        };
+      })
+      .filter((v): v is ReleaseVariant => Boolean(v && (includeDisabled || v.enabled)));
+
+    if (normalized.length > 0) return normalized;
+  }
+
+  // Fallback: synthesize ReleaseVariant[] from legacy release `formats` or `formatPrices` + `sizes`
+  const formats = item.formats && typeof item.formats === 'object' ? item.formats : null;
+  if (formats || (Array.isArray(item.sizes) && item.sizes.some((s: string) => resolvePhysicalFormatKey(s) !== null))) {
+    const meta = extractReleaseFormatMeta(item);
+    const derived: ReleaseVariant[] = [];
+    const sizesSource: string[] = Array.isArray(item.sizes) && item.sizes.length > 0
+      ? item.sizes
+      : Object.keys(meta.variantStocks || {}).length > 0
+        ? Object.keys(meta.variantStocks || {})
+        : ['Vinyl LP', 'CD Digipak', 'Cassette Tape'];
+
+    sizesSource.forEach((sz, idx) => {
+      const fmtKey = resolvePhysicalFormatKey(sz);
+      const shippingClass = normalizeShippingClass(item.shipping_class, sz);
+      const isDigital = fmtKey === 'digital' || shippingClass === 'digital';
+      const stock = isDigital
+        ? null
+        : meta.variantStocks && meta.variantStocks[sz] !== undefined
+          ? meta.variantStocks[sz]
+          : item.variantStocks && item.variantStocks[sz] !== undefined
+            ? Math.max(0, Number(item.variantStocks[sz]) || 0)
+            : typeof item.stock === 'number'
+              ? Math.max(0, item.stock)
+              : 25;
+      const price =
+        item.formatPrices?.[sz] ??
+        meta.formatPrices[sz] ??
+        (fmtKey ? parseNonNegativePrice(formats?.[fmtKey]?.price) : null) ??
+        meta.basePrice;
+      derived.push({
+        id: `legacy_${idx}_${sz.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+        format: sz,
+        price: Number.isFinite(Number(price)) ? Math.max(0, Number(price)) : 0,
+        stock,
+        shipping_class: shippingClass,
+        enabled: true,
+      });
+    });
+    return derived;
+  }
+
+  return [];
+}
+
+export function findMatchingVariant(
+  item: any,
+  selectedKeyOrId?: string | null
+): ReleaseVariant | null {
+  if (!item || !selectedKeyOrId) return null;
+  const variants = getNormalizedReleaseVariants(item);
+  if (variants.length === 0) return null;
+  const target = String(selectedKeyOrId).trim().toLowerCase();
+  if (!target) return null;
+
+  return (
+    variants.find((v) => v.id.toLowerCase() === target) ||
+    variants.find((v) => getVariantSelectionKey(v).toLowerCase() === target) ||
+    variants.find((v) => String(v.format).toLowerCase() === target) ||
+    variants.find((v) => getCanonicalFormatPillLabel(v.format).toLowerCase() === target) ||
+    null
+  );
+}
+
+export function getItemPriceRange(item: any): {
+  minPrice: number;
+  maxPrice: number;
+  hasRange: boolean;
+  enabledVariants: ReleaseVariant[];
+} {
+  const enabledVariants = getNormalizedReleaseVariants(item);
+  if (enabledVariants.length > 0) {
+    const prices = enabledVariants
+      .map((v) => Number(v.price))
+      .filter((p) => Number.isFinite(p) && p >= 0);
+    if (prices.length > 0) {
+      const minPrice = Math.min(...prices);
+      const maxPrice = Math.max(...prices);
+      return {
+        minPrice,
+        maxPrice,
+        hasRange: maxPrice > minPrice,
+        enabledVariants,
+      };
+    }
+  }
+
+  const base = Number.isFinite(Number(item?.price)) ? Math.max(0, Number(item.price)) : 0;
+  return {
+    minPrice: base,
+    maxPrice: base,
+    hasRange: false,
+    enabledVariants: [],
+  };
+}
+
+export function getItemFormatPriceRange(item: any, currency?: string | null): string {
+  const { minPrice, maxPrice, hasRange } = getItemPriceRange(item);
+  const resolvedCurrency = currency || item?.currency || 'USD';
+  if (hasRange) {
+    return `${formatCurrency(minPrice, resolvedCurrency)} – ${formatCurrency(maxPrice, resolvedCurrency)}`;
+  }
+  return formatCurrency(minPrice, resolvedCurrency);
+}
+
+export function resolveItemShippingClass(
+  item: any,
+  selectedSizeOrVariant?: string | null
+): ShippingClass {
+  if (!item) return 'standard';
+  if (selectedSizeOrVariant) {
+    const matched = findMatchingVariant(item, selectedSizeOrVariant);
+    if (matched) return matched.shipping_class;
+    const rawMatched = Array.isArray(item.variants)
+      ? item.variants.find(
+          (v: any) =>
+            String(v?.id || '').toLowerCase() === String(selectedSizeOrVariant).trim().toLowerCase() ||
+            String(v?.size || v?.label || v?.format || '').trim().toLowerCase() ===
+              String(selectedSizeOrVariant).trim().toLowerCase()
+        )
+      : null;
+    if (rawMatched?.shipping_class) {
+      return normalizeShippingClass(rawMatched.shipping_class, selectedSizeOrVariant);
+    }
+    const hintKey = resolvePhysicalFormatKey(selectedSizeOrVariant);
+    if (hintKey === 'digital') return 'digital';
+    if (hintKey === 'vinyl') return 'heavy';
+    if (hintKey === 'cd' || hintKey === 'cassette') return 'standard';
+  }
+
+  if (item.shipping_class || item.shippingClass) {
+    return normalizeShippingClass(
+      item.shipping_class || item.shippingClass,
+      `${item.subcategory || ''} ${item.category || ''} ${item.item_type || ''} ${item.name || ''}`
+    );
+  }
+
+  return normalizeShippingClass(
+    undefined,
+    `${item.subcategory || ''} ${item.category || ''} ${item.item_type || ''} ${item.size || ''} ${item.selectedSize || ''}`
+  );
 }
 
 export function extractReleaseFormatMeta(release: any): {
@@ -165,6 +440,7 @@ export function extractReleaseFormatMeta(release: any): {
   formatPrices: Record<string, number>;
   totalPhysicalStock?: number;
   basePrice: number;
+  variants?: ReleaseVariant[];
 } {
   const formats = release?.formats && typeof release.formats === 'object' ? release.formats : {};
   const vinylMeta = formats.vinyl || {};
@@ -172,6 +448,74 @@ export function extractReleaseFormatMeta(release: any): {
   const cassetteMeta = formats.cassette || {};
   const digitalMeta = formats.digital || {};
   const relMeta = formats.meta || {};
+
+  const explicitVariantsRaw = Array.isArray(release?.variants)
+    ? release.variants
+    : Array.isArray(relMeta?.variants)
+      ? relMeta.variants
+      : null;
+
+  if (explicitVariantsRaw && explicitVariantsRaw.length > 0) {
+    const normalized: ReleaseVariant[] = explicitVariantsRaw
+      .map((v: any, idx: number): ReleaseVariant | null => {
+        if (!v || typeof v !== 'object') return null;
+        const format = String(v.format || v.size || v.label || 'Standard').trim();
+        const label =
+          v.label && String(v.label).trim().toLowerCase() !== format.toLowerCase()
+            ? String(v.label).trim()
+            : '';
+        const shippingClass = normalizeShippingClass(v.shipping_class || v.shippingClass, format);
+        const isUnlimited =
+          shippingClass === 'digital' ||
+          v.stock === null ||
+          v.is_unlimited === true;
+        const numericStock = isUnlimited ? null : Math.max(0, Number(v.stock ?? v.qty ?? 0) || 0);
+        const priceVal = parseNonNegativePrice(v.price) ?? parsePositivePrice(release?.price) ?? 0;
+        return {
+          id: String(v.id || `var_${idx}`),
+          format,
+          ...(label ? { label } : {}),
+          price: priceVal,
+          stock: numericStock,
+          shipping_class: shippingClass,
+          enabled: v.enabled !== false,
+        };
+      })
+      .filter((v): v is ReleaseVariant => Boolean(v && v.enabled));
+
+    if (normalized.length > 0) {
+      const formatPrices: Record<string, number> = {};
+      const variantStocks: Record<string, number> = {};
+      let totalPhysicalStock = 0;
+      let hasPhysicalStock = false;
+
+      normalized.forEach((v) => {
+        const key = getVariantSelectionKey(v);
+        formatPrices[key] = v.price;
+        if (formatPrices[v.format] === undefined) {
+          formatPrices[v.format] = v.price;
+        }
+        if (v.stock !== null) {
+          hasPhysicalStock = true;
+          variantStocks[key] = v.stock;
+          totalPhysicalStock += v.stock;
+        }
+      });
+
+      const validPrices = normalized.map((v) => v.price).filter((p) => Number.isFinite(p) && p >= 0);
+      const basePrice =
+        parsePositivePrice(release?.price) ??
+        parsePositivePrice(relMeta?.retailPrice) ??
+        (validPrices.length > 0 ? Math.min(...validPrices) : 25);
+
+      return {
+        ...(hasPhysicalStock ? { variantStocks, totalPhysicalStock } : {}),
+        formatPrices,
+        basePrice,
+        variants: normalized,
+      };
+    }
+  }
 
   const releaseLevelPrice =
     parsePositivePrice(relMeta.retailPrice) ??
@@ -248,6 +592,11 @@ export function getItemFormatPrice(item: any, selectedSize?: string | null): num
       : 25;
 
   if (!selectedSize || !item) return basePrice;
+
+  const matchedVariant = findMatchingVariant(item, selectedSize);
+  if (matchedVariant && Number.isFinite(Number(matchedVariant.price))) {
+    return Math.max(0, Number(matchedVariant.price));
+  }
 
   if (item.formatPrices && typeof item.formatPrices === 'object') {
     const exact = item.formatPrices[selectedSize];
@@ -512,16 +861,27 @@ export function getVariantStockMap(item: any): Record<string, number> {
 
   const map: Record<string, number> = {};
 
-  if (item?.variantStocks && typeof item.variantStocks === 'object') {
+  if (Array.isArray(item?.variants) && item.variants.length > 0) {
+    item.variants.forEach((v: any) => {
+      if (v?.enabled === false) return;
+      const sz = getVariantSelectionKey({
+        format: v?.format || v?.size || v?.label || '',
+        label: v?.format ? v?.label : undefined,
+        size: v?.size,
+      }).trim();
+      const rawKey = String(v?.size || v?.label || v?.format || '').trim();
+      const isDigitalOrUnlimited =
+        Boolean(v?.is_unlimited) ||
+        v?.stock === null ||
+        normalizeShippingClass(v?.shipping_class || v?.shippingClass, sz || rawKey) === 'digital';
+      if (isDigitalOrUnlimited) return;
+      const numericStock = Math.max(0, Number(v?.stock ?? v?.qty ?? item?.stock ?? 10) || 0);
+      if (sz) map[sz] = numericStock;
+      if (rawKey && !map[rawKey]) map[rawKey] = numericStock;
+    });
+  } else if (item?.variantStocks && typeof item.variantStocks === 'object') {
     Object.entries(item.variantStocks).forEach(([k, v]) => {
       map[k] = Math.max(0, Number(v) || 0);
-    });
-  } else if (Array.isArray(item?.variants) && item.variants.length > 0) {
-    item.variants.forEach((v: any) => {
-      const sz = String(v?.size || v?.label || '').trim();
-      if (sz) {
-        map[sz] = Math.max(0, Number(v?.stock ?? item?.stock ?? 10) || 0);
-      }
     });
   } else if (Array.isArray(item?.sizes) && item.sizes.length > 0 && typeof item?.stock === 'number' && item.stock >= 0) {
     // Allocate a sensible deterministic distribution across sizes when only aggregate stock exists
@@ -571,11 +931,60 @@ export function getItemAvailableStock(item: any, size?: string): {
     };
   }
 
+  const normalizedVariants = getNormalizedReleaseVariants(item);
+  const allIncludedVariants = getNormalizedReleaseVariants(item, { includeDisabled: true });
+  const matchedEnabledVariant = size ? findMatchingVariant(item, size) : null;
+  const matchedDisabledVariant =
+    size && !matchedEnabledVariant
+      ? allIncludedVariants.find(
+          (v) =>
+            !v.enabled &&
+            (v.id.toLowerCase() === size.toLowerCase() ||
+              getVariantSelectionKey(v).toLowerCase() === size.toLowerCase() ||
+              String(v.format).toLowerCase() === size.toLowerCase())
+        )
+      : null;
+
+  if (matchedDisabledVariant) {
+    return {
+      isUnlimited: false,
+      totalStock: 0,
+      variantStock: 0,
+      isSoldOut: normalizedVariants.length === 0,
+      isVariantSoldOut: true,
+    };
+  }
+
+  const hasAnyUnlimitedVariant = normalizedVariants.some(
+    (v) => v.stock === null || v.shipping_class === 'digital'
+  );
+  const hasOnlyUnlimitedVariants =
+    normalizedVariants.length > 0 &&
+    normalizedVariants.every((v) => v.stock === null || v.shipping_class === 'digital');
+
   const overrides = getStockOverridesMap();
   const itemKey = String(item.id || item.productId || '');
   const override = itemKey ? overrides[itemKey] : undefined;
 
-  const isExplicitUnlimited = Boolean(item.isUnlimited || item.is_unlimited);
+  const isExplicitUnlimited =
+    Boolean(item.isUnlimited || item.is_unlimited) ||
+    hasOnlyUnlimitedVariants ||
+    resolveItemShippingClass(item, size) === 'digital';
+
+  if (
+    size &&
+    ((matchedEnabledVariant && (matchedEnabledVariant.stock === null || matchedEnabledVariant.shipping_class === 'digital')) ||
+      resolvePhysicalFormatKey(size) === 'digital')
+  ) {
+    return {
+      isUnlimited: true,
+      totalStock: hasOnlyUnlimitedVariants ? null : typeof item.stock === 'number' ? item.stock : null,
+      variantStock: null,
+      isSoldOut: false,
+      isVariantSoldOut: false,
+    };
+  }
+
   const rawBaseStock =
     override?.totalStock !== undefined
       ? override.totalStock
@@ -597,16 +1006,23 @@ export function getItemAvailableStock(item: any, size?: string): {
   const variantStock =
     size && hasVariantMap && variantMap[size] !== undefined
       ? Math.max(0, variantMap[size])
-      : totalStock;
+      : matchedEnabledVariant && matchedEnabledVariant.stock !== null
+        ? Math.max(0, matchedEnabledVariant.stock)
+        : totalStock;
 
-  const isUnlimited = isExplicitUnlimited && totalStock === null;
+  const isUnlimited = (isExplicitUnlimited && totalStock === null) || hasOnlyUnlimitedVariants;
   const isSoldOut =
     !isUnlimited &&
+    !hasAnyUnlimitedVariant &&
     ((totalStock !== null && totalStock <= 0) ||
       (hasVariantMap && Object.values(variantMap).every((n) => n <= 0)));
 
   const isVariantSoldOut =
-    isSoldOut || (!isUnlimited && size !== undefined && variantStock !== null && variantStock <= 0);
+    isSoldOut ||
+    (!isUnlimited &&
+      size !== undefined &&
+      variantStock !== null &&
+      variantStock <= 0);
 
   return {
     isUnlimited,
@@ -800,23 +1216,332 @@ export async function decrementPurchasedInventory(
   saveStockOverridesMap(overrides);
 }
 
+export interface BandShippingSettings {
+  base_flat_rate: number;
+  free_shipping_threshold: number;
+  free_shipping_enabled: boolean;
+  digital_only_free: boolean;
+  standard_cd_tape_surcharge: number;
+  heavy_vinyl_hoodie_surcharge: number;
+  heavy_surcharge?: number;
+  international_flat: number;
+  carrier_provider?: 'flat_rules' | 'shippo' | 'easypost' | string;
+  tax_rate?: number;
+}
+
+export interface ShippingRateQuote {
+  provider: string;
+  serviceLabel: string;
+  amount: number;
+  estimatedDays?: string;
+}
+
+export interface ShippingCarrierQuoteContext {
+  bandId?: string;
+  bandName: string;
+  currency: string;
+  subtotal: number;
+  items: any[];
+  bandSettings: BandShippingSettings;
+  isInternational?: boolean;
+  shippingAddress?: Record<string, any>;
+}
+
+export interface ShippingCarrierProvider {
+  id: string;
+  label: string;
+  calculateRates: (ctx: ShippingCarrierQuoteContext) => Promise<ShippingRateQuote[]>;
+}
+
+const carrierProviderRegistry = new Map<string, ShippingCarrierProvider>();
+
+export function registerShippingCarrierProvider(provider: ShippingCarrierProvider): void {
+  if (provider?.id) {
+    carrierProviderRegistry.set(provider.id, provider);
+  }
+}
+
+export function getRegisteredShippingCarrierProviders(): ShippingCarrierProvider[] {
+  return Array.from(carrierProviderRegistry.values());
+}
+
 export interface BandCartGroupSummary {
   bandName: string;
   bandKey: string;
+  bandId?: string;
   currency: string;
   freeThreshold: number;
+  freeShippingEnabled: boolean;
+  digitalOnlyFree: boolean;
+  isDigitalOnly: boolean;
+  isInternational: boolean;
+  appliedSurcharge: number;
+  bandSettings: BandShippingSettings;
   items: any[];
   subtotal: number;
   fulfillment: FulfillmentChoice;
   shippingFee: number;
   amountToFreeShipping: number;
   freeShippingProgress: number;
+  shippingReason:
+    | 'booth_pickup'
+    | 'digital_only_free'
+    | 'free_threshold_unlocked'
+    | 'promo_free_shipping'
+    | 'closet_p2p'
+    | 'international_flat'
+    | 'band_rules_flat'
+    | 'empty';
+}
+
+export interface CalculateCartShippingOptions {
+  fulfillmentMap?: CartFulfillmentMap;
+  currency?: string | null;
+  bands?: any[];
+  bandSettingsByBand?: Record<string, Partial<BandShippingSettings> | BandStorefrontSettings>;
+  isInternational?: boolean;
+  promoFreeShipping?: boolean;
+}
+
+function findBandForCartGroup(
+  items: any[],
+  bandName: string,
+  bands: any[] = []
+): any | undefined {
+  const firstBandId = items.find((i) => i?.bandId || i?.band_id)?.bandId || items.find((i) => i?.band_id)?.band_id;
+  if (firstBandId) {
+    const byId = (bands || []).find((b) => String(b?.id || '').trim() === String(firstBandId).trim());
+    if (byId) return byId;
+  }
+  const cleanName = normalizeBandKey(bandName);
+  return (bands || []).find((b) => {
+    const n = normalizeBandKey(b?.band_name || b?.name || '');
+    return n && n === cleanName;
+  });
+}
+
+export function calculateBandGroupShipping(params: {
+  items: any[];
+  subtotal: number;
+  currency: string;
+  fulfillment: FulfillmentChoice;
+  bandSettings: BandShippingSettings;
+  isInternational?: boolean;
+  promoFreeShipping?: boolean;
+}): {
+  shippingFee: number;
+  appliedSurcharge: number;
+  isDigitalOnly: boolean;
+  amountToFreeShipping: number;
+  freeShippingProgress: number;
+  shippingReason: BandCartGroupSummary['shippingReason'];
+} {
+  const {
+    items,
+    subtotal,
+    fulfillment,
+    bandSettings,
+    isInternational = false,
+    promoFreeShipping = false,
+  } = params;
+
+  if (fulfillment.mode === 'booth_pickup') {
+    return {
+      shippingFee: 0,
+      appliedSurcharge: 0,
+      isDigitalOnly: false,
+      amountToFreeShipping: 0,
+      freeShippingProgress: 100,
+      shippingReason: 'booth_pickup',
+    };
+  }
+
+  const isAllClosetP2P =
+    items.length > 0 && items.every((item) => item?.sourceTable === 'user_marketplace_items');
+  if (isAllClosetP2P) {
+    const closetShippingTotal = items.reduce((acc, item) => {
+      if (String(item?.shippingScope || item?.shipping_scope || '') === 'Local Pick-up Only') {
+        return acc;
+      }
+      const explicitShip = Number(item?.shippingPrice ?? item?.shipping_price ?? 0);
+      return acc + (Number.isFinite(explicitShip) && explicitShip > 0 ? explicitShip : 0);
+    }, 0);
+    return {
+      shippingFee: closetShippingTotal,
+      appliedSurcharge: 0,
+      isDigitalOnly: false,
+      amountToFreeShipping: 0,
+      freeShippingProgress: 100,
+      shippingReason: 'closet_p2p',
+    };
+  }
+
+  if (items.length === 0) {
+    return {
+      shippingFee: 0,
+      appliedSurcharge: 0,
+      isDigitalOnly: false,
+      amountToFreeShipping: 0,
+      freeShippingProgress: 0,
+      shippingReason: 'empty',
+    };
+  }
+
+  const itemClasses = items.map((item) =>
+    resolveItemShippingClass(item, item?.selectedSize || item?.size || item?.variantId)
+  );
+  const isDigitalOnly = itemClasses.length > 0 && itemClasses.every((c) => c === 'digital');
+
+  if (isDigitalOnly && bandSettings.digital_only_free !== false) {
+    return {
+      shippingFee: 0,
+      appliedSurcharge: 0,
+      isDigitalOnly: true,
+      amountToFreeShipping: 0,
+      freeShippingProgress: 100,
+      shippingReason: 'digital_only_free',
+    };
+  }
+
+  if (promoFreeShipping) {
+    return {
+      shippingFee: 0,
+      appliedSurcharge: 0,
+      isDigitalOnly,
+      amountToFreeShipping: 0,
+      freeShippingProgress: 100,
+      shippingReason: 'promo_free_shipping',
+    };
+  }
+
+  const hasHeavy = itemClasses.includes('heavy');
+  const hasStandard = itemClasses.includes('standard');
+  const heavySurcharge = hasHeavy ? Math.max(0, Number(bandSettings.heavy_vinyl_hoodie_surcharge) || 0) : 0;
+  const standardSurcharge = hasStandard ? Math.max(0, Number(bandSettings.standard_cd_tape_surcharge) || 0) : 0;
+  const appliedSurcharge = heavySurcharge + standardSurcharge;
+
+  const freeEnabled = bandSettings.free_shipping_enabled !== false;
+  const threshold = Math.max(0, Number(bandSettings.free_shipping_threshold) || 0);
+  const qualifiesDomesticFree = !isInternational && freeEnabled && threshold > 0 && subtotal >= threshold;
+
+  if (qualifiesDomesticFree) {
+    return {
+      shippingFee: 0,
+      appliedSurcharge: 0,
+      isDigitalOnly,
+      amountToFreeShipping: 0,
+      freeShippingProgress: 100,
+      shippingReason: 'free_threshold_unlocked',
+    };
+  }
+
+  if (subtotal <= 0 && !isDigitalOnly) {
+    // Allow zero-subtotal shipping only when digital_only_free is explicitly disabled
+    return {
+      shippingFee: 0,
+      appliedSurcharge: 0,
+      isDigitalOnly,
+      amountToFreeShipping: freeEnabled ? threshold : 0,
+      freeShippingProgress: 0,
+      shippingReason: 'empty',
+    };
+  }
+
+  const baseRate = isInternational
+    ? Math.max(0, Number(bandSettings.international_flat) || 0)
+    : Math.max(0, Number(bandSettings.base_flat_rate) || 0);
+
+  const amountToFreeShipping =
+    !isInternational && freeEnabled && threshold > 0 ? Math.max(0, threshold - subtotal) : 0;
+  const freeShippingProgress =
+    !isInternational && freeEnabled && threshold > 0
+      ? Math.min(100, Math.round((subtotal / Math.max(1, threshold)) * 100))
+      : 0;
+
+  return {
+    shippingFee: Number((baseRate + appliedSurcharge).toFixed(2)),
+    appliedSurcharge,
+    isDigitalOnly,
+    amountToFreeShipping,
+    freeShippingProgress,
+    shippingReason: isInternational ? 'international_flat' : 'band_rules_flat',
+  };
+}
+
+export function calculateCartShipping(
+  cartItems: any[],
+  options: CalculateCartShippingOptions = {}
+) {
+  return calculateCartShippingBreakdown(
+    cartItems,
+    options.fulfillmentMap || {},
+    options.currency,
+    options
+  );
+}
+
+export async function calculateCartShippingWithCarrier(
+  cartItems: any[],
+  options: CalculateCartShippingOptions & { shippingAddress?: Record<string, any> } = {}
+): Promise<
+  ReturnType<typeof calculateCartShippingBreakdown> & {
+    carrierQuotesByBand: Record<string, ShippingRateQuote[]>;
+  }
+> {
+  const breakdown = calculateCartShipping(cartItems, options);
+  const carrierQuotesByBand: Record<string, ShippingRateQuote[]> = {};
+
+  for (const group of breakdown.groups) {
+    const providerId = String(group.bandSettings.carrier_provider || 'flat_rules');
+    const customProvider = carrierProviderRegistry.get(providerId);
+    if (customProvider && !group.isDigitalOnly && group.fulfillment.mode !== 'booth_pickup') {
+      try {
+        const quotes = await customProvider.calculateRates({
+          bandId: group.bandId,
+          bandName: group.bandName,
+          currency: group.currency,
+          subtotal: group.subtotal,
+          items: group.items,
+          bandSettings: group.bandSettings,
+          isInternational: group.isInternational,
+          shippingAddress: options.shippingAddress,
+        });
+        if (Array.isArray(quotes) && quotes.length > 0) {
+          carrierQuotesByBand[group.bandKey] = quotes;
+          continue;
+        }
+      } catch {
+        // fallback cleanly to deterministic rules engine
+      }
+    }
+
+    carrierQuotesByBand[group.bandKey] = [
+      {
+        provider: providerId,
+        serviceLabel:
+          group.shippingReason === 'digital_only_free'
+            ? 'Instant Digital Delivery'
+            : group.fulfillment.mode === 'booth_pickup'
+              ? 'Merch Booth Pickup'
+              : group.isInternational
+                ? 'International Flat Rate'
+                : 'Band Standard Flat Rate',
+        amount: group.shippingFee,
+      },
+    ];
+  }
+
+  return {
+    ...breakdown,
+    carrierQuotesByBand,
+  };
 }
 
 export function calculateCartShippingBreakdown(
   cartItems: any[],
   fulfillmentMap: CartFulfillmentMap = {},
-  currency?: string | null
+  currency?: string | null,
+  options?: CalculateCartShippingOptions
 ): {
   groups: BandCartGroupSummary[];
   subtotal: number;
@@ -828,18 +1553,20 @@ export function calculateCartShippingBreakdown(
 } {
   const fallbackCurrency = String(currency || 'USD').trim().toUpperCase() || 'USD';
   const currencySet = new Set<string>();
-  const map = new Map<string, { displayName: string; items: any[]; currency?: string }>();
+  const map = new Map<string, { displayName: string; bandId?: string; items: any[]; currency?: string }>();
   (cartItems || []).forEach((item) => {
     const itemCur = item?.currency ? String(item.currency).trim().toUpperCase() : '';
     if (itemCur) currencySet.add(itemCur);
     const displayName = String(item?.bandName || item?.seller || item?.brand || 'Nexus Merchant').trim();
     const key = normalizeBandKey(displayName);
+    const itemBandId = item?.bandId || item?.band_id ? String(item.bandId || item.band_id) : undefined;
     const existing = map.get(key);
     if (existing) {
       existing.items.push(item);
       if (!existing.currency && itemCur) existing.currency = itemCur;
+      if (!existing.bandId && itemBandId) existing.bandId = itemBandId;
     } else {
-      map.set(key, { displayName, items: [item], currency: itemCur || undefined });
+      map.set(key, { displayName, bandId: itemBandId, items: [item], currency: itemCur || undefined });
     }
   });
 
@@ -853,60 +1580,62 @@ export function calculateCartShippingBreakdown(
 
   map.forEach((group, bandKey) => {
     const groupCurrency = group.currency || primaryCurrency;
-    const { freeThreshold, flatRate } = getCurrencyShippingDefaults(groupCurrency);
+    const matchedBand = findBandForCartGroup(group.items, group.displayName, options?.bands);
+    const resolvedBandId = group.bandId || (matchedBand?.id ? String(matchedBand.id) : undefined);
+
+    const overrideSettings =
+      (resolvedBandId && options?.bandSettingsByBand?.[resolvedBandId]) ||
+      options?.bandSettingsByBand?.[bandKey] ||
+      options?.bandSettingsByBand?.[group.displayName] ||
+      undefined;
+
+    const bandSettings = resolveBandShippingSettings(
+      resolvedBandId,
+      overrideSettings
+        ? { ...(matchedBand || {}), shipping_settings: { ...(matchedBand?.shipping_settings || {}), ...overrideSettings } }
+        : matchedBand,
+      groupCurrency
+    );
+
     const bandSubtotal = group.items.reduce(
       (acc, item) => acc + (Number(item.price) || 0) * (Number(item.quantity) || 1),
       0
     );
     const choice: FulfillmentChoice = fulfillmentMap[bandKey] || { mode: 'ship' };
-    const isAllClosetP2P =
-      group.items.length > 0 &&
-      group.items.every((item) => item?.sourceTable === 'user_marketplace_items');
-    const closetShippingTotal = group.items.reduce((acc, item) => {
-      if (item?.sourceTable !== 'user_marketplace_items') return acc;
-      if (String(item?.shippingScope || item?.shipping_scope || '') === 'Local Pick-up Only') {
-        return acc;
-      }
-      const explicitShip = Number(item?.shippingPrice ?? item?.shipping_price ?? 0);
-      return acc + (Number.isFinite(explicitShip) && explicitShip > 0 ? explicitShip : 0);
-    }, 0);
+    const isInternational = Boolean(options?.isInternational);
 
-    const qualifiesFreeShipping = isAllClosetP2P
-      ? closetShippingTotal === 0
-      : bandSubtotal >= freeThreshold;
-    const shippingFee =
-      choice.mode === 'booth_pickup'
-        ? 0
-        : isAllClosetP2P
-        ? closetShippingTotal
-        : qualifiesFreeShipping
-        ? 0
-        : bandSubtotal > 0
-        ? flatRate
-        : 0;
-    const amountToFreeShipping =
-      choice.mode === 'booth_pickup' || isAllClosetP2P
-        ? 0
-        : Math.max(0, freeThreshold - bandSubtotal);
-    const freeShippingProgress =
-      choice.mode === 'booth_pickup' || isAllClosetP2P
-        ? 100
-        : Math.min(100, Math.round((bandSubtotal / Math.max(1, freeThreshold)) * 100));
+    const calc = calculateBandGroupShipping({
+      items: group.items,
+      subtotal: bandSubtotal,
+      currency: groupCurrency,
+      fulfillment: choice,
+      bandSettings,
+      isInternational,
+      promoFreeShipping: options?.promoFreeShipping,
+    });
 
     subtotal += bandSubtotal;
-    shippingTotal += shippingFee;
+    shippingTotal += calc.shippingFee;
 
     groups.push({
       bandName: group.displayName,
       bandKey,
+      bandId: resolvedBandId,
       currency: groupCurrency,
-      freeThreshold,
+      freeThreshold: bandSettings.free_shipping_threshold,
+      freeShippingEnabled: bandSettings.free_shipping_enabled,
+      digitalOnlyFree: bandSettings.digital_only_free,
+      isDigitalOnly: calc.isDigitalOnly,
+      isInternational,
+      appliedSurcharge: calc.appliedSurcharge,
+      bandSettings,
       items: group.items,
       subtotal: bandSubtotal,
       fulfillment: choice,
-      shippingFee,
-      amountToFreeShipping,
-      freeShippingProgress,
+      shippingFee: calc.shippingFee,
+      amountToFreeShipping: calc.amountToFreeShipping,
+      freeShippingProgress: calc.freeShippingProgress,
+      shippingReason: calc.shippingReason,
     });
   });
 
@@ -1391,7 +2120,7 @@ export function commitShopPurchaseToCollections(params: {
   }
 }
 
-export interface BandStorefrontSettings {
+export interface BandStorefrontSettings extends Partial<BandShippingSettings> {
   freeShippingThreshold?: number;
   flatShippingRate?: number;
   taxRate?: number;
@@ -1402,44 +2131,164 @@ export function getBandStorefrontConfigKey(bandId?: string | null): string {
   return cleanId ? `nexus_core_${cleanId}_storefront_config` : 'nexus_core_storefront_config';
 }
 
+function readRawStoredBandConfig(bandId?: string | null): Record<string, any> {
+  if (typeof window === 'undefined' || !bandId) return {};
+  try {
+    const raw = localStorage.getItem(getBandStorefrontConfigKey(bandId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function pickFiniteNonNegativeNumber(...candidates: unknown[]): number | undefined {
+  for (const val of candidates) {
+    if (val === undefined || val === null || val === '') continue;
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 0) return num;
+  }
+  return undefined;
+}
+
+function pickBooleanValue(...candidates: unknown[]): boolean | undefined {
+  for (const val of candidates) {
+    if (typeof val === 'boolean') return val;
+  }
+  return undefined;
+}
+
 export function readBandStorefrontConfig(
   bandId?: string | null,
   fallbackBand?: any
 ): BandStorefrontSettings {
-  const bandMeta = fallbackBand?.storefront_config || fallbackBand?.metadata?.storefront || {};
-  let stored: BandStorefrontSettings = {};
-  if (typeof window !== 'undefined' && bandId) {
-    try {
-      const raw = localStorage.getItem(getBandStorefrontConfigKey(bandId));
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          stored = parsed;
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }
-
-  const pickFiniteNonNegative = (a: unknown, b: unknown): number | undefined => {
-    const numA = a !== undefined && a !== null && a !== '' ? Number(a) : NaN;
-    if (Number.isFinite(numA) && numA >= 0) return numA;
-    const numB = b !== undefined && b !== null && b !== '' ? Number(b) : NaN;
-    if (Number.isFinite(numB) && numB >= 0) return numB;
-    return undefined;
-  };
+  const bandMeta =
+    fallbackBand?.shipping_settings ||
+    fallbackBand?.storefront_config ||
+    fallbackBand?.metadata?.storefront ||
+    {};
+  const stored = readRawStoredBandConfig(bandId);
 
   return {
-    freeShippingThreshold: pickFiniteNonNegative(
+    freeShippingThreshold: pickFiniteNonNegativeNumber(
       stored.freeShippingThreshold,
-      bandMeta.freeShippingThreshold
+      stored.free_shipping_threshold,
+      bandMeta.freeShippingThreshold,
+      bandMeta.free_shipping_threshold
     ),
-    flatShippingRate: pickFiniteNonNegative(
+    flatShippingRate: pickFiniteNonNegativeNumber(
       stored.flatShippingRate,
-      bandMeta.flatShippingRate
+      stored.base_flat_rate,
+      bandMeta.flatShippingRate,
+      bandMeta.base_flat_rate
     ),
-    taxRate: pickFiniteNonNegative(stored.taxRate, bandMeta.taxRate),
+    taxRate: pickFiniteNonNegativeNumber(
+      stored.taxRate,
+      stored.tax_rate,
+      bandMeta.taxRate,
+      bandMeta.tax_rate
+    ),
+  };
+}
+
+export function resolveBandShippingSettings(
+  bandId?: string | null,
+  fallbackBand?: any,
+  currency?: string | null
+): BandShippingSettings {
+  const defaults = getCurrencyShippingDefaults(currency || fallbackBand?.default_currency);
+  const stored = readRawStoredBandConfig(bandId);
+  const bandShipping = fallbackBand?.shipping_settings || {};
+  const bandStorefront = fallbackBand?.storefront_config || fallbackBand?.metadata?.storefront || {};
+
+  const baseFlatRate =
+    pickFiniteNonNegativeNumber(
+      stored.base_flat_rate,
+      stored.flatShippingRate,
+      bandShipping.base_flat_rate,
+      bandShipping.flatShippingRate,
+      bandStorefront.base_flat_rate,
+      bandStorefront.flatShippingRate
+    ) ?? defaults.flatRate;
+
+  const freeThreshold =
+    pickFiniteNonNegativeNumber(
+      stored.free_shipping_threshold,
+      stored.freeShippingThreshold,
+      bandShipping.free_shipping_threshold,
+      bandShipping.freeShippingThreshold,
+      bandStorefront.free_shipping_threshold,
+      bandStorefront.freeShippingThreshold
+    ) ?? defaults.freeThreshold;
+
+  const freeShippingEnabled =
+    pickBooleanValue(
+      stored.free_shipping_enabled,
+      bandShipping.free_shipping_enabled,
+      bandStorefront.free_shipping_enabled
+    ) ?? true;
+
+  const digitalOnlyFree =
+    pickBooleanValue(
+      stored.digital_only_free,
+      bandShipping.digital_only_free,
+      bandStorefront.digital_only_free
+    ) ?? true;
+
+  const standardSurcharge =
+    pickFiniteNonNegativeNumber(
+      stored.standard_cd_tape_surcharge,
+      bandShipping.standard_cd_tape_surcharge,
+      bandStorefront.standard_cd_tape_surcharge
+    ) ?? 0;
+
+  const heavySurcharge =
+    pickFiniteNonNegativeNumber(
+      stored.heavy_vinyl_hoodie_surcharge,
+      stored.heavy_surcharge,
+      bandShipping.heavy_vinyl_hoodie_surcharge,
+      bandShipping.heavy_surcharge,
+      bandStorefront.heavy_vinyl_hoodie_surcharge,
+      bandStorefront.heavy_surcharge
+    ) ?? 0;
+
+  const internationalFlat =
+    pickFiniteNonNegativeNumber(
+      stored.international_flat,
+      bandShipping.international_flat,
+      bandStorefront.international_flat
+    ) ?? Math.round(defaults.flatRate * 3 * 100) / 100;
+
+  const carrierProvider = String(
+    stored.carrier_provider ||
+      bandShipping.carrier_provider ||
+      bandStorefront.carrier_provider ||
+      'flat_rules'
+  );
+
+  const taxRate =
+    pickFiniteNonNegativeNumber(
+      stored.tax_rate,
+      stored.taxRate,
+      bandShipping.tax_rate,
+      bandShipping.taxRate,
+      bandStorefront.tax_rate,
+      bandStorefront.taxRate
+    ) ?? 0;
+
+  return {
+    base_flat_rate: baseFlatRate,
+    free_shipping_threshold: freeThreshold,
+    free_shipping_enabled: freeShippingEnabled,
+    digital_only_free: digitalOnlyFree,
+    standard_cd_tape_surcharge: standardSurcharge,
+    heavy_vinyl_hoodie_surcharge: heavySurcharge,
+    international_flat: internationalFlat,
+    carrier_provider: carrierProvider,
+    tax_rate: taxRate,
   };
 }
 
@@ -1447,37 +2296,209 @@ export function writeBandStorefrontConfig(
   bandId: string,
   config: BandStorefrontSettings
 ): BandStorefrontSettings {
+  const existing = readRawStoredBandConfig(bandId);
   const sanitized: BandStorefrontSettings = {};
-  if (
-    config.freeShippingThreshold !== undefined &&
-    Number.isFinite(Number(config.freeShippingThreshold)) &&
-    Number(config.freeShippingThreshold) >= 0
-  ) {
-    sanitized.freeShippingThreshold = Number(config.freeShippingThreshold);
+  const mergedForStorage: Record<string, any> = { ...existing };
+
+  const threshold = pickFiniteNonNegativeNumber(config.freeShippingThreshold, config.free_shipping_threshold);
+  if (threshold !== undefined) {
+    sanitized.freeShippingThreshold = threshold;
+    mergedForStorage.freeShippingThreshold = threshold;
+    mergedForStorage.free_shipping_threshold = threshold;
   }
-  if (
-    config.flatShippingRate !== undefined &&
-    Number.isFinite(Number(config.flatShippingRate)) &&
-    Number(config.flatShippingRate) >= 0
-  ) {
-    sanitized.flatShippingRate = Number(config.flatShippingRate);
+
+  const flat = pickFiniteNonNegativeNumber(config.flatShippingRate, config.base_flat_rate);
+  if (flat !== undefined) {
+    sanitized.flatShippingRate = flat;
+    mergedForStorage.flatShippingRate = flat;
+    mergedForStorage.base_flat_rate = flat;
   }
-  if (
-    config.taxRate !== undefined &&
-    Number.isFinite(Number(config.taxRate)) &&
-    Number(config.taxRate) >= 0
-  ) {
-    sanitized.taxRate = Number(config.taxRate);
+
+  const tax = pickFiniteNonNegativeNumber(config.taxRate, config.tax_rate);
+  if (tax !== undefined) {
+    sanitized.taxRate = tax;
+    mergedForStorage.taxRate = tax;
+    mergedForStorage.tax_rate = tax;
+  }
+
+  if (typeof config.free_shipping_enabled === 'boolean') {
+    sanitized.free_shipping_enabled = config.free_shipping_enabled;
+    mergedForStorage.free_shipping_enabled = config.free_shipping_enabled;
+  }
+  if (typeof config.digital_only_free === 'boolean') {
+    sanitized.digital_only_free = config.digital_only_free;
+    mergedForStorage.digital_only_free = config.digital_only_free;
+  }
+  const stdSurcharge = pickFiniteNonNegativeNumber(config.standard_cd_tape_surcharge);
+  if (stdSurcharge !== undefined) {
+    sanitized.standard_cd_tape_surcharge = stdSurcharge;
+    mergedForStorage.standard_cd_tape_surcharge = stdSurcharge;
+  }
+  const hvySurcharge = pickFiniteNonNegativeNumber(
+    config.heavy_vinyl_hoodie_surcharge,
+    config.heavy_surcharge
+  );
+  if (hvySurcharge !== undefined) {
+    sanitized.heavy_vinyl_hoodie_surcharge = hvySurcharge;
+    mergedForStorage.heavy_vinyl_hoodie_surcharge = hvySurcharge;
+    mergedForStorage.heavy_surcharge = hvySurcharge;
+  }
+  const intlFlat = pickFiniteNonNegativeNumber(config.international_flat);
+  if (intlFlat !== undefined) {
+    sanitized.international_flat = intlFlat;
+    mergedForStorage.international_flat = intlFlat;
+  }
+  if (config.carrier_provider) {
+    sanitized.carrier_provider = String(config.carrier_provider);
+    mergedForStorage.carrier_provider = String(config.carrier_provider);
   }
 
   if (typeof window !== 'undefined' && bandId) {
     try {
-      localStorage.setItem(getBandStorefrontConfigKey(bandId), JSON.stringify(sanitized));
+      localStorage.setItem(getBandStorefrontConfigKey(bandId), JSON.stringify(mergedForStorage));
     } catch {
       // ignore quota errors
     }
   }
   return sanitized;
+}
+
+export async function saveBandShippingSettingsToSupabase(
+  bandId: string,
+  config: Partial<BandShippingSettings> & BandStorefrontSettings,
+  currency?: string | null
+): Promise<{
+  savedLocally: boolean;
+  syncedRemote: boolean;
+  settings: BandShippingSettings;
+}> {
+  const cleanBandId = String(bandId || '').trim();
+  const normalizedSettings: BandShippingSettings = {
+    base_flat_rate:
+      pickFiniteNonNegativeNumber(config.base_flat_rate, config.flatShippingRate) ??
+      getCurrencyShippingDefaults(currency).flatRate,
+    free_shipping_threshold:
+      pickFiniteNonNegativeNumber(config.free_shipping_threshold, config.freeShippingThreshold) ??
+      getCurrencyShippingDefaults(currency).freeThreshold,
+    free_shipping_enabled: config.free_shipping_enabled !== false,
+    digital_only_free: config.digital_only_free !== false,
+    standard_cd_tape_surcharge:
+      pickFiniteNonNegativeNumber(config.standard_cd_tape_surcharge) ?? 0,
+    heavy_vinyl_hoodie_surcharge:
+      pickFiniteNonNegativeNumber(config.heavy_vinyl_hoodie_surcharge) ?? 0,
+    international_flat:
+      pickFiniteNonNegativeNumber(config.international_flat) ??
+      Math.round(getCurrencyShippingDefaults(currency).flatRate * 3 * 100) / 100,
+    carrier_provider: String(config.carrier_provider || 'flat_rules'),
+    tax_rate: pickFiniteNonNegativeNumber(config.tax_rate, config.taxRate) ?? 0,
+  };
+
+  if (cleanBandId) {
+    writeBandStorefrontConfig(cleanBandId, {
+      ...normalizedSettings,
+      flatShippingRate: normalizedSettings.base_flat_rate,
+      freeShippingThreshold: normalizedSettings.free_shipping_threshold,
+      taxRate: normalizedSettings.tax_rate,
+    });
+  }
+
+  // Patch only shipping/storefront JSON fields in cached local band objects — never overwrite other columns
+  if (typeof window !== 'undefined' && cleanBandId) {
+    try {
+      const patchBandObj = (b: any) =>
+        b && String(b.id || '') === cleanBandId
+          ? {
+              ...b,
+              shipping_settings: normalizedSettings,
+              storefront_config: {
+                ...(b.storefront_config || {}),
+                ...normalizedSettings,
+                flatShippingRate: normalizedSettings.base_flat_rate,
+                freeShippingThreshold: normalizedSettings.free_shipping_threshold,
+                taxRate: normalizedSettings.tax_rate,
+              },
+            }
+          : b;
+
+      const activeRaw = localStorage.getItem('nexus_active_band');
+      if (activeRaw) {
+        const parsed = JSON.parse(activeRaw);
+        if (parsed && String(parsed.id || '') === cleanBandId) {
+          localStorage.setItem('nexus_active_band', JSON.stringify(patchBandObj(parsed)));
+        }
+      }
+
+      ['nexus_registered_bands', 'nexus_community_bands_v2'].forEach((k) => {
+        const listRaw = localStorage.getItem(k);
+        if (!listRaw) return;
+        const parsedList = JSON.parse(listRaw);
+        if (Array.isArray(parsedList)) {
+          localStorage.setItem(k, JSON.stringify(parsedList.map(patchBandObj)));
+        }
+      });
+    } catch {
+      // non-blocking cache patch
+    }
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent('nexus_band_shipping_updated', {
+          detail: { bandId: cleanBandId, settings: normalizedSettings },
+        })
+      );
+    } catch {
+      // ignore event error
+    }
+  }
+
+  let syncedRemote = false;
+  if (cleanBandId) {
+    try {
+      const sb = getSupabase('band');
+      if (sb) {
+        const storefrontMirror = {
+          ...normalizedSettings,
+          flatShippingRate: normalizedSettings.base_flat_rate,
+          freeShippingThreshold: normalizedSettings.free_shipping_threshold,
+          taxRate: normalizedSettings.tax_rate,
+        };
+        const { error: dualErr } = await sb
+          .from('bands')
+          .update({
+            shipping_settings: normalizedSettings,
+            storefront_config: storefrontMirror,
+          })
+          .eq('id', cleanBandId);
+
+        if (!dualErr) {
+          syncedRemote = true;
+        } else {
+          // Partial resilience: if one JSON column is missing in Postgres schema, try each individually
+          const { error: shipErr } = await sb
+            .from('bands')
+            .update({ shipping_settings: normalizedSettings })
+            .eq('id', cleanBandId);
+          if (!shipErr) {
+            syncedRemote = true;
+          } else {
+            const { error: storeErr } = await sb
+              .from('bands')
+              .update({ storefront_config: storefrontMirror })
+              .eq('id', cleanBandId);
+            if (!storeErr) syncedRemote = true;
+          }
+        }
+      }
+    } catch {
+      syncedRemote = false;
+    }
+  }
+
+  return {
+    savedLocally: Boolean(cleanBandId),
+    syncedRemote,
+    settings: normalizedSettings,
+  };
 }
 
 export function buildBandPublicStorefrontUrl(

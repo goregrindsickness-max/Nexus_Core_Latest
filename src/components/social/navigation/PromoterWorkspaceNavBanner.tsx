@@ -7,6 +7,7 @@ import {
   Flame,
   ShoppingCart,
   Globe,
+  Settings,
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
@@ -100,10 +101,19 @@ export function PromoterWorkspaceNavBanner({
           </div>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-wider hidden sm:inline-block">
             {isExpanded ? 'Active: SOCIAL' : 'Workspace Switcher'}
           </span>
+          <button
+            type="button"
+            onClick={() => handleNavClick('SETTINGS')}
+            aria-label="Open Promoter Settings"
+            title="Promoter Settings"
+            className="p-1 rounded-md bg-zinc-900/80 hover:bg-zinc-800 border border-yellow-500/25 hover:border-amber-400/70 text-zinc-400 hover:text-amber-300 transition-all cursor-pointer flex items-center justify-center"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={toggleExpanded}

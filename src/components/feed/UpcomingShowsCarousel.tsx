@@ -268,11 +268,11 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                   : 'text-zinc-500'
               }`}
             >
-              Upcoming Shows & Tours Near You
+              Upcoming Shows
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 pr-5 sm:pr-0">
             {onOpenMapModal && (
               <button
                 type="button"
@@ -281,7 +281,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                   onOpenMapModal();
                 }}
                 className={`inline-flex items-center gap-0.5 text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
-                  isLabel
+                  isLabel || isPromoter
                     ? 'text-amber-400/90 hover:text-amber-300'
                     : 'text-cyan-400/85 hover:text-cyan-300'
                 }`}
@@ -299,19 +299,19 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
           </div>
         </div>
 
-        <div className="px-4 mb-2.5 flex items-center justify-between gap-2.5">
+        <div className="pl-4 pr-9 sm:px-4 mb-2.5 flex items-center justify-between gap-2">
           {availableCities.length > 0 ? (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex-1 flex items-center bg-zinc-900/90 border border-amber-500/50 hover:border-amber-400 rounded-lg px-2.5 py-1.5 text-[11px] font-mono font-bold text-amber-300 shadow-sm transition-all min-w-0"
+              className="flex-1 max-w-[230px] sm:max-w-none flex items-center bg-zinc-900/90 border border-amber-500/50 hover:border-amber-400 rounded-lg px-2 py-1.5 text-[11px] font-mono font-bold text-amber-300 shadow-sm transition-all min-w-0"
             >
               <select
                 value={selectedCity}
                 onChange={(e) => setSelectedCity(e.target.value)}
-                className="w-full bg-transparent text-amber-300 font-mono font-bold focus:outline-none cursor-pointer text-[11px] truncate"
+                className="w-full bg-transparent text-amber-300 font-mono font-bold focus:outline-none cursor-pointer text-[10.5px] sm:text-[11px] truncate"
               >
                 <option value="ALL" className="bg-zinc-950 text-white">
-                  📍 Nearest to You (GPS Default) • {uniqueLiveEvents.length} Featured / {allValidUpcomingGigs.length} Total Dates
+                  📍 Nearest to You • {uniqueLiveEvents.length} Featured / {allValidUpcomingGigs.length} Dates
                 </option>
                 {availableCities.map(c => (
                   <option key={c} value={c} className="bg-zinc-950 text-white">
@@ -331,9 +331,11 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                 e.stopPropagation();
                 onOpenShowCreator();
               }}
-              className={`shrink-0 min-h-[40px] inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-[11px] font-mono font-black uppercase tracking-wider text-black transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[40px] inline-flex items-center gap-1 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[10.5px] sm:text-[11px] font-mono font-black uppercase tracking-wider text-black transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
                 isLabel
                   ? 'bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 border border-amber-400/70 shadow-[0_0_14px_rgba(249,115,22,0.35)]'
+                  : isPromoter
+                  ? 'bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 border border-yellow-300/80 shadow-[0_0_14px_rgba(245,158,11,0.32)]'
                   : 'bg-[#00ffcc] hover:bg-[#33ffd6] border border-[#00ffcc] shadow-[0_0_14px_rgba(0,255,204,0.32)]'
               }`}
             >

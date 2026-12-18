@@ -94,6 +94,7 @@ export type GuestPassTier =
 
 export interface GuestListItem {
   id: string;
+  show_id?: string;
   band_id?: string;
   name: string;
   additional_count: number; // e.g., 0, 1, 2, 3, 4
@@ -101,6 +102,9 @@ export interface GuestListItem {
   phone?: string;
   access_type?: GuestPassTier;
   added_by?: string;
+  pass_token?: string;
+  pass_sent_at?: string;
+  status?: 'pending' | 'sent' | 'checked_in' | string;
   checked_in?: boolean;
   checked_in_at?: string;
   confirmed_sent?: boolean;
@@ -223,13 +227,16 @@ export interface Show {
   tm_executive_notes?: string;
 
   // Promoter Workflow Enhancements: Date Holds, Day Sheets, Promo Embargo & Settlements
-  hold_tier?: '1st Hold' | '2nd Hold' | 'Challenge Hold' | string;
+  hold_tier?: '1st Hold' | '2nd Hold' | '3rd Hold' | 'Challenge Hold' | string;
   hold_expires_at?: string;
   hold_agent_band?: string;
   visibility?: 'private' | 'scheduled' | 'announced';
   announce_at?: string | null;
   announced_post_id?: string;
   day_sheet?: any;
+  guest_list_data?: any;
+  advancing_data?: any;
+  door_walkup_data?: any;
   day_sheet_pushed_at?: string;
   settlement_data?: any;
   lineup?: any[];
@@ -239,6 +246,32 @@ export interface SupportBand {
   name: string;
   start_time?: string;
   end_time?: string;
+}
+
+export type ShippingClass = 'digital' | 'standard' | 'heavy';
+
+export type ReleaseVariantFormat = 'Digital' | 'CD' | 'Cassette' | 'Vinyl';
+
+export interface ReleaseVariant {
+  id: string;
+  format: ReleaseVariantFormat | string;
+  label?: string; // e.g., "Standard Black", "Blood Splatter", "2xLP"
+  price: number;
+  stock: number | null; // null = unlimited (Digital)
+  shipping_class: ShippingClass;
+  enabled: boolean;
+}
+
+export interface BandShippingSettings {
+  base_flat_rate: number;
+  free_shipping_threshold: number;
+  free_shipping_enabled: boolean;
+  digital_only_free: boolean;
+  standard_cd_tape_surcharge: number;
+  heavy_vinyl_hoodie_surcharge: number;
+  international_flat: number;
+  carrier_provider?: 'flat_rules' | 'shippo' | 'easypost' | string;
+  tax_rate?: number;
 }
 
 export interface InventoryItem {
@@ -263,7 +296,18 @@ export interface InventoryItem {
   barcode?: string;
   unit_weight?: string;
   package_type?: string;
-  variants?: { id: string; size: string; stock: string }[];
+  shipping_class?: ShippingClass;
+  variants?: {
+    id: string;
+    size: string;
+    stock: string | number | null;
+    format?: string;
+    label?: string;
+    price?: number;
+    shipping_class?: ShippingClass;
+    enabled?: boolean;
+    is_unlimited?: boolean;
+  }[];
   client_id?: string;
   is_synced?: boolean;
 }
@@ -339,6 +383,8 @@ export interface StagedDistroItem {
   visibility_status: boolean;
   owner_type?: 'ARTIST' | 'LABEL';
   owner_id?: string;
+  shipping_class?: ShippingClass;
+  variants?: ReleaseVariant[] | any[];
 }
 
 export interface InventoryAudit {
@@ -731,6 +777,7 @@ export interface UserProfile {
   preferred_currency?: string;
   distance_unit?: 'mi' | 'km' | string;
   time_format?: '12h' | '24h' | string;
+  date_format?: 'MM/DD/YYYY' | 'DD/MM/YYYY' | string;
   timezone?: string;
 }
 
@@ -890,11 +937,16 @@ export interface Band {
   default_currency?: string;
   distance_unit?: 'mi' | 'km' | string;
   time_format?: '12h' | '24h' | string;
+  date_format?: 'MM/DD/YYYY' | 'DD/MM/YYYY' | string;
   timezone?: string;
 
   // Per-band VIP Club offer configuration
   vip_welcome_discount_pct?: number;
   vip_lifetime_discount_pct?: number;
+
+  // Per-band Shop shipping rules & storefront configuration
+  shipping_settings?: Partial<BandShippingSettings> | null;
+  storefront_config?: Record<string, any> | null;
 }
 
 export interface TechRiderInputChannel {
@@ -1036,6 +1088,7 @@ export interface StorefrontTicketItem {
   lowStockThreshold?: number; // low stock trigger limit
   comped?: number;
   printed?: number;
+  includedMerch?: string[];
 }
 
 export interface EventLineup {
@@ -1061,12 +1114,15 @@ export interface EventLineup {
   dates?: string[];
   duration_days?: number;
   curfew_time?: string;
-  hold_tier?: '1st Hold' | '2nd Hold' | 'Challenge Hold' | string;
+  hold_tier?: '1st Hold' | '2nd Hold' | '3rd Hold' | 'Challenge Hold' | string;
   hold_expires_at?: string;
   hold_agent_band?: string;
   visibility?: 'private' | 'scheduled' | 'announced';
   announce_at?: string | null;
   announced_post_id?: string;
+  guest_list_data?: any;
+  advancing_data?: any;
+  door_walkup_data?: any;
   is_published?: boolean;
   publication_status?: string;
   day_sheet?: any;
@@ -1076,6 +1132,8 @@ export interface EventLineup {
   city?: string;
   state_province?: string;
   venue_address?: string;
+  currency?: string;
+  settlement_currency?: string;
 }
 
 export interface BankItem {
@@ -1222,6 +1280,10 @@ export interface Offer {
   wifi_network?: string;
   deal_type?: 'flat_guarantee' | 'door_split' | 'guarantee_vs_split';
   door_split_percentage?: number;
+  vat_gst_percent?: number;
+  withholding_tax_percent?: number;
+  performance_rights_fee?: number;
+  performance_rights_society?: string;
   counter_history?: Array<{
     id: string;
     actor: 'promoter' | 'band';
@@ -1231,15 +1293,17 @@ export interface Offer {
   }>;
 }
 
-export type SubscriptionTier = 'free_for_life' | 'power_user_pro' | 'enterprise_circuit' | 'touring_pro' | 'touring_pro_plus' | 'per_show' | 'per_tour' | 'local_booking_agent' | 'regional_talent_buyer' | 'enterprise_network' | 'single_festival_pass';
+export type SubscriptionTier = 'free_for_life' | 'power_user_pro' | 'enterprise_circuit' | 'touring_pro' | 'touring_pro_plus' | 'per_show' | 'per_tour' | 'local_booking_agent' | 'regional_talent_buyer' | 'promoter_power' | 'enterprise_network' | 'promoter_enterprise' | 'single_festival_pass';
 
 export const BILLING_TIER_LIMITS = {
   free_for_life: { maxVenues: Infinity, price: 0, label: 'FREE FOR LIFE' },
-  power_user_pro: { maxVenues: Infinity, price: 89, label: 'POWER USER PRO' },
-  enterprise_circuit: { maxVenues: Infinity, price: 249, label: 'ENTERPRISE CIRCUIT' },
-  local_booking_agent: { maxVenues: Infinity, price: 29.99, label: 'LOCAL BOOKING AGENT' },
-  regional_talent_buyer: { maxVenues: Infinity, price: 74.99, label: 'REGIONAL TALENT BUYER' },
-  enterprise_network: { maxVenues: Infinity, price: 149.99, label: 'ENTERPRISE NETWORK' }
+  power_user_pro: { maxVenues: Infinity, price: 49, label: 'POWER USER PRO' },
+  enterprise_circuit: { maxVenues: Infinity, price: 99, label: 'ENTERPRISE CIRCUIT' },
+  local_booking_agent: { maxVenues: Infinity, price: 19.99, retailPrice: 29.99, label: 'LOCAL BOOKING AGENT' },
+  regional_talent_buyer: { maxVenues: Infinity, price: 49, retailPrice: 89, label: 'REGIONAL TALENT BUYER' },
+  promoter_power: { maxVenues: Infinity, price: 49, retailPrice: 89, label: 'REGIONAL TALENT BUYER' },
+  enterprise_network: { maxVenues: Infinity, price: 99, retailPrice: 249, label: 'ENTERPRISE NETWORK' },
+  promoter_enterprise: { maxVenues: Infinity, price: 99, retailPrice: 249, label: 'ENTERPRISE NETWORK' }
 };
 
 export interface ProfileBillingMetadata {

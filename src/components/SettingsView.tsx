@@ -74,6 +74,7 @@ import {
   CurrencyCode,
   DistanceUnit,
   TimeFormat,
+  DateFormat,
   LocalePreferences,
   formatCurrency,
   useLocalePreferences,
@@ -1306,12 +1307,14 @@ export default function SettingsView({
     currency?: CurrencyCode;
     distanceUnit?: DistanceUnit;
     timeFormat?: TimeFormat;
+    dateFormat?: DateFormat;
     timezone?: string;
   }) => {
     const next: LocalePreferences = {
       currency: patch.currency || localePrefs.currency,
       distanceUnit: patch.distanceUnit || localePrefs.distanceUnit,
       timeFormat: patch.timeFormat || localePrefs.timeFormat,
+      dateFormat: patch.dateFormat || localePrefs.dateFormat,
       timezone: patch.timezone || localePrefs.timezone,
     };
     updateLocalePreferences(patch);
@@ -1322,6 +1325,7 @@ export default function SettingsView({
       preferred_currency: next.currency,
       distance_unit: next.distanceUnit,
       time_format: next.timeFormat,
+      date_format: next.dateFormat,
       timezone: next.timezone,
     }));
 
@@ -1334,6 +1338,7 @@ export default function SettingsView({
                 default_currency: next.currency,
                 distance_unit: next.distanceUnit,
                 time_format: next.timeFormat,
+                date_format: next.dateFormat,
                 timezone: next.timezone,
               }
             : b
@@ -1352,6 +1357,7 @@ export default function SettingsView({
             preferred_currency: next.currency,
             distance_unit: next.distanceUnit,
             time_format: next.timeFormat,
+            date_format: next.dateFormat,
             timezone: next.timezone,
           }
         );
@@ -1363,6 +1369,7 @@ export default function SettingsView({
               default_currency: next.currency,
               distance_unit: next.distanceUnit,
               time_format: next.timeFormat,
+              date_format: next.dateFormat,
               timezone: next.timezone,
             }
           );
@@ -1378,6 +1385,7 @@ export default function SettingsView({
     if (patch.currency) changedParts.push(`Currency: ${patch.currency}`);
     if (patch.distanceUnit) changedParts.push(`Distance: ${patch.distanceUnit.toUpperCase()}`);
     if (patch.timeFormat) changedParts.push(`Clock: ${patch.timeFormat}`);
+    if (patch.dateFormat) changedParts.push(`Date: ${patch.dateFormat}`);
     if (patch.timezone) changedParts.push(`Timezone: ${patch.timezone}`);
     if (changedParts.length > 0) {
       triggerNotification(`Locale updated — ${changedParts.join(' • ')}`);
@@ -2627,6 +2635,26 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                           }`}
                         >
                           {fmt === '12h' ? '12-Hour (7:30 PM)' : '24-Hour (19:30)'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 md:col-span-2">
+                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Date Display Format</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['MM/DD/YYYY', 'DD/MM/YYYY'] as const).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => handleUpdateLocalePreference({ dateFormat: fmt })}
+                          className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                            localePrefs.dateFormat === fmt
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                              : 'bg-[#111319]/60 border-zinc-850 text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {fmt === 'MM/DD/YYYY' ? 'MM/DD/YYYY (US · 12/18/2026)' : 'DD/MM/YYYY (Intl · 18/12/2026)'}
                         </button>
                       ))}
                     </div>

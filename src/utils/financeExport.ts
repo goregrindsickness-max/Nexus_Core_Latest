@@ -454,6 +454,87 @@ export async function triggerSafeRemoteFileDownload(options: {
   return 'failed';
 }
 
+export async function openSafeExternalUrl(
+  rawUrl: string,
+  options?: {
+    target?: string;
+    features?: string;
+    triggerNotification?: (msg: string) => void;
+    label?: string;
+  }
+): Promise<'opened' | 'copied' | 'blocked'> {
+  const cleanUrl = String(rawUrl || '').trim();
+  const triggerNotification = options?.triggerNotification;
+  if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+    triggerNotification?.('Invalid or unavailable external link.');
+    return 'blocked';
+  }
+
+  // 1. Native Android/iOS Capacitor Browser plugin (never relies on blocked window.open popups)
+  if (isCapacitorNativeRuntime()) {
+    try {
+      const browserPlugin = (window as any)?.Capacitor?.Plugins?.Browser;
+      if (browserPlugin && typeof browserPlugin.open === 'function') {
+        await browserPlugin.open({ url: cleanUrl });
+        return 'opened';
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // 2. Standard browser window.open guarded against null return / iframe blockers
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    try {
+      const win = window.open(
+        cleanUrl,
+        options?.target || '_blank',
+        options?.features || 'noopener,noreferrer'
+      );
+      if (win && !win.closed) {
+        return 'opened';
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // 3. Programmatic anchor click fallback (bypassed popup blockers in many embedded WebViews)
+  if (!isCapacitorNativeRuntime() && typeof document !== 'undefined') {
+    try {
+      const a = document.createElement('a');
+      a.href = cleanUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return 'opened';
+    } catch {
+      // fall through
+    }
+  }
+
+  // 4. Last-resort clipboard copy fallback with clear feedback
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(cleanUrl);
+      triggerNotification?.(
+        `Popup blocked in WebView — copied ${options?.label || 'link'} to clipboard.`
+      );
+      return 'copied';
+    } catch {
+      // ignore
+    }
+  }
+
+  triggerNotification?.(
+    `Unable to open ${options?.label || 'external link'} in this WebView.`
+  );
+  return 'blocked';
+}
+
 export function formatExportAmount(amount: number, currency: string): string {
   return formatCurrency(amount, normalizeCurrencyCode(currency));
 }
