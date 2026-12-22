@@ -12,6 +12,7 @@ import {
   resolveVapidPublicKey,
   urlBase64ToUint8Array as sharedUrlBase64ToUint8Array,
   syncPushRegistrationForUser,
+  buildCanonicalNotificationKeys,
 } from './pushClient';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 
@@ -677,30 +678,19 @@ class DevicePushManager {
       }
     }
 
-    // Deduplication across title+body, normalized body, and messageId/notificationId within 15s window
-    const normTitle = String(payload.title || '').trim().toLowerCase();
-    const normBody = String(payload.body || '').trim().toLowerCase();
-    const entityKey = String(
-      payload.data?.messageId || payload.data?.notificationId || payload.data?.id || ''
-    ).trim();
-    const hash = `${normTitle}_${normBody}`;
-    const bodyHash = normBody.length > 8 ? `body_${normBody}` : '';
-    const idHash = entityKey ? `id_${entityKey}` : '';
-
-    if (
-      this.recentNotificationHashes.has(hash) ||
-      (bodyHash && this.recentNotificationHashes.has(bodyHash)) ||
-      (idHash && this.recentNotificationHashes.has(idHash))
-    ) {
+    // Deduplication across canonical messageId, sender+body prefix, and title+body within 15s window
+    const { keys: canonicalKeys } = buildCanonicalNotificationKeys({
+      title: payload.title,
+      body: payload.body,
+      category: payload.category,
+      data: payload.data,
+    });
+    if (canonicalKeys.some((k) => this.recentNotificationHashes.has(k))) {
       return false; // Skip duplicate within cooldown window
     }
-    this.recentNotificationHashes.add(hash);
-    if (bodyHash) this.recentNotificationHashes.add(bodyHash);
-    if (idHash) this.recentNotificationHashes.add(idHash);
+    canonicalKeys.forEach((k) => this.recentNotificationHashes.add(k));
     setTimeout(() => {
-      this.recentNotificationHashes.delete(hash);
-      if (bodyHash) this.recentNotificationHashes.delete(bodyHash);
-      if (idHash) this.recentNotificationHashes.delete(idHash);
+      canonicalKeys.forEach((k) => this.recentNotificationHashes.delete(k));
     }, 15000);
 
     // Audio chime & vibration

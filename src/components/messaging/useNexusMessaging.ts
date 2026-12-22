@@ -7,6 +7,7 @@ import { useChats } from '../../hooks/useChats';
 import { presenceManager } from '../../lib/presence';
 import { pushManager } from '../../lib/pushNotifications';
 import { fetchCachedProfilesDirectory, fetchCachedUserFollows, fetchCachedUserNexusChats } from '../../lib/supabaseQueryCache';
+import { InboxWorkspaceType } from '../../utils/groupMessagingUtils';
 
 export type MessageType = {
   id: string;
@@ -73,6 +74,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
   const [activeReactionMessageId, setActiveReactionMessageId] = useState<string | null>(null);
 
   const isIncomingChatSync = useRef(false);
+  const sendingRef = useRef(false);
 
   // Chat sync/read window events are handled directly inside useChats() with debouncing
 
@@ -186,32 +188,6 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
 
       const threadsMap = new Map<string, ChatType>();
 
-      // Pre-populate with all other profiles in the system by default
-      profiles?.forEach((p: any) => {
-        if (!p.email) return;
-        const otherEmail = p.email.toLowerCase().trim();
-        if (otherEmail === emailKey) return; // skip myself
-
-        const roleStr = p.account_type || 'User';
-
-        let resolvedAvatar = p.avatar_url;
-        if (roleStr.toLowerCase().includes('label') && p.label_avatar) resolvedAvatar = p.label_avatar;
-        else if (roleStr.toLowerCase().includes('creative') && p.creative_avatar) resolvedAvatar = p.creative_avatar;
-        else if (roleStr.toLowerCase().includes('promoter') && p.promoter_logo) resolvedAvatar = p.promoter_logo;
-
-        threadsMap.set(otherEmail, {
-          id: otherEmail,
-          name: p.full_name || p.console_handle || p.email,
-          avatar: resolvedAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-          role: roleStr,
-          roleBadge: roleStr.toUpperCase().split(' / ')[0],
-          roleColor: 'text-purple-400 bg-purple-955/10 border-purple-900/30',
-          online: presenceManager.isOnline(p || otherEmail),
-          unread: 0,
-          messages: []
-        });
-      });
-
       messages?.forEach((msg: any) => {
         const receiverId = msg.receiver_id || msg.recipient_id;
         if (!msg.sender_id || !receiverId) return;
@@ -242,10 +218,10 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
           threadsMap.set(otherEmail, {
             id: otherEmail,
             name: otherProfile?.full_name || otherProfile?.console_handle || otherProfile?.name || otherEmail,
-            avatar: resolvedAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+            avatar: resolvedAvatar || '',
             role: roleStr,
             roleBadge: roleStr.toUpperCase().split(' / ')[0],
-            roleColor: 'text-purple-400 bg-purple-955/10 border-purple-900/30',
+            roleColor: 'text-purple-400 bg-purple-950/30 border-purple-900/30',
             online: presenceManager.isOnline(otherProfile || otherEmail),
             unread: 0,
             messages: []
@@ -274,51 +250,44 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
           thread.messages.push(formattedMsg);
         }
 
-        if (!msg.is_read && !isMeSender) {
+        if ((msg.is_read === false || msg.is_read === null || msg.is_read === undefined) && !isMeSender) {
           thread.unread += 1;
         }
       });
 
       const remoteChats = Array.from(threadsMap.values());
-      
-      // Merge with localStorage
+
+      // Merge any unsynced local-only threads/messages without clobbering remote unread counts
       try {
         const localSaved = localStorage.getItem(`nexus_chats_${emailKey}`);
         if (localSaved) {
           const localChats = JSON.parse(localSaved);
           if (Array.isArray(localChats)) {
             localChats.forEach((lc: any) => {
-              const rc = remoteChats.find((c: any) => 
-                c.id === lc.id || 
-                c.id === lc.contactId || 
-                (lc.email && c.id.toLowerCase() === String(lc.email).toLowerCase()) || 
-                (lc.contactId && c.id.toLowerCase() === String(lc.contactId).toLowerCase()) || 
-                (c.name && lc.name && c.name.toLowerCase() === lc.name.toLowerCase()) || 
+              if (!Array.isArray(lc?.messages) || lc.messages.length === 0) return;
+              const rc = remoteChats.find((c: any) =>
+                c.id === lc.id ||
+                c.id === lc.contactId ||
+                (lc.email && c.id.toLowerCase() === String(lc.email).toLowerCase()) ||
+                (lc.contactId && c.id.toLowerCase() === String(lc.contactId).toLowerCase()) ||
+                (c.name && lc.name && c.name.toLowerCase() === lc.name.toLowerCase()) ||
                 (c.name && lc.profileName && c.name.toLowerCase() === lc.profileName.toLowerCase())
               );
               if (rc) {
-                if (lc.unread === 0 || lc.isRead === true || lc.is_read === true) {
-                  rc.unread = 0;
-                }
-                if (Array.isArray(lc.messages)) {
-                  lc.messages.forEach((lm: any) => {
-                    if (
-                      !(rc?.messages || []).some(
-                        (rm: any) =>
-                          rm.id === lm.id ||
-                          (rm.text === lm.text &&
-                            rm.sender === lm.sender &&
-                            Math.abs((rm.rawTime || 0) - (lm.rawTime || 0)) < 5000)
-                      )
-                    ) {
-                      rc.messages.push(lm);
-                    }
-                  });
-                }
-              } else if (lc.messages && lc.messages.length > 0) {
-                if (lc.unread === 0 || lc.isRead === true || lc.is_read === true) {
-                  lc.unread = 0;
-                }
+                lc.messages.forEach((lm: any) => {
+                  if (
+                    !(rc?.messages || []).some(
+                      (rm: any) =>
+                        rm.id === lm.id ||
+                        (rm.text === lm.text &&
+                          rm.sender === lm.sender &&
+                          Math.abs((rm.rawTime || 0) - (lm.rawTime || 0)) < 5000)
+                    )
+                  ) {
+                    rc.messages.push(lm);
+                  }
+                });
+              } else {
                 remoteChats.push(lc);
               }
             });
@@ -326,7 +295,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         }
       } catch (e) {}
 
-      // Force selected thread to be read
+      // Force currently open thread to be read
       const activeSelectedId = selectedChatIdRef.current;
       remoteChats.forEach(rc => {
         if (activeSelectedId && (rc.id === activeSelectedId || rc.id.toLowerCase() === activeSelectedId.toLowerCase())) {
@@ -334,7 +303,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         }
       });
 
-      // Sort
+      // Sort by latest message timestamp
       const sortedRemoteChats = remoteChats.sort((a, b) => {
         const aHasMsgs = a.messages && a.messages.length > 0;
         const bHasMsgs = b.messages && b.messages.length > 0;
@@ -352,7 +321,10 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       setChats(sortedRemoteChats);
 
       try {
-        localStorage.setItem(`nexus_chats_${emailKey}`, JSON.stringify(sortedRemoteChats));
+        const persistable = sortedRemoteChats
+          .filter((c) => Array.isArray(c.messages) && c.messages.length > 0)
+          .slice(0, 50);
+        localStorage.setItem(`nexus_chats_${emailKey}`, JSON.stringify(persistable));
       } catch (e) {}
 
     } catch (err) {
@@ -360,16 +332,25 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     }
   }, [userProfile?.id, userProfile?.email, setAllProfiles, setAllFollows]);
 
-  // Handle message sending (supports optional { chatId, text } override from DirectMessageDrawer)
+  // Handle message sending (supports optional { chatId, text, workspaceType, bandId, promoterId } override from DirectMessageDrawer)
   const handleSendMessage = useCallback((customData?: any) => {
+    if (sendingRef.current) return;
     const targetChatId = customData?.chatId || selectedChatId;
     const textToSend = typeof customData?.text === 'string' ? customData.text : typedMessage;
     if (!targetChatId) return;
     if (!textToSend.trim() && !customData) return;
 
-    const { chatId: _ignoredChatId, ...restCustom } = customData && typeof customData === 'object' ? customData : {};
+    sendingRef.current = true;
+    const {
+      chatId: _ignoredChatId,
+      workspaceType: customWorkspaceType,
+      bandId: customBandId,
+      promoterId: customPromoterId,
+      ...restCustom
+    } = customData && typeof customData === 'object' ? customData : {};
+    const tempMsgId = `sent-${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newMessage = {
-      id: `sent-${Date.now()}`,
+      id: tempMsgId,
       sender: 'user',
       text: textToSend,
       time: 'Just now',
@@ -379,6 +360,25 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     };
 
     const emailKey = userProfile?.email?.toLowerCase().trim();
+    const rollbackOptimisticMessage = () => {
+      setChats(prev => {
+        const cleaned = prev.map(c =>
+          c.id === targetChatId
+            ? { ...c, messages: c.messages.filter(m => m.id !== tempMsgId) }
+            : c
+        );
+        if (emailKey) {
+          try {
+            localStorage.setItem(`nexus_chats_${emailKey}`, JSON.stringify(cleaned));
+          } catch (_) {}
+        }
+        return cleaned;
+      });
+      if (!customData?.text) {
+        setTypedMessage(curr => (curr ? curr : textToSend));
+      }
+    };
+
     setChats(prev => {
       const newList = prev.map(c => {
         if (c.id === targetChatId) {
@@ -407,16 +407,18 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
 
     // Sync to real recipient in Supabase relationally
     const syncMessageToRecipient = async () => {
-      const supabaseClient = getSupabase();
-      if (!supabaseClient || !userProfile?.email) return;
-
-      const activeChat = chats.find(c => c.id === targetChatId);
-      if (!activeChat) return;
-
-      const rawRecipientEmail = await getRecipientEmail(activeChat);
-      const recipientEmail = rawRecipientEmail ? rawRecipientEmail.toLowerCase().trim() : '';
-
       try {
+        const supabaseClient = getSupabase();
+        if (!supabaseClient || !userProfile?.email) {
+          return;
+        }
+
+        const activeChat = chats.find(c => c.id === targetChatId);
+        if (!activeChat) return;
+
+        const rawRecipientEmail = await getRecipientEmail(activeChat);
+        const recipientEmail = rawRecipientEmail ? rawRecipientEmail.toLowerCase().trim() : '';
+
         const senderId = userProfile?.id || (await getValidUserId(supabaseClient));
 
         let profileData: { id?: string; email?: string } | null = null;
@@ -444,17 +446,73 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
           const msgContent = newMessage.text || 'Sent an attachment';
           const senderDisplayName = userProfile?.name || userProfile?.full_name || userProfile?.console_handle || 'Nexus Contact';
 
+          const rawRole = String(
+            customWorkspaceType ||
+              userProfile?.active_portal_role ||
+              userProfile?.account_type ||
+              ''
+          )
+            .toLowerCase()
+            .trim();
+          const resolvedBandId = customBandId ?? null;
+          const resolvedPromoterId =
+            customPromoterId ??
+            (rawRole === 'promoter'
+              ? userProfile?.promoter_id ||
+                userProfile?.registered_promoter_id ||
+                userProfile?.promoter_metadata?.id ||
+                null
+              : null);
+          const resolvedWorkspaceType: InboxWorkspaceType =
+            customWorkspaceType ||
+            (resolvedBandId
+              ? 'band'
+              : rawRole === 'promoter' ||
+                rawRole === 'creative' ||
+                rawRole === 'label' ||
+                rawRole === 'venue' ||
+                rawRole === 'industry_pro'
+              ? (rawRole as InboxWorkspaceType)
+              : 'personal');
+
           const dmResult: any = await sendDirectMessage(senderId, receiverId, msgContent, {
             skipPush: true,
             senderName: senderDisplayName,
+            senderAvatar: userProfile?.avatar_url || userProfile?.avatar || undefined,
             recipientEmail: resolvedEmail,
+            workspaceType: resolvedWorkspaceType,
+            bandId: resolvedBandId,
+            promoterId: resolvedPromoterId,
           });
-          const { data: chatData, error: insertErr, serverDispatched } = dmResult || {};
+          const { success, data: chatData, error: insertErr, serverDispatched } = dmResult || {};
 
-          if (insertErr) {
+          if (!success || insertErr) {
             console.error('[Chat Engine] Failed to write message to Supabase:', insertErr);
-          } else {
-            console.log('[Chat Engine] Real database message successfully persisted:', chatData);
+            rollbackOptimisticMessage();
+            return;
+          }
+
+          // Swap optimistic temp ID to real persisted DB ID for clean deduping
+          if (chatData?.id) {
+            const persistedId = String(chatData.id);
+            setChats(prev => {
+              const updated = prev.map(c =>
+                c.id === targetChatId
+                  ? {
+                      ...c,
+                      messages: c.messages.map(m =>
+                        m.id === tempMsgId ? { ...m, id: persistedId } : m
+                      ),
+                    }
+                  : c
+              );
+              if (emailKey) {
+                try {
+                  localStorage.setItem(`nexus_chats_${emailKey}`, JSON.stringify(updated));
+                } catch (_) {}
+              }
+              return updated;
+            });
           }
 
           if (!serverDispatched) {
@@ -498,6 +556,9 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         }
       } catch (err) {
         console.warn("Failed to sync message to recipient relationally:", err);
+        rollbackOptimisticMessage();
+      } finally {
+        sendingRef.current = false;
       }
     };
 
@@ -547,7 +608,10 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       if (userProfile?.email) {
         const emailKey = userProfile.email.toLowerCase().trim();
         try {
-          localStorage.setItem(`nexus_chats_${emailKey}`, JSON.stringify(updated));
+          const persistable = updated
+            .filter((c) => Array.isArray(c.messages) && c.messages.length > 0)
+            .slice(0, 50);
+          localStorage.setItem(`nexus_chats_${emailKey}`, JSON.stringify(persistable));
         } catch (e) {
           console.warn("Failed to write chats to localStorage inside select setter:", e);
         }
@@ -564,21 +628,28 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     const myProfileUuid = extractUUID(userProfile.id) || userProfile.id;
 
     // Only mark the actively opened thread as read (never globally wipe all threads/notifications)
+    if (String(selectedChatId).startsWith('grp_')) {
+      return;
+    }
 
     const isUuid = extractUUID(selectedChatId);
     if (isUuid) {
       supabaseClient.rpc('mark_thread_as_read', {
         p_chat_id: selectedChatId,
         p_profile_id: myProfileUuid
-      }).then(() => {}, () => {});
+      }).then(({ error }) => {
+        if (error) {
+          console.warn('[useNexusMessaging] RPC mark_thread_as_read error:', error.message);
+        }
+      }, () => {});
 
-      // Direct update
+      // Direct update matching false OR null
       supabaseClient
         .from('nexus_chats')
         .update({ is_read: true })
         .eq('sender_id', selectedChatId)
         .or(`receiver_id.eq.${myProfileUuid},recipient_id.eq.${myProfileUuid}`)
-        .eq('is_read', false)
+        .or('is_read.eq.false,is_read.is.null')
         .then(({ error }) => {
           if (error) {
             console.warn("[useNexusMessaging] Direct update warning:", error);
@@ -604,20 +675,22 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
               .update({ is_read: true })
               .eq('sender_id', senderUuid)
               .or(`receiver_id.eq.${myProfileUuid},recipient_id.eq.${myProfileUuid}`)
-              .eq('is_read', false)
+              .or('is_read.eq.false,is_read.is.null')
               .then(() => {});
           }
         });
     }
   }, [selectedChatId, userProfile?.id, userProfile?.email]);
 
-  // Save chats to localStorage whenever chats or userProfile?.email changes
+  // Save only active conversation threads (with messages) to localStorage
   useEffect(() => {
     if (!userProfile?.email) return;
     try {
       const emailKey = userProfile.email.toLowerCase().trim();
-      const chatsStr = JSON.stringify(chats);
-      localStorage.setItem(`nexus_chats_${emailKey}`, chatsStr);
+      const persistable = chats
+        .filter((c) => Array.isArray(c.messages) && c.messages.length > 0)
+        .slice(0, 50);
+      localStorage.setItem(`nexus_chats_${emailKey}`, JSON.stringify(persistable));
     } catch (e) {
       console.warn("Failed to save chats to localStorage:", e);
     }

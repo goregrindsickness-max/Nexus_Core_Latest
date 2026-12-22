@@ -45,6 +45,14 @@
         android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true">
 
+        <!-- Default FCM Notification Channel & Status Icon -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="nexus_messages_bubbles" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notification" />
+
         <activity
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
@@ -56,7 +64,40 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Embedded Activity for Android 11+ Native Conversation Bubbles -->
+        <activity
+            android:name=".BubbleChatActivity"
+            android:label="@string/app_name"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:resizeableActivity="true"
+            android:allowEmbedded="true"
+            android:documentLaunchMode="always"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode" />
+
+        <!-- Native Firebase Messaging Service for Data-Only DM Bubbles & Direct Reply -->
+        <service
+            android:name=".NexusFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Remove Capacitor's default MessagingService so NexusFirebaseMessagingService owns all FCM callbacks and forwards to PushNotificationsPlugin -->
+        <service
+            android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
+            tools:node="remove" />
+
+        <!-- Non-exported BroadcastReceiver for Notification Inline Direct Reply (RemoteInput) -->
+        <receiver
+            android:name=".NexusDirectReplyReceiver"
+            android:exported="false" />
 
         <!-- Native Foreground Audio Service for Persistent Background Playback -->
         <service

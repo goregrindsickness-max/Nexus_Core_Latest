@@ -22,6 +22,7 @@ const venueBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/publ
 import BillingSettingsView from '../../BillingSettingsView';
 import EventWorkspaceView, { WorkspaceSubmitPayload } from './EventWorkspaceView';
 import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
+import { InboxTerminal } from '../../messaging/InboxTerminal';
 import { 
   Radio, 
   Mail, 
@@ -88,6 +89,10 @@ import BandAffiliateMetrics from '../../sales/BandAffiliateMetrics';
 import BreakevenIntelligence from '../../sales/BreakevenIntelligence';
 import PublicStorefront, { StorefrontSelectableEvent } from '../../sales/PublicStorefront';
 import { MASTER_GENRES, MICRO_GENRES_MAP } from '../../../constants/genres';
+import {
+  extractFavoriteRooms,
+  resolvePromoterOperatingConfig,
+} from '../../../utils/promoterOperatingModel';
 
 export const genreClusters = MASTER_GENRES.map(g => {
   let color = 'border-purple-950 text-purple-400';
@@ -1432,6 +1437,24 @@ export default function PromoterPortalView({
   const [workspaceInitialTicketTiers, setWorkspaceInitialTicketTiers] = useState<TicketTier[] | undefined>(undefined);
   const [workspaceInitialBudget, setWorkspaceInitialBudget] = useState<number>(0);
   const [workspaceInitialCurrency, setWorkspaceInitialCurrency] = useState<string>(defaultPromoterCurrency);
+  const [workspaceInitialVenueName, setWorkspaceInitialVenueName] = useState<string>('');
+  const [workspaceInitialVenueAddress, setWorkspaceInitialVenueAddress] = useState<string>('');
+  const [workspaceInitialVenueCity, setWorkspaceInitialVenueCity] = useState<string>('');
+  const [workspaceInitialVenueState, setWorkspaceInitialVenueState] = useState<string>('');
+  const [workspaceInitialVenueMode, setWorkspaceInitialVenueMode] = useState<'home' | 'offsite' | undefined>(undefined);
+
+  // Operating Model live config (reacts to Settings changes)
+  const [operatingModelRev, setOperatingModelRev] = useState(0);
+  useEffect(() => {
+    const onOpChanged = () => setOperatingModelRev((r) => r + 1);
+    window.addEventListener('nexus_promoter_operating_model_changed', onOpChanged);
+    return () => window.removeEventListener('nexus_promoter_operating_model_changed', onOpChanged);
+  }, []);
+  const promoterOperatingConfig = React.useMemo(
+    () => resolvePromoterOperatingConfig(userProfile),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [userProfile, operatingModelRev]
+  );
 
   // Feature 1: Date Hold System state (1H / 2H / 3H / Challenge Hold)
   const [showDateHoldModal, setShowDateHoldModal] = useState<boolean>(false);
@@ -1439,7 +1462,38 @@ export default function PromoterPortalView({
   const [holdBandAgent, setHoldBandAgent] = useState<string>('');
   const [holdExpiresAt, setHoldExpiresAt] = useState<string>('');
   const [holdNotes, setHoldNotes] = useState<string>('');
+  const [holdVenueMode, setHoldVenueMode] = useState<'home' | 'offsite'>('offsite');
+  const [holdVenueName, setHoldVenueName] = useState<string>('');
+  const [holdVenueAddress, setHoldVenueAddress] = useState<string>('');
+  const [holdVenueCity, setHoldVenueCity] = useState<string>('');
+  const [holdVenueState, setHoldVenueState] = useState<string>('');
+  const [holdVenueCapacity, setHoldVenueCapacity] = useState<string>('');
+  const [holdDoorsTime, setHoldDoorsTime] = useState<string>('19:00');
   const [isSavingHold, setIsSavingHold] = useState<boolean>(false);
+
+  // Hydrate Date Hold venue fields adaptively whenever the Hold modal opens
+  useEffect(() => {
+    if (!showDateHoldModal) return;
+    const opModel = promoterOperatingConfig.operating_model;
+    const homeDef = promoterOperatingConfig.home_venue;
+    if (opModel === 'independent') {
+      setHoldVenueMode('offsite');
+      setHoldVenueName('');
+      setHoldVenueAddress('');
+      setHoldVenueCity('');
+      setHoldVenueState('');
+      setHoldVenueCapacity('');
+      setHoldDoorsTime('19:00');
+    } else {
+      setHoldVenueMode('home');
+      setHoldVenueName(homeDef.home_venue_name || '');
+      setHoldVenueAddress(homeDef.home_address || '');
+      setHoldVenueCity(homeDef.home_city || '');
+      setHoldVenueState(homeDef.home_state || '');
+      setHoldVenueCapacity(homeDef.home_capacity > 0 ? String(homeDef.home_capacity) : '');
+      setHoldDoorsTime(homeDef.doors_time || '19:00');
+    }
+  }, [showDateHoldModal, promoterOperatingConfig]);
 
   // Feature 3 & 5: Day Sheet, Settlement, Guest List, Advancing & Promo Kit modals
   const [daySheetEvent, setDaySheetEvent] = useState<any | null>(null);
@@ -1491,16 +1545,26 @@ export default function PromoterPortalView({
     if (isSavingHold) return;
     setIsSavingHold(true);
     try {
-      const activeVenue = activeAllVenues[selectedVenueIndex] || activeAllVenues[0] || {
-        name: 'Default Venue / Stage',
+      const opModel = promoterOperatingConfig.operating_model;
+      const fallbackVenue = activeAllVenues[selectedVenueIndex] || activeAllVenues[0] || {
+        name: 'Venue TBA',
         address: '',
-        city: 'Global',
+        city: '',
         state: '',
         load_in_time: '16:00',
         doors_time: '19:00',
         set_time: '20:00',
         curfew_time: '23:30',
       };
+      const resolvedHoldIsHome =
+        opModel === 'venue' ? true : opModel === 'independent' ? false : holdVenueMode === 'home';
+      const resolvedHoldVenueName = holdVenueName.trim() || (resolvedHoldIsHome ? (fallbackVenue.name || 'Home Venue') : 'Venue TBA');
+      const resolvedHoldAddress = holdVenueAddress.trim() || (resolvedHoldIsHome ? (fallbackVenue.address || '') : '');
+      const resolvedHoldCity = holdVenueCity.trim() || (resolvedHoldIsHome ? (fallbackVenue.city || '') : '');
+      const resolvedHoldState = holdVenueState.trim() || (resolvedHoldIsHome ? (fallbackVenue.state || '') : '');
+      const resolvedHoldCap = Math.max(0, parseInt(holdVenueCapacity, 10) || 0);
+      const resolvedHoldDoors = holdDoorsTime.trim() || fallbackVenue.doors_time || '19:00';
+
       const isoDate = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
       const holdId = `hold-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       const displayAgent = holdBandAgent.trim() || 'TBA Band / Agent';
@@ -1510,8 +1574,15 @@ export default function PromoterPortalView({
         id: holdId,
         name: holdTitle,
         date: isoDate,
-        venue_name: activeVenue.name,
-        venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+        venue_name: resolvedHoldVenueName,
+        venue_address: resolvedHoldAddress || undefined,
+        city: resolvedHoldCity || undefined,
+        state: resolvedHoldState || undefined,
+        state_province: resolvedHoldState || undefined,
+        capacity: resolvedHoldCap || undefined,
+        venue_mode: resolvedHoldIsHome ? 'home' : 'offsite',
+        is_home_venue: resolvedHoldIsHome,
+        venue_id: resolvedHoldIsHome && fallbackVenue.id && fallbackVenue.id !== 'no-stages-placeholder' ? fallbackVenue.id : undefined,
         promoter_id: userProfile?.id || userProfile?.promoter_id,
         status: 'hold',
         hold_tier: holdTier,
@@ -1520,9 +1591,9 @@ export default function PromoterPortalView({
         visibility: 'private',
         is_published: false,
         publication_status: 'embargoed_private',
-        doors_time: activeVenue.doors_time || '19:00',
-        show_start: activeVenue.set_time || '20:00',
-        curfew_time: activeVenue.curfew_time || '23:30',
+        doors_time: resolvedHoldDoors,
+        show_start: fallbackVenue.set_time || '20:00',
+        curfew_time: fallbackVenue.curfew_time || '23:30',
         notes: holdNotes.trim() || `${holdTier} placed for ${displayAgent}.`,
         show_type: 'standard',
         lineup: [],
@@ -1537,11 +1608,16 @@ export default function PromoterPortalView({
         const showPayload = sanitizeShowForDb({
           id: ensureUUID(holdId),
           name: holdTitle,
-          venue: activeVenue.name,
-          venue_name: activeVenue.name,
-          venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
-          city: activeVenue.city || 'Global',
-          state: activeVenue.state || '',
+          venue: resolvedHoldVenueName,
+          venue_name: resolvedHoldVenueName,
+          venue_address: resolvedHoldAddress || undefined,
+          venue_id: resolvedHoldIsHome && fallbackVenue.id && fallbackVenue.id !== 'no-stages-placeholder' ? fallbackVenue.id : undefined,
+          city: resolvedHoldCity || 'Global',
+          state: resolvedHoldState || '',
+          capacity: resolvedHoldCap || undefined,
+          doors_time: resolvedHoldDoors,
+          venue_mode: resolvedHoldIsHome ? 'home' : 'offsite',
+          is_home_venue: resolvedHoldIsHome,
           date: isoDate,
           status: 'hold',
           hold_tier: holdTier,
@@ -1649,17 +1725,35 @@ export default function PromoterPortalView({
   const buildShowSocialPostPayload = (
     ev: any,
     visibility: 'announced' | 'scheduled',
-    announceAtIso: string | null
+    announceAtIso: string | null,
+    customCaption?: string
   ) => {
     const orig = ev.original || {};
     const lineupNames = Array.isArray(orig.lineup)
       ? orig.lineup.map((a: any) => a.band_name || a.custom_name || a.name).filter(Boolean)
       : [];
-    const activeVenue = activeAllVenues.find((v) => !v.isFallback && v.name?.toLowerCase() === String(ev.venueName || '').toLowerCase()) || activeAllVenues[selectedVenueIndex];
-    const cityState = [orig.city || activeVenue?.city, orig.state_province || orig.state || activeVenue?.state]
+    const activeVenue =
+      activeAllVenues.find(
+        (v) => !v.isFallback && v.name?.toLowerCase() === String(ev.venueName || '').toLowerCase()
+      ) || activeAllVenues[selectedVenueIndex];
+    const cityState = [
+      orig.city || activeVenue?.city,
+      orig.state_province || orig.state || activeVenue?.state,
+    ]
       .filter(Boolean)
       .join(', ');
-    const ticketUrl = `${window.location.origin}/?event=${encodeURIComponent(ev.id)}`;
+
+    // Only keep real external ticket URLs; never leak localhost or internal ?event= URLs into feed posts
+    const rawExternalTicket = String(orig.external_ticket_url || orig.ticket_url || '').trim();
+    const isInternalOrLocalUrl = (url: string) =>
+      !url ||
+      /^(https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?/i.test(url) ||
+      url.startsWith('capacitor://') ||
+      /[?&]event=/i.test(url);
+    const safeExternalTicketUrl = !isInternalOrLocalUrl(rawExternalTicket)
+      ? rawExternalTicket
+      : undefined;
+
     const promoterName =
       userProfile?.promoter_metadata?.brand_name ||
       userProfile?.promoter_metadata?.agency_name ||
@@ -1667,18 +1761,18 @@ export default function PromoterPortalView({
       userProfile?.name ||
       'Nexus Live Productions';
 
-    const contentLines = [
-      `🔥 SHOW ANNOUNCEMENT: ${ev.name}`,
-      `📅 ${ev.dateString || orig.date || 'TBA'} • 🏟️ ${ev.venueName || orig.venue_name || 'Venue TBA'}${cityState ? ` (${cityState})` : ''}`,
-      lineupNames.length > 0 ? `🎸 Lineup: ${lineupNames.join(' / ')}` : null,
-      `🚪 Doors ${ev.times?.doors || orig.doors_time || '19:00'} • 🎟️ Tickets: ${ticketUrl}`,
-    ].filter(Boolean);
+    const resolvedFlyer = orig.flyer_url || orig.flyerUrl || orig.poster_url || '';
+    const resolvedCaption = String(
+      customCaption ?? orig.announcement_caption ?? ''
+    ).trim();
+    const resolvedDoors = ev.times?.doors || orig.doors_time || '19:00';
+    const resolvedRawDate = orig.date || orig.show_date || ev.dateString || '';
 
     return {
       id: orig.announced_post_id || undefined,
       type: 'event',
-      content: contentLines.join('\n'),
-      mediaUrl: orig.flyer_url || orig.flyerUrl || orig.poster_url || '',
+      content: resolvedCaption,
+      mediaUrl: resolvedFlyer,
       workspace_type: 'promoter',
       visibility,
       announce_at: announceAtIso,
@@ -1687,21 +1781,30 @@ export default function PromoterPortalView({
       author: {
         id: userProfile?.id,
         name: promoterName,
-        handle: userProfile?.console_handle || promoterName.toLowerCase().replace(/[^a-z0-9]/g, ''),
+        handle:
+          userProfile?.console_handle ||
+          promoterName.toLowerCase().replace(/[^a-z0-9]/g, ''),
         avatar: resolvePromoterLogo(userProfile),
         role: 'Promoter',
         workspace_type: 'promoter',
       },
       eventData: {
         id: ev.id,
+        linkedEventId: ev.id,
+        eventTitle: ev.name,
         title: ev.name,
         date: ev.dateString || orig.date || '',
+        rawDate: resolvedRawDate,
+        doorsTime: resolvedDoors,
         venue: ev.venueName || orig.venue_name || '',
         city: cityState,
         lineup: lineupNames,
-        ticketPrice: orig.ticket_price ? `$${orig.ticket_price}` : undefined,
-        ticketUrl,
-        flyerUrl: orig.flyer_url || orig.flyerUrl || orig.poster_url || '',
+        ticketPrice: orig.ticket_price ? `$${orig.ticket_price}` : orig.price || undefined,
+        ticketUrl: safeExternalTicketUrl,
+        flyerUrl: resolvedFlyer,
+        isPromoterEvent: true,
+        isConfirmedVenue: true,
+        category: 'PROMOTER SHOW',
       },
     };
   };
@@ -1936,17 +2039,35 @@ export default function PromoterPortalView({
         ? payload.selectedVenueIndex
         : selectedVenueIndex;
 
-    const activeVenue = activeAllVenues[resolvedVenueIndex] || {
-      name: 'Default Venue / Stage',
-      address: 'No Address Specified',
-      city: 'Global',
-      state: 'TX',
-      capacity: '500',
+    const baseVenue = activeAllVenues[resolvedVenueIndex] || {
+      name: 'Venue TBA',
+      address: '',
+      city: '',
+      state: '',
+      capacity: '0',
       age_restriction: 'All Ages',
       load_in_time: '16:00',
       doors_time: '19:00',
       set_time: '21:00',
       curfew_time: '23:30'
+    };
+
+    const resolvedIsHomeVenue =
+      typeof payload?.isHomeVenue === 'boolean'
+        ? payload.isHomeVenue
+        : promoterOperatingConfig.operating_model === 'venue'
+          ? true
+          : promoterOperatingConfig.operating_model === 'independent'
+            ? false
+            : payload?.venueMode !== 'offsite';
+    const resolvedVenueMode: 'home' | 'offsite' = resolvedIsHomeVenue ? 'home' : 'offsite';
+
+    const activeVenue = {
+      ...baseVenue,
+      name: payload?.venueName?.trim() || baseVenue.name || 'Venue TBA',
+      address: payload?.venueAddress !== undefined ? payload.venueAddress.trim() : (baseVenue.address || ''),
+      city: payload?.venueCity !== undefined ? payload.venueCity.trim() : (baseVenue.city || ''),
+      state: payload?.venueState !== undefined ? payload.venueState.trim() : (baseVenue.state || ''),
     };
 
     const fallbackIsoStr = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
@@ -2005,9 +2126,10 @@ export default function PromoterPortalView({
     const existingLineup = lineups.find(
       (l) => l.id === eventId || ensureUUID(l.id) === canonicalEventUuid
     );
-    const preservedVisibility: 'private' | 'scheduled' | 'announced' =
-      existingLineup?.visibility || 'private';
-    const isAlreadyPublic = preservedVisibility === 'announced';
+    const preservedVisibility: 'private' | 'scheduled' | 'announced' = isDraft
+      ? 'private'
+      : existingLineup?.visibility || 'announced';
+    const isAlreadyPublic = !isDraft && preservedVisibility === 'announced';
 
     const newEvent: EventLineup = {
       ...(existingLineup || {}),
@@ -2015,7 +2137,13 @@ export default function PromoterPortalView({
       name: eventName,
       date: isoSelectedStr,
       venue_name: activeVenue.name,
-      venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+      venue_address: activeVenue.address || undefined,
+      city: activeVenue.city || undefined,
+      state: activeVenue.state || undefined,
+      state_province: activeVenue.state || undefined,
+      venue_mode: resolvedVenueMode,
+      is_home_venue: resolvedIsHomeVenue,
+      venue_id: resolvedIsHomeVenue && activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
       promoter_id: userProfile?.id || userProfile?.promoter_id,
       status: isDraft ? 'draft' : 'active',
       hold_tier: undefined,
@@ -2066,7 +2194,9 @@ export default function PromoterPortalView({
         venue: activeVenue.name,
         venue_name: activeVenue.name,
         venue_address: activeVenue.address || undefined,
-        venue_id: activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+        venue_id: resolvedIsHomeVenue && activeVenue.id && activeVenue.id !== 'no-stages-placeholder' ? activeVenue.id : undefined,
+        venue_mode: resolvedVenueMode,
+        is_home_venue: resolvedIsHomeVenue,
         city: activeVenue.city || 'Global',
         state: activeVenue.state || '',
         date: isoSelectedStr,
@@ -2768,6 +2898,13 @@ export default function PromoterPortalView({
   const handleCreateFirstShow = () => {
     setEditingWorkspaceEventId(null);
     setWorkspaceInitialVenueIndex(-1);
+    setWorkspaceInitialVenueName('');
+    setWorkspaceInitialVenueAddress('');
+    setWorkspaceInitialVenueCity('');
+    setWorkspaceInitialVenueState('');
+    setWorkspaceInitialVenueMode(
+      promoterOperatingConfig.operating_model === 'independent' ? 'offsite' : 'home'
+    );
     setWorkspaceInitialTicketTiers(undefined);
     setCalendarSelectedDate(new Date());
     setPlannerEventName('');
@@ -2816,6 +2953,20 @@ export default function PromoterPortalView({
     } else {
       setWorkspaceInitialVenueIndex(-1);
     }
+
+    setWorkspaceInitialVenueName(ev.venueName || ev.original?.venue_name || ev.original?.venue || '');
+    setWorkspaceInitialVenueAddress(ev.original?.venue_address || ev.original?.address || '');
+    setWorkspaceInitialVenueCity(ev.original?.city || ev.city || '');
+    setWorkspaceInitialVenueState(ev.original?.state || ev.original?.state_province || ev.state || '');
+    const hydratedMode: 'home' | 'offsite' =
+      ev.original?.venue_mode === 'offsite' || ev.original?.is_home_venue === false
+        ? 'offsite'
+        : ev.original?.venue_mode === 'home' || ev.original?.is_home_venue === true
+          ? 'home'
+          : promoterOperatingConfig.operating_model === 'independent'
+            ? 'offsite'
+            : 'home';
+    setWorkspaceInitialVenueMode(hydratedMode);
 
     setPlannerEventName(ev.name || ev.original?.name || 'Unnamed Showcase');
     const showType = ev.original?.show_type || 'standard';
@@ -4566,7 +4717,7 @@ export default function PromoterPortalView({
                   Place Date Hold
                 </div>
                 <div className="text-[10px] text-zinc-400 mt-0.5">
-                  {formatDateWithPreference(calendarSelectedDate, localePrefs.dateFormat, 'weekday-short')} · {activeAllVenues[selectedVenueIndex]?.name || 'Active Stage'}
+                  {formatDateWithPreference(calendarSelectedDate, localePrefs.dateFormat, 'weekday-short')} · {holdVenueName.trim() || 'Room TBA'}
                 </div>
               </div>
               <button
@@ -4578,7 +4729,128 @@ export default function PromoterPortalView({
               </button>
             </div>
 
-            <form onSubmit={handleSaveDateHold} className="p-4 space-y-3.5">
+            <form onSubmit={handleSaveDateHold} className="p-4 space-y-3.5 max-h-[80vh] overflow-y-auto">
+              {/* Adaptive Venue Section for Date Hold */}
+              <div className="p-3 rounded-xl bg-[#0d1017] border border-zinc-800/90 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-400">
+                    Venue / Room
+                  </span>
+                  {promoterOperatingConfig.operating_model === 'venue' && (
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                      Home Venue Pre-filled
+                    </span>
+                  )}
+                  {promoterOperatingConfig.operating_model === 'hybrid' && (
+                    <div className="inline-flex items-center p-0.5 rounded-lg bg-black border border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHoldVenueMode('home');
+                          const h = promoterOperatingConfig.home_venue;
+                          setHoldVenueName(h.home_venue_name || '');
+                          setHoldVenueAddress(h.home_address || '');
+                          setHoldVenueCity(h.home_city || '');
+                          setHoldVenueState(h.home_state || '');
+                          setHoldVenueCapacity(h.home_capacity > 0 ? String(h.home_capacity) : '');
+                          setHoldDoorsTime(h.doors_time || '19:00');
+                        }}
+                        className={`px-2 py-0.5 rounded text-[9px] font-black uppercase cursor-pointer ${
+                          holdVenueMode === 'home' ? 'bg-amber-400 text-black' : 'text-zinc-400'
+                        }`}
+                      >
+                        Home Venue
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHoldVenueMode('offsite');
+                          setHoldVenueName('');
+                          setHoldVenueAddress('');
+                          setHoldVenueCity('');
+                          setHoldVenueState('');
+                          setHoldVenueCapacity('');
+                        }}
+                        className={`px-2 py-0.5 rounded text-[9px] font-black uppercase cursor-pointer ${
+                          holdVenueMode === 'offsite' ? 'bg-zinc-200 text-black' : 'text-zinc-400'
+                        }`}
+                      >
+                        Off-Site
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {(promoterOperatingConfig.operating_model === 'independent' ||
+                  (promoterOperatingConfig.operating_model === 'hybrid' && holdVenueMode === 'offsite')) && (() => {
+                  const holdFavRooms = extractFavoriteRooms(
+                    unifiedPromoterShows,
+                    activeAllVenues,
+                    userProfile?.id
+                  ).slice(0, 6);
+                  if (holdFavRooms.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap gap-1">
+                      {holdFavRooms.map((r) => (
+                        <button
+                          key={r.key}
+                          type="button"
+                          onClick={() => {
+                            setHoldVenueName(r.name);
+                            setHoldVenueAddress(r.address || '');
+                            setHoldVenueCity(r.city || '');
+                            setHoldVenueState(r.state || '');
+                            if (r.capacity > 0) setHoldVenueCapacity(String(r.capacity));
+                            if (r.doors_time) setHoldDoorsTime(r.doors_time);
+                          }}
+                          className={`px-2 py-0.5 rounded-md border text-[9px] font-bold cursor-pointer ${
+                            holdVenueName.trim().toLowerCase() === r.name.toLowerCase()
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                              : 'bg-black border-zinc-800 text-zinc-300 hover:border-amber-500/40'
+                          }`}
+                        >
+                          {r.name}{r.city ? ` · ${r.city}` : ''}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={holdVenueName}
+                    onChange={(e) => setHoldVenueName(e.target.value)}
+                    placeholder="Venue / Room Name..."
+                    className="sm:col-span-2 w-full bg-black border border-zinc-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-xs text-amber-200 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={holdVenueCity}
+                    onChange={(e) => setHoldVenueCity(e.target.value)}
+                    placeholder="City"
+                    className="w-full bg-black border border-zinc-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={holdVenueState}
+                      onChange={(e) => setHoldVenueState(e.target.value)}
+                      placeholder="State"
+                      className="w-full bg-black border border-zinc-800 focus:border-amber-500 rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none"
+                    />
+                    <input
+                      type="time"
+                      value={holdDoorsTime}
+                      onChange={(e) => setHoldDoorsTime(e.target.value || '19:00')}
+                      style={{ colorScheme: 'dark' }}
+                      title="Doors time"
+                      className="w-full bg-black border border-zinc-800 focus:border-amber-500 rounded-lg px-1.5 py-1.5 text-[11px] text-amber-300 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1.5 font-bold">
                   Hold Priority Tier
@@ -4746,6 +5018,9 @@ export default function PromoterPortalView({
       proposedBudget?: number;
       currency?: string;
       selectedVenueIndex: number;
+      venueName?: string;
+      venueMode?: 'home' | 'offsite';
+      isHomeVenue?: boolean;
     }) => {
       const vObj =
         snap.selectedVenueIndex >= 0 && activeAllVenues[snap.selectedVenueIndex]
@@ -4757,13 +5032,16 @@ export default function PromoterPortalView({
       const snapCurrency = normalizeCurrencyCode(
         snap.currency || existing?.original?.settlement_currency || existing?.original?.currency || workspaceInitialCurrency || defaultPromoterCurrency
       );
+      const resolvedVenueLabel = snap.venueName || vObj?.name || existing?.venueName || 'Venue TBA';
       return {
         id: editingWorkspaceEventId || `draft-${Date.now()}`,
         name: plannerEventName || existing?.name || 'Untitled Gig',
         dateString: snap.sessionDate,
-        venueName: vObj?.name || existing?.venueName || 'Venue TBA',
+        venueName: resolvedVenueLabel,
         status: existing?.status || 'Active',
         currency: snapCurrency,
+        venue_mode: snap.venueMode ?? existing?.original?.venue_mode,
+        is_home_venue: snap.isHomeVenue ?? existing?.original?.is_home_venue,
         times: {
           load_in: vObj?.load_in_time || '16:00',
           doors: snap.doorsOpen,
@@ -4775,10 +5053,12 @@ export default function PromoterPortalView({
           id: editingWorkspaceEventId || `draft-${Date.now()}`,
           name: plannerEventName || existing?.name || 'Untitled Gig',
           date: snap.sessionDate,
-          venue_name: vObj?.name || existing?.venueName || 'Venue TBA',
+          venue_name: resolvedVenueLabel,
           venue_address: vObj?.address || existing?.original?.venue_address || '',
           city: vObj?.city || existing?.original?.city || '',
           state: vObj?.state || existing?.original?.state || '',
+          venue_mode: snap.venueMode ?? existing?.original?.venue_mode,
+          is_home_venue: snap.isHomeVenue ?? existing?.original?.is_home_venue,
           capacity: snap.capacity || vObj?.capacity || 0,
           doors_time: snap.doorsOpen,
           show_start: snap.showStart,
@@ -4831,6 +5111,11 @@ export default function PromoterPortalView({
             setFestivalDuration={setPlannerFestivalDuration}
             promoterViewMode={promoterViewMode}
             initialVenueIndex={workspaceInitialVenueIndex}
+            initialVenueName={workspaceInitialVenueName}
+            initialVenueAddress={workspaceInitialVenueAddress}
+            initialVenueCity={workspaceInitialVenueCity}
+            initialVenueState={workspaceInitialVenueState}
+            initialVenueMode={workspaceInitialVenueMode}
             initialDoorsOpen={workspaceInitialDoors}
             initialShowStart={workspaceInitialShowStart}
             initialCurfew={workspaceInitialCurfew}
@@ -9881,6 +10166,7 @@ export default function PromoterPortalView({
         >
           <PublicStorefront
             userId={userProfile?.id}
+            userProfile={userProfile}
             ticketingEventId={ticketingEventId}
             availableEvents={availableSalesEvents}
             onSelectEventId={setTicketingEventId}
@@ -10969,286 +11255,63 @@ export default function PromoterPortalView({
       {/* MESSAGE CENTER/INBOX OVERLAY MODAL */}
       <AnimatePresence>
         {isInboxOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/95 backdrop-blur-md z-[80] flex flex-col pt-safe"
-          >
-            {/* Header section with clean human-centric text */}
-            <div className="border-b border-zinc-900 w-full bg-[#07080a] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-yellow-950/20 border border-yellow-500/30 flex items-center justify-center">
-                  <MessageSquare className="w-5 h-5 text-yellow-400" />
+          <div className="fixed inset-0 z-[10040] flex items-center justify-center p-2 sm:p-5">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-black/85 backdrop-blur-md"
+              onClick={() => setIsInboxOpen(false)}
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              className="relative z-10 w-full max-w-5xl h-[88dvh] sm:h-[85dvh] max-h-[820px] bg-[#090a0f] border border-amber-500/35 rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+            >
+              <div className="h-[2px] w-full bg-gradient-to-r from-amber-600/80 via-amber-400/90 to-amber-600/60 shrink-0" />
+              <div className="px-4 sm:px-5 py-3 bg-[#090a0f] border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
+                    <MessageSquare className="w-4 h-4 text-amber-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+                      Booking Message Center
+                    </h2>
+                    <p className="text-[10px] text-zinc-400 tracking-wide leading-tight">
+                      Direct discussions with touring crews, venues &amp; designers
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-sm font-bold font-mono text-white tracking-widest uppercase flex items-center gap-2">
-                    Message Center & Inbox
-                  </h2>
-                  <p className="text-[10px] text-zinc-500 uppercase mt-0.5 font-mono">
-                    Direct discussions and booking inquiries with touring crews & designers
-                  </p>
-                </div>
-              </div>
-
-              {/* Status metrics bar */}
-              <div className="flex flex-wrap items-center gap-4 text-[9px] font-mono text-zinc-400 bg-zinc-950/60 px-4 py-2 border border-zinc-900 rounded-xl w-full sm:w-auto">
-                <div className="uppercase">
-                  Logged In: <span className="text-yellow-400 font-bold">{(userProfile?.name || 'Promoter').slice(0, 15)}</span>
-                </div>
-                <div className="hidden sm:block text-zinc-850">|</div>
-                <div>
-                  STATUS: <span className="text-[#00ffcc] font-bold animate-pulse">ONLINE</span>
-                </div>
-                <div className="hidden sm:block text-zinc-850">|</div>
                 <button
                   type="button"
                   onClick={() => setIsInboxOpen(false)}
-                  className="bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-300 font-bold px-3 py-1 rounded text-[10px] uppercase tracking-wider transition-all hover:bg-zinc-800 w-full sm:w-auto hover:text-white active:scale-95 cursor-pointer flex items-center gap-1 justify-center"
+                  aria-label="Close Booking Message Center"
+                  className="p-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-400 hover:text-white transition-colors cursor-pointer shrink-0"
                 >
-                  <X className="w-3 h-3 text-zinc-400" />
-                  <span>CLOSE</span>
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </div>
-
-            {/* Sub-tab navigation bar */}
-            <div className="border-b w-full bg-[#07080a] border-zinc-900 flex items-center p-2.5 gap-2 select-none">
-              <button
-                type="button"
-                onClick={() => setInboxSubTab('conversations')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all font-mono uppercase cursor-pointer ${
-                  inboxSubTab === 'conversations'
-                    ? 'bg-yellow-650/20 border border-yellow-500/40 text-yellow-300'
-                    : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
-                }`}
-              >
-                1. Channels ({INBOX_CHANNELS.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setInboxSubTab('chat')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all font-mono uppercase cursor-pointer ${
-                  inboxSubTab === 'chat'
-                    ? 'bg-yellow-650/20 border border-yellow-500/40 text-yellow-300'
-                    : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
-                }`}
-              >
-                2. Active Chat Screen
-              </button>
-            </div>
-
-            {/* Split Workspace Dynamic View */}
-            <div className="flex-1 overflow-hidden w-full h-full bg-[#07080a] flex flex-col">
-              {inboxSubTab === 'conversations' ? (
-                /* Tab 1: List of Active Chats */
-                <div className="flex-1 overflow-y-auto p-4 max-w-2xl mx-auto w-full space-y-4">
-                  <div className="pb-2 border-b border-zinc-900">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500 font-mono">
-                      Active Promoter Channels
-                    </span>
-                    <p className="text-[11px] text-zinc-400 font-mono mt-1">
-                      Communicate in real-time with touring band coordinates, live audio contractors, or print partners.
-                    </p>
-                  </div>
-
-                  <div className="space-y-3 mt-4">
-                    {INBOX_CHANNELS.map((channel, idx) => {
-                      const isCurrentlyActive = activeInboxChatId === channel.id;
-                      const threadMsgs = inboxMessages[channel.id] || [];
-                      const lastMsg = threadMsgs.length > 0 ? threadMsgs[threadMsgs.length - 1] : null;
-                      
-                      let defaultText = '';
-                      if (channel.id === 'tour-coordinator') {
-                        defaultText = "Hi! We are routing our Southern Tour and have an open day next month on Oct 24. Is your main stage open for a metal package?";
-                      } else if (channel.id === 'sound-contractor') {
-                        defaultText = "Yo! We checked the venue spec. We'll need two extra subwoofers for the extreme metal show on Friday. Can you authorize the rider budget?";
-                      } else if (channel.id === 'graphic-studio') {
-                        defaultText = "Hello. The draft poster design is finished. Ready for the print approve. Let me know if we can press the initial batch.";
-                      }
-
-                      const snippet = lastMsg ? lastMsg.text : defaultText;
-
-                      return (
-                        <button
-                          key={`${channel.id}-${idx}`}
-                          type="button"
-                          onClick={() => {
-                            setActiveInboxChatId(channel.id);
-                            setInboxSubTab('chat');
-                          }}
-                          className={`w-full p-4.5 text-left flex items-start gap-4 transition-all relative rounded-2xl border ${
-                            isCurrentlyActive 
-                              ? 'bg-zinc-900/40 border-yellow-500/40 text-white' 
-                              : 'bg-zinc-950/30 hover:bg-zinc-950 border-zinc-900 hover:border-zinc-800 text-zinc-300'
-                          }`}
-                        >
-                          <div className={`w-10 h-10 rounded-xl border flex items-center justify-center font-mono text-xs font-black shrink-0 ${channel.badgeColor}`}>
-                            {channel.avatarText}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="font-mono text-xs font-black truncate block uppercase text-white font-sans">
-                                {channel.name}
-                              </span>
-                            </div>
-                            <span className="text-[8.5px] text-zinc-500 font-mono uppercase block mt-1">
-                              {channel.category}
-                            </span>
-                            <p className="text-xs text-zinc-400 font-mono truncate block mt-2.5 leading-relaxed">
-                              {lastMsg?.sender === 'promoter' ? 'You: ' : ''}{snippet}
-                            </p>
-                          </div>
-                          
-                          {isCurrentlyActive && (
-                            <div className="absolute right-4 top-4.5 w-2 h-2 rounded-full bg-yellow-400 animate-pulse" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                /* Tab 2: Actual Chat Stream */
-                <div className="flex-1 flex flex-col h-full bg-[#07080a] overflow-hidden relative">
-                  {(() => {
-                    const activeChanObj = INBOX_CHANNELS.find(c => c.id === activeInboxChatId);
-                    if (!activeChanObj) {
-                      return (
-                        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-black/30">
-                          <MessageSquare className="w-12 h-12 text-zinc-850 mb-3" />
-                          <span className="text-xs text-zinc-550 font-mono uppercase tracking-wider block">No chat thread selected</span>
-                          <button
-                            type="button"
-                            onClick={() => setInboxSubTab('conversations')}
-                            className="mt-4 bg-yellow-600 hover:bg-yellow-500 text-black text-[10px] font-black uppercase tracking-widest px-4 py-2.5 rounded-xl transition-all cursor-pointer"
-                          >
-                            Browse Thread list
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <>
-                        <div className="p-4 bg-zinc-950/70 border-b border-zinc-900 flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <button
-                              type="button"
-                              onClick={() => setInboxSubTab('conversations')}
-                              className="mr-1 bg-zinc-900 hover:bg-zinc-850 text-zinc-300 hover:text-white border border-zinc-800 p-2 rounded-xl text-[10px] font-mono transition-all flex items-center gap-1 cursor-pointer uppercase font-black"
-                              title="Go back to list of discussions"
-                            >
-                              <ArrowLeft className="w-3.5 h-3.5" />
-                              <span>Channel List</span>
-                            </button>
-                            <div>
-                              <h4 className="text-xs font-black font-mono text-white uppercase tracking-wider">
-                                {activeChanObj.name}
-                              </h4>
-                              <span className="text-[9px] text-zinc-450 font-mono uppercase block mt-0.5">
-                                {activeChanObj.category}
-                              </span>
-                            </div>
-                          </div>
-                          
-                          <div className="flex items-center gap-1.5 bg-emerald-950/20 border border-emerald-500/30 px-3 py-1 rounded-lg text-[9px] font-mono text-emerald-400 shrink-0 uppercase">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                            Secure Link Active
-                          </div>
-                        </div>
-
-                        {/* Chat Messages */}
-                        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                          {getThreadMessages().map((message, idx) => {
-                            const isIncoming = message.sender === 'me';
-                            return (
-                              <div 
-                                key={`promoter-chat-msg-${message.id || "msg"}-${idx}`}
-                                className={`flex flex-col max-w-[85%] ${isIncoming ? 'mr-auto' : 'ml-auto items-end'}`}
-                              >
-                                <div className="flex items-center gap-2 mb-1 text-[8px] font-mono text-zinc-500 uppercase tracking-widest font-black">
-                                  <span>{isIncoming ? activeChanObj.name : 'You'}</span>
-                                  <span>•</span>
-                                  <span>{message.timestamp}</span>
-                                </div>
-                                
-                                <div className={`p-3.5 rounded-2xl text-[11px] font-mono leading-relaxed shadow-sm uppercase ${
-                                  isIncoming 
-                                    ? 'bg-[#101216] border border-zinc-900 text-zinc-300 rounded-tl-none' 
-                                    : 'bg-yellow-950/15 border border-yellow-500/40 text-yellow-350 rounded-tr-none'
-                                }`}>
-                                  {message.text}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {/* Quick Replies Panel & Typing box */}
-                        <div className="p-4 bg-zinc-950/85 border-t border-zinc-900 flex flex-col gap-3">
-                          <div className="flex flex-wrap gap-2 select-none">
-                            <span className="text-[8px] font-mono text-zinc-550 self-center uppercase font-bold tracking-wider mr-1">
-                              QUICK MESSAGES:
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleSendInboxReply("We checked the calendar. Sound check is approved for the 24th. Please proceed with routing.")}
-                              className="text-[9px] font-mono text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:border-zinc-700 px-2.5 py-1 rounded transition-colors uppercase active:scale-95 cursor-pointer"
-                            >
-                              "CONFIRM VENUE ROUTE"
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSendInboxReply("Rider authorized. Poster graphics look incredible! Please press the initial batch immediately.")}
-                              className="text-[9px] font-mono text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:border-zinc-700 px-2.5 py-1 rounded transition-colors uppercase active:scale-95 cursor-pointer"
-                            >
-                              "AUTHORIZE PRINT & SPEC"
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSendInboxReply("Our staging coordinator is updating the contract sheet now. We'll synchronize tonight.")}
-                              className="text-[9px] font-mono text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:border-zinc-700 px-2.5 py-1 rounded transition-colors uppercase active:scale-95 cursor-pointer"
-                            >
-                              "LOCKED CONTRACT SHEET"
-                            </button>
-                          </div>
-
-                          <form 
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              handleSendInboxReply();
-                            }}
-                            className="flex items-center gap-2"
-                          >
-                            <input
-                              type="text"
-                              value={inboxReplyDraft}
-                              onChange={(e) => setInboxReplyDraft(e.target.value)}
-                              placeholder={`Reply to ${activeChanObj.name}...`}
-                              className="flex-1 bg-black/60 border border-zinc-805 focus:border-yellow-500 rounded-xl px-4 py-3 font-mono text-xs text-white focus:outline-none placeholder-zinc-700 uppercase"
-                            />
-                            <button
-                              type="submit"
-                              disabled={!inboxReplyDraft.trim()}
-                              className={`px-5 py-3 rounded-xl font-mono text-xs font-black uppercase tracking-widest flex items-center gap-1.5 active:scale-95 transition-all select-none ${
-                                inboxReplyDraft.trim()
-                                  ? 'bg-yellow-500 hover:bg-yellow-400 text-black cursor-pointer shadow-md'
-                                  : 'bg-zinc-900/60 border border-zinc-850 text-zinc-650 cursor-not-allowed'
-                              }`}
-                            >
-                              <Send className="w-3.5 h-3.5" />
-                              <span>SEND</span>
-                            </button>
-                          </form>
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-          </motion.div>
+              <div className="flex-1 min-h-0 overflow-hidden flex flex-col bg-[#090a0f]">
+                <InboxTerminal
+                  embedded
+                  scope="promoter"
+                  promoterId={
+                    (userProfile as any)?.promoter_id ||
+                    (userProfile as any)?.registered_promoter_id ||
+                    (userProfile as any)?.promoter_metadata?.id ||
+                    userProfile?.id ||
+                    null
+                  }
+                  accentVariant="promoter"
+                  portalRole="promoter"
+                  userProfile={userProfile}
+                  triggerNotification={triggerNotification}
+                />
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
       {promoterOpsModals}

@@ -7,7 +7,7 @@ export interface CustomTicketTiersBuilderProps {
   tiers: TicketTier[];
   onChange: (nextTiers: TicketTier[]) => void;
   hasExternalUrl?: boolean;
-  accentColor?: 'emerald' | 'teal';
+  accentColor?: 'emerald' | 'teal' | 'amber';
   currency?: string;
 }
 
@@ -22,10 +22,21 @@ export const CustomTicketTiersBuilder: React.FC<CustomTicketTiersBuilderProps> =
   const currencySymbol = getCurrencySymbol(canonicalCurrency);
   const zeroDecimal = isZeroDecimalCurrency(canonicalCurrency);
   const accentBorderFocus =
-    accentColor === 'teal' ? 'focus:border-[#00ffcc]' : 'focus:border-emerald-400';
-  const accentText = accentColor === 'teal' ? 'text-[#00ffcc]' : 'text-emerald-400';
+    accentColor === 'amber'
+      ? 'focus:border-amber-400'
+      : accentColor === 'teal'
+      ? 'focus:border-[#00ffcc]'
+      : 'focus:border-emerald-400';
+  const accentText =
+    accentColor === 'amber'
+      ? 'text-amber-400'
+      : accentColor === 'teal'
+      ? 'text-[#00ffcc]'
+      : 'text-emerald-400';
   const accentButton =
-    accentColor === 'teal'
+    accentColor === 'amber'
+      ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/35 hover:border-amber-400'
+      : accentColor === 'teal'
       ? 'bg-[#14292b] hover:bg-[#1a3d3f] text-[#00ffcc] border-[#00ffcc]/35 hover:border-[#00ffcc]'
       : 'bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300 border-emerald-500/40 hover:border-emerald-400';
 

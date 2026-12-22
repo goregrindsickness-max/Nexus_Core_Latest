@@ -1,6 +1,11 @@
 import { getSupabase } from './clientService';
 import { inventoryStore } from '../utils/indexedDB';
 import { formatCurrency } from '../utils/localePreferences';
+import {
+  readScopedStorageItem,
+  writeScopedStorageItem,
+  normalizeScopeId,
+} from '../utils/scopedStorage';
 
 export const FREE_SHIPPING_THRESHOLD_PER_BAND = 75;
 export const FLAT_SHIPPING_PER_BAND = 5;
@@ -31,6 +36,8 @@ const LISTING_STATUS_KEY = 'nexus_listing_status_v1';
 const LISTING_OFFERS_KEY = 'nexus_listing_offers_v1';
 const COLLECTIONS_KEY = 'nexus_my_collections_v1';
 const CART_STORAGE_KEY = 'nexus_shop_cart_v1';
+const SAVED_FOR_LATER_SCOPE_BASE = 'nexus_shop_saved_for_later_v1';
+const SAVED_FOR_LATER_GUEST_KEY = 'nexus_shop_saved_for_later_guest_v1';
 
 export type FulfillmentMode = 'ship' | 'booth_pickup';
 
@@ -1792,6 +1799,297 @@ export function toggleWishlistItem(
     persistWishlistIdsToSupabase(userId, next).catch(() => {});
   }
   return { ids: next, added: !exists };
+}
+
+export interface SavedCartItem {
+  id: string;
+  productId: string;
+  name: string;
+  price: number;
+  savedPrice?: number;
+  currency?: string;
+  image: string;
+  bandName: string;
+  quantity: number;
+  size?: string;
+  color?: string;
+  variant?: string;
+  category?: string;
+  subcategory?: string;
+  stock?: number;
+  maxStock?: number | null;
+  tracks?: any[];
+  formatPrices?: Record<string, number>;
+  formats?: any;
+  inventoryId?: string;
+  inventory_id?: string;
+  bandId?: string;
+  band_id?: string;
+  dropId?: string;
+  sellerId?: string;
+  sellerName?: string;
+  sourceTable?: string;
+  marketplaceItemId?: string;
+  shippingPrice?: number;
+  shippingScope?: string;
+  allowLocalPickup?: boolean;
+  savedAt?: string;
+}
+
+export interface SavedItemChangeStatus {
+  isOutOfStock: boolean;
+  availableStock: number | null;
+  currentPrice: number;
+  savedPrice: number;
+  priceChanged: boolean;
+  priceDirection: 'up' | 'down' | null;
+  priceDelta: number;
+}
+
+export function isSameCartVariantLine(a: any, b: any): boolean {
+  if (!a || !b) return false;
+  const aKey = String(a.productId || a.id || '').trim();
+  const bKey = String(b.productId || b.id || '').trim();
+  if (!aKey || aKey !== bKey) return false;
+  const aSize = String(a.size || a.variant || '').trim().toLowerCase();
+  const bSize = String(b.size || b.variant || '').trim().toLowerCase();
+  const aColor = String(a.color || '').trim().toLowerCase();
+  const bColor = String(b.color || '').trim().toLowerCase();
+  return aSize === bSize && aColor === bColor;
+}
+
+function normalizeSavedCartItems(raw: unknown): SavedCartItem[] {
+  if (!Array.isArray(raw)) return [];
+  const deduped: SavedCartItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as any;
+    const productId = String(obj.productId || obj.id || '').trim();
+    if (!productId) continue;
+    const unitPrice = Number(obj.price);
+    const safePrice = Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : 0;
+    const savedPriceNum = Number(obj.savedPrice);
+    const safeSavedPrice =
+      Number.isFinite(savedPriceNum) && savedPriceNum >= 0 ? savedPriceNum : safePrice;
+    const normalized: SavedCartItem = {
+      ...obj,
+      id: String(obj.id || `saved_${productId}_${Date.now()}`),
+      productId,
+      name: String(obj.name || 'Item').trim() || 'Item',
+      price: safePrice,
+      savedPrice: safeSavedPrice,
+      image: String(obj.image || ''),
+      bandName: String(obj.bandName || obj.sellerName || 'Nexus Merchant'),
+      quantity: Math.max(1, Number(obj.quantity) || 1),
+      savedAt: obj.savedAt || new Date().toISOString(),
+    };
+    if (!deduped.some((existing) => isSameCartVariantLine(existing, normalized))) {
+      deduped.push(normalized);
+    }
+  }
+  return deduped;
+}
+
+export function readSavedForLaterItems(userId?: string | null): SavedCartItem[] {
+  try {
+    const cleanUid = normalizeScopeId(userId);
+    const scopedRaw = cleanUid
+      ? readScopedStorageItem(SAVED_FOR_LATER_SCOPE_BASE, cleanUid)
+      : null;
+    if (scopedRaw) {
+      return normalizeSavedCartItems(JSON.parse(scopedRaw));
+    }
+    const guestRaw =
+      typeof window !== 'undefined'
+        ? localStorage.getItem(SAVED_FOR_LATER_GUEST_KEY)
+        : null;
+    if (guestRaw) {
+      return normalizeSavedCartItems(JSON.parse(guestRaw));
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+async function persistSavedForLaterToSupabase(
+  userId: string,
+  items: SavedCartItem[]
+): Promise<void> {
+  const cleanUid = normalizeScopeId(userId);
+  if (!cleanUid) return;
+  try {
+    const sb = getSupabase();
+    if (!sb) return;
+    const { data: prof } = await sb
+      .from('profiles')
+      .select('label_metadata')
+      .eq('id', cleanUid)
+      .maybeSingle();
+    const prevMeta =
+      prof?.label_metadata &&
+      typeof prof.label_metadata === 'object' &&
+      !Array.isArray(prof.label_metadata)
+        ? prof.label_metadata
+        : {};
+    // Keep stored payload compact (exclude heavy track arrays if present)
+    const compactItems = items.slice(0, 60).map((it) => {
+      const { tracks: _tracks, formats: _formats, ...rest } = it;
+      return rest;
+    });
+    await sb
+      .from('profiles')
+      .update({
+        label_metadata: {
+          ...prevMeta,
+          saved_cart_items: compactItems,
+        },
+      })
+      .eq('id', cleanUid);
+  } catch {
+    // non-blocking persistence fallback
+  }
+}
+
+export function writeSavedForLaterItems(
+  items: SavedCartItem[],
+  userId?: string | null
+): void {
+  const cleanList = normalizeSavedCartItems(items);
+  const serialized = JSON.stringify(cleanList);
+  const cleanUid = normalizeScopeId(userId);
+  try {
+    if (cleanUid) {
+      writeScopedStorageItem(SAVED_FOR_LATER_SCOPE_BASE, cleanUid, serialized);
+    } else if (typeof window !== 'undefined') {
+      localStorage.setItem(SAVED_FOR_LATER_GUEST_KEY, serialized);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('nexus_saved_for_later_updated', {
+          detail: { items: cleanList, userId: cleanUid },
+        })
+      );
+    }
+  } catch {
+    // ignore quota errors
+  }
+  if (cleanUid) {
+    persistSavedForLaterToSupabase(cleanUid, cleanList).catch(() => {});
+  }
+}
+
+export async function syncSavedForLaterFromSupabase(
+  userId?: string | null
+): Promise<SavedCartItem[]> {
+  const cleanUid = normalizeScopeId(userId);
+  const localItems = readSavedForLaterItems(cleanUid);
+  if (!cleanUid) return localItems;
+  try {
+    const sb = getSupabase();
+    if (!sb) return localItems;
+    const { data: prof } = await sb
+      .from('profiles')
+      .select('label_metadata')
+      .eq('id', cleanUid)
+      .maybeSingle();
+    const remoteItems = normalizeSavedCartItems(prof?.label_metadata?.saved_cart_items);
+    const merged: SavedCartItem[] = [...remoteItems];
+    for (const loc of localItems) {
+      if (!merged.some((r) => isSameCartVariantLine(r, loc))) {
+        merged.push(loc);
+      }
+    }
+    writeScopedStorageItem(SAVED_FOR_LATER_SCOPE_BASE, cleanUid, JSON.stringify(merged));
+    if (merged.length > remoteItems.length) {
+      persistSavedForLaterToSupabase(cleanUid, merged).catch(() => {});
+    }
+    return merged;
+  } catch {
+    return localItems;
+  }
+}
+
+export function evaluateSavedItemChanges(
+  savedItem: SavedCartItem,
+  liveShopItems: any[] = []
+): SavedItemChangeStatus {
+  const savedPrice = Number.isFinite(Number(savedItem.savedPrice))
+    ? Number(savedItem.savedPrice)
+    : Number(savedItem.price) || 0;
+  const variantKey = savedItem.size || savedItem.variant || undefined;
+
+  const liveMatch = Array.isArray(liveShopItems)
+    ? liveShopItems.find(
+        (p) =>
+          p &&
+          (String(p.id || '') === String(savedItem.productId || '') ||
+            (savedItem.inventoryId &&
+              String(p.inventory_id || p.inventoryId || '') === String(savedItem.inventoryId)) ||
+            (savedItem.marketplaceItemId &&
+              String(p.marketplaceItemId || p.id || '') === String(savedItem.marketplaceItemId)))
+      )
+    : null;
+
+  const listingStatus = getListingStatus(savedItem.marketplaceItemId || savedItem.productId);
+  let isOutOfStock = listingStatus === 'sold';
+  let availableStock: number | null =
+    typeof savedItem.maxStock === 'number' ? savedItem.maxStock : null;
+  let currentPrice = Number(savedItem.price) || savedPrice;
+
+  if (liveMatch) {
+    const stockCheck = getItemAvailableStock(liveMatch, variantKey);
+    if (
+      stockCheck.isSoldOut ||
+      stockCheck.isVariantSoldOut ||
+      liveMatch.is_sold ||
+      liveMatch.status === 'sold'
+    ) {
+      isOutOfStock = true;
+      availableStock = 0;
+    } else if (!stockCheck.isUnlimited) {
+      const resolvedStock = stockCheck.variantStock ?? stockCheck.totalStock;
+      availableStock = typeof resolvedStock === 'number' ? resolvedStock : null;
+      if (availableStock !== null && availableStock <= 0) {
+        isOutOfStock = true;
+      }
+    } else {
+      availableStock = null;
+    }
+
+    const livePrice = getItemFormatPrice(liveMatch, variantKey);
+    if (Number.isFinite(livePrice) && livePrice > 0) {
+      currentPrice = livePrice;
+    }
+  } else {
+    // Even without liveShopItems loaded, check stock overrides for this item
+    const stockCheck = getItemAvailableStock(
+      { ...savedItem, id: savedItem.productId },
+      variantKey
+    );
+    if (stockCheck.isSoldOut || stockCheck.isVariantSoldOut) {
+      isOutOfStock = true;
+      availableStock = 0;
+    }
+  }
+
+  const priceDelta = Number((currentPrice - savedPrice).toFixed(2));
+  const priceChanged = Math.abs(priceDelta) >= 0.01;
+  const priceDirection: 'up' | 'down' | null = priceChanged
+    ? priceDelta > 0
+      ? 'up'
+      : 'down'
+    : null;
+
+  return {
+    isOutOfStock,
+    availableStock,
+    currentPrice,
+    savedPrice,
+    priceChanged,
+    priceDirection,
+    priceDelta,
+  };
 }
 
 export function getListingStatusMap(): Record<string, 'available' | 'pending' | 'sold'> {

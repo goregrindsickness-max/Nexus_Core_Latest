@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { supabase } from '../lib/supabase';
 
 export interface ThreadMemberPresence {
@@ -16,6 +17,8 @@ interface UseThreadPresenceOptions {
   myName: string;
   myAvatar?: string;
 }
+
+const MAX_PRESENCE_RETRIES = 5;
 
 export function computeThreadPresenceKey(
   myUserId: string | null,
@@ -39,6 +42,7 @@ export function useThreadPresence({
   const [memberReadMap, setMemberReadMap] = useState<Record<string, ThreadMemberPresence>>({});
 
   const channelRef = useRef<any>(null);
+  const statusRef = useRef<string>('CLOSED');
   const myStateRef = useRef<{ isTyping: boolean; lastReadMsgId?: string }>({
     isTyping: false,
     lastReadMsgId: undefined,
@@ -76,17 +80,17 @@ export function useThreadPresence({
       return;
     }
 
-    const sanitizedKey = threadKey.replace(/[^a-z0-9_:-]/gi, '_');
-    const channel = supabase.channel(`nexus_thread_presence_${sanitizedKey}`, {
-      config: {
-        presence: {
-          key: myUserId.toLowerCase(),
-        },
-      },
-    });
+    let disposed = false;
+    let retryCount = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let currentChannel: any = null;
+    let generation = 0;
 
-    const syncFromPresence = () => {
-      const state = channel.presenceState() as Record<string, any[]>;
+    const sanitizedKey = threadKey.replace(/[^a-z0-9_:-]/gi, '_');
+
+    const syncFromPresence = (ch: any) => {
+      if (disposed || ch !== currentChannel) return;
+      const state = ch.presenceState() as Record<string, any[]>;
       const now = Date.now();
       const myLower = myUserId.toLowerCase();
       const nextTyping: ThreadMemberPresence[] = [];
@@ -138,27 +142,146 @@ export function useThreadPresence({
       });
     };
 
-    channel
-      .on('presence', { event: 'sync' }, syncFromPresence)
-      .on('presence', { event: 'join' }, syncFromPresence)
-      .on('presence', { event: 'leave' }, syncFromPresence)
-      .subscribe(async (status: string) => {
-        if (status === 'SUBSCRIBED') {
-          channelRef.current = channel;
-          await trackCurrentState();
+    const scheduleReconnect = (immediate = false) => {
+      if (disposed || reconnectTimer) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (!immediate && retryCount >= MAX_PRESENCE_RETRIES) return;
+
+      const delayMs = immediate ? 300 : Math.min(20000, 1200 * Math.pow(2, retryCount));
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (disposed) return;
+        if (!immediate) {
+          retryCount += 1;
+        } else {
+          retryCount = 0;
         }
+        connectChannel();
+      }, delayMs);
+    };
+
+    const connectChannel = () => {
+      if (disposed) return;
+      if (currentChannel) {
+        try {
+          supabase.removeChannel(currentChannel);
+        } catch (_) {}
+        currentChannel = null;
+      }
+
+      const gen = ++generation;
+      statusRef.current = 'JOINING';
+      const channel = supabase.channel(`nexus_thread_presence_${sanitizedKey}`, {
+        config: {
+          presence: {
+            key: myUserId.toLowerCase(),
+          },
+        },
       });
 
-    channelRef.current = channel;
+      currentChannel = channel;
+      channelRef.current = channel;
+
+      channel
+        .on('presence', { event: 'sync' }, () => syncFromPresence(channel))
+        .on('presence', { event: 'join' }, () => syncFromPresence(channel))
+        .on('presence', { event: 'leave' }, () => syncFromPresence(channel))
+        .subscribe(async (status: string) => {
+          if (disposed || gen !== generation) return;
+          statusRef.current = status;
+
+          if (status === 'SUBSCRIBED') {
+            retryCount = 0;
+            if (reconnectTimer) {
+              clearTimeout(reconnectTimer);
+              reconnectTimer = null;
+            }
+            channelRef.current = channel;
+            await trackCurrentState();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            scheduleReconnect(false);
+          }
+        });
+    };
+
+    connectChannel();
+
+    const handleResume = () => {
+      if (disposed) return;
+      if (statusRef.current === 'SUBSCRIBED') {
+        trackCurrentState();
+      } else {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        scheduleReconnect(true);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        handleResume();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleResume);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    let capListenerHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      import('@capacitor/app')
+        .then(({ App }) => {
+          if (disposed) return;
+          return App.addListener('appStateChange', ({ isActive }) => {
+            if (isActive) {
+              handleResume();
+            }
+          });
+        })
+        .then((handle) => {
+          if (disposed && handle) {
+            handle.remove().catch(() => {});
+          } else if (handle) {
+            capListenerHandle = handle;
+          }
+        })
+        .catch(() => {});
+    }
 
     return () => {
+      disposed = true;
+      generation += 1;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       if (typingTimerRef.current) {
         clearTimeout(typingTimerRef.current);
         typingTimerRef.current = null;
       }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleResume);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      if (capListenerHandle) {
+        capListenerHandle.remove().catch(() => {});
+        capListenerHandle = null;
+      }
       myStateRef.current.isTyping = false;
       channelRef.current = null;
-      supabase.removeChannel(channel);
+      if (currentChannel) {
+        try {
+          supabase.removeChannel(currentChannel);
+        } catch (_) {}
+        currentChannel = null;
+      }
     };
   }, [threadKey, myUserId, trackCurrentState]);
 

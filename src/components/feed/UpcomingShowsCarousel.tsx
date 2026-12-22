@@ -347,29 +347,35 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
 
         {isLiveTonightOpen && (
           <>
-            {filteredGigs.length === 0 ? (
-              <div className="mx-4 my-2 p-3.5 rounded-xl bg-zinc-950/80 border border-dashed border-amber-500/40 text-center space-y-2">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-950/60 text-amber-300 border border-amber-500/40 text-[10px] font-mono font-bold">
-                  <MapPin className="w-3 h-3 text-rose-400" /> No shows currently listed for {selectedCity}
+            {filteredGigs.length === 0 ? (() => {
+              const isAllFilter = !selectedCity || selectedCity.trim().toLowerCase() === 'all';
+              return (
+                <div className="mx-4 my-2 p-3.5 rounded-xl bg-zinc-950/80 border border-dashed border-amber-500/40 text-center space-y-2">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-950/60 text-amber-300 border border-amber-500/40 text-[10px] font-mono font-bold">
+                    <MapPin className="w-3 h-3 text-amber-400" />
+                    {isAllFilter ? 'No upcoming shows listed yet' : `No shows currently listed for ${selectedCity}`}
+                  </div>
+                  <p className="text-[10px] font-mono text-zinc-400 max-w-sm mx-auto">
+                    {isAllFilter
+                      ? 'Be the first to post a local gig, venue flyer, or tour date!'
+                      : `Be the first to submit a local gig, venue flyer, or tour date in ${selectedCity}!`}
+                  </p>
+                  {onOpenShowCreator && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenShowCreator();
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-[10px] uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer shadow-md"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{isAllFilter ? 'Post a Show' : `Post Show in ${selectedCity}`}</span>
+                    </button>
+                  )}
                 </div>
-                <p className="text-[10px] font-mono text-zinc-400 max-w-sm mx-auto">
-                  Be the first to submit a local gig, venue flyer, or tour date in {selectedCity}!
-                </p>
-                {onOpenShowCreator && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenShowCreator();
-                    }}
-                    className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-[10px] uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer shadow-md"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Post Show in {selectedCity}</span>
-                  </button>
-                )}
-              </div>
-            ) : (
+              );
+            })() : (
               <div className="relative group/carousel">
                 {filteredGigs.length > 1 && (
                   <>

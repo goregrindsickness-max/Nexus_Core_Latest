@@ -58,6 +58,8 @@ export interface CreateCommunityShowModalProps {
   onSubmit: (showData: any) => void;
   editingShow?: any | null;
   triggerNotification?: (msg: string) => void;
+  portalRole?: string;
+  userProfile?: any;
 }
 
 export interface TourStopItem {
@@ -267,9 +269,140 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
   onSubmit,
   editingShow,
   triggerNotification,
+  portalRole,
+  userProfile,
 }) => {
   // Active Tab: 'single' (Default) | 'tour' (Batch Multi-Date Tour)
   const [activeTab, setActiveTab] = useState<'single' | 'tour'>('single');
+  const [openSingleSections, setOpenSingleSections] = useState<{
+    core: boolean;
+    lineup: boolean;
+    tickets: boolean;
+  }>({
+    core: true,
+    lineup: false,
+    tickets: false,
+  });
+
+  const activeWorkspaceKey = String(
+    portalRole || userProfile?.active_workspace || userProfile?.account_type || ''
+  ).toLowerCase();
+  const isPromoterTheme = activeWorkspaceKey === 'promoter';
+  const isLabelTheme = !isPromoterTheme && activeWorkspaceKey === 'label';
+
+  const theme = useMemo(() => {
+    if (isPromoterTheme) {
+      return {
+        hairline: 'from-amber-400 via-yellow-300 to-amber-500',
+        iconBox: 'bg-amber-500/12 border-amber-500/35 text-amber-400',
+        badge: 'bg-amber-500/12 border-amber-500/35 text-amber-300',
+        badgeLabel: 'Promoter Console',
+        tabActive: 'border-amber-400 text-amber-300',
+        tabCount: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+        accentText: 'text-amber-400',
+        accentSoftText: 'text-amber-300',
+        focusBorder: 'focus:border-amber-400/80',
+        dropdownBorder: 'border-amber-500/35',
+        dropdownHover: 'hover:bg-amber-500/10',
+        avatarFallback: 'bg-amber-500/15 border-amber-500/35 text-amber-300',
+        dateBadgeBorder: 'border-amber-500/35',
+        pillActive: 'bg-amber-400 text-black shadow-sm',
+        chipActive: 'bg-amber-500/15 border-amber-400/70 text-amber-200 font-bold',
+        toggleOn: 'bg-amber-400/20 border-amber-400/60 text-amber-200',
+        stepBadgeActive: 'bg-amber-400 text-black',
+        stepBadgeIdle: 'bg-amber-500/15 text-amber-300 border border-amber-500/30',
+        primaryBtn: 'bg-amber-400 hover:bg-amber-300 text-black shadow-lg shadow-amber-500/20',
+        uploadHover: 'hover:border-amber-400/50',
+        uploadDrag: 'bg-amber-950/40 border-amber-400',
+        tiersAccent: 'amber' as const,
+      };
+    }
+    if (isLabelTheme) {
+      return {
+        hairline: 'from-orange-500 via-amber-400 to-orange-500',
+        iconBox: 'bg-orange-500/12 border-orange-500/35 text-orange-400',
+        badge: 'bg-orange-500/12 border-orange-500/35 text-orange-300',
+        badgeLabel: 'Label Roster',
+        tabActive: 'border-orange-400 text-orange-300',
+        tabCount: 'bg-orange-500/15 text-orange-300 border-orange-500/35',
+        accentText: 'text-orange-400',
+        accentSoftText: 'text-orange-300',
+        focusBorder: 'focus:border-orange-400/80',
+        dropdownBorder: 'border-orange-500/35',
+        dropdownHover: 'hover:bg-orange-500/10',
+        avatarFallback: 'bg-orange-500/15 border-orange-500/35 text-orange-300',
+        dateBadgeBorder: 'border-orange-500/35',
+        pillActive: 'bg-orange-400 text-black shadow-sm',
+        chipActive: 'bg-orange-500/15 border-orange-400/70 text-orange-200 font-bold',
+        toggleOn: 'bg-orange-400/20 border-orange-400/60 text-orange-200',
+        stepBadgeActive: 'bg-orange-400 text-black',
+        stepBadgeIdle: 'bg-orange-500/15 text-orange-300 border border-orange-500/30',
+        primaryBtn: 'bg-orange-400 hover:bg-orange-300 text-black shadow-lg shadow-orange-500/20',
+        uploadHover: 'hover:border-orange-400/50',
+        uploadDrag: 'bg-orange-950/40 border-orange-400',
+        tiersAccent: 'amber' as const,
+      };
+    }
+    return {
+      hairline: 'from-emerald-500 via-emerald-400 to-teal-500',
+      iconBox: 'bg-emerald-500/12 border-emerald-500/35 text-emerald-400',
+      badge: 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300',
+      badgeLabel: 'Scene Hub',
+      tabActive: 'border-emerald-400 text-emerald-300',
+      tabCount: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+      accentText: 'text-emerald-400',
+      accentSoftText: 'text-emerald-300',
+      focusBorder: 'focus:border-emerald-400/80',
+      dropdownBorder: 'border-emerald-500/35',
+      dropdownHover: 'hover:bg-emerald-500/10',
+      avatarFallback: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300',
+      dateBadgeBorder: 'border-emerald-500/35',
+      pillActive: 'bg-emerald-400 text-black shadow-sm',
+      chipActive: 'bg-emerald-500/15 border-emerald-400/70 text-emerald-200 font-bold',
+      toggleOn: 'bg-emerald-400/20 border-emerald-400/60 text-emerald-200',
+      stepBadgeActive: 'bg-emerald-400 text-black',
+      stepBadgeIdle: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30',
+      primaryBtn: 'bg-emerald-400 hover:bg-emerald-300 text-black shadow-lg shadow-emerald-500/20',
+      uploadHover: 'hover:border-emerald-400/50',
+      uploadDrag: 'bg-emerald-950/40 border-emerald-400',
+      tiersAccent: 'emerald' as const,
+    };
+  }, [isPromoterTheme, isLabelTheme]);
+
+  // Resolve user location defaults for new show auto-fill
+  const defaultLocation = useMemo(() => {
+    const pm = userProfile?.promoter_metadata || {};
+    const hv = pm?.home_venue && typeof pm.home_venue === 'object' ? pm.home_venue : null;
+    let defCity = String(hv?.city || pm?.city || userProfile?.city || '').trim();
+    let defState = String(
+      hv?.state || hv?.state_province || pm?.state || pm?.state_province || userProfile?.state_province || userProfile?.state || ''
+    ).trim();
+    const defCountry = String(hv?.country || pm?.country || userProfile?.country || 'United States').trim() || 'United States';
+
+    if (!defCity) {
+      const locStr = String(pm?.location || pm?.region || userProfile?.location || '').trim();
+      if (locStr && locStr.toLowerCase() !== 'global') {
+        const parts = locStr.split(',').map((p) => p.trim()).filter(Boolean);
+        if (parts[0]) defCity = parts[0];
+        if (!defState && parts[1] && parts[1].length <= 16) defState = parts[1];
+      }
+    }
+    return {
+      city: defCity,
+      state: defState,
+      country: defCountry,
+      homeVenue: hv?.name
+        ? {
+            id: hv.id,
+            name: String(hv.name),
+            city: String(hv.city || defCity || ''),
+            state: String(hv.state || hv.state_province || defState || ''),
+            street_address: hv.address || hv.street_address || undefined,
+            capacity: hv.capacity ? Number(hv.capacity) || undefined : undefined,
+          }
+        : null,
+    };
+  }, [userProfile]);
 
   // ----------------------------------------------------
   // TAB A: Single Show State
@@ -633,6 +766,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setShowAdvancedSingle(
         Boolean(loadedTiers.length > 0 || rawVAddr || rawCap || loadedSafety)
       );
+      setOpenSingleSections({
+        core: true,
+        lineup: Boolean(editingShow.flyer_url || editingShow.festival_name || editingShow.support_bands || (Array.isArray(editingShow.support_lineup) && editingShow.support_lineup.length > 0)),
+        tickets: Boolean(dosP || advP || editingShow.external_ticket_url || loadedTiers.length > 0 || loadedSafety),
+      });
 
       if (Array.isArray(editingShow.support_lineup)) {
         setSupportBands(
@@ -649,7 +787,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         );
       }
     } else {
-      // Reset single show form
+      // Reset single show form with smart user location defaults
       setName('');
       setFestivalName('');
       setDate('');
@@ -662,9 +800,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setVenueSource(null);
       setVenueAddress('');
       setCapacity('');
-      setCity('');
-      setStateProvince('');
-      setCountry('United States');
+      setCity(defaultLocation.city);
+      setStateProvince(defaultLocation.state);
+      setCountry(defaultLocation.country);
       setExternalTicketUrl('');
       setFlyerUrl('');
       setDayOfShowPrice('');
@@ -675,6 +813,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setSupportBands([]);
       setNewSupportBandInput('');
       setShowAdvancedSingle(false);
+      setOpenSingleSections({ core: true, lineup: false, tickets: false });
 
       // Reset tour batch form
       setTourHeadliner('');
@@ -685,15 +824,15 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setTourStops([]);
       setStopDate('');
       setStopEndDate('');
-      setStopCity('');
-      setStopState('');
+      setStopCity(defaultLocation.city);
+      setStopState(defaultLocation.state);
       setStopVenue('');
       setStopDoorsTime('19:00');
       setStopTicketUrl('');
       setIsQuickPasteOpen(false);
       setQuickPasteText('');
     }
-  }, [editingShow, isOpen]);
+  }, [editingShow, isOpen, defaultLocation]);
 
   // Venue auto-match detection for Single Show
   useEffect(() => {
@@ -1388,50 +1527,51 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           initial={{ opacity: 0, scale: 0.96, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 15 }}
-          className="relative w-full max-w-3xl bg-[#0a0c10] border border-zinc-800/90 rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[88vh] sm:max-h-[92vh]"
+          className="relative w-full max-w-3xl bg-[#090a0f] border border-zinc-800/90 rounded-2xl shadow-[0_20px_70px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col max-h-[88vh] sm:max-h-[92vh]"
         >
-          {/* Top Accent Gradient Hairline */}
-          <div className="h-1 w-full bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500" />
+          {/* Top Portal Accent Hairline */}
+          <div className={`h-1 w-full bg-gradient-to-r ${theme.hairline}`} />
 
           {/* Header */}
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800/80 bg-[#0f131a]">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shadow-inner">
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800/80 bg-[#0d1017]">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${theme.iconBox}`}>
                 <Ticket className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-black text-white tracking-wide font-mono uppercase">
-                    {editingShow ? 'Edit Community Show' : 'Community Show Console'}
+                  <h3 className="text-sm font-black text-white tracking-wide font-mono uppercase truncate">
+                    {editingShow ? 'Edit Show Listing' : isPromoterTheme ? 'Post Show' : 'Post Show Console'}
                   </h3>
-                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-500/30 text-[10px] font-mono text-emerald-300">
+                  <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold ${theme.badge}`}>
                     <Sparkles className="w-2.5 h-2.5" />
-                    Scene Hub
+                    {theme.badgeLabel}
                   </span>
                 </div>
-                <p className="text-[11px] text-zinc-400">
-                  Post a single concert date or batch-import a full multi-date tour
+                <p className="text-[11px] text-zinc-400 truncate">
+                  Publish a single concert date or batch-import a full multi-date tour
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="text-zinc-400 hover:text-white p-1.5 rounded-lg hover:bg-zinc-800/80 transition-colors cursor-pointer"
+              aria-label="Close modal"
+              className="text-zinc-400 hover:text-white p-1.5 rounded-lg hover:bg-zinc-800/80 transition-colors cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Navigation Tab Switcher */}
-          <div className="flex items-center justify-between border-b border-zinc-800/90 bg-black/50 px-5 pt-2">
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#0b0d13] px-5 pt-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setActiveTab('single')}
                 className={`pb-2.5 px-3.5 text-xs font-mono font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
                   activeTab === 'single'
-                    ? 'border-emerald-400 text-emerald-400'
+                    ? theme.tabActive
                     : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                 }`}
               >
@@ -1445,14 +1585,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   onClick={() => setActiveTab('tour')}
                   className={`pb-2.5 px-3.5 text-xs font-mono font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
                     activeTab === 'tour'
-                      ? 'border-emerald-400 text-emerald-400'
+                      ? theme.tabActive
                       : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
                   <span>Tour Dates (Batch)</span>
                   {tourStops.length > 0 && (
-                    <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-500/40">
+                    <span className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] border ${theme.tabCount}`}>
                       {tourStops.length}
                     </span>
                   )}
@@ -1461,8 +1601,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
             </div>
 
             {bandCatalog.length > 0 && (
-              <span className="hidden md:inline-block text-[10px] font-mono text-zinc-500 pb-2">
-                {bandCatalog.length} bands • {venueCatalog.length} Black Book venues indexed
+              <span className="hidden md:inline-block text-[10px] font-mono text-zinc-500 pb-2 tabular-nums">
+                {bandCatalog.length} bands • {venueCatalog.length} venues indexed
               </span>
             )}
           </div>
@@ -1472,804 +1612,1081 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           {/* ======================================================== */}
           {activeTab === 'single' && (
             <form
-              onSubmit={handleSingleShowSubmit}
-              className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 text-xs"
+              onSubmit={(e) => {
+                if (!name.trim() || !date || !city.trim()) {
+                  setOpenSingleSections((prev) => ({ ...prev, core: true }));
+                }
+                handleSingleShowSubmit(e);
+              }}
+              className="flex flex-col flex-1 min-h-0"
             >
-              {/* 1. LIVE EVENT CARD PREVIEW + FLYER UPLOAD BANNER */}
-              <div className="relative rounded-xl border border-zinc-800/90 overflow-hidden bg-[#0e1218] shadow-lg">
-                {flyerUrl && (
-                  <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                    <img
-                      src={flyerUrl}
-                      alt=""
-                      aria-hidden="true"
-                      className="w-full h-full object-cover object-center opacity-25 blur-[2px] scale-105"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#0a0c10]/95 via-[#0a0c10]/80 to-[#0a0c10]/90" />
-                  </div>
-                )}
-
-                <div className="relative z-10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  {/* Left: Live Card Preview */}
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
-                    {/* Date Badge */}
-                    <div className="w-13 h-15 rounded-xl bg-black/80 border border-emerald-500/30 flex flex-col items-center justify-center shrink-0 shadow-inner">
-                      <span className="text-[9px] font-mono font-bold text-emerald-400 uppercase tracking-wider">
-                        {previewDateParts.month}
-                      </span>
-                      <span className="text-lg font-black text-white leading-none my-0.5 font-mono">
-                        {previewDateParts.day}
-                      </span>
-                      <span className="text-[9px] font-mono text-zinc-500">
-                        {previewDateParts.year}
-                      </span>
-                    </div>
-
-                    {/* Show Summary */}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[9px] font-mono font-bold text-emerald-300 uppercase flex items-center gap-1">
-                          <Eye className="w-2.5 h-2.5" />
-                          Live Card Preview
-                        </span>
-                        {festivalName.trim() && (
-                          <span className="px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-[9px] font-mono font-bold text-purple-300 truncate max-w-[180px]">
-                            {festivalName.trim()}
-                          </span>
-                        )}
-                        <span className="px-1.5 py-0.5 rounded bg-zinc-900/90 border border-zinc-700 text-[9px] font-mono text-zinc-300">
-                          {ageRestriction}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/30 text-[9px] font-mono font-bold text-emerald-300">
-                          {previewPriceLabel}
-                        </span>
-                      </div>
-
-                      <h4 className="text-sm font-black text-white font-mono truncate">
-                        {name.trim() || 'HEADLINER BAND NAME'}
-                      </h4>
-
-                      {supportBands.length > 0 && (
-                        <p className="text-[11px] font-mono text-zinc-300 truncate">
-                          w/ {supportBands.join(', ')}
-                        </p>
-                      )}
-
-                      <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 mt-1 truncate">
-                        <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
-                        <span className="text-emerald-300 font-semibold truncate">
-                          {venueName.trim() || 'Venue Name'}
-                        </span>
-                        <span>•</span>
-                        <span className="truncate">
-                          {city.trim() || 'City'}
-                          {stateProvince.trim() ? `, ${stateProvince.trim()}` : ''}
-                        </span>
-                        <span>•</span>
-                        <span className="text-zinc-500 shrink-0">
-                          Doors {formatTimeToDisplay(doorsTime)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right: Flyer Upload / Thumbnail Controls */}
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setIsDraggingSingleFlyer(true);
-                    }}
-                    onDragLeave={(e) => {
-                      e.preventDefault();
-                      setIsDraggingSingleFlyer(false);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setIsDraggingSingleFlyer(false);
-                      const file = e.dataTransfer.files?.[0];
-                      if (file && file.type.startsWith('image/')) {
-                        processImageFile(file, (url) => setFlyerUrl(url));
-                      }
-                    }}
-                    className={`shrink-0 rounded-xl border border-dashed transition p-2 flex items-center gap-2.5 ${
-                      isDraggingSingleFlyer
-                        ? 'bg-emerald-950/60 border-emerald-400'
-                        : 'bg-black/60 border-zinc-700 hover:border-emerald-500/50'
-                    }`}
-                  >
-                    {flyerUrl ? (
-                      <>
-                        <div
-                          onClick={() => setLightboxImageUrl(flyerUrl)}
-                          className="relative w-12 h-14 rounded-lg overflow-hidden border border-zinc-700 cursor-zoom-in group shrink-0"
-                          title="Click to inspect full-size flyer with pinch-to-zoom"
-                        >
-                          <img
-                            src={flyerUrl}
-                            alt="Flyer Preview"
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                            <ZoomIn className="w-3.5 h-3.5 text-emerald-300" />
-                          </div>
-                        </div>
-                        <div className="flex flex-col gap-1 pr-1">
-                          <button
-                            type="button"
-                            onClick={() => setLightboxImageUrl(flyerUrl)}
-                            className="text-[10px] font-mono text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer text-left"
-                          >
-                            <ZoomIn className="w-3 h-3" />
-                            <span>Inspect</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => singleFlyerInputRef.current?.click()}
-                            className="text-[10px] font-mono text-zinc-300 hover:text-white cursor-pointer text-left"
-                          >
-                            Replace
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setFlyerUrl('')}
-                            className="text-[10px] font-mono text-rose-400 hover:underline cursor-pointer text-left"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => singleFlyerInputRef.current?.click()}
-                        className="px-3 py-2 flex items-center gap-2 text-left cursor-pointer group"
-                      >
-                        <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition">
-                          <Upload className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className="text-[11px] font-mono font-bold text-emerald-300">
-                            Attach Flyer
-                          </div>
-                          <div className="text-[9px] font-mono text-zinc-400">
-                            Drop or browse
-                          </div>
-                        </div>
-                      </button>
-                    )}
-                    <input
-                      ref={singleFlyerInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) processImageFile(file, (url) => setFlyerUrl(url));
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* 2. LINEUP & PACKAGE SECTION */}
-              <div className="p-3.5 rounded-xl bg-[#0f131a]/90 border border-zinc-800/80 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Headliner with Community Band Hub Autocomplete */}
-                  <div className="relative">
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      Band / Headliner Name <span className="text-emerald-400">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={name}
-                      onFocus={() => setActiveAutocompleteField('single-headliner')}
-                      onBlur={() =>
-                        setTimeout(() => {
-                          setActiveAutocompleteField((prev) =>
-                            prev === 'single-headliner' ? null : prev
-                          );
-                        }, 180)
-                      }
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        setActiveAutocompleteField('single-headliner');
-                      }}
-                      placeholder="e.g. Dying Fetus, Mortician, PeelingFlesh"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                    {singleHeadlinerSuggestions.length > 0 && (
-                      <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#12161f] border border-emerald-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60">
-                        {singleHeadlinerSuggestions.map((b, idx) => (
-                          <button
-                            key={`hl-sug-${b.name}-${idx}`}
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setName(b.name);
-                              setActiveAutocompleteField(null);
-                            }}
-                            className="w-full px-3 py-2 text-left hover:bg-emerald-500/10 flex items-center justify-between gap-2 transition cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              {b.logo ? (
-                                <img
-                                  src={b.logo}
-                                  alt={b.name}
-                                  className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0"
-                                />
-                              ) : (
-                                <div className="w-6 h-6 rounded-full bg-emerald-950 border border-emerald-500/30 flex items-center justify-center text-[10px] font-mono font-bold text-emerald-300 shrink-0">
-                                  {b.name.charAt(0).toUpperCase()}
-                                </div>
-                              )}
-                              <span className="font-mono font-bold text-white truncate">
-                                {b.name}
-                              </span>
-                            </div>
-                            <span className="text-[10px] font-mono text-zinc-400 truncate max-w-[140px]">
-                              {b.genre || b.location || 'Band Hub'}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Festival / Tour Package Name */}
-                  <div>
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      Festival or Tour Package Name (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={festivalName}
-                      onChange={(e) => setFestivalName(e.target.value)}
-                      placeholder="e.g. U.S. Tour 2027, Chaos & Carnage"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                </div>
-
-                {/* Support Lineup with Autocomplete, Comma Paste & Reordering */}
-                <div className="relative">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider">
-                      Support Lineup / Other Bands (Optional)
-                    </label>
-                    <span className="text-[10px] font-mono text-zinc-500">
-                      Tip: Paste comma-separated bands to add multiple at once
-                    </span>
-                  </div>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        type="text"
-                        value={newSupportBandInput}
-                        onFocus={() => setActiveAutocompleteField('single-support')}
-                        onBlur={() =>
-                          setTimeout(() => {
-                            setActiveAutocompleteField((prev) =>
-                              prev === 'single-support' ? null : prev
-                            );
-                          }, 180)
-                        }
-                        onChange={(e) => {
-                          setNewSupportBandInput(e.target.value);
-                          setActiveAutocompleteField('single-support');
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddSupportBand();
-                          }
-                        }}
-                        placeholder="Type or paste band names (e.g. Cryptopsy, Gorgasm) + Enter"
-                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
+              {/* PINNED COMPACT LIVE CARD PREVIEW */}
+              <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-zinc-800/80 bg-[#0c0e15] shrink-0">
+                <div className="relative rounded-xl border border-zinc-800/90 overflow-hidden bg-[#090a0f]">
+                  {flyerUrl && (
+                    <div className="absolute inset-0 pointer-events-none overflow-hidden">
+                      <img
+                        src={flyerUrl}
+                        alt=""
+                        aria-hidden="true"
+                        className="w-full h-full object-cover object-center opacity-20 blur-[2px] scale-105"
                       />
-                      {singleSupportSuggestions.length > 0 && (
-                        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#12161f] border border-emerald-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60">
-                          {singleSupportSuggestions.map((b, idx) => (
-                            <button
-                              key={`sup-sug-${b.name}-${idx}`}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                handleAddSupportBand(b.name);
-                                setActiveAutocompleteField(null);
-                              }}
-                              className="w-full px-3 py-2 text-left hover:bg-emerald-500/10 flex items-center justify-between gap-2 transition cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                {b.logo ? (
-                                  <img
-                                    src={b.logo}
-                                    alt={b.name}
-                                    className="w-5 h-5 rounded-full object-cover border border-zinc-700 shrink-0"
-                                  />
-                                ) : (
-                                  <div className="w-5 h-5 rounded-full bg-emerald-950 border border-emerald-500/30 flex items-center justify-center text-[9px] font-mono font-bold text-emerald-300 shrink-0">
-                                    {b.name.charAt(0).toUpperCase()}
-                                  </div>
-                                )}
-                                <span className="font-mono font-bold text-white truncate">
-                                  {b.name}
-                                </span>
-                              </div>
-                              <span className="text-[10px] font-mono text-emerald-400">
-                                + Add to Lineup
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      <div className="absolute inset-0 bg-gradient-to-r from-[#090a0f]/95 via-[#090a0f]/85 to-[#090a0f]/95" />
                     </div>
+                  )}
 
-                    <button
-                      type="button"
-                      onClick={() => handleAddSupportBand()}
-                      className="px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg font-mono text-xs flex items-center gap-1 cursor-pointer transition border border-zinc-700"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Add</span>
-                    </button>
-                  </div>
+                  <div className="relative z-10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                    {/* Left: Compact Date + Show Metadata */}
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className={`w-12 h-13 rounded-lg bg-[#0d1017] border ${theme.dateBadgeBorder} flex flex-col items-center justify-center shrink-0 tabular-nums`}>
+                        <span className={`text-[9px] font-mono font-bold uppercase tracking-wider leading-none ${theme.accentText}`}>
+                          {previewDateParts.month}
+                        </span>
+                        <span className="text-base font-black text-white leading-tight font-mono">
+                          {previewDateParts.day}
+                        </span>
+                        <span className="text-[8px] font-mono text-zinc-500 leading-none">
+                          {previewDateParts.year}
+                        </span>
+                      </div>
 
-                  {supportBands.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-2.5">
-                      {supportBands.map((band, idx) => (
-                        <span
-                          key={`sup-band-${band}-${idx}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/80 border border-zinc-800 hover:border-emerald-500/40 text-zinc-200 font-mono text-[11px] transition group"
-                        >
-                          <span className="text-[9px] text-emerald-400/80 font-bold">
-                            #{idx + 1}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`inline-flex items-center gap-1 text-[9px] font-mono font-bold uppercase tracking-wider ${theme.accentSoftText}`}>
+                            <Eye className="w-2.5 h-2.5" />
+                            Live Preview
                           </span>
-                          <span className="font-semibold">{band}</span>
-                          {supportBands.length > 1 && (
-                            <span className="inline-flex items-center gap-0.5 ml-0.5 border-l border-zinc-800 pl-1">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => moveBandInList(idx, -1, setSupportBands)}
-                                className="text-zinc-500 hover:text-emerald-400 disabled:opacity-25 cursor-pointer"
-                                title="Move earlier in billing"
-                              >
-                                <ChevronLeft className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === supportBands.length - 1}
-                                onClick={() => moveBandInList(idx, 1, setSupportBands)}
-                                className="text-zinc-500 hover:text-emerald-400 disabled:opacity-25 cursor-pointer"
-                                title="Move later in billing"
-                              >
-                                <ChevronRight className="w-3 h-3" />
-                              </button>
+                          <span className="text-zinc-700">•</span>
+                          <span className="text-[10px] font-mono text-zinc-400">{ageRestriction}</span>
+                          <span className="text-zinc-700">•</span>
+                          <span className={`text-[10px] font-mono font-bold ${theme.accentSoftText}`}>
+                            {previewPriceLabel}
+                          </span>
+                          {festivalName.trim() && (
+                            <>
+                              <span className="text-zinc-700">•</span>
+                              <span className="text-[10px] font-mono text-zinc-300 truncate max-w-[140px]">
+                                {festivalName.trim()}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <h4 className="text-sm font-black text-white font-mono truncate mt-0.5">
+                          {name.trim() || 'Headliner / Event Title'}
+                          {supportBands.length > 0 && (
+                            <span className="font-normal text-zinc-400 text-xs ml-1.5">
+                              w/ {supportBands.slice(0, 2).join(', ')}{supportBands.length > 2 ? ` +${supportBands.length - 2}` : ''}
                             </span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSupportBand(idx)}
-                            className="text-zinc-500 hover:text-rose-400 transition-colors cursor-pointer ml-0.5"
-                            title="Remove band"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      ))}
+                        </h4>
+
+                        <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 truncate mt-0.5">
+                          <MapPin className={`w-3 h-3 shrink-0 ${theme.accentText}`} />
+                          <span className="text-zinc-200 font-semibold truncate">
+                            {venueName.trim() || 'Venue TBA'}
+                          </span>
+                          <span className="text-zinc-600">•</span>
+                          <span className="truncate">
+                            {city.trim() || 'City'}
+                            {stateProvince.trim() ? `, ${stateProvince.trim()}` : ''}
+                          </span>
+                          <span className="text-zinc-600 hidden sm:inline">•</span>
+                          <span className="text-zinc-500 shrink-0 hidden sm:inline tabular-nums">
+                            Doors {formatTimeToDisplay(doorsTime)}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                  )}
-                </div>
-              </div>
 
-              {/* 3. DATE & SCHEDULE SECTION */}
-              <div className="p-3.5 rounded-xl bg-[#0f131a]/90 border border-zinc-800/80 space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="font-mono text-[11px] text-zinc-200 uppercase tracking-wider font-bold">
-                      Schedule & Time
-                    </span>
-                    {isMultiDayFest && date && endDate && endDate > date && (
-                      <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold">
-                        {getMultiDaySpanDays(date, endDate)}-Day Fest
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-amber-300 font-mono font-bold">
-                      <input
-                        type="checkbox"
-                        checked={isMultiDayFest}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setIsMultiDayFest(checked);
-                          if (!checked) setEndDate('');
-                        }}
-                        className="rounded bg-black border-zinc-800 text-amber-400 focus:ring-0 cursor-pointer"
-                      />
-                      <span>Multi-Day Fest</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-zinc-400 font-mono">
-                      <input
-                        type="checkbox"
-                        checked={isTime24Hour}
-                        onChange={(e) => setIsTime24Hour(e.target.checked)}
-                        className="rounded bg-black border-zinc-800 text-emerald-400 focus:ring-0 cursor-pointer"
-                      />
-                      <span>24-Hour Format</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div
-                  className={`grid grid-cols-1 ${
-                    isMultiDayFest ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
-                  } gap-3`}
-                >
-                  <div>
-                    <label className="block font-mono text-[11px] text-zinc-400 mb-1">
-                      {isMultiDayFest ? 'Start Date' : 'Show Date'}{' '}
-                      <span className="text-emerald-400">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={date}
-                      onChange={(e) => {
-                        const nextStart = e.target.value;
-                        setDate(nextStart);
-                        if (endDate && nextStart && endDate < nextStart) {
-                          setEndDate(nextStart);
+                    {/* Right: Compact Flyer Thumbnail / Quick Attach */}
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDraggingSingleFlyer(true);
+                      }}
+                      onDragLeave={(e) => {
+                        e.preventDefault();
+                        setIsDraggingSingleFlyer(false);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setIsDraggingSingleFlyer(false);
+                        const file = e.dataTransfer.files?.[0];
+                        if (file && file.type.startsWith('image/')) {
+                          processImageFile(file, (url) => setFlyerUrl(url));
                         }
                       }}
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                  {isMultiDayFest && (
-                    <div>
-                      <label className="block font-mono text-[11px] text-amber-300 mb-1">
-                        End Date <span className="text-amber-400">(Multi-Day)</span>
-                      </label>
-                      <input
-                        type="date"
-                        min={date || undefined}
-                        value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
-                        className="w-full bg-black border border-amber-500/40 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-400"
-                      />
-                    </div>
-                  )}
-                  <div>
-                    <label className="block font-mono text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
-                      <span>Doors Time</span>
-                      <span className="text-[10px] text-emerald-400/80">
-                        {formatTimeToDisplay(doorsTime)}
-                      </span>
-                    </label>
-                    <input
-                      type="time"
-                      value={doorsTime}
-                      onChange={(e) => setDoorsTime(e.target.value)}
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-mono text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
-                      <span>Set Time</span>
-                      <span className="text-[10px] text-emerald-400/80">
-                        {formatTimeToDisplay(setTime)}
-                      </span>
-                    </label>
-                    <input
-                      type="time"
-                      value={setTime}
-                      onChange={(e) => setSetTime(e.target.value)}
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* 4. VENUE & LOCATION SECTION (WITH BLACK BOOK AUTOCOMPLETE) */}
-              <div className="p-3.5 rounded-xl bg-[#0f131a]/90 border border-zinc-800/80 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                  {/* Venue Name with Black Book Dropdown */}
-                  <div className="sm:col-span-6 relative">
-                    <div className="flex items-center justify-between mb-1 gap-1">
-                      <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider">
-                        Venue Name <span className="text-emerald-400">*</span>
-                      </label>
-                      {venueSource === 'matched-blackbook' && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 shadow-sm">
-                          <Check className="w-2.5 h-2.5 text-emerald-400" />
-                          Black Book {capacity ? `(${capacity} Cap)` : 'Matched'}
-                        </span>
-                      )}
-                      {venueSource === 'auto-stubbed' && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-950/70 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-sm">
-                          <MapPin className="w-2.5 h-2.5 text-amber-400" />
-                          New Black Book Entry
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      type="text"
-                      value={venueName}
-                      onFocus={() => setActiveAutocompleteField('single-venue')}
-                      onBlur={() =>
-                        setTimeout(() => {
-                          setActiveAutocompleteField((prev) =>
-                            prev === 'single-venue' ? null : prev
-                          );
-                        }, 180)
-                      }
-                      onChange={(e) => {
-                        setVenueName(e.target.value);
-                        setActiveAutocompleteField('single-venue');
-                      }}
-                      placeholder="e.g. Puzzles, The Rail Club, Trees"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                    {singleVenueSuggestions.length > 0 && (
-                      <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#12161f] border border-emerald-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60">
-                        {singleVenueSuggestions.map((v, idx) => (
-                          <button
-                            key={`ven-sug-${v.name}-${v.city}-${idx}`}
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              handleSelectSingleVenueSuggestion(v);
-                            }}
-                            className="w-full px-3 py-2 text-left hover:bg-emerald-500/10 flex items-center justify-between gap-2 transition cursor-pointer"
+                      className={`shrink-0 rounded-lg border border-dashed transition p-1.5 flex items-center gap-2 ${
+                        isDraggingSingleFlyer
+                          ? theme.uploadDrag
+                          : `bg-[#0d1017] border-zinc-700/80 ${theme.uploadHover}`
+                      }`}
+                    >
+                      {flyerUrl ? (
+                        <>
+                          <div
+                            onClick={() => setLightboxImageUrl(flyerUrl)}
+                            className="relative w-10 h-12 rounded-md overflow-hidden border border-zinc-700 cursor-zoom-in group shrink-0"
+                            title="Inspect full-size flyer"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Building2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                              <span className="font-mono font-bold text-white truncate">
-                                {v.name}
-                              </span>
+                            <img src={flyerUrl} alt="Flyer" className="w-full h-full object-cover" />
+                            <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                              <ZoomIn className="w-3.5 h-3.5 text-white" />
                             </div>
-                            <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-                              {[v.city, v.state].filter(Boolean).join(', ')}
-                              {v.capacity ? ` • ${v.capacity} cap` : ''}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* City */}
-                  <div className="sm:col-span-4">
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      City <span className="text-emerald-400">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      placeholder="e.g. Dallas, Austin"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-
-                  {/* State */}
-                  <div className="sm:col-span-2">
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      State
-                    </label>
-                    <input
-                      type="text"
-                      value={stateProvince}
-                      onChange={(e) => setStateProvince(e.target.value)}
-                      placeholder="TX"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* 5. ADMISSION, PRICE PRESET CHIPS & TACTILE AGE PILLS */}
-              <div className="p-3.5 rounded-xl bg-[#0f131a]/90 border border-zinc-800/80 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-                  {/* Day of Show Price + Quick Preset Chips */}
-                  <div className="sm:col-span-5">
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      Day of Show Price <span className="text-emerald-400">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={dayOfShowPrice}
-                      onChange={(e) => setDayOfShowPrice(e.target.value)}
-                      placeholder="e.g. $25, Free, Cover at Door"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                    <div className="flex flex-wrap gap-1 mt-1.5">
-                      {PRICE_PRESETS.map((preset) => {
-                        const isSelected =
-                          dayOfShowPrice.trim().toLowerCase() === preset.toLowerCase();
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setDayOfShowPrice(preset)}
-                            className={`px-2 py-0.5 rounded-md font-mono text-[10px] transition cursor-pointer border ${
-                              isSelected
-                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 font-bold'
-                                : 'bg-black/60 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
-                            }`}
-                          >
-                            {preset}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Pre-Sale Price */}
-                  <div className="sm:col-span-3">
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      Pre-Sale (Opt.)
-                    </label>
-                    <input
-                      type="text"
-                      value={presalePrice}
-                      onChange={(e) => setPresalePrice(e.target.value)}
-                      placeholder="e.g. $20 adv"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-
-                  {/* Age Restriction Segmented Pills */}
-                  <div className="sm:col-span-4">
-                    <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      Age Policy
-                    </label>
-                    <div className="grid grid-cols-4 gap-1 bg-black p-1 rounded-lg border border-zinc-800">
-                      {AGE_PRESETS.map((age) => {
-                        const active = ageRestriction === age;
-                        return (
-                          <button
-                            key={age}
-                            type="button"
-                            onClick={() => setAgeRestriction(age)}
-                            className={`py-1.5 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
-                              active
-                                ? 'bg-emerald-400 text-black shadow-sm'
-                                : 'text-zinc-400 hover:text-white'
-                            }`}
-                          >
-                            {age}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* External Ticket URL */}
-                <div className="pt-2 border-t border-zinc-800/60">
-                  <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                    External Ticketing Link (Optional)
-                  </label>
-                  <input
-                    type="url"
-                    value={externalTicketUrl}
-                    onChange={(e) => setExternalTicketUrl(e.target.value)}
-                    placeholder="https://dice.fm/event/... or https://ticketmaster.com/..."
-                    className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                  />
-                </div>
-              </div>
-
-              {/* 6. COLLAPSIBLE ADVANCED DETAILS & CUSTOM TICKET TIERS ACCORDION */}
-              <div className="rounded-xl border border-zinc-800/80 bg-[#0d1017] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedSingle((prev) => !prev)}
-                  className="w-full px-4 py-2.5 flex items-center justify-between text-left hover:bg-zinc-900/60 transition cursor-pointer"
-                >
-                  <div className="flex items-center gap-2">
-                    <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="font-mono text-[11px] font-bold text-zinc-200 uppercase tracking-wider">
-                      Advanced Venue, Safety Policy & Custom Ticket Tiers
-                    </span>
-                    {advancedFieldsCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
-                        {advancedFieldsCount} active
-                      </span>
-                    )}
-                  </div>
-                  {showAdvancedSingle ? (
-                    <ChevronUp className="w-4 h-4 text-zinc-400" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-zinc-400" />
-                  )}
-                </button>
-
-                {showAdvancedSingle && (
-                  <div className="p-4 pt-2 border-t border-zinc-800/80 space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                      <div className="sm:col-span-2">
-                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                          Street Address (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={venueAddress}
-                          onChange={(e) => setVenueAddress(e.target.value)}
-                          placeholder="e.g. 2709 Elm St"
-                          className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                          Venue Capacity
-                        </label>
-                        <input
-                          type="text"
-                          value={capacity}
-                          onChange={(e) => setCapacity(e.target.value)}
-                          placeholder="e.g. 650"
-                          className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                          Country
-                        </label>
-                        <input
-                          type="text"
-                          value={country}
-                          onChange={(e) => setCountry(e.target.value)}
-                          placeholder="United States"
-                          className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                        Safety Code / Door Policy (Optional)
-                      </label>
+                          </div>
+                          <div className="hidden sm:flex flex-col gap-0.5 pr-1">
+                            <button
+                              type="button"
+                              onClick={() => singleFlyerInputRef.current?.click()}
+                              className="text-[10px] font-mono text-zinc-300 hover:text-white cursor-pointer text-left"
+                            >
+                              Replace
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setFlyerUrl('')}
+                              className="text-[10px] font-mono text-rose-400 hover:underline cursor-pointer text-left"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => singleFlyerInputRef.current?.click()}
+                          className="px-2 py-1.5 flex items-center gap-1.5 text-left cursor-pointer group"
+                        >
+                          <Upload className={`w-3.5 h-3.5 ${theme.accentText}`} />
+                          <span className="text-[10px] font-mono font-bold text-zinc-300 group-hover:text-white hidden sm:inline">
+                            Flyer
+                          </span>
+                        </button>
+                      )}
                       <input
-                        type="text"
-                        value={safetyCode}
-                        onChange={(e) => setSafetyCode(e.target.value)}
-                        placeholder="e.g. Safe Space / Zero Tolerance / Bag Check at Door"
-                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
+                        ref={singleFlyerInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) processImageFile(file, (url) => setFlyerUrl(url));
+                        }}
                       />
                     </div>
-
-                    {/* Custom In-App Admission Tiers Builder */}
-                    <CustomTicketTiersBuilder
-                      tiers={ticketTiers}
-                      onChange={setTicketTiers}
-                      hasExternalUrl={Boolean(externalTicketUrl.trim())}
-                      accentColor="emerald"
-                    />
                   </div>
-                )}
+                </div>
               </div>
 
-              {/* Footer Actions */}
-              <div className="pt-3 flex items-center justify-end gap-3 border-t border-zinc-800">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-mono text-xs transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-emerald-400 hover:bg-emerald-300 text-black font-bold rounded-lg font-mono text-xs transition-colors cursor-pointer shadow-lg shadow-emerald-400/20"
-                >
-                  {editingShow ? 'Update Show Details' : 'Post Community Show'}
-                </button>
+              {/* SCROLLABLE 3-STEP COLLAPSIBLE BODY */}
+              <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 text-xs">
+                {/* ====================================================== */}
+                {/* STEP 1: CORE DETAILS (Headliner, Date, Venue, City)    */}
+                {/* ====================================================== */}
+                <div className="rounded-xl border border-zinc-800/90 bg-[#0d1017] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSingleSections((prev) => ({ ...prev, core: !prev.core }))
+                    }
+                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 ${
+                          openSingleSections.core ? theme.stepBadgeActive : theme.stepBadgeIdle
+                        }`}
+                      >
+                        1
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-bold text-white uppercase tracking-wider">
+                          Core Details
+                        </div>
+                        <div className="text-[10px] text-zinc-400 truncate">
+                          {name.trim() && date && city.trim()
+                            ? `${name.trim()} • ${previewDateParts.month} ${previewDateParts.day} • ${venueName.trim() || city.trim()}`
+                            : 'Headliner, Date, Schedule, Venue & City'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {Boolean(name.trim() && date && city.trim()) && (
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold ${theme.accentSoftText}`}>
+                          <Check className="w-3 h-3" /> Ready
+                        </span>
+                      )}
+                      {openSingleSections.core ? (
+                        <ChevronUp className="w-4 h-4 text-zinc-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-zinc-400" />
+                      )}
+                    </div>
+                  </button>
+
+                  {openSingleSections.core && (
+                    <div className="px-4 pb-4 pt-2 border-t border-zinc-800/70 space-y-4">
+                      {/* Headliner */}
+                      <div className="relative">
+                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1.5">
+                          Headliner / Event Title <span className={theme.accentText}>*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={name}
+                          onFocus={() => setActiveAutocompleteField('single-headliner')}
+                          onBlur={() =>
+                            setTimeout(() => {
+                              setActiveAutocompleteField((prev) =>
+                                prev === 'single-headliner' ? null : prev
+                              );
+                            }, 180)
+                          }
+                          onChange={(e) => {
+                            setName(e.target.value);
+                            setActiveAutocompleteField('single-headliner');
+                          }}
+                          placeholder="e.g. Dying Fetus, Mortician, PeelingFlesh"
+                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2.5 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                        />
+                        {singleHeadlinerSuggestions.length > 0 && (
+                          <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#12151e] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60`}>
+                            {singleHeadlinerSuggestions.map((b, idx) => (
+                              <button
+                                key={`hl-sug-${b.name}-${idx}`}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setName(b.name);
+                                  setActiveAutocompleteField(null);
+                                }}
+                                className={`w-full px-3 py-2 text-left ${theme.dropdownHover} flex items-center justify-between gap-2 transition cursor-pointer`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {b.logo ? (
+                                    <img
+                                      src={b.logo}
+                                      alt={b.name}
+                                      className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0"
+                                    />
+                                  ) : (
+                                    <div className={`w-6 h-6 rounded-full border flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${theme.avatarFallback}`}>
+                                      {b.name.charAt(0).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <span className="font-mono font-bold text-white truncate">
+                                    {b.name}
+                                  </span>
+                                </div>
+                                <span className="text-[10px] font-mono text-zinc-400 truncate max-w-[140px]">
+                                  {b.genre || b.location || 'Band Hub'}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Date & Time with Clean Segmented Toggles */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <Clock className={`w-3.5 h-3.5 ${theme.accentText}`} />
+                            <span className="font-mono text-[11px] text-zinc-300 uppercase tracking-wider font-bold">
+                              Date & Time
+                            </span>
+                            {isMultiDayFest && date && endDate && endDate > date && (
+                              <span className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${theme.badge}`}>
+                                {getMultiDaySpanDays(date, endDate)}-Day Fest
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Clean Segmented Pill Toggles replacing raw checkboxes */}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <div className="inline-flex items-center rounded-lg bg-[#090a0f] border border-zinc-800 p-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsMultiDayFest(false);
+                                  setEndDate('');
+                                }}
+                                className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
+                                  !isMultiDayFest ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                Single Night
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setIsMultiDayFest(true)}
+                                className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
+                                  isMultiDayFest ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                Multi-Day Fest
+                              </button>
+                            </div>
+
+                            <div className="inline-flex items-center rounded-lg bg-[#090a0f] border border-zinc-800 p-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setIsTime24Hour(false)}
+                                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
+                                  !isTime24Hour ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                12h
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setIsTime24Hour(true)}
+                                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
+                                  isTime24Hour ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                24h
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          className={`grid grid-cols-1 ${
+                            isMultiDayFest ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                          } gap-3`}
+                        >
+                          <div>
+                            <label className="block font-mono text-[11px] text-zinc-400 mb-1">
+                              {isMultiDayFest ? 'Start Date' : 'Show Date'}{' '}
+                              <span className={theme.accentText}>*</span>
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              value={date}
+                              onChange={(e) => {
+                                const nextStart = e.target.value;
+                                setDate(nextStart);
+                                if (endDate && nextStart && endDate < nextStart) {
+                                  setEndDate(nextStart);
+                                }
+                              }}
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                          </div>
+                          {isMultiDayFest && (
+                            <div>
+                              <label className={`block font-mono text-[11px] mb-1 ${theme.accentSoftText}`}>
+                                End Date
+                              </label>
+                              <input
+                                type="date"
+                                min={date || undefined}
+                                value={endDate}
+                                onChange={(e) => setEndDate(e.target.value)}
+                                className={`w-full bg-[#090a0f] border border-zinc-700 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              />
+                            </div>
+                          )}
+                          <div>
+                            <label className="block font-mono text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
+                              <span>Doors</span>
+                              <span className={`text-[10px] tabular-nums ${theme.accentText}`}>
+                                {formatTimeToDisplay(doorsTime)}
+                              </span>
+                            </label>
+                            <input
+                              type="time"
+                              value={doorsTime}
+                              onChange={(e) => setDoorsTime(e.target.value)}
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-mono text-[11px] text-zinc-400 mb-1 flex items-center justify-between">
+                              <span>Show / Set</span>
+                              <span className={`text-[10px] tabular-nums ${theme.accentText}`}>
+                                {formatTimeToDisplay(setTime)}
+                              </span>
+                            </label>
+                            <input
+                              type="time"
+                              value={setTime}
+                              onChange={(e) => setSetTime(e.target.value)}
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Venue, City, State + Saved Venue Quick-Fill */}
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                          <div className="sm:col-span-6 relative">
+                            <div className="flex items-center justify-between mb-1 gap-1">
+                              <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider">
+                                Venue Name <span className={theme.accentText}>*</span>
+                              </label>
+                              {venueSource === 'matched-blackbook' && (
+                                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border flex items-center gap-1 ${theme.badge}`}>
+                                  <Check className="w-2.5 h-2.5" />
+                                  {capacity ? `${capacity} Cap` : 'Saved Venue'}
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={venueName}
+                              onFocus={() => setActiveAutocompleteField('single-venue')}
+                              onBlur={() =>
+                                setTimeout(() => {
+                                  setActiveAutocompleteField((prev) =>
+                                    prev === 'single-venue' ? null : prev
+                                  );
+                                }, 180)
+                              }
+                              onChange={(e) => {
+                                setVenueName(e.target.value);
+                                setActiveAutocompleteField('single-venue');
+                              }}
+                              placeholder="e.g. Puzzles, The Rail Club, Trees"
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                            {singleVenueSuggestions.length > 0 && (
+                              <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#12151e] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60`}>
+                                {singleVenueSuggestions.map((v, idx) => (
+                                  <button
+                                    key={`ven-sug-${v.name}-${v.city}-${idx}`}
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      handleSelectSingleVenueSuggestion(v);
+                                    }}
+                                    className={`w-full px-3 py-2 text-left ${theme.dropdownHover} flex items-center justify-between gap-2 transition cursor-pointer`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <Building2 className={`w-3.5 h-3.5 shrink-0 ${theme.accentText}`} />
+                                      <span className="font-mono font-bold text-white truncate">
+                                        {v.name}
+                                      </span>
+                                    </div>
+                                    <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                                      {[v.city, v.state].filter(Boolean).join(', ')}
+                                      {v.capacity ? ` • ${v.capacity} cap` : ''}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="sm:col-span-4">
+                            <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                              City <span className={theme.accentText}>*</span>
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={city}
+                              onChange={(e) => setCity(e.target.value)}
+                              placeholder="e.g. Dallas, Austin"
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                              State
+                            </label>
+                            <input
+                              type="text"
+                              value={stateProvince}
+                              onChange={(e) => setStateProvince(e.target.value.toUpperCase())}
+                              placeholder="TX"
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Quick-pick saved venues for effortless auto-fill */}
+                        {(() => {
+                          const quickVenues: VenueSuggestionItem[] = [];
+                          const seen = new Set<string>();
+                          if (defaultLocation.homeVenue) {
+                            quickVenues.push(defaultLocation.homeVenue);
+                            seen.add(defaultLocation.homeVenue.name.toLowerCase());
+                          }
+                          const cityLower = (city || defaultLocation.city || '').toLowerCase().trim();
+                          const prioritized = [...venueCatalog].sort((a, b) => {
+                            const aMatch = cityLower && a.city.toLowerCase().includes(cityLower) ? 1 : 0;
+                            const bMatch = cityLower && b.city.toLowerCase().includes(cityLower) ? 1 : 0;
+                            return bMatch - aMatch;
+                          });
+                          for (const v of prioritized) {
+                            if (quickVenues.length >= 4) break;
+                            const k = v.name.toLowerCase();
+                            if (!seen.has(k)) {
+                              seen.add(k);
+                              quickVenues.push(v);
+                            }
+                          }
+                          if (quickVenues.length === 0) return null;
+                          return (
+                            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                              <span className="text-[10px] font-mono text-zinc-500 mr-0.5">
+                                Saved venues:
+                              </span>
+                              {quickVenues.map((v, idx) => {
+                                const isActive = venueName.trim().toLowerCase() === v.name.toLowerCase();
+                                return (
+                                  <button
+                                    key={`qv-${v.name}-${idx}`}
+                                    type="button"
+                                    onClick={() => handleSelectSingleVenueSuggestion(v)}
+                                    className={`px-2 py-0.5 rounded-md font-mono text-[10px] border transition cursor-pointer ${
+                                      isActive
+                                        ? theme.chipActive
+                                        : 'bg-[#090a0f] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                    }`}
+                                  >
+                                    {v.name}
+                                    {v.city ? ` (${v.city})` : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* ====================================================== */}
+                {/* STEP 2: LINEUP & FLYER                                 */}
+                {/* ====================================================== */}
+                <div className="rounded-xl border border-zinc-800/90 bg-[#0d1017] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSingleSections((prev) => ({ ...prev, lineup: !prev.lineup }))
+                    }
+                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 ${
+                          openSingleSections.lineup ? theme.stepBadgeActive : theme.stepBadgeIdle
+                        }`}
+                      >
+                        2
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-bold text-white uppercase tracking-wider">
+                          Lineup & Flyer
+                        </div>
+                        <div className="text-[10px] text-zinc-400 truncate">
+                          {supportBands.length > 0 || flyerUrl || festivalName.trim()
+                            ? [
+                                supportBands.length > 0 ? `${supportBands.length} support act${supportBands.length === 1 ? '' : 's'}` : null,
+                                flyerUrl ? 'Flyer attached' : null,
+                                festivalName.trim() || null,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')
+                            : 'Support bands, tour/festival billing, and show flyer'}
+                        </div>
+                      </div>
+                    </div>
+                    {openSingleSections.lineup ? (
+                      <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+
+                  {openSingleSections.lineup && (
+                    <div className="px-4 pb-4 pt-2 border-t border-zinc-800/70 space-y-4">
+                      {/* Festival / Tour Package Name */}
+                      <div>
+                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1.5">
+                          Festival or Tour Package Name (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={festivalName}
+                          onChange={(e) => setFestivalName(e.target.value)}
+                          placeholder="e.g. U.S. Tour 2027, Chaos & Carnage"
+                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                        />
+                      </div>
+
+                      {/* Support Lineup */}
+                      <div className="relative">
+                        <div className="flex items-center justify-between mb-1.5 gap-2">
+                          <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider">
+                            Support Lineup (Optional)
+                          </label>
+                          <span className="text-[10px] font-mono text-zinc-500">
+                            Comma-separate to add multiple
+                          </span>
+                        </div>
+                        <div className="flex gap-2">
+                          <div className="relative flex-1">
+                            <input
+                              type="text"
+                              value={newSupportBandInput}
+                              onFocus={() => setActiveAutocompleteField('single-support')}
+                              onBlur={() =>
+                                setTimeout(() => {
+                                  setActiveAutocompleteField((prev) =>
+                                    prev === 'single-support' ? null : prev
+                                  );
+                                }, 180)
+                              }
+                              onChange={(e) => {
+                                setNewSupportBandInput(e.target.value);
+                                setActiveAutocompleteField('single-support');
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddSupportBand();
+                                }
+                              }}
+                              placeholder="e.g. Cryptopsy, Gorgasm + Enter"
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                            {singleSupportSuggestions.length > 0 && (
+                              <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#12151e] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60`}>
+                                {singleSupportSuggestions.map((b, idx) => (
+                                  <button
+                                    key={`sup-sug-${b.name}-${idx}`}
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      handleAddSupportBand(b.name);
+                                      setActiveAutocompleteField(null);
+                                    }}
+                                    className={`w-full px-3 py-2 text-left ${theme.dropdownHover} flex items-center justify-between gap-2 transition cursor-pointer`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {b.logo ? (
+                                        <img
+                                          src={b.logo}
+                                          alt={b.name}
+                                          className="w-5 h-5 rounded-full object-cover border border-zinc-700 shrink-0"
+                                        />
+                                      ) : (
+                                        <div className={`w-5 h-5 rounded-full border flex items-center justify-center text-[9px] font-mono font-bold shrink-0 ${theme.avatarFallback}`}>
+                                          {b.name.charAt(0).toUpperCase()}
+                                        </div>
+                                      )}
+                                      <span className="font-mono font-bold text-white truncate">
+                                        {b.name}
+                                      </span>
+                                    </div>
+                                    <span className={`text-[10px] font-mono ${theme.accentText}`}>
+                                      + Add
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleAddSupportBand()}
+                            className="px-3.5 py-2 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 rounded-lg font-mono text-xs flex items-center gap-1 cursor-pointer transition border border-zinc-700"
+                          >
+                            <Plus className={`w-3.5 h-3.5 ${theme.accentText}`} />
+                            <span>Add</span>
+                          </button>
+                        </div>
+
+                        {supportBands.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 mt-2.5">
+                            {supportBands.map((band, idx) => (
+                              <span
+                                key={`sup-band-${band}-${idx}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#090a0f] border border-zinc-800 text-zinc-200 font-mono text-[11px]"
+                              >
+                                <span className={`text-[9px] font-bold ${theme.accentText}`}>
+                                  #{idx + 1}
+                                </span>
+                                <span className="font-semibold">{band}</span>
+                                {supportBands.length > 1 && (
+                                  <span className="inline-flex items-center gap-0.5 ml-0.5 border-l border-zinc-800 pl-1">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => moveBandInList(idx, -1, setSupportBands)}
+                                      className="text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
+                                      title="Move earlier"
+                                    >
+                                      <ChevronLeft className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === supportBands.length - 1}
+                                      onClick={() => moveBandInList(idx, 1, setSupportBands)}
+                                      className="text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
+                                      title="Move later"
+                                    >
+                                      <ChevronRight className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSupportBand(idx)}
+                                  className="text-zinc-500 hover:text-rose-400 transition-colors cursor-pointer ml-0.5"
+                                  title="Remove band"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Flyer Dropzone */}
+                      <div>
+                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1.5">
+                          Show Flyer / Poster Artwork
+                        </label>
+                        <div
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            setIsDraggingSingleFlyer(true);
+                          }}
+                          onDragLeave={(e) => {
+                            e.preventDefault();
+                            setIsDraggingSingleFlyer(false);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setIsDraggingSingleFlyer(false);
+                            const file = e.dataTransfer.files?.[0];
+                            if (file && file.type.startsWith('image/')) {
+                              processImageFile(file, (url) => setFlyerUrl(url));
+                            }
+                          }}
+                          className={`rounded-xl border border-dashed p-3 flex items-center justify-between gap-3 transition ${
+                            isDraggingSingleFlyer
+                              ? theme.uploadDrag
+                              : `bg-[#090a0f] border-zinc-800 ${theme.uploadHover}`
+                          }`}
+                        >
+                          {flyerUrl ? (
+                            <>
+                              <div className="flex items-center gap-3 min-w-0">
+                                <img
+                                  src={flyerUrl}
+                                  alt="Show Flyer"
+                                  onClick={() => setLightboxImageUrl(flyerUrl)}
+                                  className="w-12 h-14 rounded-lg object-cover border border-zinc-700 cursor-zoom-in shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-mono font-bold text-white">Flyer attached</div>
+                                  <div className="text-[10px] text-zinc-400">Click image to inspect full size</div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => singleFlyerInputRef.current?.click()}
+                                  className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono text-[10px] cursor-pointer"
+                                >
+                                  Replace
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFlyerUrl('')}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 font-mono text-[10px] cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => singleFlyerInputRef.current?.click()}
+                              className="w-full py-2 flex items-center justify-center gap-2.5 text-zinc-300 hover:text-white cursor-pointer"
+                            >
+                              <div className={`w-8 h-8 rounded-lg border flex items-center justify-center ${theme.iconBox}`}>
+                                <Upload className="w-4 h-4" />
+                              </div>
+                              <div className="text-left">
+                                <div className="text-xs font-mono font-bold">Upload or drop show flyer</div>
+                                <div className="text-[10px] text-zinc-500">PNG, JPG, or WebP up to 12MB</div>
+                              </div>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* ====================================================== */}
+                {/* STEP 3: TICKETS & AGE / SAFETY                         */}
+                {/* ====================================================== */}
+                <div className="rounded-xl border border-zinc-800/90 bg-[#0d1017] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSingleSections((prev) => ({ ...prev, tickets: !prev.tickets }))
+                    }
+                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 ${
+                          openSingleSections.tickets ? theme.stepBadgeActive : theme.stepBadgeIdle
+                        }`}
+                      >
+                        3
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-bold text-white uppercase tracking-wider">
+                          Tickets & Age / Safety
+                        </div>
+                        <div className="text-[10px] text-zinc-400 truncate">
+                          {previewPriceLabel} • {ageRestriction}
+                          {externalTicketUrl.trim() ? ' • External link set' : ''}
+                          {advancedFieldsCount > 0 ? ` • ${advancedFieldsCount} extra` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    {openSingleSections.tickets ? (
+                      <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+
+                  {openSingleSections.tickets && (
+                    <div className="px-4 pb-4 pt-2 border-t border-zinc-800/70 space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                        {/* Day of Show Price + Quick Presets */}
+                        <div className="sm:col-span-5">
+                          <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                            Door / Day of Show Price
+                          </label>
+                          <input
+                            type="text"
+                            value={dayOfShowPrice}
+                            onChange={(e) => setDayOfShowPrice(e.target.value)}
+                            placeholder="e.g. $25, Free, Cover at Door"
+                            className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                          />
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {PRICE_PRESETS.map((preset) => {
+                              const isSelected =
+                                dayOfShowPrice.trim().toLowerCase() === preset.toLowerCase();
+                              return (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setDayOfShowPrice(preset)}
+                                  className={`px-2 py-0.5 rounded-md font-mono text-[10px] transition cursor-pointer border ${
+                                    isSelected
+                                      ? theme.chipActive
+                                      : 'bg-[#090a0f] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                  }`}
+                                >
+                                  {preset}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Pre-Sale Price */}
+                        <div className="sm:col-span-3">
+                          <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                            Pre-Sale (Opt.)
+                          </label>
+                          <input
+                            type="text"
+                            value={presalePrice}
+                            onChange={(e) => setPresalePrice(e.target.value)}
+                            placeholder="e.g. $20 adv"
+                            className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                          />
+                        </div>
+
+                        {/* Age Restriction Segmented Pills */}
+                        <div className="sm:col-span-4">
+                          <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                            Age Policy
+                          </label>
+                          <div className="grid grid-cols-4 gap-1 bg-[#090a0f] p-1 rounded-lg border border-zinc-800">
+                            {AGE_PRESETS.map((age) => {
+                              const active = ageRestriction === age;
+                              return (
+                                <button
+                                  key={age}
+                                  type="button"
+                                  onClick={() => setAgeRestriction(age)}
+                                  className={`py-1.5 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
+                                    active
+                                      ? theme.pillActive
+                                      : 'text-zinc-400 hover:text-white'
+                                  }`}
+                                >
+                                  {age}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* External Ticket URL */}
+                      <div>
+                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                          External Ticketing Link (Optional)
+                        </label>
+                        <input
+                          type="url"
+                          value={externalTicketUrl}
+                          onChange={(e) => setExternalTicketUrl(e.target.value)}
+                          placeholder="https://dice.fm/event/... or https://ticketmaster.com/..."
+                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                        />
+                      </div>
+
+                      {/* Safety Code / Door Policy */}
+                      <div>
+                        <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                          Safety Code / Door Policy (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={safetyCode}
+                          onChange={(e) => setSafetyCode(e.target.value)}
+                          placeholder="e.g. Safe Space / Zero Tolerance / Bag Check at Door"
+                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                        />
+                      </div>
+
+                      {/* Advanced Venue & Custom Ticket Tiers Sub-Toggle */}
+                      <div className="rounded-lg border border-zinc-800/80 bg-[#090a0f] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setShowAdvancedSingle((prev) => !prev)}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2">
+                            <Shield className={`w-3.5 h-3.5 ${theme.accentText}`} />
+                            <span className="font-mono text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
+                              Street Address, Capacity & Custom Ticket Tiers
+                            </span>
+                          </div>
+                          {showAdvancedSingle ? (
+                            <ChevronUp className="w-3.5 h-3.5 text-zinc-400" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                          )}
+                        </button>
+
+                        {showAdvancedSingle && (
+                          <div className="p-3.5 pt-2 border-t border-zinc-800/70 space-y-3.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                              <div className="sm:col-span-2">
+                                <label className="block font-mono text-[11px] text-zinc-400 uppercase tracking-wider mb-1">
+                                  Street Address
+                                </label>
+                                <input
+                                  type="text"
+                                  value={venueAddress}
+                                  onChange={(e) => setVenueAddress(e.target.value)}
+                                  placeholder="e.g. 2709 Elm St"
+                                  className={`w-full bg-[#0d1017] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-mono text-[11px] text-zinc-400 uppercase tracking-wider mb-1">
+                                  Capacity
+                                </label>
+                                <input
+                                  type="text"
+                                  value={capacity}
+                                  onChange={(e) => setCapacity(e.target.value)}
+                                  placeholder="e.g. 650"
+                                  className={`w-full bg-[#0d1017] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-mono text-[11px] text-zinc-400 uppercase tracking-wider mb-1">
+                                  Country
+                                </label>
+                                <input
+                                  type="text"
+                                  value={country}
+                                  onChange={(e) => setCountry(e.target.value)}
+                                  placeholder="United States"
+                                  className={`w-full bg-[#0d1017] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                                />
+                              </div>
+                            </div>
+
+                            <CustomTicketTiersBuilder
+                              tiers={ticketTiers}
+                              onChange={setTicketTiers}
+                              hasExternalUrl={Boolean(externalTicketUrl.trim())}
+                              accentColor={theme.tiersAccent}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Sticky Footer Actions */}
+              <div className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 border-t border-zinc-800/90 bg-[#0c0e15] shrink-0">
+                <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono text-zinc-500">
+                  <button
+                    type="button"
+                    onClick={() => setOpenSingleSections({ core: true, lineup: true, tickets: true })}
+                    className="hover:text-zinc-300 transition cursor-pointer"
+                  >
+                    Expand all
+                  </button>
+                  <span>•</span>
+                  <button
+                    type="button"
+                    onClick={() => setOpenSingleSections({ core: true, lineup: false, tickets: false })}
+                    className="hover:text-zinc-300 transition cursor-pointer"
+                  >
+                    Compact view
+                  </button>
+                </div>
+                <div className="flex items-center justify-end gap-2.5 ml-auto">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 rounded-lg font-mono text-xs transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className={`px-5 py-2 font-black rounded-lg font-mono text-xs uppercase tracking-wider transition-colors cursor-pointer ${theme.primaryBtn}`}
+                  >
+                    {editingShow ? 'Save Show Changes' : isPromoterTheme ? 'Publish Show' : 'Post Show'}
+                  </button>
+                </div>
               </div>
             </form>
           )}

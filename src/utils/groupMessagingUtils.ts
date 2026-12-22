@@ -40,7 +40,14 @@ export interface OfferCardPayload {
   respondedBy?: string;
 }
 
-export type InboxWorkspaceType = 'band' | 'personal' | 'industry_pro' | 'promoter';
+export type InboxWorkspaceType =
+  | 'band'
+  | 'personal'
+  | 'industry_pro'
+  | 'promoter'
+  | 'creative'
+  | 'label'
+  | 'venue';
 export type InboxThreadType = 'booking' | 'promoter' | 'offer' | 'personal';
 
 export interface InboxWorkspaceScope {
@@ -48,6 +55,36 @@ export interface InboxWorkspaceScope {
   bandId?: string | null;
   promoterId?: string | null;
   scopeKey: string;
+}
+
+/**
+ * Validates external or relative URLs rendered in message links/attachments.
+ * Strictly allowlists http://, https://, and safe root-relative paths (rejecting
+ * javascript:, vbscript:, data:, blob:, protocol-relative //, and control characters).
+ */
+export function sanitizeSafeExternalUrl(url?: string | null): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  // Reject ASCII control characters / obfuscated whitespace schemes
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+
+  // Allow safe root-relative paths like /uploads/file.pdf, but block protocol-relative //evil.com
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const proto = parsed.protocol.toLowerCase();
+    if (proto === 'https:' || proto === 'http:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export interface FileAttachmentPayload {
@@ -97,6 +134,16 @@ export interface MediaEnvelope {
   threadType?: InboxThreadType;
   senderName?: string;
   senderAvatar?: string;
+  senderWorkspaceType?: InboxWorkspaceType;
+  senderEntityId?: string | null;
+  senderBandId?: string | null;
+  senderPromoterId?: string | null;
+  recipientWorkspaceType?: InboxWorkspaceType;
+  recipientEntityId?: string | null;
+  recipientBandId?: string | null;
+  recipientPromoterId?: string | null;
+  recipientName?: string;
+  recipientAvatar?: string;
 }
 
 export interface RichMessageEnvelope {
@@ -115,6 +162,16 @@ export interface RichMessageEnvelope {
   threadType?: InboxThreadType;
   senderName?: string;
   senderAvatar?: string;
+  senderWorkspaceType?: InboxWorkspaceType;
+  senderEntityId?: string | null;
+  senderBandId?: string | null;
+  senderPromoterId?: string | null;
+  recipientWorkspaceType?: InboxWorkspaceType;
+  recipientEntityId?: string | null;
+  recipientBandId?: string | null;
+  recipientPromoterId?: string | null;
+  recipientName?: string;
+  recipientAvatar?: string;
 }
 
 export interface ParsedChatPayload {
@@ -132,11 +189,22 @@ export interface ParsedChatPayload {
   threadType?: InboxThreadType;
   senderName?: string;
   senderAvatar?: string;
+  senderWorkspaceType?: InboxWorkspaceType;
+  senderEntityId?: string | null;
+  senderBandId?: string | null;
+  senderPromoterId?: string | null;
+  recipientWorkspaceType?: InboxWorkspaceType;
+  recipientEntityId?: string | null;
+  recipientBandId?: string | null;
+  recipientPromoterId?: string | null;
+  recipientName?: string;
+  recipientAvatar?: string;
   isSystemEvent: boolean;
 }
 
 export interface InboxConversation {
   contactId: string;
+  recipientUserId?: string;
   email?: string;
   profileName: string;
   handle?: string;
@@ -162,31 +230,344 @@ export interface InboxConversation {
   bandId?: string | null;
   promoterId?: string | null;
   threadType?: InboxThreadType;
+  targetWorkspaceType?: InboxWorkspaceType;
+  targetEntityId?: string | null;
+  targetBandId?: string | null;
+  targetPromoterId?: string | null;
+  isInternalWorkspace?: boolean;
+}
+
+export interface WorkspaceEndpoint {
+  workspaceType: InboxWorkspaceType;
+  entityId: string | null;
+  bandId?: string | null;
+  promoterId?: string | null;
+  scopeKey: string;
 }
 
 export const GROUP_PREFIX = '[[NX_GROUP_V1]]';
 export const MEDIA_PREFIX = '[[NX_MEDIA_V1]]';
 export const RICH_PREFIX = '[[NX_RICH_V1]]';
+export const WORKSPACE_CONTACT_PREFIX = 'ws::';
+
+export function normalizeCanonicalWorkspaceType(
+  raw?: string | null
+): InboxWorkspaceType {
+  const val = String(raw || '').toLowerCase().trim();
+  if (val === 'band') return 'band';
+  if (val === 'promoter') return 'promoter';
+  if (val === 'creative') return 'creative';
+  if (val === 'label') return 'label';
+  if (val === 'venue') return 'venue';
+  return 'personal';
+}
+
+export function formatWorkspaceRoleBadge(
+  workspaceType?: InboxWorkspaceType | string | null
+): string {
+  const norm = normalizeCanonicalWorkspaceType(workspaceType);
+  if (norm === 'band') return 'BAND';
+  if (norm === 'promoter') return 'PROMOTER';
+  if (norm === 'creative') return 'CREATIVE';
+  if (norm === 'label') return 'LABEL';
+  if (norm === 'venue') return 'VENUE';
+  return 'PERSONAL';
+}
+
+export function getScopeEntityId(scope?: InboxWorkspaceScope | null): string | null {
+  if (!scope) return null;
+  if (scope.workspaceType === 'band' && scope.bandId) {
+    return String(scope.bandId).trim();
+  }
+  if (scope.workspaceType === 'promoter' && scope.promoterId) {
+    return String(scope.promoterId).trim();
+  }
+  const key = String(scope.scopeKey || '').trim();
+  const colonIdx = key.indexOf(':');
+  if (colonIdx !== -1) {
+    const tail = key.slice(colonIdx + 1).trim();
+    if (tail && tail !== 'default') return tail;
+  }
+  return null;
+}
+
+export function normalizeWorkspaceEndpoint(
+  workspaceType?: InboxWorkspaceType | string | null,
+  entityId?: string | null,
+  fallbackUserId?: string | null
+): WorkspaceEndpoint | null {
+  const normType = normalizeCanonicalWorkspaceType(workspaceType);
+  const cleanEntity = entityId ? String(entityId).trim() : '';
+  const cleanFallback = fallbackUserId ? String(fallbackUserId).trim() : '';
+  const resolvedEntity =
+    normType === 'band' ? cleanEntity || null : cleanEntity || cleanFallback || null;
+
+  if (normType === 'band' && !resolvedEntity) {
+    return null;
+  }
+
+  const keyEntity = (resolvedEntity || 'default').toLowerCase();
+  return {
+    workspaceType: normType,
+    entityId: resolvedEntity,
+    bandId: normType === 'band' ? resolvedEntity : null,
+    promoterId: normType === 'promoter' ? resolvedEntity : null,
+    scopeKey: `${normType}:${keyEntity}`,
+  };
+}
+
+export function buildWorkspaceContactId(
+  workspaceType: InboxWorkspaceType | string,
+  entityId: string | null | undefined,
+  userId: string
+): string {
+  const normType = normalizeCanonicalWorkspaceType(workspaceType);
+  const cleanUser = String(userId || '').trim().toLowerCase();
+  const cleanEntity = String(entityId || cleanUser || 'default').trim().toLowerCase();
+  return `${WORKSPACE_CONTACT_PREFIX}${normType}::${cleanEntity}::${cleanUser}`;
+}
+
+export function parseWorkspaceContactId(contactId?: string | null): {
+  workspaceType: InboxWorkspaceType;
+  entityId: string;
+  userId: string;
+  scopeKey: string;
+} | null {
+  if (!contactId || typeof contactId !== 'string') return null;
+  if (!contactId.startsWith(WORKSPACE_CONTACT_PREFIX)) return null;
+  const parts = contactId.slice(WORKSPACE_CONTACT_PREFIX.length).split('::');
+  if (parts.length < 3) return null;
+  const workspaceType = normalizeCanonicalWorkspaceType(parts[0]);
+  const entityId = String(parts[1] || '').trim();
+  const userId = String(parts.slice(2).join('::') || '').trim();
+  if (!entityId || !userId) return null;
+  return {
+    workspaceType,
+    entityId,
+    userId,
+    scopeKey: `${workspaceType}:${entityId.toLowerCase()}`,
+  };
+}
+
+export function extractDirectUserId(
+  contactOrId?: string | { contactId?: string; recipientUserId?: string } | null
+): string {
+  if (!contactOrId) return '';
+  if (typeof contactOrId === 'object') {
+    if (contactOrId.recipientUserId && String(contactOrId.recipientUserId).trim()) {
+      return String(contactOrId.recipientUserId).trim();
+    }
+    return extractDirectUserId(contactOrId.contactId || '');
+  }
+  const raw = String(contactOrId).trim();
+  const parsed = parseWorkspaceContactId(raw);
+  if (parsed?.userId) return parsed.userId;
+  return raw;
+}
+
+export function doesEndpointMatchScope(
+  endpoint?: WorkspaceEndpoint | null,
+  scope?: InboxWorkspaceScope | null
+): boolean {
+  if (!endpoint || !scope) return false;
+  const scopeType = normalizeCanonicalWorkspaceType(scope.workspaceType);
+  if (endpoint.workspaceType !== scopeType) return false;
+
+  const scopeEntity = getScopeEntityId(scope);
+  if (scopeType === 'band') {
+    if (!endpoint.entityId || !scopeEntity) return false;
+    return endpoint.entityId.toLowerCase() === scopeEntity.toLowerCase();
+  }
+
+  if (endpoint.entityId && scopeEntity) {
+    return endpoint.entityId.toLowerCase() === scopeEntity.toLowerCase();
+  }
+  return true;
+}
+
+export function resolveRowWorkspaceEndpoints(
+  row: any,
+  parsedInput?: ParsedChatPayload | null
+): {
+  hasDualEndpoints: boolean;
+  isSameUser: boolean;
+  isSameUserCrossWorkspace: boolean;
+  sender: WorkspaceEndpoint | null;
+  recipient: WorkspaceEndpoint | null;
+} {
+  const parsed = parsedInput || parseChatMessagePayload(row);
+  const senderLower = String(row?.sender_id || '').toLowerCase().trim();
+  const receiverLower = String(row?.receiver_id || row?.recipient_id || '').toLowerCase().trim();
+  const isSameUser = Boolean(senderLower && receiverLower && senderLower === receiverLower);
+
+  const hasDualEndpoints = Boolean(
+    parsed.recipientWorkspaceType ||
+      parsed.recipientEntityId ||
+      parsed.recipientBandId ||
+      parsed.recipientPromoterId
+  );
+
+  if (!hasDualEndpoints) {
+    return {
+      hasDualEndpoints: false,
+      isSameUser,
+      isSameUserCrossWorkspace: false,
+      sender: null,
+      recipient: null,
+    };
+  }
+
+  const rawSenderType =
+    parsed.senderWorkspaceType ||
+    parsed.workspaceType ||
+    row?.workspace_type ||
+    (parsed.senderBandId || parsed.bandId || row?.band_id
+      ? 'band'
+      : parsed.senderPromoterId || parsed.promoterId || row?.promoter_id
+        ? 'promoter'
+        : 'personal');
+  const normSenderType = normalizeCanonicalWorkspaceType(rawSenderType);
+  const rawSenderEntity =
+    parsed.senderEntityId ||
+    (normSenderType === 'band'
+      ? parsed.senderBandId || parsed.bandId || row?.band_id
+      : normSenderType === 'promoter'
+        ? parsed.senderPromoterId || parsed.promoterId || row?.promoter_id
+        : null) ||
+    row?.sender_id ||
+    null;
+
+  const rawRecipientType =
+    parsed.recipientWorkspaceType ||
+    (parsed.recipientBandId
+      ? 'band'
+      : parsed.recipientPromoterId
+        ? 'promoter'
+        : 'personal');
+  const normRecipientType = normalizeCanonicalWorkspaceType(rawRecipientType);
+  const rawRecipientEntity =
+    parsed.recipientEntityId ||
+    (normRecipientType === 'band'
+      ? parsed.recipientBandId
+      : normRecipientType === 'promoter'
+        ? parsed.recipientPromoterId
+        : null) ||
+    row?.receiver_id ||
+    row?.recipient_id ||
+    null;
+
+  const sender = normalizeWorkspaceEndpoint(normSenderType, rawSenderEntity, row?.sender_id);
+  const recipient = normalizeWorkspaceEndpoint(
+    normRecipientType,
+    rawRecipientEntity,
+    row?.receiver_id || row?.recipient_id
+  );
+
+  const isSameUserCrossWorkspace = Boolean(
+    isSameUser && sender && recipient && sender.scopeKey !== recipient.scopeKey
+  );
+
+  return {
+    hasDualEndpoints: true,
+    isSameUser,
+    isSameUserCrossWorkspace,
+    sender,
+    recipient,
+  };
+}
+
+export function isMessageOutboundForScope(
+  row: any,
+  parsedInput: Partial<ParsedChatPayload> | null | undefined,
+  myIdSet: Set<string>,
+  scope?: InboxWorkspaceScope | null
+): boolean {
+  const senderLower = String(row?.sender_id || '').toLowerCase().trim();
+  const receiverLower = String(row?.receiver_id || row?.recipient_id || '').toLowerCase().trim();
+
+  if (senderLower && receiverLower && myIdSet.has(senderLower) && myIdSet.has(receiverLower)) {
+    const parsed: ParsedChatPayload =
+      parsedInput && typeof (parsedInput as any).isSystemEvent === 'boolean' && 'text' in parsedInput
+        ? (parsedInput as ParsedChatPayload)
+        : {
+            ...parseChatMessagePayload(row),
+            ...(parsedInput || {}),
+          };
+    const endpoints = resolveRowWorkspaceEndpoints(row, parsed);
+    if (scope && endpoints.sender) {
+      return doesEndpointMatchScope(endpoints.sender, scope);
+    }
+    return true;
+  }
+
+  return myIdSet.has(senderLower);
+}
 
 export function buildInboxScopeKey(
   portalRole?: string | null,
   activeBandId?: string | null,
   userId?: string | null,
-  scopeOverride?: 'personal' | 'promoter' | null,
+  scopeOverride?: InboxWorkspaceType | null,
   promoterId?: string | null
 ): InboxWorkspaceScope {
   const normalizedRole = String(portalRole || '').toLowerCase().trim();
+  const normalizedOverride = String(scopeOverride || '').toLowerCase().trim();
   const cleanBandId = activeBandId ? String(activeBandId).trim() : '';
   const cleanUserId = userId ? String(userId).trim().toLowerCase() : 'default';
   const cleanPromoterId = promoterId ? String(promoterId).trim() : '';
 
-  if (scopeOverride === 'promoter') {
+  if (normalizedOverride === 'promoter') {
     const resolvedPromoterKey = (cleanPromoterId || cleanUserId).toLowerCase();
     return {
       workspaceType: 'promoter',
       bandId: null,
       promoterId: cleanPromoterId || (userId ? String(userId).trim() : null),
       scopeKey: `promoter:${resolvedPromoterKey}`,
+    };
+  }
+
+  if (normalizedOverride === 'band' && cleanBandId) {
+    return {
+      workspaceType: 'band',
+      bandId: cleanBandId,
+      promoterId: null,
+      scopeKey: `band:${cleanBandId.toLowerCase()}`,
+    };
+  }
+
+  if (normalizedOverride === 'creative') {
+    return {
+      workspaceType: 'creative',
+      bandId: null,
+      promoterId: null,
+      scopeKey: `creative:${cleanUserId}`,
+    };
+  }
+
+  if (normalizedOverride === 'label') {
+    return {
+      workspaceType: 'label',
+      bandId: null,
+      promoterId: null,
+      scopeKey: `label:${cleanUserId}`,
+    };
+  }
+
+  if (normalizedOverride === 'venue') {
+    return {
+      workspaceType: 'venue',
+      bandId: null,
+      promoterId: null,
+      scopeKey: `venue:${cleanUserId}`,
+    };
+  }
+
+  if (normalizedOverride === 'personal') {
+    return {
+      workspaceType: 'personal',
+      bandId: null,
+      promoterId: null,
+      scopeKey: `personal:${cleanUserId}`,
     };
   }
 
@@ -199,12 +580,35 @@ export function buildInboxScopeKey(
     };
   }
 
+  if (normalizedRole === 'creative') {
+    return {
+      workspaceType: 'creative',
+      bandId: null,
+      promoterId: null,
+      scopeKey: `creative:${cleanUserId}`,
+    };
+  }
+
+  if (normalizedRole === 'label') {
+    return {
+      workspaceType: 'label',
+      bandId: null,
+      promoterId: null,
+      scopeKey: `label:${cleanUserId}`,
+    };
+  }
+
+  if (normalizedRole === 'venue') {
+    return {
+      workspaceType: 'venue',
+      bandId: null,
+      promoterId: null,
+      scopeKey: `venue:${cleanUserId}`,
+    };
+  }
+
   const workspaceType: InboxWorkspaceType =
-    normalizedRole === 'industry_pro' ||
-    normalizedRole === 'promoter' ||
-    normalizedRole === 'label' ||
-    normalizedRole === 'creative' ||
-    normalizedRole === 'venue'
+    normalizedRole === 'industry_pro' || normalizedRole === 'promoter'
       ? 'industry_pro'
       : 'personal';
   return {
@@ -221,8 +625,28 @@ export function doesRowMatchInboxScope(
 ): boolean {
   if (!scope) return true;
   const parsed = parseChatMessagePayload(row);
+  const endpoints = resolveRowWorkspaceEndpoints(row, parsed);
+
+  if (endpoints.hasDualEndpoints) {
+    // Reject accidental exact-same-workspace self-DMs
+    if (
+      endpoints.isSameUser &&
+      endpoints.sender &&
+      endpoints.recipient &&
+      endpoints.sender.scopeKey === endpoints.recipient.scopeKey
+    ) {
+      return false;
+    }
+    return (
+      doesEndpointMatchScope(endpoints.sender, scope) ||
+      doesEndpointMatchScope(endpoints.recipient, scope)
+    );
+  }
+
   const rowBandId = parsed.bandId || row?.band_id || null;
-  const rowWorkspace = parsed.workspaceType || row?.workspace_type || null;
+  const rowWorkspace = String(parsed.workspaceType || row?.workspace_type || '')
+    .toLowerCase()
+    .trim();
   const rowPromoterId = parsed.promoterId || row?.promoter_id || null;
   const rowThreadType = String(parsed.threadType || row?.thread_type || '').toLowerCase().trim();
   const hasBookingOfferCard = Boolean(
@@ -231,8 +655,14 @@ export function doesRowMatchInboxScope(
   );
 
   if (scope.workspaceType === 'promoter') {
-    // Strictly isolate Promoter Booking Message Center from personal/fan/band DMs
-    if (rowBandId || rowWorkspace === 'band') {
+    // Strictly isolate Promoter Booking Message Center from personal/fan/band/creative/label/venue DMs
+    if (
+      rowBandId ||
+      rowWorkspace === 'band' ||
+      rowWorkspace === 'creative' ||
+      rowWorkspace === 'label' ||
+      rowWorkspace === 'venue'
+    ) {
       return false;
     }
 
@@ -261,8 +691,25 @@ export function doesRowMatchInboxScope(
     return false;
   }
 
-  // Personal / Industry Pro workspace excludes band-scoped and promoter-booking-only messages
-  if (rowBandId || rowWorkspace === 'band' || rowWorkspace === 'promoter') {
+  if (
+    scope.workspaceType === 'creative' ||
+    scope.workspaceType === 'label' ||
+    scope.workspaceType === 'venue'
+  ) {
+    if (rowBandId || rowPromoterId) return false;
+    return rowWorkspace === scope.workspaceType;
+  }
+
+  // Personal / Industry Pro workspace excludes band, promoter, creative, label, and venue scoped messages
+  if (
+    rowBandId ||
+    rowPromoterId ||
+    rowWorkspace === 'band' ||
+    rowWorkspace === 'promoter' ||
+    rowWorkspace === 'creative' ||
+    rowWorkspace === 'label' ||
+    rowWorkspace === 'venue'
+  ) {
     return false;
   }
   return true;
@@ -337,7 +784,17 @@ export function encodeRichMessagePayload(envelope: RichMessageEnvelope): string 
       envelope.threadType ||
       envelope.workspaceType ||
       envelope.senderName ||
-      envelope.senderAvatar
+      envelope.senderAvatar ||
+      envelope.senderWorkspaceType ||
+      envelope.senderEntityId ||
+      envelope.senderBandId ||
+      envelope.senderPromoterId ||
+      envelope.recipientWorkspaceType ||
+      envelope.recipientEntityId ||
+      envelope.recipientBandId ||
+      envelope.recipientPromoterId ||
+      envelope.recipientName ||
+      envelope.recipientAvatar
   );
   if (!hasRichFields) {
     return encodeMediaMessagePayload(envelope.text, envelope.mediaUrl);
@@ -457,6 +914,16 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
           threadType: parsed.threadType,
           senderName: parsed.senderName,
           senderAvatar: parsed.senderAvatar,
+          senderWorkspaceType: parsed.senderWorkspaceType,
+          senderEntityId: parsed.senderEntityId ?? null,
+          senderBandId: parsed.senderBandId ?? null,
+          senderPromoterId: parsed.senderPromoterId ?? null,
+          recipientWorkspaceType: parsed.recipientWorkspaceType,
+          recipientEntityId: parsed.recipientEntityId ?? null,
+          recipientBandId: parsed.recipientBandId ?? null,
+          recipientPromoterId: parsed.recipientPromoterId ?? null,
+          recipientName: parsed.recipientName,
+          recipientAvatar: parsed.recipientAvatar,
           isSystemEvent: Boolean(parsed.reactionUpdate),
         };
       }
@@ -482,6 +949,16 @@ export function parseChatMessagePayload(rawMessage: any): ParsedChatPayload {
         threadType: parsed?.threadType,
         senderName: parsed?.senderName,
         senderAvatar: parsed?.senderAvatar,
+        senderWorkspaceType: parsed?.senderWorkspaceType,
+        senderEntityId: parsed?.senderEntityId ?? null,
+        senderBandId: parsed?.senderBandId ?? null,
+        senderPromoterId: parsed?.senderPromoterId ?? null,
+        recipientWorkspaceType: parsed?.recipientWorkspaceType,
+        recipientEntityId: parsed?.recipientEntityId ?? null,
+        recipientBandId: parsed?.recipientBandId ?? null,
+        recipientPromoterId: parsed?.recipientPromoterId ?? null,
+        recipientName: parsed?.recipientName,
+        recipientAvatar: parsed?.recipientAvatar,
         isSystemEvent: false,
       };
     } catch {
@@ -569,6 +1046,16 @@ export interface HydratedThreadMessage {
   senderAvatar?: string;
   workspaceType?: InboxWorkspaceType;
   bandId?: string | null;
+  senderWorkspaceType?: InboxWorkspaceType;
+  senderEntityId?: string | null;
+  senderBandId?: string | null;
+  senderPromoterId?: string | null;
+  recipientWorkspaceType?: InboxWorkspaceType;
+  recipientEntityId?: string | null;
+  recipientBandId?: string | null;
+  recipientPromoterId?: string | null;
+  recipientName?: string;
+  recipientAvatar?: string;
   deliveryStatus?: 'sending' | 'sent' | 'failed';
   deliveryError?: string;
   retryPayload?: {
@@ -582,6 +1069,50 @@ export interface HydratedThreadMessage {
   };
   isSystemEvent: boolean;
   raw: any;
+}
+
+function doesRowMatchThreadContact(
+  row: any,
+  parsed: ParsedChatPayload,
+  contactId: string,
+  myIdSet: Set<string>,
+  scope?: InboxWorkspaceScope | null
+): boolean {
+  const wsTarget = parseWorkspaceContactId(contactId);
+  const endpoints = resolveRowWorkspaceEndpoints(row, parsed);
+  const senderLower = String(row.sender_id || '').toLowerCase();
+  const recLower = String(row.receiver_id || row.recipient_id || '').toLowerCase();
+
+  if (wsTarget) {
+    if (!endpoints.hasDualEndpoints || !endpoints.sender || !endpoints.recipient) return false;
+    const targetUserLower = wsTarget.userId.toLowerCase();
+    const involvesTargetUser = senderLower === targetUserLower || recLower === targetUserLower;
+    const involvesMe = myIdSet.size === 0 || myIdSet.has(senderLower) || myIdSet.has(recLower);
+    if (!involvesTargetUser || !involvesMe) return false;
+
+    if (scope) {
+      const sentToTarget =
+        doesEndpointMatchScope(endpoints.sender, scope) &&
+        endpoints.recipient.scopeKey === wsTarget.scopeKey;
+      const receivedFromTarget =
+        doesEndpointMatchScope(endpoints.recipient, scope) &&
+        endpoints.sender.scopeKey === wsTarget.scopeKey;
+      return sentToTarget || receivedFromTarget;
+    }
+
+    return (
+      endpoints.sender.scopeKey === wsTarget.scopeKey ||
+      endpoints.recipient.scopeKey === wsTarget.scopeKey
+    );
+  }
+
+  // Standard 1-on-1 DM must exclude same-user cross-workspace handoffs
+  if (endpoints.isSameUserCrossWorkspace) return false;
+
+  const targetLower = contactId.toLowerCase();
+  const involvesTarget = senderLower === targetLower || recLower === targetLower;
+  const involvesMe = myIdSet.size === 0 || myIdSet.has(senderLower) || myIdSet.has(recLower);
+  return involvesTarget && involvesMe;
 }
 
 /**
@@ -607,13 +1138,9 @@ export function extractPersistedReactions(
       if (!parsed.group || parsed.group.groupId !== options.groupId) continue;
     } else if (options?.contactId) {
       if (parsed.group) continue;
-      const targetLower = options.contactId.toLowerCase();
-      const senderLower = String(row.sender_id || '').toLowerCase();
-      const recLower = String(row.receiver_id || row.recipient_id || '').toLowerCase();
-      const involvesTarget = senderLower === targetLower || recLower === targetLower;
-      const involvesMe =
-        myIdSet.size === 0 || myIdSet.has(senderLower) || myIdSet.has(recLower);
-      if (!involvesTarget || !involvesMe) continue;
+      if (!doesRowMatchThreadContact(row, parsed, options.contactId, myIdSet, options.scope)) {
+        continue;
+      }
     }
 
     const { targetMsgId, emoji, action, userId } = parsed.reactionUpdate;
@@ -674,13 +1201,9 @@ export function buildThreadTimeline(
     } else if (options?.contactId) {
       // 1-on-1 thread must exclude group envelopes so group chats don't leak into DMs
       if (parsed.group) continue;
-      const targetLower = options.contactId.toLowerCase();
-      const senderLower = String(row.sender_id || '').toLowerCase();
-      const recLower = String(row.receiver_id || row.recipient_id || '').toLowerCase();
-      const involvesTarget = senderLower === targetLower || recLower === targetLower;
-      const involvesMe =
-        myIdSet.size === 0 || myIdSet.has(senderLower) || myIdSet.has(recLower);
-      if (!involvesTarget || !involvesMe) continue;
+      if (!doesRowMatchThreadContact(row, parsed, options.contactId, myIdSet, options.scope)) {
+        continue;
+      }
     }
 
     const dedupeKey = parsed.group?.msgId ? `grp:${parsed.group.msgId}` : `id:${row.id}`;
@@ -705,6 +1228,16 @@ export function buildThreadTimeline(
       senderAvatar: parsed.senderAvatar || parsed.group?.senderAvatar,
       workspaceType: parsed.workspaceType,
       bandId: parsed.bandId ?? null,
+      senderWorkspaceType: parsed.senderWorkspaceType,
+      senderEntityId: parsed.senderEntityId ?? null,
+      senderBandId: parsed.senderBandId ?? null,
+      senderPromoterId: parsed.senderPromoterId ?? null,
+      recipientWorkspaceType: parsed.recipientWorkspaceType,
+      recipientEntityId: parsed.recipientEntityId ?? null,
+      recipientBandId: parsed.recipientBandId ?? null,
+      recipientPromoterId: parsed.recipientPromoterId ?? null,
+      recipientName: parsed.recipientName,
+      recipientAvatar: parsed.recipientAvatar,
       deliveryStatus: 'sent',
       isSystemEvent: parsed.isSystemEvent,
       raw: row,
@@ -801,10 +1334,12 @@ export function extractSharedLinks(timeline: HydratedThreadMessage[]): SharedThr
   const urlRegex = /https?:\/\/[^\s<>"']+/gi;
   for (const msg of timeline) {
     const matches = (msg.textContent || '').match(urlRegex) || [];
-    for (const url of matches) {
+    for (const rawUrl of matches) {
+      const safeUrl = sanitizeSafeExternalUrl(rawUrl);
+      if (!safeUrl) continue;
       links.push({
         msgId: msg.id,
-        url,
+        url: safeUrl,
         createdAt: msg.created_at,
       });
     }
@@ -859,6 +1394,146 @@ export function resolveInboxDisplayName(
   return 'Nexus Member';
 }
 
+function resolveWorkspaceDisplayMeta(
+  endpoint: WorkspaceEndpoint,
+  profileLookup: Map<string, any>,
+  explicitName?: string | null,
+  explicitAvatar?: string | null,
+  fallbackUserProfile?: any
+): { name: string; avatarUrl?: string; handle?: string } {
+  const scopeRecord =
+    profileLookup.get(endpoint.scopeKey) ||
+    profileLookup.get(endpoint.scopeKey.toLowerCase()) ||
+    (endpoint.entityId
+      ? profileLookup.get(endpoint.entityId) || profileLookup.get(endpoint.entityId.toLowerCase())
+      : undefined);
+
+  const cleanExplicitName = String(explicitName || '').trim();
+  const cleanExplicitAvatar = String(explicitAvatar || '').trim() || undefined;
+
+  if (endpoint.workspaceType === 'band') {
+    const name =
+      (cleanExplicitName && !isValidUuid(cleanExplicitName) ? cleanExplicitName : '') ||
+      String(scopeRecord?.band_name || scopeRecord?.name || scopeRecord?.display_name || '').trim() ||
+      'Band Workspace';
+    const avatarUrl =
+      cleanExplicitAvatar ||
+      scopeRecord?.logo_url ||
+      scopeRecord?.avatar_url ||
+      scopeRecord?.avatar ||
+      undefined;
+    return { name, avatarUrl };
+  }
+
+  if (endpoint.workspaceType === 'promoter') {
+    const meta = scopeRecord?.promoter_metadata || fallbackUserProfile?.promoter_metadata || {};
+    const name =
+      (cleanExplicitName && !isValidUuid(cleanExplicitName) ? cleanExplicitName : '') ||
+      String(
+        scopeRecord?.display_name ||
+          scopeRecord?.name ||
+          meta?.brand_name ||
+          meta?.agency_name ||
+          meta?.business_name ||
+          fallbackUserProfile?.promoter_agency ||
+          ''
+      ).trim() ||
+      'Promoter Workspace';
+    const avatarUrl =
+      cleanExplicitAvatar ||
+      scopeRecord?.logo_url ||
+      scopeRecord?.avatar_url ||
+      meta?.logo_url ||
+      fallbackUserProfile?.promoter_logo ||
+      undefined;
+    return { name, avatarUrl };
+  }
+
+  if (endpoint.workspaceType === 'creative') {
+    const meta = scopeRecord?.creative_metadata || fallbackUserProfile?.creative_metadata || {};
+    const name =
+      (cleanExplicitName && !isValidUuid(cleanExplicitName) ? cleanExplicitName : '') ||
+      String(
+        scopeRecord?.display_name ||
+          scopeRecord?.name ||
+          fallbackUserProfile?.creative_name ||
+          meta?.brand_name ||
+          meta?.studio_name ||
+          ''
+      ).trim() ||
+      'Creative Workspace';
+    const avatarUrl =
+      cleanExplicitAvatar ||
+      scopeRecord?.logo_url ||
+      scopeRecord?.avatar_url ||
+      meta?.logo_url ||
+      fallbackUserProfile?.creative_logo ||
+      undefined;
+    return { name, avatarUrl };
+  }
+
+  if (endpoint.workspaceType === 'label') {
+    const meta = scopeRecord?.label_metadata || fallbackUserProfile?.label_metadata || {};
+    const name =
+      (cleanExplicitName && !isValidUuid(cleanExplicitName) ? cleanExplicitName : '') ||
+      String(
+        scopeRecord?.display_name ||
+          scopeRecord?.name ||
+          fallbackUserProfile?.label_name ||
+          meta?.brand_name ||
+          meta?.label_name ||
+          ''
+      ).trim() ||
+      'Record Label';
+    const avatarUrl =
+      cleanExplicitAvatar ||
+      scopeRecord?.logo_url ||
+      scopeRecord?.avatar_url ||
+      meta?.logo_url ||
+      fallbackUserProfile?.label_logo ||
+      undefined;
+    return { name, avatarUrl };
+  }
+
+  if (endpoint.workspaceType === 'venue') {
+    const meta = scopeRecord?.venue_metadata || fallbackUserProfile?.venue_metadata || {};
+    const name =
+      (cleanExplicitName && !isValidUuid(cleanExplicitName) ? cleanExplicitName : '') ||
+      String(
+        scopeRecord?.display_name ||
+          scopeRecord?.name ||
+          fallbackUserProfile?.venue_name ||
+          meta?.name ||
+          meta?.brand_name ||
+          ''
+      ).trim() ||
+      'Venue Workspace';
+    const avatarUrl =
+      cleanExplicitAvatar ||
+      scopeRecord?.logo_url ||
+      scopeRecord?.avatar_url ||
+      meta?.logo_url ||
+      undefined;
+    return { name, avatarUrl };
+  }
+
+  // Personal / Industry Pro workspace
+  const prof = scopeRecord || fallbackUserProfile;
+  const name = resolveInboxDisplayName(prof, cleanExplicitName || null, endpoint.entityId);
+  const avatarUrl =
+    cleanExplicitAvatar ||
+    prof?.avatar_url ||
+    prof?.avatar ||
+    undefined;
+  const rawHandle = String(prof?.console_handle || prof?.handle || '').trim();
+  const handle = rawHandle
+    ? rawHandle.startsWith('@')
+      ? rawHandle
+      : `@${rawHandle}`
+    : undefined;
+  return { name, avatarUrl, handle };
+}
+
 /**
  * Aggregates raw `nexus_chats` rows across active user identifiers & workspace scope
  * into unified 1-on-1 and Group conversation headers, deduplicating fanned-out messages.
@@ -891,11 +1566,12 @@ export function aggregateInboxConversations(
   for (const row of sortedDesc) {
     if (scope && !doesRowMatchInboxScope(row, scope)) continue;
 
-    const senderLower = String(row.sender_id || '').toLowerCase().trim();
-    const isMe = myIdSet.has(senderLower);
     const parsed = parseChatMessagePayload(row);
     // Skip pure reaction sync envelopes from replacing conversation preview / unread counts
     if (parsed.reactionUpdate) continue;
+
+    const endpoints = resolveRowWorkspaceEndpoints(row, parsed);
+    const isMe = isMessageOutboundForScope(row, parsed, myIdSet, scope);
 
     const displayMeta = getDisplayPreviewForMessage(row);
     const msgUnread = !isMe && (row.is_read === false || row.is_read === null || row.is_read === undefined);
@@ -968,19 +1644,87 @@ export function aggregateInboxConversations(
       continue;
     }
 
-    // Standard 1-on-1 DM
+    // Standard 1-on-1 DM or Cross-Workspace Handoff
     const otherId = isMe ? row.receiver_id || row.recipient_id : row.sender_id;
     if (!otherId) continue;
 
     const otherKey = String(otherId).trim();
     const otherLower = otherKey.toLowerCase();
+
+    if (endpoints.isSameUserCrossWorkspace && endpoints.sender && endpoints.recipient) {
+      const counterparty = isMe ? endpoints.recipient : endpoints.sender;
+      const wsContactId = buildWorkspaceContactId(
+        counterparty.workspaceType,
+        counterparty.entityId,
+        otherKey
+      );
+      const wsMapKey = wsContactId.toLowerCase();
+      const baseUserProfile = profileLookup.get(otherKey) || profileLookup.get(otherLower);
+      const explicitName = isMe ? parsed.recipientName : parsed.senderName;
+      const explicitAvatar = isMe ? parsed.recipientAvatar : parsed.senderAvatar;
+      const wsMeta = resolveWorkspaceDisplayMeta(
+        counterparty,
+        profileLookup,
+        explicitName,
+        explicitAvatar,
+        baseUserProfile
+      );
+
+      if (!dmMap.has(wsMapKey)) {
+        dmMap.set(wsMapKey, {
+          contactId: wsContactId,
+          recipientUserId: otherKey,
+          email: baseUserProfile?.email,
+          profileName: wsMeta.name,
+          handle: wsMeta.handle,
+          avatarUrl: wsMeta.avatarUrl,
+          lastMessage: displayMeta.preview,
+          lastSenderName: isMe ? 'You' : wsMeta.name,
+          timestamp: row.created_at || new Date().toISOString(),
+          isRead: !msgUnread,
+          unreadCount: msgUnread ? 1 : 0,
+          unread: msgUnread ? 1 : 0,
+          roleBadge: formatWorkspaceRoleBadge(counterparty.workspaceType),
+          isGroup: false,
+          workspaceType: scope?.workspaceType || parsed.workspaceType,
+          bandId: scope?.bandId ?? parsed.bandId ?? null,
+          promoterId: scope?.promoterId ?? parsed.promoterId ?? null,
+          threadType: parsed.threadType ?? row?.thread_type,
+          targetWorkspaceType: counterparty.workspaceType,
+          targetEntityId: counterparty.entityId,
+          targetBandId: counterparty.workspaceType === 'band' ? counterparty.entityId : null,
+          targetPromoterId: counterparty.workspaceType === 'promoter' ? counterparty.entityId : null,
+          isInternalWorkspace: true,
+        });
+      } else {
+        const existing = dmMap.get(wsMapKey)!;
+        if ((!existing.avatarUrl || existing.profileName.endsWith('Workspace')) && wsMeta.avatarUrl) {
+          existing.avatarUrl = wsMeta.avatarUrl;
+        }
+        if (existing.profileName.endsWith('Workspace') && !wsMeta.name.endsWith('Workspace')) {
+          existing.profileName = wsMeta.name;
+        }
+        if (msgUnread) {
+          existing.unreadCount = (existing.unreadCount || 0) + 1;
+          existing.unread = existing.unreadCount;
+          existing.isRead = false;
+        }
+      }
+      continue;
+    }
+
     if (isMe && myIdSet.has(otherLower)) continue;
 
     if (!dmMap.has(otherLower)) {
       const profile = profileLookup.get(otherKey) || profileLookup.get(otherLower);
+      const remoteCounterparty = endpoints.hasDualEndpoints
+        ? isMe
+          ? endpoints.recipient
+          : endpoints.sender
+        : null;
       const nameStr = resolveInboxDisplayName(
         profile,
-        !isMe ? parsed.senderName : null,
+        !isMe ? parsed.senderName : parsed.recipientName || null,
         otherKey
       );
       const rawHandle = String(profile?.console_handle || profile?.handle || '').trim();
@@ -992,11 +1736,13 @@ export function aggregateInboxConversations(
 
       dmMap.set(otherLower, {
         contactId: otherKey,
+        recipientUserId: otherKey,
         email: profile?.email || (otherKey.includes('@') ? otherKey : undefined),
         profileName: nameStr,
         handle: formattedHandle,
         avatarUrl:
           (!isMe && parsed.senderAvatar) ||
+          (isMe && parsed.recipientAvatar) ||
           profile?.avatar_url ||
           profile?.logo_url ||
           profile?.avatar ||
@@ -1006,12 +1752,20 @@ export function aggregateInboxConversations(
         isRead: !msgUnread,
         unreadCount: msgUnread ? 1 : 0,
         unread: msgUnread ? 1 : 0,
-        roleBadge: (profile?.account_type || profile?.role || 'USER').toUpperCase(),
+        roleBadge: remoteCounterparty
+          ? formatWorkspaceRoleBadge(remoteCounterparty.workspaceType)
+          : (profile?.account_type || profile?.role || 'USER').toUpperCase(),
         isGroup: false,
         workspaceType: parsed.workspaceType,
         bandId: parsed.bandId ?? null,
         promoterId: parsed.promoterId ?? row?.promoter_id ?? null,
         threadType: parsed.threadType ?? row?.thread_type,
+        targetWorkspaceType: remoteCounterparty?.workspaceType,
+        targetEntityId: remoteCounterparty?.entityId ?? null,
+        targetBandId:
+          remoteCounterparty?.workspaceType === 'band' ? remoteCounterparty.entityId : null,
+        targetPromoterId:
+          remoteCounterparty?.workspaceType === 'promoter' ? remoteCounterparty.entityId : null,
       });
     } else if (msgUnread) {
       const existing = dmMap.get(otherLower)!;

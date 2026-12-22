@@ -47,6 +47,43 @@ export function isShowEmbargoedOrDraft(show: any, tours?: TourLike[]): boolean {
   if (!show) return false;
   const extra = parseShowExtraNotes(show);
 
+  const rawStatus = String(show.status ?? extra.status ?? '')
+    .toLowerCase()
+    .trim();
+  if (
+    rawStatus === 'embargoed' ||
+    rawStatus === 'embargoed_private' ||
+    rawStatus === 'draft' ||
+    rawStatus === 'hold' ||
+    rawStatus === 'private' ||
+    rawStatus === 'archived' ||
+    rawStatus === 'cancelled' ||
+    rawStatus === 'canceled'
+  ) {
+    return true;
+  }
+
+  // Venue holds (1st Hold / 2nd Hold / Challenge) are always internal promoter holds
+  const holdTier = String(show.hold_tier ?? extra.hold_tier ?? '').trim();
+  if (holdTier) {
+    return true;
+  }
+
+  const visibility = String(show.visibility ?? extra.visibility ?? '')
+    .toLowerCase()
+    .trim();
+
+  // Respect scheduled future announcements until announce_at is reached
+  if (visibility === 'scheduled') {
+    const announceAtRaw = show.announce_at ?? extra.announce_at;
+    if (announceAtRaw) {
+      const announceMs = Date.parse(String(announceAtRaw));
+      if (!Number.isNaN(announceMs) && announceMs > Date.now()) {
+        return true;
+      }
+    }
+  }
+
   const pubStatus = String(
     show.publication_status ??
       show.publicationStatus ??
@@ -57,24 +94,50 @@ export function isShowEmbargoedOrDraft(show: any, tours?: TourLike[]): boolean {
     .toLowerCase()
     .trim();
 
-  if (pubStatus === 'embargoed_private' || pubStatus === 'embargoed' || pubStatus === 'draft') {
-    return true;
-  }
+  const isExplicitlyPublished =
+    visibility === 'announced' ||
+    visibility === 'public' ||
+    show.is_published === true ||
+    show.isPublished === true ||
+    extra.is_published === true ||
+    extra.isPublished === true ||
+    pubStatus === 'public_announced' ||
+    pubStatus === 'published' ||
+    Boolean(show.announced_post_id || extra.announced_post_id);
 
-  if (
-    show.is_published === false ||
-    show.isPublished === false ||
-    extra.is_published === false ||
-    extra.isPublished === false
-  ) {
-    return true;
-  }
+  // Community-seeded shows and confirmed/active shows must NOT be wiped out by
+  // schema-migration default values (visibility='private', is_published=false, publication_status='embargoed_private')
+  const isCommunitySource = Boolean(
+    show.is_community_submitted ||
+      extra.is_community_submitted ||
+      show.is_community_flyer ||
+      extra.is_community_flyer ||
+      String(show.show_type ?? extra.show_type ?? '').toLowerCase() === 'community' ||
+      (!show.promoter_id && !extra.promoter_id)
+  );
 
-  const rawStatus = String(show.status ?? extra.status ?? '')
-    .toLowerCase()
-    .trim();
-  if (rawStatus === 'embargoed' || rawStatus === 'embargoed_private' || rawStatus === 'draft') {
-    return true;
+  const isConfirmedOrActiveStatus =
+    rawStatus === 'confirmed' ||
+    rawStatus === 'active' ||
+    rawStatus === 'announced' ||
+    rawStatus === 'published' ||
+    rawStatus === 'on_sale' ||
+    rawStatus === 'upcoming' ||
+    rawStatus === 'live';
+
+  if (!isExplicitlyPublished && !isCommunitySource && !isConfirmedOrActiveStatus) {
+    if (pubStatus === 'embargoed_private' || pubStatus === 'embargoed' || pubStatus === 'draft') {
+      return true;
+    }
+
+    if (
+      show.is_published === false ||
+      show.isPublished === false ||
+      extra.is_published === false ||
+      extra.isPublished === false
+    ) {
+      return true;
+    }
   }
 
   if (Array.isArray(tours) && tours.length > 0) {

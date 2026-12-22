@@ -187,6 +187,13 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
     fulfillmentMap={props.fulfillmentMap}
     setFulfillmentMap={props.setFulfillmentMap}
     bands={props.bands}
+    shopItems={props.shopItems}
+    savedForLaterItems={props.savedForLaterItems}
+    onSaveForLater={props.onSaveForLater}
+    onMoveSavedToCart={props.onMoveSavedToCart}
+    onRemoveSavedItem={props.onRemoveSavedItem}
+    isFloatingCartDismissed={props.isFloatingCartDismissed}
+    onRestoreFloatingCart={props.onRestoreFloatingCart}
   />
   {/* Stripe Cart Checkout Modal */}
       {showStripeCartCheckout && cartItems.length > 0 && (

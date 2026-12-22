@@ -2680,19 +2680,35 @@ bandsRouter.get('/api/bands/claims/summary', async (_req: express.Request, res: 
         has_pending_claim: boolean;
         claim_submitted_at: string | null;
         owner_id: string | null;
+        pending_lineup_claims: any[];
       }
     > = {};
 
     for (const c of claims) {
       if (!c?.band_id) continue;
-      summary[c.band_id] = {
-        band_id: c.band_id,
-        verification_status: c.verification_status,
-        is_verified: c.verification_status === 'verified',
-        has_pending_claim: c.verification_status === 'pending_verification',
-        claim_submitted_at: c.claim_submitted_at || null,
-        owner_id: c.owner_id || null,
-      };
+      if (!summary[c.band_id]) {
+        summary[c.band_id] = {
+          band_id: c.band_id,
+          verification_status: 'unclaimed',
+          is_verified: false,
+          has_pending_claim: false,
+          claim_submitted_at: null,
+          owner_id: null,
+          pending_lineup_claims: [],
+        };
+      }
+      const isLineupClaim = c.claim_type === 'lineup_member';
+      if (isLineupClaim) {
+        if (c.verification_status === 'pending_verification') {
+          summary[c.band_id].pending_lineup_claims.push(c);
+        }
+      } else {
+        summary[c.band_id].verification_status = c.verification_status;
+        summary[c.band_id].is_verified = c.verification_status === 'verified';
+        summary[c.band_id].has_pending_claim = c.verification_status === 'pending_verification';
+        summary[c.band_id].claim_submitted_at = c.claim_submitted_at || null;
+        summary[c.band_id].owner_id = c.owner_id || null;
+      }
     }
 
     return res.json({ success: true, summary });
@@ -2728,12 +2744,24 @@ bandsRouter.post(
   async (req: express.Request, res: express.Response) => {
     try {
       const supabase = getSupabaseService();
+      const rawSlotIdx = req.body?.lineup_slot_index ?? req.body?.lineupSlotIndex;
+      const parsedSlotIdx =
+        rawSlotIdx !== undefined && rawSlotIdx !== null && rawSlotIdx !== '' && Number.isInteger(Number(rawSlotIdx))
+          ? Number(rawSlotIdx)
+          : null;
       const result = await submitBandClaimRequest({
         supabase,
         bandId: req.params.bandId,
         user: req.authUser!,
         bandName: req.body?.band_name || req.body?.bandName,
+        claimType: req.body?.claim_type || req.body?.claimType,
         bandRole: req.body?.band_role || req.body?.bandRole || '',
+        lineupSlotId: req.body?.lineup_slot_id ?? req.body?.lineupSlotId ?? null,
+        lineupSlotIndex: parsedSlotIdx,
+        lineupSlotName: req.body?.lineup_slot_name ?? req.body?.lineupSlotName ?? null,
+        stageName: req.body?.stage_name ?? req.body?.stageName ?? null,
+        keepExistingLineupName:
+          req.body?.keep_existing_lineup_name ?? req.body?.keepExistingLineupName ?? true,
         contactEmail: req.body?.contact_email || req.body?.contactEmail || '',
         bandcampUrl: req.body?.bandcamp_url || req.body?.bandcampUrl || '',
         instagramUrl: req.body?.instagram_url || req.body?.instagramUrl || '',
@@ -2759,11 +2787,27 @@ bandsRouter.post(
   async (req: express.Request, res: express.Response) => {
     try {
       const supabase = getSupabaseService();
+      const rawSlotIdx = req.body?.lineup_slot_index ?? req.body?.lineupSlotIndex;
+      const parsedSlotIdx =
+        rawSlotIdx !== undefined && rawSlotIdx !== null && rawSlotIdx !== '' && Number.isInteger(Number(rawSlotIdx))
+          ? Number(rawSlotIdx)
+          : undefined;
       const result = await approveBandClaimRequest({
         supabase,
         bandId: req.params.bandId,
         adminUser: req.authUser!,
+        claimId: req.body?.claim_id || req.body?.claimId,
         verificationCode: req.body?.verification_code || req.body?.verificationCode,
+        keepExistingLineupName:
+          typeof req.body?.keep_existing_lineup_name === 'boolean'
+            ? req.body.keep_existing_lineup_name
+            : typeof req.body?.keepExistingLineupName === 'boolean'
+              ? req.body.keepExistingLineupName
+              : undefined,
+        lineupSlotId: req.body?.lineup_slot_id ?? req.body?.lineupSlotId,
+        lineupSlotIndex: parsedSlotIdx,
+        lineupSlotName: req.body?.lineup_slot_name ?? req.body?.lineupSlotName,
+        stageName: req.body?.stage_name ?? req.body?.stageName,
       });
       return res.status(result.statusCode).json(result.body);
     } catch (err: any) {
@@ -2785,6 +2829,7 @@ bandsRouter.post(
         supabase,
         bandId: req.params.bandId,
         adminUser: req.authUser!,
+        claimId: req.body?.claim_id || req.body?.claimId,
         reason: req.body?.reason,
       });
       return res.status(result.statusCode).json(result.body);

@@ -32,7 +32,9 @@ import {
   DollarSign,
   Clock,
   Flame,
-  Sparkles
+  Sparkles,
+  MessageCircle,
+  ExternalLink
 } from 'lucide-react';
 import { getSupabase } from '../../supabase';
 import {
@@ -44,6 +46,13 @@ import {
   PushPermissionStatus,
   isIframeEnvironment
 } from '../../lib/pushNotifications';
+import {
+  getNativeBubbleStatus,
+  setNativeBubblesEnabled,
+  openAndroidBubbleSettings,
+  triggerNativeTestBubble,
+  NativeBubbleStatus
+} from '../../lib/nativeChatBubbles';
 
 interface MessageType { 
   id: string; 
@@ -94,6 +103,7 @@ interface InboxPreferencesProps {
   whoCanReachMe: 'everyone' | 'artists_bands' | 'mutuals';
   setWhoCanReachMe: (val: 'everyone' | 'artists_bands' | 'mutuals') => void;
   triggerNotification?: (msg: string) => void;
+  accentVariant?: 'default' | 'promoter';
 }
 
 // Reusable Accordion module - COLLAPSED BY DEFAULT
@@ -102,18 +112,23 @@ const Accordion: React.FC<{
   subtitle?: string;
   icon: React.ReactNode;
   badge?: string;
+  isPromoterAccent?: boolean;
   children: React.ReactNode;
-}> = ({ title, subtitle, icon, badge, children }) => {
+}> = ({ title, subtitle, icon, badge, isPromoterAccent = false, children }) => {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
     <div className="border border-zinc-900 bg-black/40 rounded-xl overflow-hidden transition-all duration-200">
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full p-4 flex items-center justify-between text-left hover:bg-zinc-900/30 transition-all group"
+        className="w-full p-4 flex items-center justify-between text-left hover:bg-zinc-900/30 transition-all group cursor-pointer"
       >
         <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-zinc-950 border border-zinc-850 text-zinc-400 group-hover:text-purple-400 transition-colors">
+          <div
+            className={`p-2 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 transition-colors ${
+              isPromoterAccent ? 'group-hover:text-amber-400' : 'group-hover:text-purple-400'
+            }`}
+          >
             {icon}
           </div>
           <div>
@@ -122,7 +137,11 @@ const Accordion: React.FC<{
                 {title}
               </span>
               {badge && (
-                <span className="text-[8px] font-mono font-bold bg-zinc-900 border border-zinc-800 text-purple-400 px-1.5 py-0.5 rounded">
+                <span
+                  className={`text-[8px] font-mono font-bold bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded ${
+                    isPromoterAccent ? 'text-amber-400' : 'text-purple-400'
+                  }`}
+                >
                   {badge}
                 </span>
               )}
@@ -171,8 +190,11 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
   setGlobalActiveStatus,
   whoCanReachMe,
   setWhoCanReachMe,
-  triggerNotification
+  triggerNotification,
+  accentVariant = 'default',
 }) => {
+  const isPromoterAccent = accentVariant === 'promoter';
+  const activeSwitchBg = isPromoterAccent ? 'bg-amber-500' : 'bg-purple-600';
   // Section 4: Signal Notifications & Media states
   const [soundEffectsEnabled, setSoundEffectsEnabled] = useState(true);
   const [autoDownloadMedia, setAutoDownloadMedia] = useState(true);
@@ -183,11 +205,13 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
   const [permissionStatus, setPermissionStatus] = useState<PushPermissionStatus>(pushManager.getPermissionStatus());
   const [pushWorkspaceTab, setPushWorkspaceTab] = useState<'industry_pro' | 'fan_only' | 'device'>('industry_pro');
   const [isRequestingPush, setIsRequestingPush] = useState(false);
+  const [bubbleStatus, setBubbleStatus] = useState<NativeBubbleStatus>(() => getNativeBubbleStatus());
   const inIframe = isIframeEnvironment();
 
   useEffect(() => {
     const handleSyncStatus = () => {
       setPermissionStatus(pushManager.getPermissionStatus());
+      setBubbleStatus(getNativeBubbleStatus());
     };
     window.addEventListener('focus', handleSyncStatus);
     document.addEventListener('visibilitychange', handleSyncStatus);
@@ -406,11 +430,17 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
       if (!supabase) return;
 
       try {
+        // Strip PostgREST filter metacharacters (commas, parens, quotes, wildcards, backslashes)
+        const sanitizedSearch = searchQuery.replace(/[,().%_*\\'"`]/g, '').trim().slice(0, 80);
+        if (!sanitizedSearch) {
+          setSearchResults([]);
+          return;
+        }
         setSearching(true);
         const { data, error } = await supabase
           .from('profiles')
           .select('id, full_name, console_handle, avatar_url, role_badge')
-          .or(`full_name.ilike.%${searchQuery}%,console_handle.ilike.%${searchQuery}%`)
+          .or(`full_name.ilike.%${sanitizedSearch}%,console_handle.ilike.%${sanitizedSearch}%`)
           .neq('id', userProfile?.id || '')
           .limit(6);
 
@@ -581,12 +611,13 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
           .eq('user_id', userProfile.id)
           .eq('conversation_id', targetId);
 
-        if (error) {
-          // If table schema structure is direct email-based fallback
+        if (error && targetId) {
+          // Scope fallback delete strictly to both the active user and target conversation ID
           await supabase
             .from('hidden_conversations')
             .delete()
-            .eq('user_id', userProfile.id);
+            .eq('user_id', userProfile.id)
+            .eq('conversation_id', targetId);
         }
       } catch (err: any) {
         console.warn("Hidden conversation update fallback:", err.message);
@@ -598,41 +629,31 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
 
   return (
     <div className="space-y-4 font-sans text-zinc-300 relative">
-      
-      {/* DB Sync Banner */}
-      <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500 border-b border-zinc-900 pb-2">
-        <span className="flex items-center gap-1.5 uppercase font-bold">
-          <span className={`w-1.5 h-1.5 rounded-full ${syncing ? 'bg-purple-500 animate-pulse' : 'bg-[#39ff14]'}`} />
-          {syncing ? 'SYS-SYNC IN PROGRESS' : 'SECURE CONNECTION ACTIVE'}
-        </span>
-        <span className="uppercase text-purple-400 font-bold">
-          Inbox Node V2
-        </span>
-      </div>
 
-      {/* 1. PRESENCE & SECURITY ACCORDION */}
-      <Accordion 
-        title="1. Presence & Security" 
-        subtitle="Control online signaling and receipts"
+      {/* 1. PRESENCE & PRIVACY ACCORDION */}
+      <Accordion
+        title="1. Presence & Privacy"
+        subtitle="Control online status and read receipts"
         icon={<Eye className="w-4 h-4" />}
-        badge={globalActiveStatus ? "VISIBLE" : "STEALTH"}
+        badge={globalActiveStatus ? 'VISIBLE' : 'HIDDEN'}
+        isPromoterAccent={isPromoterAccent}
       >
         {/* Show Active Status */}
         <div className="flex items-start justify-between gap-4 pt-2">
           <div className="space-y-1 font-sans">
-            <span className="text-xs font-bold text-zinc-250">Show Active Status</span>
+            <span className="text-xs font-bold text-zinc-200">Show Active Status</span>
             <p className="text-[10px] text-zinc-500 leading-normal">
-              When disabled, you will detach from all live presence signals. Other operators won't see your activity, and you won't see theirs.
+              When disabled, other users will not see when you are online, and you will not see their activity status.
             </p>
           </div>
-          <button 
+          <button
             onClick={async () => {
               const newVal = !globalActiveStatus;
               setGlobalActiveStatus(newVal);
               await syncColumn('show_active_status', newVal);
-              triggerNotification?.(newVal ? "🌐 Realtime Active Status restored." : "📶 Stepped off the grid. Presence suppressed.");
+              triggerNotification?.(newVal ? 'Active status restored.' : 'Active status hidden.');
             }}
-            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${globalActiveStatus ? 'bg-purple-600' : 'bg-zinc-800'}`}
+            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${globalActiveStatus ? activeSwitchBg : 'bg-zinc-800'}`}
           >
             <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${globalActiveStatus ? 'translate-x-4' : 'translate-x-0'}`} />
           </button>
@@ -641,19 +662,19 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
         {/* Read Receipts */}
         <div className="flex items-start justify-between gap-4 pt-4 border-t border-zinc-900/60">
           <div className="space-y-1 font-sans">
-            <span className="text-xs font-bold text-zinc-250">Read Receipts</span>
+            <span className="text-xs font-bold text-zinc-200">Read Receipts</span>
             <p className="text-[10px] text-zinc-500 leading-normal">
-              Enable read indicator ticks. If either sender or recipient has read receipts disabled, read indicator ticks are suppressed.
+              Show read indicator ticks. If either sender or recipient has read receipts disabled, read ticks are hidden.
             </p>
           </div>
-          <button 
+          <button
             onClick={async () => {
               const newVal = !globalReadReceipts;
               setGlobalReadReceipts(newVal);
               await syncColumn('read_receipts_enabled', newVal);
-              triggerNotification?.(`Read receipts configured to ${newVal ? 'ON' : 'OFF'}`);
+              triggerNotification?.(`Read receipts set to ${newVal ? 'ON' : 'OFF'}`);
             }}
-            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${globalReadReceipts ? 'bg-purple-600' : 'bg-zinc-800'}`}
+            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${globalReadReceipts ? activeSwitchBg : 'bg-zinc-800'}`}
           >
             <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${globalReadReceipts ? 'translate-x-4' : 'translate-x-0'}`} />
           </button>
@@ -661,22 +682,23 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
       </Accordion>
 
       {/* 2. GATEKEEPER CONTROLS ACCORDION */}
-      <Accordion 
-        title="2. Gatekeeper Controls" 
-        subtitle="Manage conversation initialization restrictions"
+      <Accordion
+        title="2. Message Permissions"
+        subtitle="Choose who can start new conversations with you"
         icon={<Shield className="w-4 h-4" />}
         badge={whoCanReachMe === 'everyone' ? 'OPEN' : whoCanReachMe === 'artists_bands' ? 'ARTISTS ONLY' : 'MUTUALS'}
+        isPromoterAccent={isPromoterAccent}
       >
         <span className="text-xs font-bold text-zinc-200 block mb-1">Who can start conversations with you?</span>
         <p className="text-[10px] text-zinc-500 leading-normal mb-3 font-sans">
-          Filter incoming direct signals to protect your nexus inbox node from unauthorized noise.
+          Filter incoming direct messages to keep your inbox focused.
         </p>
 
         <div className="space-y-2">
           {[
             { id: 'everyone', label: 'Everyone', desc: 'Any verified user or workspace account.' },
-            { id: 'artists_bands', label: 'Artists & Bands Only', desc: 'Only accounts marked as band/artist workspace roster.' },
-            { id: 'mutuals', label: 'Mutuals & Collaborators', desc: 'Only operators you actively follow back.' }
+            { id: 'artists_bands', label: 'Artists & Bands Only', desc: 'Only accounts registered as band or artist workspaces.' },
+            { id: 'mutuals', label: 'Mutuals & Collaborators', desc: 'Only accounts you actively follow back.' }
           ].map((opt, idx) => (
             <button
               key={`${opt.id}-${idx}`}
@@ -684,111 +706,139 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                 const targetId = opt.id as 'everyone' | 'artists_bands' | 'mutuals';
                 setWhoCanReachMe(targetId);
                 await syncColumn('gatekeeper_setting', targetId);
-                triggerNotification?.(`Inbox gatekeeper set to: ${opt.label}`);
+                triggerNotification?.(`Message permissions set to: ${opt.label}`);
               }}
               className={`w-full text-left p-3 rounded-xl border transition-all flex items-start justify-between cursor-pointer ${
-                whoCanReachMe === opt.id 
-                  ? 'bg-purple-950/10 border-purple-500/40 text-purple-400' 
-                  : 'bg-zinc-900/20 border-zinc-900 text-zinc-400 hover:bg-zinc-900/50 hover:text-zinc-250'
+                whoCanReachMe === opt.id
+                  ? isPromoterAccent
+                    ? 'bg-amber-950/20 border-amber-500/45 text-amber-300'
+                    : 'bg-purple-950/10 border-purple-500/40 text-purple-400'
+                  : 'bg-zinc-900/20 border-zinc-900 text-zinc-400 hover:bg-zinc-900/50 hover:text-zinc-200'
               }`}
             >
               <div className="space-y-0.5 min-w-0 pr-2">
                 <span className="text-xs font-bold block font-mono">{opt.label}</span>
                 <span className="text-[9px] opacity-80 leading-normal block font-sans">{opt.desc}</span>
               </div>
-              {whoCanReachMe === opt.id && <span className="w-1.5 h-1.5 rounded-full bg-purple-500 mt-1.5 shrink-0 animate-ping" />}
+              {whoCanReachMe === opt.id && (
+                <span
+                  className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
+                    isPromoterAccent ? 'bg-amber-400' : 'bg-purple-500'
+                  }`}
+                />
+              )}
             </button>
           ))}
         </div>
       </Accordion>
 
-      {/* 3. AUDITED ROSTER CONNECTIONS ACCORDION */}
-      <Accordion 
-        title="3. Audited Roster Connections" 
-        subtitle="Launch management drawers for blocked, restricted and hidden nodes"
+      {/* 3. BLOCKED, RESTRICTED & HIDDEN ACCOUNTS ACCORDION */}
+      <Accordion
+        title="3. Blocked & Hidden Accounts"
+        subtitle="Manage blocked profiles, restricted accounts, and hidden threads"
         icon={<ShieldAlert className="w-4 h-4" />}
         badge="MANAGE"
+        isPromoterAccent={isPromoterAccent}
       >
         <p className="text-[10px] text-zinc-500 leading-normal mb-3 font-sans">
-          Click on any connect categories below to launch dedicated sliding drawers. Search profiles, add new restrictions, or restore nodes dynamically.
+          Select a category below to review, add, or restore blocked, restricted, or hidden conversations.
         </p>
         <div className="grid grid-cols-1 gap-2">
           {/* Blocked Button */}
-          <button 
+          <button
             onClick={() => {
               setSearchQuery('');
               setActiveDrawer('blocked');
             }}
-            className="flex items-center justify-between p-3 rounded-xl border border-zinc-900 hover:border-purple-900 bg-zinc-950/40 hover:bg-zinc-900/30 transition-all text-left"
+            className={`flex items-center justify-between p-3 rounded-xl border border-zinc-900 bg-zinc-950/40 hover:bg-zinc-900/30 transition-all text-left cursor-pointer ${
+              isPromoterAccent ? 'hover:border-amber-500/50' : 'hover:border-purple-900'
+            }`}
           >
             <div className="flex items-center gap-2.5">
-              <UserX className="w-4 h-4 text-purple-400" />
+              <UserX className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-purple-400'}`} />
               <span className="text-xs font-bold font-mono text-zinc-300">Blocked Profiles</span>
             </div>
-            <span className="text-[10px] bg-purple-500/10 border border-purple-500/20 text-purple-400 px-2 py-0.5 rounded font-mono font-black">
-              LAUNCH
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded font-mono font-black border ${
+                isPromoterAccent
+                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                  : 'bg-purple-500/10 border-purple-500/20 text-purple-400'
+              }`}
+            >
+              MANAGE
             </span>
           </button>
 
           {/* Restricted Button */}
-          <button 
+          <button
             onClick={() => {
               setSearchQuery('');
               setActiveDrawer('restricted');
             }}
-            className="flex items-center justify-between p-3 rounded-xl border border-zinc-900 hover:border-purple-900 bg-zinc-950/40 hover:bg-zinc-900/30 transition-all text-left"
+            className={`flex items-center justify-between p-3 rounded-xl border border-zinc-900 bg-zinc-950/40 hover:bg-zinc-900/30 transition-all text-left cursor-pointer ${
+              isPromoterAccent ? 'hover:border-amber-500/50' : 'hover:border-purple-900'
+            }`}
           >
             <div className="flex items-center gap-2.5">
               <ShieldAlert className="w-4 h-4 text-amber-500" />
               <span className="text-xs font-bold font-mono text-zinc-300">Restricted Profiles</span>
             </div>
             <span className="text-[10px] bg-amber-500/10 border border-amber-500/20 text-amber-500 px-2 py-0.5 rounded font-mono font-black">
-              LAUNCH
+              MANAGE
             </span>
           </button>
 
           {/* Hidden Button */}
-          <button 
+          <button
             onClick={() => {
               setSearchQuery('');
               setActiveDrawer('hidden');
             }}
-            className="flex items-center justify-between p-3 rounded-xl border border-zinc-900 hover:border-purple-900 bg-zinc-950/40 hover:bg-zinc-900/30 transition-all text-left"
+            className={`flex items-center justify-between p-3 rounded-xl border border-zinc-900 bg-zinc-950/40 hover:bg-zinc-900/30 transition-all text-left cursor-pointer ${
+              isPromoterAccent ? 'hover:border-amber-500/50' : 'hover:border-purple-900'
+            }`}
           >
             <div className="flex items-center gap-2.5">
-              <Archive className="w-4 h-4 text-cyan-400" />
+              <Archive className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-cyan-400'}`} />
               <span className="text-xs font-bold font-mono text-zinc-300">Hidden Conversations</span>
             </div>
-            <span className="text-[10px] bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 px-2 py-0.5 rounded font-mono font-black">
-              LAUNCH
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded font-mono font-black border ${
+                isPromoterAccent
+                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                  : 'bg-cyan-500/10 border-cyan-500/20 text-cyan-400'
+              }`}
+            >
+              MANAGE
             </span>
           </button>
         </div>
       </Accordion>
 
-      {/* 4. SIGNAL NOTIFICATIONS & MEDIA ACCORDION */}
-      <Accordion 
-        title="4. Signal Notifications & Media" 
-        subtitle="Mute signal chimes and manage asset loading behavior"
+      {/* 4. NOTIFICATIONS & MEDIA ACCORDION */}
+      <Accordion
+        title="4. Sound & Media"
+        subtitle="Manage inbox chimes and attachment loading behavior"
         icon={<Volume2 className="w-4 h-4" />}
         badge="LIVE"
+        isPromoterAccent={isPromoterAccent}
       >
-        {/* Terminal Sound FX */}
+        {/* Inbox Sound FX */}
         <div className="flex items-start justify-between gap-4 pt-2">
           <div className="space-y-1 font-sans">
-            <span className="text-xs font-bold text-zinc-250">Inbox Sound FX</span>
+            <span className="text-xs font-bold text-zinc-200">Inbox Sound FX</span>
             <p className="text-[10px] text-zinc-500 leading-normal">
-              Play high-frequency incoming signal audio chimes and system interface sounds.
+              Play audio chimes for incoming messages and notifications.
             </p>
           </div>
-          <button 
+          <button
             onClick={async () => {
               const newVal = !soundEffectsEnabled;
               setSoundEffectsEnabled(newVal);
               await syncColumn('sound_effects_enabled', newVal);
-              triggerNotification?.(newVal ? "🔊 Sound FX enabled." : "🔇 Inbox audio muted.");
+              triggerNotification?.(newVal ? 'Sound FX enabled.' : 'Inbox audio muted.');
             }}
-            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${soundEffectsEnabled ? 'bg-purple-600' : 'bg-zinc-800'}`}
+            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${soundEffectsEnabled ? activeSwitchBg : 'bg-zinc-800'}`}
           >
             <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${soundEffectsEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
           </button>
@@ -797,19 +847,19 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
         {/* Auto-Download Media */}
         <div className="flex items-start justify-between gap-4 pt-4 border-t border-zinc-900/60">
           <div className="space-y-1 font-sans">
-            <span className="text-xs font-bold text-zinc-250">Auto-Download Assets</span>
+            <span className="text-xs font-bold text-zinc-200">Auto-Download Assets</span>
             <p className="text-[10px] text-zinc-500 leading-normal">
-              Automatically pre-download and cache voice notes, high-res photos, and multi-track stems.
+              Automatically pre-load voice notes, photos, and audio attachments.
             </p>
           </div>
-          <button 
+          <button
             onClick={async () => {
               const newVal = !autoDownloadMedia;
               setAutoDownloadMedia(newVal);
               await syncColumn('auto_download_media', newVal);
-              triggerNotification?.(newVal ? "⚡ Auto-download enabled for attachments." : "⏳ Click-to-download enforced for attachments.");
+              triggerNotification?.(newVal ? 'Auto-download enabled for attachments.' : 'Tap-to-download enabled for attachments.');
             }}
-            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${autoDownloadMedia ? 'bg-purple-600' : 'bg-zinc-800'}`}
+            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${autoDownloadMedia ? activeSwitchBg : 'bg-zinc-800'}`}
           >
             <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${autoDownloadMedia ? 'translate-x-4' : 'translate-x-0'}`} />
           </button>
@@ -818,44 +868,45 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
         {/* Audio File Autoplay */}
         <div className="flex items-start justify-between gap-4 pt-4 border-t border-zinc-900/60">
           <div className="space-y-1 font-sans">
-            <span className="text-xs font-bold text-zinc-250">Audio File Auto-Play</span>
+            <span className="text-xs font-bold text-zinc-200">Audio File Auto-Play</span>
             <p className="text-[10px] text-zinc-500 leading-normal">
-              Automatically stream voice notes and raw track stems upon opening message buffers.
+              Automatically play voice notes and audio demos when opening a thread.
             </p>
           </div>
-          <button 
+          <button
             onClick={async () => {
               const newVal = !autoplayAudio;
               setAutoplayAudio(newVal);
               await syncColumn('autoplay_audio', newVal);
-              triggerNotification?.(newVal ? "🎵 Audio autoplay armed." : "🔇 Autoplay disarmed.");
+              triggerNotification?.(newVal ? 'Audio autoplay enabled.' : 'Audio autoplay disabled.');
             }}
-            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${autoplayAudio ? 'bg-purple-600' : 'bg-zinc-800'}`}
+            className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${autoplayAudio ? activeSwitchBg : 'bg-zinc-800'}`}
           >
             <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${autoplayAudio ? 'translate-x-4' : 'translate-x-0'}`} />
           </button>
         </div>
       </Accordion>
 
-      {/* 5. REAL-TIME DEVICE PUSH MATRIX (INDUSTRY PRO & FAN) */}
+      {/* 5. DEVICE PUSH NOTIFICATIONS */}
       <Accordion
-        title="5. Real-Time Device Push Matrix"
-        subtitle="Manage hardware device push alerts for Pro & Fan operations"
-        icon={<Smartphone className="w-4 h-4 text-rose-500" />}
+        title="5. Device Push Notifications"
+        subtitle="Manage push alerts for Industry Pro and Fan updates"
+        icon={<Smartphone className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-rose-500'}`} />}
         badge={
           permissionStatus === 'granted'
-            ? pushPrefs.enabled ? 'ARMED' : 'MUTED'
+            ? pushPrefs.enabled ? 'ENABLED' : 'MUTED'
             : permissionStatus === 'denied'
             ? 'BLOCKED'
-            : 'AUTHORIZE'
+            : 'SETUP'
         }
+        isPromoterAccent={isPromoterAccent}
       >
         {/* Permission Request Header */}
-        <div className="p-3 rounded-xl border border-zinc-850 bg-gradient-to-r from-zinc-950 via-zinc-900/40 to-zinc-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="p-3 rounded-xl border border-zinc-800 bg-gradient-to-r from-zinc-950 via-zinc-900/40 to-zinc-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-white flex items-center gap-1.5 font-mono">
-                <BellRing className="w-3.5 h-3.5 text-rose-500" /> Device Notification Engine
+                <BellRing className={`w-3.5 h-3.5 ${isPromoterAccent ? 'text-amber-400' : 'text-rose-500'}`} /> Device Notifications
               </span>
               <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full border ${
                 permissionStatus === 'granted'
@@ -866,7 +917,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
               </span>
             </div>
             <p className="text-[10px] text-zinc-400 leading-normal">
-              Sends native system banners, sound pings, and vibration patterns to your mobile or desktop device.
+              Sends native system banners, sound alerts, and vibration to your mobile or desktop device.
             </p>
           </div>
 
@@ -878,20 +929,24 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                   const status = await pushManager.requestPermission({ id: userProfile?.id, email: userProfile?.email });
                   setPermissionStatus(status);
                   if (status === 'granted') {
-                    triggerNotification?.('✨ Device Push Notifications authorized!');
+                    triggerNotification?.('Device Push Notifications authorized.');
                   } else if (inIframe) {
-                    triggerNotification?.('Open Nexus Core directly in a standalone browser tab to authorize OS push notifications.');
+                    triggerNotification?.('Open the app directly in a standalone browser tab to authorize push notifications.');
                   }
                 } catch (err) {
                   if (inIframe) {
-                    triggerNotification?.('Open Nexus Core directly in a standalone browser tab to authorize OS push notifications.');
+                    triggerNotification?.('Open the app directly in a standalone browser tab to authorize push notifications.');
                   }
                 } finally {
                   setIsRequestingPush(false);
                 }
               }}
               disabled={isRequestingPush}
-              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md shrink-0 cursor-pointer disabled:opacity-60"
+              className={`px-3 py-1.5 rounded-lg font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md shrink-0 cursor-pointer disabled:opacity-60 ${
+                isPromoterAccent
+                  ? 'bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-[#090a0f]'
+                  : 'bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white'
+              }`}
             >
               <Zap className="w-3 h-3 fill-current" />
               {isRequestingPush ? 'Authorizing...' : 'Allow Device Notifications'}
@@ -902,14 +957,171 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                 onClick={async () => {
                   const updated = await pushManager.updatePreferences({ enabled: !pushPrefs.enabled }, userProfile?.id);
                   setPushPrefs(updated);
-                  triggerNotification?.(updated.enabled ? '🔔 Push notifications enabled.' : '🔕 Push notifications muted.');
+                  triggerNotification?.(updated.enabled ? 'Push notifications enabled.' : 'Push notifications muted.');
                 }}
-                className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${pushPrefs.enabled ? 'bg-rose-600' : 'bg-zinc-800'}`}
+                className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${
+                  pushPrefs.enabled ? (isPromoterAccent ? 'bg-amber-500' : 'bg-rose-600') : 'bg-zinc-800'
+                }`}
               >
                 <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${pushPrefs.enabled ? 'translate-x-4' : 'translate-x-0'}`} />
               </button>
             </div>
           )}
+        </div>
+
+        {/* Floating Chat Bubbles (Android 11+) Status Card & Controls */}
+        <div className="p-3 rounded-xl border border-zinc-800/90 bg-[#090a0f] space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center flex-wrap gap-2">
+                <span className="text-xs font-bold text-white flex items-center gap-1.5 font-mono">
+                  <MessageCircle className={`w-3.5 h-3.5 ${isPromoterAccent ? 'text-amber-400' : 'text-emerald-400'}`} />
+                  Floating Chat Bubbles (Android)
+                </span>
+                {bubbleStatus.isNativeAndroid ? (
+                  bubbleStatus.supported ? (
+                    bubbleStatus.notificationsEnabled &&
+                    bubbleStatus.bubblesAllowed &&
+                    bubbleStatus.channelCanBubble &&
+                    bubbleStatus.userEnabledPref ? (
+                      <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full border bg-emerald-950/80 border-emerald-500/40 text-emerald-400">
+                        ACTIVE{bubbleStatus.bubblePreference === 'selected' ? ' • SELECTED' : ''}
+                      </span>
+                    ) : !bubbleStatus.userEnabledPref ? (
+                      <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full border bg-zinc-900 border-zinc-700 text-zinc-400">
+                        PAUSED
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full border bg-amber-950/80 border-amber-500/40 text-amber-400">
+                        ENABLE IN ANDROID
+                      </span>
+                    )
+                  ) : (
+                    <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full border bg-zinc-900 border-zinc-700 text-zinc-400">
+                      ANDROID 11+ REQUIRED
+                    </span>
+                  )
+                ) : (
+                  <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full border bg-zinc-900 border-zinc-800 text-zinc-400">
+                    ANDROID APP ONLY
+                  </span>
+                )}
+              </div>
+              <p className="text-[10px] text-zinc-400 leading-normal">
+                {bubbleStatus.isNativeAndroid
+                  ? bubbleStatus.supported
+                    ? bubbleStatus.bubblesAllowed && bubbleStatus.channelCanBubble
+                      ? 'Incoming DMs pop into native floating bubbles over other apps with inline Direct Reply and full workspace routing.'
+                      : 'Allow Bubbles for Nexus Core in Android notification settings so DMs can float over other apps.'
+                    : 'Your device runs an older Android release. Incoming DMs still arrive as standard high-priority alerts.'
+                  : 'Native floating bubbles over other apps are supported in the Nexus Core Android app (Android 11+). In-app chat heads remain active here.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextEnabled = !bubbleStatus.userEnabledPref;
+                setNativeBubblesEnabled(nextEnabled);
+                const refreshed = getNativeBubbleStatus();
+                setBubbleStatus(refreshed);
+                if (nextEnabled && refreshed.isNativeAndroid && refreshed.supported && (!refreshed.bubblesAllowed || !refreshed.channelCanBubble)) {
+                  openAndroidBubbleSettings();
+                  triggerNotification?.('Enable "All conversations can bubble" in Android Settings.');
+                } else {
+                  triggerNotification?.(
+                    nextEnabled
+                      ? 'Android Floating Chat Bubbles enabled.'
+                      : 'Android Floating Chat Bubbles paused.'
+                  );
+                }
+              }}
+              aria-label="Toggle Android Floating Chat Bubbles"
+              className={`w-10 h-6 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${
+                bubbleStatus.userEnabledPref
+                  ? isPromoterAccent
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+                  : 'bg-zinc-800'
+              }`}
+            >
+              <span
+                className={`w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${
+                  bubbleStatus.userEnabledPref ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-900/80">
+            {bubbleStatus.isNativeAndroid && bubbleStatus.supported && (!bubbleStatus.bubblesAllowed || !bubbleStatus.channelCanBubble || !bubbleStatus.notificationsEnabled) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const opened = openAndroidBubbleSettings();
+                  if (!opened) {
+                    triggerNotification?.('Open Android Settings -> Apps -> Nexus Core -> Notifications -> Bubbles.');
+                  }
+                }}
+                className={`px-2.5 py-1.5 rounded-lg font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
+                  isPromoterAccent
+                    ? 'bg-amber-500 hover:bg-amber-400 text-[#090a0f]'
+                    : 'bg-emerald-500 hover:bg-emerald-400 text-[#090a0f]'
+                }`}
+              >
+                <ExternalLink className="w-3 h-3" />
+                Open Bubble Settings
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!bubbleStatus.isNativeAndroid) {
+                  triggerNotification?.('Test Bubble is available in the Nexus Core Android app (Android 11+).');
+                  return;
+                }
+                if (!bubbleStatus.supported) {
+                  triggerNotification?.('Android 11 (API 30+) is required for native Conversation Bubbles.');
+                  return;
+                }
+                if (!bubbleStatus.notificationsEnabled || !bubbleStatus.bubblesAllowed || !bubbleStatus.channelCanBubble) {
+                  openAndroidBubbleSettings();
+                  triggerNotification?.('Allow Bubbles in Android Settings first, then tap Test Bubble again.');
+                  return;
+                }
+                const posted = triggerNativeTestBubble({
+                  senderName: isPromoterAccent ? 'Promoter Dispatch' : 'Nexus Dispatch',
+                  message: 'Floating chat bubble verified! Tap to reply inline or expand into Inbox.',
+                  workspaceType: isPromoterAccent ? 'promoter' : 'personal',
+                });
+                triggerNotification?.(
+                  posted
+                    ? 'Test bubble dispatched to Android system tray.'
+                    : 'Unable to post test bubble. Verify notification permissions.'
+                );
+              }}
+              className={`px-2.5 py-1.5 rounded-lg border font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                isPromoterAccent
+                  ? 'bg-amber-950/30 border-amber-500/40 text-amber-300 hover:bg-amber-950/60'
+                  : 'bg-zinc-900 border-zinc-700 text-emerald-400 hover:bg-zinc-800'
+              }`}
+            >
+              <Zap className="w-3 h-3" />
+              Test Bubble
+            </button>
+
+            {bubbleStatus.isNativeAndroid && bubbleStatus.supported && bubbleStatus.bubblesAllowed && bubbleStatus.channelCanBubble && (
+              <button
+                type="button"
+                onClick={() => openAndroidBubbleSettings()}
+                className="px-2 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 font-mono text-[10px] uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <ExternalLink className="w-3 h-3" />
+                OS Settings
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Tab Navigator */}
@@ -918,7 +1130,9 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
             onClick={() => setPushWorkspaceTab('industry_pro')}
             className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               pushWorkspaceTab === 'industry_pro'
-                ? 'bg-purple-950/80 border border-purple-600/50 text-purple-300 shadow-sm'
+                ? isPromoterAccent
+                  ? 'bg-amber-950/60 border border-amber-500/45 text-amber-300 shadow-sm'
+                  : 'bg-purple-950/80 border border-purple-600/50 text-purple-300 shadow-sm'
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
@@ -928,7 +1142,9 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
             onClick={() => setPushWorkspaceTab('fan_only')}
             className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               pushWorkspaceTab === 'fan_only'
-                ? 'bg-cyan-950/80 border border-cyan-600/50 text-cyan-300 shadow-sm'
+                ? isPromoterAccent
+                  ? 'bg-amber-950/60 border border-amber-500/45 text-amber-300 shadow-sm'
+                  : 'bg-cyan-950/80 border border-cyan-600/50 text-cyan-300 shadow-sm'
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
@@ -938,7 +1154,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
             onClick={() => setPushWorkspaceTab('device')}
             className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               pushWorkspaceTab === 'device'
-                ? 'bg-zinc-850 border border-zinc-700 text-white shadow-sm'
+                ? 'bg-zinc-800 border border-zinc-700 text-white shadow-sm'
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
@@ -951,10 +1167,16 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
           <div className="space-y-2.5 pt-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-wider">
-                Qualified Industry Pro Event Channels
+                Industry Pro Event Channels
               </span>
-              <span className="text-[9px] font-mono text-purple-400 bg-purple-950/40 px-2 py-0.5 rounded border border-purple-800/30">
-                HIGH SIGNAL • TIME SENSITIVE
+              <span
+                className={`text-[9px] font-mono px-2 py-0.5 rounded border ${
+                  isPromoterAccent
+                    ? 'text-amber-300 bg-amber-950/40 border-amber-500/35'
+                    : 'text-purple-400 bg-purple-950/40 border-purple-800/30'
+                }`}
+              >
+                PRIORITY ALERTS
               </span>
             </div>
 
@@ -970,7 +1192,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="text-sm">{cat.icon}</span>
                         <span className="text-xs font-bold text-zinc-200 font-mono">{cat.label}</span>
-                        <span className={`text-[8px] font-mono font-bold px-1.5 py-0.2 rounded ${
+                        <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded ${
                           cat.priority === 'P0' ? 'bg-red-950/80 text-red-400 border border-red-800/40' : 'bg-zinc-900 text-zinc-400'
                         }`}>
                           {cat.priority}
@@ -984,7 +1206,9 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                         onClick={() => {
                           pushManager.simulatePush(cat.id as any);
                         }}
-                        className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-purple-400 border border-zinc-800 text-[9px] font-mono font-bold px-2 py-1 cursor-pointer transition-colors"
+                        className={`rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[9px] font-mono font-bold px-2 py-1 cursor-pointer transition-colors ${
+                          isPromoterAccent ? 'text-amber-400' : 'text-purple-400'
+                        }`}
                         title={`Send test push for ${cat.label}`}
                       >
                         TEST
@@ -995,7 +1219,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                           const updated = await pushManager.updatePreferences({ categories: updatedCats }, userProfile?.id);
                           setPushPrefs(updated);
                         }}
-                        className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer ${isEnabled ? 'bg-purple-600' : 'bg-zinc-800'}`}
+                        className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer ${isEnabled ? activeSwitchBg : 'bg-zinc-800'}`}
                       >
                         <span className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${isEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
                       </button>
@@ -1012,10 +1236,16 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
           <div className="space-y-2.5 pt-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-wider">
-                Qualified Fan Event Channels
+                Fan Event Channels
               </span>
-              <span className="text-[9px] font-mono text-cyan-400 bg-cyan-950/40 px-2 py-0.5 rounded border border-cyan-800/30">
-                SCARCITY & LIVE ACCESS
+              <span
+                className={`text-[9px] font-mono px-2 py-0.5 rounded border ${
+                  isPromoterAccent
+                    ? 'text-amber-300 bg-amber-950/40 border-amber-500/35'
+                    : 'text-cyan-400 bg-cyan-950/40 border-cyan-800/30'
+                }`}
+              >
+                LIVE ACCESS
               </span>
             </div>
 
@@ -1031,7 +1261,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                       <div className="flex items-center gap-2">
                         <span className="text-sm">{cat.icon}</span>
                         <span className="text-xs font-bold text-zinc-200 font-mono">{cat.label}</span>
-                        <span className={`text-[8px] font-mono font-bold px-1.5 py-0.2 rounded ${
+                        <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded ${
                           cat.priority === 'P0' ? 'bg-red-950/80 text-red-400 border border-red-800/40' : 'bg-zinc-900 text-zinc-400'
                         }`}>
                           {cat.priority}
@@ -1045,7 +1275,9 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                         onClick={() => {
                           pushManager.simulatePush(cat.id as any);
                         }}
-                        className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-cyan-400 border border-zinc-800 text-[9px] font-mono font-bold px-2 py-1 cursor-pointer transition-colors"
+                        className={`rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[9px] font-mono font-bold px-2 py-1 cursor-pointer transition-colors ${
+                          isPromoterAccent ? 'text-amber-400' : 'text-cyan-400'
+                        }`}
                         title={`Send test push for ${cat.label}`}
                       >
                         TEST
@@ -1056,7 +1288,9 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                           const updated = await pushManager.updatePreferences({ categories: updatedCats }, userProfile?.id);
                           setPushPrefs(updated);
                         }}
-                        className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer ${isEnabled ? 'bg-cyan-600' : 'bg-zinc-800'}`}
+                        className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer ${
+                          isEnabled ? (isPromoterAccent ? 'bg-amber-500' : 'bg-cyan-600') : 'bg-zinc-800'
+                        }`}
                       >
                         <span className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${isEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
                       </button>
@@ -1075,19 +1309,19 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
             <div className="p-3 rounded-xl border border-zinc-900 bg-zinc-950/50 flex items-center justify-between gap-4">
               <div className="space-y-0.5">
                 <span className="text-xs font-bold text-zinc-200 font-mono flex items-center gap-2">
-                  <Volume2 className="w-3.5 h-3.5 text-purple-400" /> Push Alert Chimes
+                  <Volume2 className={`w-3.5 h-3.5 ${isPromoterAccent ? 'text-amber-400' : 'text-purple-400'}`} /> Push Alert Chimes
                 </span>
                 <p className="text-[10px] text-zinc-500 leading-normal">
-                  Play harmonic frequencies based on priority level (P0 double beep vs melodic Fan chime).
+                  Play audio chimes based on notification priority level.
                 </p>
               </div>
               <button
                 onClick={async () => {
                   const updated = await pushManager.updatePreferences({ soundEnabled: !pushPrefs.soundEnabled }, userProfile?.id);
                   setPushPrefs(updated);
-                  triggerNotification?.(updated.soundEnabled ? '🔊 Push audio chimes enabled.' : '🔇 Push audio chimes muted.');
+                  triggerNotification?.(updated.soundEnabled ? 'Push audio chimes enabled.' : 'Push audio chimes muted.');
                 }}
-                className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${pushPrefs.soundEnabled ? 'bg-purple-600' : 'bg-zinc-800'}`}
+                className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${pushPrefs.soundEnabled ? activeSwitchBg : 'bg-zinc-800'}`}
               >
                 <span className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${pushPrefs.soundEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
               </button>
@@ -1097,19 +1331,21 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
             <div className="p-3 rounded-xl border border-zinc-900 bg-zinc-950/50 flex items-center justify-between gap-4">
               <div className="space-y-0.5">
                 <span className="text-xs font-bold text-zinc-200 font-mono flex items-center gap-2">
-                  <Smartphone className="w-3.5 h-3.5 text-cyan-400" /> Haptic Vibration Feedback
+                  <Smartphone className={`w-3.5 h-3.5 ${isPromoterAccent ? 'text-amber-400' : 'text-cyan-400'}`} /> Haptic Vibration Feedback
                 </span>
                 <p className="text-[10px] text-zinc-500 leading-normal">
-                  Trigger tactical motor pulses on supported mobile devices and tablets.
+                  Trigger vibration alerts on supported mobile devices and tablets.
                 </p>
               </div>
               <button
                 onClick={async () => {
                   const updated = await pushManager.updatePreferences({ vibrationEnabled: !pushPrefs.vibrationEnabled }, userProfile?.id);
                   setPushPrefs(updated);
-                  triggerNotification?.(updated.vibrationEnabled ? '📳 Device vibration enabled.' : '📴 Vibration muted.');
+                  triggerNotification?.(updated.vibrationEnabled ? 'Device vibration enabled.' : 'Vibration muted.');
                 }}
-                className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${pushPrefs.vibrationEnabled ? 'bg-cyan-600' : 'bg-zinc-800'}`}
+                className={`w-9 h-5 rounded-full transition-colors flex items-center p-0.5 cursor-pointer shrink-0 ${
+                  pushPrefs.vibrationEnabled ? (isPromoterAccent ? 'bg-amber-500' : 'bg-cyan-600') : 'bg-zinc-800'
+                }`}
               >
                 <span className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${pushPrefs.vibrationEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
               </button>
@@ -1178,34 +1414,38 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[150] bg-black/85 backdrop-blur-md flex justify-end"
+            className="fixed inset-0 z-[10075] bg-black/85 backdrop-blur-md flex justify-end"
             onClick={() => setActiveDrawer(null)}
           >
             {/* Drawer Body */}
-            <motion.div 
+            <motion.div
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 24, stiffness: 220 }}
-              className="w-full max-w-md h-full bg-[#050308] border-l border-zinc-850 p-6 shadow-2xl flex flex-col justify-between"
+              className="w-full max-w-md h-full bg-[#090a0f] border-l border-zinc-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl flex flex-col justify-between"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex flex-col h-full overflow-hidden">
                 {/* Header */}
                 <div className="flex items-center justify-between pb-4 border-b border-zinc-900 mb-4">
                   <div className="flex items-center gap-2">
-                    {activeDrawer === 'blocked' && <UserX className="w-5 h-5 text-purple-400" />}
+                    {activeDrawer === 'blocked' && (
+                      <UserX className={`w-5 h-5 ${isPromoterAccent ? 'text-amber-400' : 'text-purple-400'}`} />
+                    )}
                     {activeDrawer === 'restricted' && <ShieldAlert className="w-5 h-5 text-amber-500" />}
-                    {activeDrawer === 'hidden' && <Archive className="w-5 h-5 text-cyan-400" />}
-                    
+                    {activeDrawer === 'hidden' && (
+                      <Archive className={`w-5 h-5 ${isPromoterAccent ? 'text-amber-400' : 'text-cyan-400'}`} />
+                    )}
+
                     <h3 className="text-xs font-black uppercase tracking-wider text-white font-mono">
-                      {activeDrawer === 'blocked' && "Blocked Accounts"}
-                      {activeDrawer === 'restricted' && "Restricted Accounts"}
-                      {activeDrawer === 'hidden' && "Hidden Conversations"}
+                      {activeDrawer === 'blocked' && 'Blocked Accounts'}
+                      {activeDrawer === 'restricted' && 'Restricted Accounts'}
+                      {activeDrawer === 'hidden' && 'Hidden Conversations'}
                     </h3>
                   </div>
-                  <button 
-                    onClick={() => setActiveDrawer(null)} 
+                  <button
+                    onClick={() => setActiveDrawer(null)}
                     className="p-1.5 rounded-full hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" />
@@ -1218,17 +1458,19 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                     <span className="absolute left-3 top-2.5 text-zinc-500">
                       <Search className="w-4 h-4" />
                     </span>
-                    <input 
+                    <input
                       type="text"
                       placeholder="Search profiles to add..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full bg-zinc-950/80 border border-zinc-900 rounded-lg pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-purple-800 transition-colors font-sans"
+                      className={`w-full bg-zinc-950/80 border border-zinc-900 rounded-lg pl-9 pr-8 py-2 text-xs text-white placeholder:text-zinc-600 focus:outline-none transition-colors font-sans ${
+                        isPromoterAccent ? 'focus:border-amber-500/60' : 'focus:border-purple-800'
+                      }`}
                     />
                     {searchQuery && (
-                      <button 
+                      <button
                         onClick={() => setSearchQuery('')}
-                        className="absolute right-3 top-2.5 text-zinc-500 hover:text-white"
+                        className="absolute right-3 top-2.5 text-zinc-500 hover:text-white cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1239,73 +1481,89 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                 {/* Profile Search Results Grid */}
                 {activeDrawer !== 'hidden' && searchQuery.trim() !== '' && (
                   <div className="mb-4 bg-zinc-950 border border-zinc-900 rounded-xl p-3 max-h-48 overflow-y-auto space-y-2 no-scrollbar">
-                    <span className="text-[8px] font-mono font-black text-purple-400 uppercase tracking-widest block mb-1">
-                      GLOBAL NETWORK SEARCH
+                    <span
+                      className={`text-[9px] font-mono font-black uppercase tracking-widest block mb-1 ${
+                        isPromoterAccent ? 'text-amber-400' : 'text-purple-400'
+                      }`}
+                    >
+                      Search Results
                     </span>
-                    
+
                     {searching ? (
                       <div className="flex items-center gap-2 text-[10px] text-zinc-500 font-mono py-2">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-400" />
-                        SEARCHING SECURE REGISTRY...
+                        <Loader2
+                          className={`w-3.5 h-3.5 animate-spin ${
+                            isPromoterAccent ? 'text-amber-400' : 'text-purple-400'
+                          }`}
+                        />
+                        Searching profiles...
                       </div>
                     ) : searchResults.length === 0 ? (
                       <div className="text-[10px] text-zinc-600 italic font-sans py-2">
-                        No profiles matching "{searchQuery}" found.
+                        No profiles matching &ldquo;{searchQuery}&rdquo; found.
                       </div>
                     ) : (
                       searchResults.map((p, pIdx) => {
-                        const isAlreadyBlocked = (blockedProfiles || []).some(b => b.id === p.id);
-                        const isAlreadyRestricted = (restrictedProfiles || []).some(r => r.id === p.id);
-                        
+                        const isAlreadyBlocked = (blockedProfiles || []).some((b) => b.id === p.id);
+                        const isAlreadyRestricted = (restrictedProfiles || []).some((r) => r.id === p.id);
+                        const displayName = p.name || 'Member';
+
                         return (
                           <div key={`${p.id}-${pIdx}`} className="flex items-center justify-between p-2 rounded-lg bg-zinc-900/40 hover:bg-zinc-900/80 transition-colors border border-transparent hover:border-zinc-800">
                             <div className="flex items-center gap-2 min-w-0">
-                              <img 
-                                src={p.avatar || `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&h=80&q=80`} 
-                                className="w-6 h-6 rounded-full object-cover shrink-0" 
-                                alt="" 
-                                referrerPolicy="no-referrer"
-                              />
+                              <div className="w-6 h-6 rounded-full bg-zinc-800 border border-zinc-700 overflow-hidden flex items-center justify-center text-[9px] font-bold text-zinc-300 shrink-0">
+                                {p.avatar ? (
+                                  <img src={p.avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                                ) : (
+                                  displayName.slice(0, 2).toUpperCase()
+                                )}
+                              </div>
                               <div className="min-w-0">
-                                <span className="text-xs font-bold text-zinc-200 truncate block">{p.name || 'Operator'}</span>
+                                <span className="text-xs font-bold text-zinc-200 truncate block">{displayName}</span>
                                 {p.role_badge && (
-                                  <span className="text-[8px] text-purple-400 font-mono font-bold uppercase tracking-widest block">
+                                  <span
+                                    className={`text-[8px] font-mono font-bold uppercase tracking-widest block ${
+                                      isPromoterAccent ? 'text-amber-400' : 'text-purple-400'
+                                    }`}
+                                  >
                                     {p.role_badge}
                                   </span>
                                 )}
                               </div>
                             </div>
-                            
+
                             <div>
                               {activeDrawer === 'blocked' ? (
-                                <button 
+                                <button
                                   disabled={isAlreadyBlocked}
                                   onClick={() => {
-                                    handleBlockUser(p.id, p.name || 'Operator');
+                                    handleBlockUser(p.id, displayName);
                                     setSearchQuery('');
                                   }}
                                   className={`text-[9px] font-mono font-bold px-2 py-1 rounded transition-colors ${
-                                    isAlreadyBlocked 
-                                      ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed' 
-                                      : 'bg-purple-600 text-white hover:bg-purple-500 cursor-pointer'
+                                    isAlreadyBlocked
+                                      ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
+                                      : isPromoterAccent
+                                        ? 'bg-amber-500 text-[#090a0f] hover:bg-amber-400 cursor-pointer'
+                                        : 'bg-purple-600 text-white hover:bg-purple-500 cursor-pointer'
                                   }`}
                                 >
-                                  {isAlreadyBlocked ? "BLOCKED" : "BLOCK"}
+                                  {isAlreadyBlocked ? 'BLOCKED' : 'BLOCK'}
                                 </button>
                               ) : (
-                                <button 
+                                <button
                                   disabled={isAlreadyRestricted}
                                   onClick={() => {
-                                    handleRestrictUser(p.id, p.name || 'Operator');
+                                    handleRestrictUser(p.id, displayName);
                                     setSearchQuery('');
                                   }}
                                   className={`text-[9px] font-mono font-bold px-2 py-1 rounded transition-colors ${
-                                    isAlreadyRestricted 
-                                      ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed' 
+                                    isAlreadyRestricted
+                                      ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
                                       : 'bg-amber-600 text-white hover:bg-amber-500 cursor-pointer'
                                   }`}
                                 >
-                                  {isAlreadyRestricted ? "RESTRICTED" : "RESTRICT"}
+                                  {isAlreadyRestricted ? 'RESTRICTED' : 'RESTRICT'}
                                 </button>
                               )}
                             </div>
@@ -1319,7 +1577,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                 {/* Active Records List */}
                 <div className="flex-1 overflow-y-auto no-scrollbar space-y-2">
                   <span className="text-[9px] font-mono font-black text-zinc-500 uppercase tracking-widest block mb-2">
-                    ACTIVE {activeDrawer.toUpperCase()} NODES
+                    {activeDrawer === 'hidden' ? 'Hidden Threads' : `Active ${activeDrawer} Accounts`}
                   </span>
 
                   {/* 1. Blocked Items list */}
@@ -1327,26 +1585,31 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                     blockedProfiles.length === 0 ? (
                       <div className="flex flex-col items-center justify-center py-12 text-center bg-zinc-950/40 rounded-xl border border-dashed border-zinc-900">
                         <UserX className="w-8 h-8 text-zinc-700 mb-2" />
-                        <p className="text-[11px] text-zinc-500 font-sans">No blocked operators on record.</p>
+                        <p className="text-[11px] text-zinc-500 font-sans">No blocked accounts on record.</p>
                       </div>
                     ) : (
                       blockedProfiles.map((p, pIdx) => (
                         <div key={`${p.id}-${pIdx}`} className="flex items-center justify-between bg-zinc-950/60 p-3 rounded-xl border border-zinc-900 hover:border-zinc-800 transition-colors">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <img 
-                              src={p.avatar || `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&h=80&q=80`} 
-                              className="w-7 h-7 rounded-full object-cover shrink-0" 
-                              alt="" 
-                              referrerPolicy="no-referrer" 
-                            />
+                            <div className="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 overflow-hidden flex items-center justify-center text-[10px] font-bold text-zinc-300 shrink-0">
+                              {p.avatar ? (
+                                <img src={p.avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                              ) : (
+                                (p.name || 'U').slice(0, 2).toUpperCase()
+                              )}
+                            </div>
                             <div className="min-w-0">
                               <span className="text-xs font-bold text-zinc-200 truncate block">{p.name}</span>
-                              <span className="text-[8px] font-mono text-zinc-650 uppercase">AUDITED NODE BLOCK</span>
+                              <span className="text-[9px] font-mono text-zinc-500 uppercase">Blocked</span>
                             </div>
                           </div>
-                          <button 
+                          <button
                             onClick={() => handleUnblockUser(p.id, p.name)}
-                            className="text-[9px] font-mono text-purple-400 hover:text-white font-bold px-2.5 py-1 rounded bg-purple-500/10 hover:bg-purple-600/30 border border-purple-500/15 transition-all cursor-pointer"
+                            className={`text-[9px] font-mono hover:text-white font-bold px-2.5 py-1 rounded border transition-all cursor-pointer ${
+                              isPromoterAccent
+                                ? 'text-amber-400 bg-amber-500/10 hover:bg-amber-600/30 border-amber-500/20'
+                                : 'text-purple-400 bg-purple-500/10 hover:bg-purple-600/30 border-purple-500/15'
+                            }`}
                           >
                             UNBLOCK
                           </button>
@@ -1360,24 +1623,25 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                     restrictedProfiles.length === 0 ? (
                       <div className="flex flex-col items-center justify-center py-12 text-center bg-zinc-950/40 rounded-xl border border-dashed border-zinc-900">
                         <ShieldAlert className="w-8 h-8 text-zinc-700 mb-2" />
-                        <p className="text-[11px] text-zinc-500 font-sans">No restricted operators on record.</p>
+                        <p className="text-[11px] text-zinc-500 font-sans">No restricted accounts on record.</p>
                       </div>
                     ) : (
                       restrictedProfiles.map((p, pIdx) => (
                         <div key={`${p.id}-${pIdx}`} className="flex items-center justify-between bg-zinc-950/60 p-3 rounded-xl border border-zinc-900 hover:border-zinc-800 transition-colors">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <img 
-                              src={p.avatar || `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&h=80&q=80`} 
-                              className="w-7 h-7 rounded-full object-cover shrink-0" 
-                              alt="" 
-                              referrerPolicy="no-referrer" 
-                            />
+                            <div className="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 overflow-hidden flex items-center justify-center text-[10px] font-bold text-zinc-300 shrink-0">
+                              {p.avatar ? (
+                                <img src={p.avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                              ) : (
+                                (p.name || 'U').slice(0, 2).toUpperCase()
+                              )}
+                            </div>
                             <div className="min-w-0">
                               <span className="text-xs font-bold text-zinc-200 truncate block">{p.name}</span>
-                              <span className="text-[8px] font-mono text-zinc-650 uppercase">SIGNAL THRESHOLD LIMIT</span>
+                              <span className="text-[9px] font-mono text-zinc-500 uppercase">Restricted</span>
                             </div>
                           </div>
-                          <button 
+                          <button
                             onClick={() => handleUnrestrictUser(p.id, p.name)}
                             className="text-[9px] font-mono text-amber-500 hover:text-white font-bold px-2.5 py-1 rounded bg-amber-500/10 hover:bg-amber-600/30 border border-amber-500/15 transition-all cursor-pointer"
                           >
@@ -1399,20 +1663,25 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                       hiddenConversations.map((c, cIdx) => (
                         <div key={`${c.id}-${cIdx}`} className="flex items-center justify-between bg-zinc-950/60 p-3 rounded-xl border border-zinc-900 hover:border-zinc-800 transition-colors">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <img 
-                              src={c.avatar || `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&h=80&q=80`} 
-                              className="w-7 h-7 rounded-full object-cover shrink-0" 
-                              alt="" 
-                              referrerPolicy="no-referrer" 
-                            />
+                            <div className="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 overflow-hidden flex items-center justify-center text-[10px] font-bold text-zinc-300 shrink-0">
+                              {c.avatar ? (
+                                <img src={c.avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                              ) : (
+                                (c.name || 'C').slice(0, 2).toUpperCase()
+                              )}
+                            </div>
                             <div className="min-w-0">
                               <span className="text-xs font-bold text-zinc-200 truncate block">{c.name}</span>
-                              <span className="text-[8px] font-mono text-zinc-650 uppercase">STEALTH BUFFER COAX</span>
+                              <span className="text-[9px] font-mono text-zinc-500 uppercase">Hidden thread</span>
                             </div>
                           </div>
-                          <button 
+                          <button
                             onClick={() => handleUnhideConversation(c.id, c.name)}
-                            className="text-[9px] font-mono text-cyan-400 hover:text-white font-bold px-2.5 py-1 rounded bg-cyan-500/10 hover:bg-cyan-600/30 border border-cyan-500/15 transition-all cursor-pointer"
+                            className={`text-[9px] font-mono hover:text-white font-bold px-2.5 py-1 rounded border transition-all cursor-pointer ${
+                              isPromoterAccent
+                                ? 'text-amber-400 bg-amber-500/10 hover:bg-amber-600/30 border-amber-500/20'
+                                : 'text-cyan-400 bg-cyan-500/10 hover:bg-cyan-600/30 border-cyan-500/15'
+                            }`}
                           >
                             UNHIDE
                           </button>
@@ -1421,13 +1690,6 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
                     )
                   )}
                 </div>
-              </div>
-
-              {/* Footer */}
-              <div className="mt-6 border-t border-zinc-900 pt-4 flex flex-col items-center gap-1 opacity-40">
-                <p className="text-[7px] font-mono text-zinc-500 uppercase tracking-widest text-center leading-normal">
-                  ROSTER AUDITING PROTOCOL v2.0 • END-TO-END SYSTEM ENCRYPTED
-                </p>
               </div>
             </motion.div>
           </motion.div>

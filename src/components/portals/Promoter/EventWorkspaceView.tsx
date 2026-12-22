@@ -21,6 +21,12 @@ import {
   formatDateWithPreference,
   formatTimeRangeWithPreference,
 } from '../../../utils/localePreferences';
+import {
+  FavoriteRoomPreset,
+  extractFavoriteRooms,
+  resolvePromoterOperatingConfig,
+  saveFavoriteRoom,
+} from '../../../utils/promoterOperatingModel';
 
 interface VenueDefaultTemplate {
   venueKey: string;
@@ -102,6 +108,12 @@ export interface WorkspaceSubmitPayload {
   proposedBudget: number;
   currency?: CurrencyCode;
   selectedVenueIndex: number;
+  venueName?: string;
+  venueAddress?: string;
+  venueCity?: string;
+  venueState?: string;
+  venueMode?: 'home' | 'offsite';
+  isHomeVenue?: boolean;
   status: 'draft' | 'active';
 }
 
@@ -131,6 +143,11 @@ interface EventWorkspaceViewProps {
   onNavigateToTab?: (tab: 'routing' | 'workspace' | 'offers' | 'sales') => void;
   promoterViewMode?: 'simple' | 'full';
   initialVenueIndex?: number;
+  initialVenueName?: string;
+  initialVenueAddress?: string;
+  initialVenueCity?: string;
+  initialVenueState?: string;
+  initialVenueMode?: 'home' | 'offsite';
   initialDoorsOpen?: string;
   initialShowStart?: string;
   initialCurfew?: string;
@@ -159,6 +176,9 @@ interface EventWorkspaceViewProps {
     proposedBudget: number;
     currency?: CurrencyCode;
     selectedVenueIndex: number;
+    venueName?: string;
+    venueMode?: 'home' | 'offsite';
+    isHomeVenue?: boolean;
   }) => void;
   onOpenGuestList?: (snapshot: {
     sessionDate: string;
@@ -210,6 +230,11 @@ export default function EventWorkspaceView({
   setFestivalDuration,
   promoterViewMode = 'full',
   initialVenueIndex = -1,
+  initialVenueName = '',
+  initialVenueAddress = '',
+  initialVenueCity = '',
+  initialVenueState = '',
+  initialVenueMode,
   initialDoorsOpen = '19:00',
   initialShowStart = '20:00',
   initialCurfew = '23:30',
@@ -227,6 +252,21 @@ export default function EventWorkspaceView({
   onOpenPromoKit,
 }: EventWorkspaceViewProps) {
   const { prefs: localePrefs } = useLocalePreferences();
+  const [opConfigRevision, setOpConfigRevision] = useState(0);
+  useEffect(() => {
+    const onOpChange = () => setOpConfigRevision((r) => r + 1);
+    window.addEventListener('nexus_promoter_operating_model_changed', onOpChange);
+    return () => window.removeEventListener('nexus_promoter_operating_model_changed', onOpChange);
+  }, []);
+
+  const operatingConfig = useMemo(
+    () => resolvePromoterOperatingConfig(userProfile),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [userProfile, opConfigRevision]
+  );
+  const operatingModel = operatingConfig.operating_model;
+  const homeDefaults = operatingConfig.home_venue;
+
   const [showCurrency, setShowCurrency] = useState<CurrencyCode>(() =>
     normalizeCurrencyCode(initialCurrency || localePrefs.currency)
   );
@@ -245,13 +285,55 @@ export default function EventWorkspaceView({
   useEffect(() => {
     setUse24Hour(localePrefs.timeFormat === '24h');
   }, [localePrefs.timeFormat]);
+
+  const [venueMode, setVenueMode] = useState<'home' | 'offsite'>(() => {
+    if (initialVenueMode) return initialVenueMode;
+    return operatingModel === 'independent' ? 'offsite' : 'home';
+  });
+
+  const [venueNameInput, setVenueNameInput] = useState<string>(() => {
+    if (editingEventId) return initialVenueName || '';
+    if (operatingModel === 'venue' || operatingModel === 'hybrid') {
+      return homeDefaults.home_venue_name || '';
+    }
+    return '';
+  });
+  const [venueAddressInput, setVenueAddressInput] = useState<string>(() => {
+    if (editingEventId) return initialVenueAddress || '';
+    if (operatingModel === 'venue' || operatingModel === 'hybrid') {
+      return homeDefaults.home_address || '';
+    }
+    return '';
+  });
+  const [venueCityInput, setVenueCityInput] = useState<string>(() => {
+    if (editingEventId) return initialVenueCity || '';
+    if (operatingModel === 'venue' || operatingModel === 'hybrid') {
+      return homeDefaults.home_city || '';
+    }
+    return '';
+  });
+  const [venueStateInput, setVenueStateInput] = useState<string>(() => {
+    if (editingEventId) return initialVenueState || '';
+    if (operatingModel === 'venue' || operatingModel === 'hybrid') {
+      return homeDefaults.home_state || '';
+    }
+    return '';
+  });
+  const [favoriteRoomsTick, setFavoriteRoomsTick] = useState(0);
+
   const [workspaceVenueIndex, setWorkspaceVenueIndex] = useState<number>(() => {
     if (typeof initialVenueIndex === 'number' && initialVenueIndex >= 0 && activeAllVenues[initialVenueIndex] && !activeAllVenues[initialVenueIndex].isFallback) {
       return initialVenueIndex;
     }
     return -1;
   });
-  const [manualCapacity, setManualCapacity] = useState<number>(initialCapacity || 0);
+  const [manualCapacity, setManualCapacity] = useState<number>(() => {
+    if (initialCapacity && initialCapacity > 0) return initialCapacity;
+    if (!editingEventId && (operatingModel === 'venue' || operatingModel === 'hybrid')) {
+      return homeDefaults.home_capacity || 0;
+    }
+    return 0;
+  });
   
   const [ticketPrice, setTicketPrice] = useState<number>(initialTicketPrice || 25);
   const [useTicketTiers, setUseTicketTiers] = useState<boolean>(() =>
@@ -316,9 +398,80 @@ export default function EventWorkspaceView({
     const d = calendarSelectedDate || new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
-  const [doorsOpen, setDoorsOpen] = useState(initialDoorsOpen || '19:00');
+  const [doorsOpen, setDoorsOpen] = useState(() => {
+    if (editingEventId) return initialDoorsOpen || '19:00';
+    if (operatingModel === 'venue' || operatingModel === 'hybrid') {
+      return homeDefaults.doors_time || initialDoorsOpen || '19:00';
+    }
+    return initialDoorsOpen || '19:00';
+  });
   const [showStart, setShowStart] = useState(initialShowStart || '20:00');
   const [curfewTime, setCurfewTime] = useState(initialCurfew || '23:30');
+
+  // Hydrate adaptive venue fields when editing an event or when operating model changes for a new show
+  const seededHomeProdRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (editingEventId) {
+      setVenueNameInput(initialVenueName || '');
+      setVenueAddressInput(initialVenueAddress || '');
+      setVenueCityInput(initialVenueCity || '');
+      setVenueStateInput(initialVenueState || '');
+      setVenueMode(initialVenueMode || (operatingModel === 'independent' ? 'offsite' : 'home'));
+      return;
+    }
+
+    if (operatingModel === 'independent') {
+      setVenueMode('offsite');
+      setVenueNameInput('');
+      setVenueAddressInput('');
+      setVenueCityInput('');
+      setVenueStateInput('');
+      setWorkspaceVenueIndex(-1);
+    } else {
+      setVenueMode('home');
+      setVenueNameInput(homeDefaults.home_venue_name || '');
+      setVenueAddressInput(homeDefaults.home_address || '');
+      setVenueCityInput(homeDefaults.home_city || '');
+      setVenueStateInput(homeDefaults.home_state || '');
+      if (homeDefaults.home_capacity > 0) {
+        setManualCapacity(homeDefaults.home_capacity);
+      }
+      if (homeDefaults.doors_time) {
+        setDoorsOpen(homeDefaults.doors_time);
+      }
+      if (
+        !seededHomeProdRef.current &&
+        homeDefaults.default_production_cost > 0 &&
+        plannerCostLedger.length === 0
+      ) {
+        seededHomeProdRef.current = true;
+        setPlannerCostLedger([
+          {
+            id: `home-prod-${Date.now()}`,
+            name: 'House Room / Production Cost',
+            amount: String(homeDefaults.default_production_cost),
+            type: 'expense',
+            category: 'Venue/Production',
+          },
+        ]);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    editingEventId,
+    initialVenueName,
+    initialVenueAddress,
+    initialVenueCity,
+    initialVenueState,
+    initialVenueMode,
+    operatingModel,
+    homeDefaults.home_venue_name,
+    homeDefaults.home_address,
+    homeDefaults.home_city,
+    homeDefaults.home_state,
+    homeDefaults.home_capacity,
+    homeDefaults.doors_time,
+  ]);
 
   useEffect(() => {
     if (calendarSelectedDate instanceof Date && !isNaN(calendarSelectedDate.getTime())) {
@@ -393,7 +546,12 @@ export default function EventWorkspaceView({
   }, [showDefaultsMenu]);
 
   const activeVenue = workspaceVenueIndex >= 0 ? (activeAllVenues[workspaceVenueIndex] || null) : null;
-  const venueCapacity = activeVenue ? (parseInt(activeVenue?.capacity || '0', 10) || 0) : manualCapacity;
+  const venueCapacity =
+    manualCapacity > 0
+      ? manualCapacity
+      : activeVenue
+        ? (parseInt(activeVenue?.capacity || '0', 10) || 0)
+        : 0;
 
   const promoterScopeId = useMemo(
     () =>
@@ -401,6 +559,62 @@ export default function EventWorkspaceView({
       resolveActiveAuthScopeId(),
     [userProfile?.id, userProfile?.promoter_id]
   );
+
+  const favoriteRooms = useMemo<FavoriteRoomPreset[]>(
+    () => extractFavoriteRooms(previousShows, activeAllVenues, promoterScopeId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [previousShows, activeAllVenues, promoterScopeId, favoriteRoomsTick]
+  );
+
+  const handleApplyFavoriteRoom = (room: FavoriteRoomPreset) => {
+    setVenueNameInput(room.name);
+    setVenueAddressInput(room.address || '');
+    setVenueCityInput(room.city || '');
+    setVenueStateInput(room.state || '');
+    if (room.capacity > 0) setManualCapacity(room.capacity);
+    if (room.doors_time) setDoorsOpen(room.doors_time);
+    const matchedIdx = activeAllVenues.findIndex(
+      (v) => !v?.isFallback && String(v?.name || '').trim().toLowerCase() === room.name.toLowerCase()
+    );
+    setWorkspaceVenueIndex(matchedIdx >= 0 ? matchedIdx : -1);
+    if (matchedIdx >= 0) setSelectedVenueIndex(matchedIdx);
+    playLocalBeep(720, 'sine', 0.02);
+  };
+
+  const handleSaveCurrentRoomAsFavorite = () => {
+    if (!venueNameInput.trim()) return;
+    saveFavoriteRoom(promoterScopeId, {
+      name: venueNameInput.trim(),
+      address: venueAddressInput.trim(),
+      city: venueCityInput.trim(),
+      state: venueStateInput.trim(),
+      capacity: venueCapacity,
+      doors_time: doorsOpen,
+    });
+    setFavoriteRoomsTick((t) => t + 1);
+    playLocalBeep(820, 'sine', 0.025);
+    triggerNotification?.(`Saved "${venueNameInput.trim()}" to Favorite Rooms.`);
+  };
+
+  const handleHybridVenueModeToggle = (nextMode: 'home' | 'offsite') => {
+    setVenueMode(nextMode);
+    playLocalBeep(nextMode === 'home' ? 760 : 540, 'sine', 0.02);
+    if (nextMode === 'home') {
+      setVenueNameInput(homeDefaults.home_venue_name || '');
+      setVenueAddressInput(homeDefaults.home_address || '');
+      setVenueCityInput(homeDefaults.home_city || '');
+      setVenueStateInput(homeDefaults.home_state || '');
+      if (homeDefaults.home_capacity > 0) setManualCapacity(homeDefaults.home_capacity);
+      if (homeDefaults.doors_time) setDoorsOpen(homeDefaults.doors_time);
+    } else {
+      setWorkspaceVenueIndex(-1);
+      setVenueNameInput('');
+      setVenueAddressInput('');
+      setVenueCityInput('');
+      setVenueStateInput('');
+      setManualCapacity(0);
+    }
+  };
 
   const normalizeVenueStorageKey = (venueObj?: any): string => {
     const rawId = venueObj?.id ? String(venueObj.id).trim() : '';
@@ -1038,19 +1252,33 @@ export default function EventWorkspaceView({
     return !targetDay || (act.day || 1) === targetDay;
   });
 
-  const buildWorkspacePayload = (status: 'draft' | 'active'): WorkspaceSubmitPayload => ({
-    sessionDate,
-    doorsOpen,
-    showStart,
-    curfewTime,
-    manualCapacity,
-    ticketPrice,
-    ticketTiers: buildActiveTicketTiers(),
-    proposedBudget,
-    currency: activeCurrency,
-    selectedVenueIndex: workspaceVenueIndex,
-    status,
-  });
+  const buildWorkspacePayload = (status: 'draft' | 'active'): WorkspaceSubmitPayload => {
+    const resolvedIsHome =
+      operatingModel === 'venue'
+        ? true
+        : operatingModel === 'independent'
+          ? false
+          : venueMode === 'home';
+    return {
+      sessionDate,
+      doorsOpen,
+      showStart,
+      curfewTime,
+      manualCapacity: venueCapacity,
+      ticketPrice,
+      ticketTiers: buildActiveTicketTiers(),
+      proposedBudget,
+      currency: activeCurrency,
+      selectedVenueIndex: workspaceVenueIndex,
+      venueName: venueNameInput.trim() || activeVenue?.name || '',
+      venueAddress: venueAddressInput.trim() || activeVenue?.address || '',
+      venueCity: venueCityInput.trim() || activeVenue?.city || '',
+      venueState: venueStateInput.trim() || activeVenue?.state || '',
+      venueMode: resolvedIsHome ? 'home' : 'offsite',
+      isHomeVenue: resolvedIsHome,
+      status,
+    };
+  };
 
   const selectedAnchorVenue =
     workspaceVenueIndex >= 0 && activeAllVenues[workspaceVenueIndex] && !activeAllVenues[workspaceVenueIndex].isFallback
@@ -1350,52 +1578,224 @@ export default function EventWorkspaceView({
                   </div>
                 )}
 
-                <div className="bg-[#0d1017] p-3.5 border border-zinc-800/90 rounded-xl shadow-inner space-y-2.5">
-                  <div>
-                    <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1.5 font-bold">Venue Anchor</label>
+                {/* Adaptive Venue & Room Details Card */}
+                <div className="bg-[#0d1017] p-3.5 border border-zinc-800/90 rounded-xl shadow-inner space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="text-[10px] text-amber-400 uppercase tracking-widest font-black">
+                        Venue &amp; Room Details
+                      </label>
+                      {operatingModel === 'venue' && (
+                        <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                          Home Venue Pre-filled
+                        </span>
+                      )}
+                      {operatingModel === 'independent' && (
+                        <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
+                          Roaming / Independent
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Hybrid 1-Tap Home / Off-Site Toggle */}
+                    {operatingModel === 'hybrid' && (
+                      <div className="inline-flex items-center p-0.5 rounded-lg bg-black border border-zinc-800">
+                        <button
+                          type="button"
+                          onClick={() => handleHybridVenueModeToggle('home')}
+                          className={`px-2.5 py-1 rounded-md text-[9.5px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                            venueMode === 'home'
+                              ? 'bg-amber-400 text-black'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Home Venue
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleHybridVenueModeToggle('offsite')}
+                          className={`px-2.5 py-1 rounded-md text-[9.5px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                            venueMode === 'offsite'
+                              ? 'bg-zinc-200 text-black'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Off-Site / Third-Party
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Favorite Rooms Quick-Pick (Independent or Hybrid Off-Site) */}
+                  {(operatingModel === 'independent' ||
+                    (operatingModel === 'hybrid' && venueMode === 'offsite')) &&
+                    favoriteRooms.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[9px] font-mono uppercase tracking-widest text-zinc-500 font-bold">
+                          Favorite Rooms Quick-Pick
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {favoriteRooms.map((room) => {
+                            const isPicked =
+                              venueNameInput.trim().toLowerCase() === room.name.toLowerCase();
+                            return (
+                              <button
+                                key={room.key}
+                                type="button"
+                                onClick={() => handleApplyFavoriteRoom(room)}
+                                className={`px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                                  isPicked
+                                    ? 'bg-amber-500/20 border-amber-400/70 text-amber-200'
+                                    : 'bg-black border-zinc-800 text-zinc-300 hover:border-amber-500/45 hover:text-amber-300'
+                                }`}
+                              >
+                                <span className="truncate max-w-[160px]">{room.name}</span>
+                                {room.city && (
+                                  <span className="text-[9px] text-zinc-500">· {room.city}</span>
+                                )}
+                                {room.capacity > 0 && (
+                                  <span className="text-[9px] text-amber-400/80 tabular-nums">
+                                    ({room.capacity})
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                  {/* Optional Portfolio Venue Anchor Selector when multiple portfolio rooms exist */}
+                  {activeAllVenues.some((v) => !v?.isFallback) && (
                     <div className="flex items-center gap-2">
                       <div className="relative min-w-0 flex-1">
                         <select
+                          aria-label="Select saved portfolio venue"
                           value={workspaceVenueIndex}
                           onChange={(e) => {
                             const idx = Number(e.target.value);
                             setWorkspaceVenueIndex(idx);
-                            if (idx >= 0) {
+                            if (idx >= 0 && activeAllVenues[idx]) {
+                              const picked = activeAllVenues[idx];
                               setSelectedVenueIndex(idx);
+                              setVenueNameInput(picked.name || '');
+                              setVenueAddressInput(picked.address || '');
+                              setVenueCityInput(picked.city || '');
+                              setVenueStateInput(picked.state || picked.state_province || '');
+                              const cap = parseInt(String(picked.capacity || '0'), 10) || 0;
+                              if (cap > 0) setManualCapacity(cap);
+                              if (picked.doors_time) setDoorsOpen(picked.doors_time);
                             }
                           }}
-                          className="w-full min-w-0 bg-black border border-zinc-800 rounded-lg pl-3 pr-8 py-2 text-amber-300 focus:outline-none focus:border-amber-400/60 text-sm font-mono appearance-none truncate"
+                          className="w-full min-w-0 bg-black border border-zinc-800 rounded-lg pl-3 pr-8 py-1.5 text-zinc-300 focus:outline-none focus:border-amber-400/60 text-xs font-mono appearance-none truncate"
                         >
-                          <option value={-1}>Select Venue or Enter Capacity...</option>
+                          <option value={-1}>Saved Portfolio Rooms (Optional)...</option>
                           {activeAllVenues
                             .map((v, i) => ({ v, i }))
                             .filter(({ v }) => !v?.isFallback)
                             .map(({ v, i }) => (
-                              <option key={`venue-opt-${v.id || i}-${i}`} value={i}>{v.name}</option>
+                              <option key={`venue-opt-${v.id || i}-${i}`} value={i}>
+                                {v.name} {v.city ? `(${v.city})` : ''}
+                              </option>
                             ))}
                         </select>
-                        <ChevronDown className="w-4 h-4 text-zinc-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                        <ChevronDown className="w-3.5 h-3.5 text-zinc-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
                       </div>
                       {selectedAnchorVenue && (
-                        <span className="shrink-0 whitespace-nowrap px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono font-bold">
-                          Cap: {selectedAnchorVenue.capacity || 0}
+                        <span className="shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-mono font-bold tabular-nums">
+                          Cap: {venueCapacity || selectedAnchorVenue.capacity || 0}
                         </span>
                       )}
                     </div>
-                  </div>
-                  {workspaceVenueIndex < 0 && (
-                    <div>
-                      <label className="block text-[10px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">Room Capacity (Optional)</label>
+                  )}
+
+                  {/* Explicit Venue Name, Address, City/State & Capacity Inputs */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-[9px] text-zinc-400 uppercase tracking-widest font-bold">
+                          Venue Name
+                        </label>
+                        {(operatingModel === 'independent' || venueMode === 'offsite') &&
+                          venueNameInput.trim().length > 1 && (
+                            <button
+                              type="button"
+                              onClick={handleSaveCurrentRoomAsFavorite}
+                              className="text-[9px] font-mono font-bold uppercase tracking-wider text-amber-400 hover:text-amber-300 cursor-pointer"
+                            >
+                              + Save to Favorite Rooms
+                            </button>
+                          )}
+                      </div>
                       <input
-                        type="number"
-                        min={0}
-                        value={manualCapacity || ''}
-                        onChange={(e) => setManualCapacity(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                        placeholder="0"
-                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-sm font-mono"
+                        type="text"
+                        value={venueNameInput}
+                        onChange={(e) => setVenueNameInput(e.target.value)}
+                        placeholder={
+                          operatingModel === 'independent' || venueMode === 'offsite'
+                            ? 'Enter venue name (or tap a Favorite Room above)...'
+                            : 'Home venue name...'
+                        }
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-amber-200 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
                       />
                     </div>
-                  )}
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">
+                        Street Address (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={venueAddressInput}
+                        onChange={(e) => setVenueAddressInput(e.target.value)}
+                        placeholder="e.g. 412 Red River St"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">
+                        City
+                      </label>
+                      <input
+                        type="text"
+                        value={venueCityInput}
+                        onChange={(e) => setVenueCityInput(e.target.value)}
+                        placeholder="e.g. Austin"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">
+                          State / Prov
+                        </label>
+                        <input
+                          type="text"
+                          value={venueStateInput}
+                          onChange={(e) => setVenueStateInput(e.target.value)}
+                          placeholder="TX"
+                          className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[9px] text-zinc-400 uppercase tracking-widest mb-1 font-bold">
+                          Capacity
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={manualCapacity || ''}
+                          onChange={(e) =>
+                            setManualCapacity(Math.max(0, parseInt(e.target.value, 10) || 0))
+                          }
+                          placeholder="0"
+                          className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-2 text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-400/60 text-xs font-mono tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Break-Even Estimation Inline Capsule (with Optional Presale / VIP Tiers) */}
@@ -2306,6 +2706,19 @@ export default function EventWorkspaceView({
                               proposedBudget,
                               currency: activeCurrency,
                               selectedVenueIndex: workspaceVenueIndex,
+                              venueName: venueNameInput.trim() || activeVenue?.name || undefined,
+                              venueMode:
+                                operatingModel === 'venue'
+                                  ? 'home'
+                                  : operatingModel === 'independent'
+                                    ? 'offsite'
+                                    : venueMode,
+                              isHomeVenue:
+                                operatingModel === 'venue'
+                                  ? true
+                                  : operatingModel === 'independent'
+                                    ? false
+                                    : venueMode === 'home',
                             })
                           }
                           className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-400 hover:text-black border border-emerald-500/40 text-emerald-300 font-mono text-[10.5px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer"

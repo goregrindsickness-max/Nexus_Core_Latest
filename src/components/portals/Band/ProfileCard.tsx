@@ -20,8 +20,26 @@ import { BAND_DETAIL_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList, selectP
 import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, isFallbackPersonalCover, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, CommunityBandRecord, isCommunityBandRecord, loadBandDiscographyFromCache, resolveAuthenticReleaseYear, deduplicateDiscography, extractReleaseCover, findMasterReleaseCover, isValidBandImageUrl, pickBestBandImage, isGorgasmBand, isStaleGorgasmLineup, parseBandLineup, GORGASM_OFFICIAL_LINEUP, GORGASM_OFFICIAL_LOGO } from '../../../lib/communityBands';
-import { isBandVerified, isBandClaimPending, isBandUnclaimedSeeded, canUserEditBand } from '../../../utils/bandClaimUtils';
+import { isBandVerified, isBandClaimPending, isBandUnclaimedSeeded, canUserEditBand, isLineupMemberClaimed } from '../../../utils/bandClaimUtils';
 import { getApiEndpoint } from '../../../utils/apiConfig';
+
+const youtubeTitleCache = new Map<string, string>();
+
+function extractYoutubeVideoId(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
+  );
+  return match ? match[1] : null;
+}
+
+function extractBioFormationYear(bioText?: string | null): string | null {
+  if (!bioText || typeof bioText !== 'string') return null;
+  const match = bioText.match(/\b(?:formed|founded|established|started|originated)\s+(?:in\s+)?((?:19|20)\d{2})\b/i);
+  return match ? match[1] : null;
+}
 import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME } from '../../../utils/followSyncService';
 import { resolveProfileEntityCategory } from '../../../utils/profileTimelineAndFollows';
@@ -204,6 +222,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [dbReleases, setDbReleases] = useState<any[]>([]);
   const [remoteClaimStatus, setRemoteClaimStatus] = useState<any>(null);
   const [showClaimModal, setShowClaimModal] = useState(false);
+  const [claimInitialSlot, setClaimInitialSlot] = useState<{
+    id?: string | null;
+    index?: number | null;
+    name?: string | null;
+  } | null>(null);
+  const [isBioExpanded, setIsBioExpanded] = useState(false);
+  const [resolvedOembedTitle, setResolvedOembedTitle] = useState<string>('');
   const [showCuratorModal, setShowCuratorModal] = useState(false);
   const [showBandBookingModal, setShowBandBookingModal] = useState(false);
   const [showSubmitBandModal, setShowSubmitBandModal] = useState(false);
@@ -221,7 +246,56 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   useEffect(() => {
     setShowStickyHeader(false);
     setCopiedShare(false);
+    setIsBioExpanded(false);
+    setClaimInitialSlot(null);
   }, [selectedUserProfile?.id]);
+
+  // Resolve real YouTube video title via oEmbed when a featured video URL has no explicit track name
+  const candidateFeaturedVideoUrl = String(
+    fetchedBandData?.featured_youtube_url ||
+      communityArchiveMatch?.featured_youtube_url ||
+      communityArchiveMatch?.youtube_url ||
+      selectedUserProfile?.featured_youtube_url ||
+      selectedUserProfile?.streaming_url ||
+      selectedUserProfile?.top_song_url ||
+      targetProfile?.featured_youtube_url ||
+      targetProfile?.top_song_url ||
+      ''
+  ).trim();
+
+  useEffect(() => {
+    const ytId = extractYoutubeVideoId(candidateFeaturedVideoUrl);
+    if (!ytId) {
+      setResolvedOembedTitle('');
+      return;
+    }
+    const cached = youtubeTitleCache.get(ytId);
+    if (cached) {
+      setResolvedOembedTitle(cached);
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
+    fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const title = typeof data?.title === 'string' ? data.title.trim() : '';
+        if (title) {
+          youtubeTitleCache.set(ytId, title);
+          if (!cancelled) setResolvedOembedTitle(title);
+        }
+      })
+      .catch(() => {
+        // Ignore network/CORS errors gracefully
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [candidateFeaturedVideoUrl]);
 
   useEffect(() => {
     let active = true;
@@ -2058,10 +2132,35 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       String(p.role || '').toLowerCase() !== 'band' &&
       String(p.account_type || '').toLowerCase() !== 'band';
 
+    const list = Array.isArray(allProfiles) ? allProfiles : [];
+
+    // 1. Explicit alias-safe user_id / claimed_by_user_id match FIRST (never requires display-name equality)
+    const explicitUserId = String(mem.claimed_by_user_id || mem.user_id || '').trim();
+    if (explicitUserId) {
+      const linkedPersonal = list.find((p: any) => isPersonalRecord(p) && String(p.id || '') === explicitUserId);
+      if (linkedPersonal) return linkedPersonal;
+      const linkedAny = list.find((p: any) => String(p.id || '') === explicitUserId);
+      if (linkedAny) return linkedAny;
+      if (userProfile && String(userProfile.id || '') === explicitUserId) {
+        return userProfile;
+      }
+      // Even if the linked personal profile isn't loaded into allProfiles yet, respect the verified slot link
+      return {
+        id: explicitUserId,
+        name: mem.stage_name || mem.alias || mem.name || 'Band Member',
+        full_name: mem.name || mem.stage_name || 'Band Member',
+        role: mem.role || 'Musician',
+        avatar_url: mem.avatar_url || mem.avatar || null,
+        isPersonal: true,
+        type: 'user',
+      };
+    }
+
     const matchesMember = (p: any) => {
       if (!p) return false;
       if (mem.id && p.id === mem.id) return true;
       const mName = (mem.name || '').toLowerCase().trim();
+      const mStage = (mem.stage_name || mem.alias || '').toLowerCase().trim();
       const pName = (p.full_name || p.name || '').toLowerCase().trim();
       const pUser = (p.username || '').toLowerCase().trim();
       const pEmail = (p.email || '').toLowerCase().trim();
@@ -2113,10 +2212,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       )) {
         return true;
       }
+      if (mStage && pName && pName === mStage) {
+        return true;
+      }
       return false;
     };
 
-    const list = Array.isArray(allProfiles) ? allProfiles : [];
     const personalMatch = list.find((p: any) => isPersonalRecord(p) && matchesMember(p));
     if (personalMatch) return personalMatch;
 
@@ -2248,6 +2349,78 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   
   const cardTheme = resolveProfileCardTheme(effTarget);
   const isCardYou = Boolean(selectedUserProfile?.isYou || effTarget?.isYou);
+
+  // Unified claim / archive / ownership state shared across header, roster, live update, and action guards
+  const effectiveBandClaimState = {
+    ...(selectedUserProfile || {}),
+    ...(fetchedBandData || {}),
+    ...(communityArchiveMatch || {}),
+    ...(remoteClaimStatus
+      ? {
+          verification_status: remoteClaimStatus.verification_status,
+          is_verified: remoteClaimStatus.is_verified,
+          owner_id: remoteClaimStatus.owner_id,
+        }
+      : {}),
+  };
+  const isVerifiedBandCard = isBandTarget && isBandVerified(effectiveBandClaimState);
+  const isPendingBandCard = isBandTarget && isBandClaimPending(effectiveBandClaimState);
+  const isUnclaimedArchiveCard = isBandTarget && isBandUnclaimedSeeded(effectiveBandClaimState);
+  const isBandOwnerOrAdmin = isBandTarget && canUserEditBand(effectiveBandClaimState, userProfile);
+  const pendingLineupClaimsForBand: any[] = Array.isArray(remoteClaimStatus?.pending_lineup_claims)
+    ? remoteClaimStatus.pending_lineup_claims
+    : Array.isArray((communityArchiveMatch as any)?.pending_lineup_claims)
+      ? (communityArchiveMatch as any).pending_lineup_claims
+      : [];
+
+  const openBandClaimForSlot = (slot?: { id?: string | null; index?: number | null; name?: string | null } | null) => {
+    const isSlotClaim = Boolean(slot);
+    if (!isSlotClaim && !isBandOwnerOrAdmin && (isPendingBandCard || isVerifiedBandCard)) {
+      return;
+    }
+    if (!communityArchiveMatch) {
+      const effName =
+        rawResolvedBandName ||
+        bData?.band_name ||
+        bData?.name ||
+        selectedUserProfile?.band_name ||
+        selectedUserProfile?.name ||
+        'Band';
+      const effId = String(
+        bData?.id ||
+          fetchedBandData?.id ||
+          selectedUserProfile?.band_id ||
+          selectedUserProfile?.raw_id ||
+          selectedUserProfile?.id ||
+          effName
+      );
+      const ensured = communityBandManager.upsertBand(
+        {
+          id: effId,
+          name: effName,
+          band_name: effName,
+          genre: bData?.genre || 'Extreme Metal',
+          bio: bData?.bio || '',
+          avatar_url: bData?.logo_url || bData?.avatar_url || '',
+          logo_url: bData?.logo_url || bData?.avatar_url || '',
+          cover_url: bData?.cover_url || bData?.banner_url || '',
+          verification_status: isVerifiedBandCard ? 'verified' : isPendingBandCard ? 'pending_verification' : 'unclaimed',
+          is_verified: isVerifiedBandCard,
+          owner_id: effectiveBandClaimState?.owner_id || null,
+          is_seeded: !isVerifiedBandCard,
+          is_community_archive: !isVerifiedBandCard,
+          followers_count: Number(bData?.followers_count ?? selectedUserProfile?.followers_count ?? 150),
+          discography: Array.isArray(dbReleases) ? dbReleases : [],
+          lineup: Array.isArray(displayLineup) ? displayLineup : [],
+        },
+        { isNew: false, skipRemoteSync: true }
+      );
+      setCommunityArchiveMatch(ensured);
+    }
+    setClaimInitialSlot(slot || null);
+    setShowClaimModal(true);
+  };
+
   const cardDisplayName = isBandTarget
     ? (effTarget.band_name || effTarget.name || effTarget.full_name || (selectedUserProfile as any)?.band_name || selectedUserProfile?.name || 'Band')
     : (effTarget.full_name || effTarget.name || effTarget.legalName || effTarget.band_name || (selectedUserProfile as any)?.full_name || selectedUserProfile?.name || 'User');
@@ -2589,24 +2762,26 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       )}
                     </div>
 
-                    {/* Live Online Status Indicator */}
-                    <div 
-                      className="absolute bottom-1 right-1 z-30 flex items-center justify-center pointer-events-none"
-                      title={selectedUserProfile.isYou ? "Online (You)" : isOnline ? "Online Now" : isRecentlyActive ? "Recently Active" : "Offline"}
-                    >
-                      <span className="relative flex h-4 w-4 sm:h-4.5 sm:w-4.5">
-                        {isOnline && (
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                        )}
-                        <span className={`relative inline-flex rounded-full h-4 w-4 sm:h-4.5 sm:w-4.5 border-2 border-zinc-950 ${
-                          isOnline
-                            ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.95)] ring-1 ring-emerald-400/60'
-                            : isRecentlyActive
-                            ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)] ring-1 ring-amber-400/50'
-                            : 'bg-zinc-600 shadow-[0_0_6px_rgba(0,0,0,0.6)]'
-                        }`} />
-                      </span>
-                    </div>
+                    {/* Live Online Status Indicator — hidden on unclaimed Fan-Curated Archive & pending band pages */}
+                    {!(isUnclaimedArchiveCard || isPendingBandCard) && (
+                      <div 
+                        className="absolute bottom-1 right-1 z-30 flex items-center justify-center pointer-events-none"
+                        title={selectedUserProfile.isYou ? "Online (You)" : isOnline ? "Online Now" : isRecentlyActive ? "Recently Active" : "Offline"}
+                      >
+                        <span className="relative flex h-4 w-4 sm:h-4.5 sm:w-4.5">
+                          {isOnline && (
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                          )}
+                          <span className={`relative inline-flex rounded-full h-4 w-4 sm:h-4.5 sm:w-4.5 border-2 border-zinc-950 ${
+                            isOnline
+                              ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.95)] ring-1 ring-emerald-400/60'
+                              : isRecentlyActive
+                              ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)] ring-1 ring-amber-400/50'
+                              : 'bg-zinc-600 shadow-[0_0_6px_rgba(0,0,0,0.6)]'
+                          }`} />
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2689,7 +2864,15 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     const r = (prof?.portalRole || prof?.role || prof?.account_type || '').toLowerCase();
                     const isBandProfile = !isExplicitPersonal && !!(prof?.isBandProfile || prof?.type === 'band' || ((r.includes('artist') || r.includes('band')) && !prof?.isPersonal && prof?.type !== 'user' && !r.includes('industry') && !r.includes('creative') && !r.includes('pro')));
                     const cleanLoc = formatLocationDisplay(effTarget);
-                    const foundedYear = isBandProfile ? (effTarget?.founded_year || bData?.founded_year || communityArchiveMatch?.founded_year || null) : null;
+                    const rawStructuredFoundedYear = isBandProfile
+                      ? (effTarget?.founded_year || bData?.founded_year || communityArchiveMatch?.founded_year || null)
+                      : null;
+                    const bioDerivedFoundedYear = isBandProfile ? extractBioFormationYear(resolvedBandBio) : null;
+                    const foundedYear = isBandProfile
+                      ? (bioDerivedFoundedYear && (!rawStructuredFoundedYear || (!selectedUserProfile?.isYou && String(rawStructuredFoundedYear).trim() !== bioDerivedFoundedYear))
+                          ? bioDerivedFoundedYear
+                          : rawStructuredFoundedYear)
+                      : null;
                     const resolvedStatus = isBandProfile
                       ? resolveBandStatus({ ...communityArchiveMatch, ...bData, ...effTarget, ...selectedUserProfile })
                       : null;
@@ -2767,54 +2950,27 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         const canEditPendingOrOwned = canUserEditBand(effectiveClaimBand, userProfile);
 
                         const openClaimModalSafely = () => {
-                          if (isPendingBand || isVerifiedBand) return;
-                          if (!communityArchiveMatch) {
-                            const effName =
-                              rawResolvedBandName ||
-                              bData?.band_name ||
-                              bData?.name ||
-                              selectedUserProfile?.band_name ||
-                              selectedUserProfile?.name ||
-                              'Band';
-                            const effId = String(
-                              bData?.id ||
-                                fetchedBandData?.id ||
-                                selectedUserProfile?.band_id ||
-                                selectedUserProfile?.raw_id ||
-                                selectedUserProfile?.id ||
-                                effName
-                            );
-                            const ensured = communityBandManager.upsertBand(
-                              {
-                                id: effId,
-                                name: effName,
-                                band_name: effName,
-                                genre: bData?.genre || 'Extreme Metal',
-                                bio: bData?.bio || '',
-                                avatar_url: bData?.logo_url || bData?.avatar_url || '',
-                                logo_url: bData?.logo_url || bData?.avatar_url || '',
-                                cover_url: bData?.cover_url || bData?.banner_url || '',
-                                verification_status: 'unclaimed',
-                                is_verified: false,
-                                is_seeded: true,
-                                is_community_archive: true,
-                                followers_count: Number(bData?.followers_count ?? selectedUserProfile?.followers_count ?? 150),
-                                discography: [],
-                                lineup: [],
-                              },
-                              { isNew: false, skipRemoteSync: true }
-                            );
-                            setCommunityArchiveMatch(ensured);
-                          }
-                          setShowClaimModal(true);
+                          openBandClaimForSlot(null);
                         };
 
                         if (isVerifiedBand) {
                           return (
-                            <span className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md border ${cardTheme.roleTagClass}`}>
-                              <ShieldCheck className="w-3 h-3" />
-                              Official Verified
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md border ${cardTheme.roleTagClass}`}>
+                                <ShieldCheck className="w-3 h-3" />
+                                Official Verified
+                              </span>
+                              {isBandOwnerOrAdmin && pendingLineupClaimsForBand.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openBandClaimForSlot(null)}
+                                  className="px-2 py-0.5 rounded-md font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-colors bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300"
+                                >
+                                  <Users className="w-3 h-3" />
+                                  <span>Review Lineup Claims ({pendingLineupClaimsForBand.length})</span>
+                                </button>
+                              )}
+                            </div>
                           );
                         }
 
@@ -3017,6 +3173,14 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       e.preventDefault();
                       if (isYou) return;
 
+                      if (isUnclaimedArchiveCard) {
+                        triggerNotification?.(
+                          `This is an unclaimed Fan-Curated Archive — direct messaging activates once ${cardDisplayName} claims the page.`
+                        );
+                        openBandClaimForSlot(null);
+                        return;
+                      }
+
                       let targetId = effTarget?.id || (typeof targetProfile === 'string' ? targetProfile : null);
                       if (targetId && !targetId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
                         const realProfile = allProfiles.find(p => p.email?.toLowerCase().trim() === targetId?.toLowerCase().trim());
@@ -3055,7 +3219,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           {
                             label: 'Shows',
                             value: upcomingMatchedCount,
-                            onClick: () => setShowEventsModal(true),
+                            onClick: () => (isBandTarget ? jumpToEventsTab('upcoming') : setShowEventsModal(true)),
                           },
                         ]
                       : [
@@ -3116,11 +3280,19 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             <button
                               type="button"
                               onClick={openDirectMessage}
-                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${cardTheme.utilityBtnClass}`}
-                              title="Secure Direct Message"
+                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${
+                                isUnclaimedArchiveCard
+                                  ? 'bg-zinc-900/70 hover:bg-zinc-800/80 border border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                  : cardTheme.utilityBtnClass
+                              }`}
+                              title={
+                                isUnclaimedArchiveCard
+                                  ? 'Unclaimed archive — claim this band page to enable direct messaging'
+                                  : 'Secure Direct Message'
+                              }
                             >
-                              <MessageSquare className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
-                              <span>Message</span>
+                              <MessageSquare className={`w-3.5 h-3.5 ${isUnclaimedArchiveCard ? 'text-zinc-500' : cardTheme.accentIconClass}`} />
+                              <span>{isUnclaimedArchiveCard ? 'Unclaimed' : 'Message'}</span>
                             </button>
                           )}
                         </div>
@@ -3132,10 +3304,14 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              setShowEventsModal(true);
+                              if (isBandTarget) {
+                                jumpToEventsTab('upcoming');
+                              } else {
+                                setShowEventsModal(true);
+                              }
                             }}
                             className={`flex-1 min-h-[40px] px-3 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer ${cardTheme.utilityBtnClass}`}
-                            title="Upcoming shows, tours, and festivals"
+                            title="Jump to upcoming shows, tours, and festivals"
                           >
                             <Calendar className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
                             <span>Events</span>
@@ -3260,7 +3436,37 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     (isTargetSelf && isMiguelProfile)
                   );
 
-                  if (isTiedToBand) {
+                  // On Band profiles, avoid stamping individual 'Musician' / duplicate 'Artist' / 'Official Band' pills here.
+                  // Consolidate legitimate unique custom scene tags once (and NEVER show 'Official Band' on a Fan-Curated Archive).
+                  if (isBandProfile) {
+                    const customList = Array.isArray(selectedUserProfile?.customBadges)
+                      ? selectedUserProfile.customBadges
+                      : [];
+                    for (const rawBadge of customList) {
+                      if (typeof rawBadge !== 'string' || !rawBadge.trim()) continue;
+                      const bLower = rawBadge.toLowerCase();
+                      // Strip redundant role labels & never allow Official Band on unclaimed/pending archives
+                      if (
+                        bLower.includes('official band') ||
+                        bLower.includes('musician') ||
+                        bLower === 'artist' ||
+                        bLower === '🎸 artist' ||
+                        bLower === 'band' ||
+                        bLower.includes('fan') ||
+                        bLower.includes('supporter') ||
+                        bLower.includes('industry') ||
+                        bLower.includes('pro') ||
+                        bLower.includes('member') ||
+                        bLower === 'operator'
+                      ) {
+                        continue;
+                      }
+                      badgesToRender.push({
+                        label: rawBadge.trim(),
+                        classes: 'bg-emerald-950/60 border border-emerald-500/35 text-emerald-300',
+                      });
+                    }
+                  } else if (isTiedToBand) {
                     badgesToRender.push({
                       label: '🎸 Musician',
                       classes: 'bg-emerald-950/80 border border-emerald-500 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.25)]'
@@ -3278,7 +3484,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   const validPromoterTopName = cleanBadgeName(prof?.promoter_name || prof?.promoter_agency || prof?.promoter_brand || prof?.agency_name, 'Nexus Live Productions');
                   const confirmedPromoterIdBadge = prof?.promoter_id && String(prof.promoter_id) !== String(prof?.id || '') ? prof.promoter_id : null;
 
-                  const hasPromoterBadge = Boolean(
+                  const hasPromoterBadge = !isBandProfile && Boolean(
                     prof?.account_type === 'promoter' ||
                     prof?.active_workspace === 'promoter' ||
                     isProfMiguel ||
@@ -3301,7 +3507,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   const confirmedLabelIdBadge = prof?.label_id && String(prof.label_id) !== String(prof?.id || '') ? prof.label_id : null;
                   const validLabelNameBadge = (typeof prof?.label_name === 'string' && prof.label_name.trim()) || (typeof prof?.labelName === 'string' && prof.labelName.trim()) || (typeof prof?.label_metadata?.label_name === 'string' && prof.label_metadata.label_name.trim()) || '';
 
-                  const hasLabelBadge = Boolean(
+                  const hasLabelBadge = !isBandProfile && Boolean(
                     (!isProfExplicitFan && workspaces.includes('label')) ||
                     confirmedLabelIdBadge ||
                     validLabelNameBadge ||
@@ -3319,7 +3525,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   const validCreativeTopName = cleanBadgeName(prof?.creative_name || prof?.creative_business_name || prof?.business_name, 'Vortex Graphics');
                   const confirmedCreativeIdBadge = prof?.creative_id && String(prof.creative_id) !== String(prof?.id || '') ? prof.creative_id : null;
 
-                  const hasCreativeBadge = Boolean(
+                  const hasCreativeBadge = !isBandProfile && Boolean(
                     isProfMiguel ||
                     Boolean(validCreativeTopName) ||
                     Boolean(validCreativeMetaBrand) ||
@@ -3336,7 +3542,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     });
                   }
 
-                  const uniqueBadges = Array.from(new Map(badgesToRender.map((b) => [b.label, b])).values());
+                  const uniqueBadges = Array.from(new Map(badgesToRender.map((b) => [b.label.toLowerCase(), b])).values());
                   if (uniqueBadges.length === 0) return null;
 
                   return (
@@ -3718,10 +3924,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                     )}
                                   </div>
                                   <div className="min-w-0">
-                                    <h4 className="text-[11px] font-black text-white truncate font-display group-hover:text-amber-300 transition-colors uppercase tracking-tight">
+                                    <h4
+                                      className="text-[11px] leading-[1.25] font-black text-white line-clamp-2 min-h-[27px] font-display group-hover:text-amber-300 transition-colors uppercase tracking-tight"
+                                      title={release.title}
+                                    >
                                       {release.title}
                                     </h4>
-                                    <div className="flex items-center justify-between mt-1 text-[9px] font-mono text-zinc-400">
+                                    <div className="flex items-center justify-between mt-1.5 text-[9px] font-mono text-zinc-400">
                                       <span className="uppercase tracking-wider text-[8px] bg-amber-500/10 text-amber-400 px-1.5 py-0.2 rounded border border-amber-500/20">
                                         {release.type || 'LP'}
                                       </span>
@@ -3924,16 +4133,35 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       {/* Band Lineup Section */}
                       {hasLineup && isBandProfile && (
                         <div className="mt-4 text-left">
-                          <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
+                          <div className="flex items-center justify-between gap-2 mb-2 pb-1 border-b border-zinc-800/80">
                             <span className="text-[10px] font-mono font-black text-amber-300 uppercase tracking-widest flex items-center gap-1.5">
-                              <Users className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                              Band Lineup & Musician Roster ({displayLineup.length})
+                              <Users className="w-3.5 h-3.5 text-amber-400" />
+                              Band Lineup &amp; Musician Roster ({displayLineup.length})
                             </span>
+                            {isBandOwnerOrAdmin && pendingLineupClaimsForBand.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => openBandClaimForSlot(null)}
+                                className="text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 transition-colors cursor-pointer"
+                              >
+                                Review Claims ({pendingLineupClaimsForBand.length})
+                              </button>
+                            ) : (
+                              displayLineup.some((m: any) => !matchLineupMemberToProfile(m) && !isLineupMemberClaimed(m)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openBandClaimForSlot(null)}
+                                  className="text-[9px] font-mono font-bold uppercase text-emerald-400/90 hover:text-emerald-300 transition-colors cursor-pointer"
+                                >
+                                  Claim Slot →
+                                </button>
+                              )
+                            )}
                           </div>
                           <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
                             {displayLineup.map((mem: any, mIdx: number) => {
                               const matchedProf = matchLineupMemberToProfile(mem);
-                              const isActive = !!matchedProf;
+                              const isClaimed = Boolean(matchedProf || isLineupMemberClaimed(mem));
                               const avatarUrl = resolveLineupMemberAvatar(mem, matchedProf);
 
                               const initials = mem.name
@@ -3947,16 +4175,33 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               return (
                                 <div
                                   key={mem.id ? `roster-${mem.id}-${mIdx}` : `roster-${mIdx}-${mem.name || 'member'}`}
-                                  onClick={() => isActive && handleLineupMemberClick(mem)}
-                                  className={`p-1.5 sm:p-2 bg-gradient-to-r from-zinc-900/90 to-zinc-950 border transition-all relative overflow-hidden flex items-center gap-1.5 sm:gap-2.5 shadow-md ${
-                                    isActive
-                                      ? 'border-emerald-500/30 hover:border-emerald-500/70 hover:shadow-emerald-950/20 hover:scale-[1.01] cursor-pointer group'
-                                      : 'border-zinc-900/40 opacity-50 cursor-not-allowed select-none grayscale'
+                                  onClick={() => {
+                                    if (matchedProf) {
+                                      handleLineupMemberClick(mem);
+                                    } else {
+                                      openBandClaimForSlot({
+                                        id: mem.id || null,
+                                        index: mIdx,
+                                        name: mem.name || null,
+                                      });
+                                    }
+                                  }}
+                                  title={
+                                    isClaimed
+                                      ? `View ${mem.name}'s profile`
+                                      : `Are you ${mem.name}? Click to claim this roster slot`
+                                  }
+                                  className={`p-1.5 sm:p-2 bg-gradient-to-r from-zinc-900/90 to-zinc-950 border transition-all relative overflow-hidden flex items-center gap-1.5 sm:gap-2.5 shadow-md cursor-pointer group ${
+                                    isClaimed
+                                      ? 'border-emerald-500/35 hover:border-emerald-400/75 hover:shadow-emerald-950/25 hover:scale-[1.01]'
+                                      : 'border-zinc-800/80 hover:border-emerald-500/40'
                                   } rounded-lg sm:rounded-xl`}
                                 >
                                   {/* Avatar image with initials fallback */}
                                   <div className={`relative w-7 h-7 sm:w-9 sm:h-9 rounded-md sm:rounded-lg bg-zinc-950 border overflow-hidden shrink-0 transition-colors shadow-inner flex items-center justify-center font-mono text-[10px] sm:text-xs font-black ${
-                                    isActive ? 'border-emerald-500/40 text-emerald-400 group-hover:border-emerald-400' : 'border-zinc-800 text-zinc-600'
+                                    isClaimed
+                                      ? 'border-emerald-500/45 text-emerald-400 group-hover:border-emerald-400'
+                                      : 'border-zinc-700/80 text-zinc-300 group-hover:border-emerald-500/40'
                                   }`}>
                                     <span>{initials}</span>
                                     {avatarUrl && (
@@ -3975,31 +4220,34 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                                   {/* Info */}
                                   <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1">
-                                      <span className={`text-[7px] sm:text-[8px] font-mono font-black uppercase px-1 sm:px-1.5 py-0.2 rounded border ${
-                                        isActive
-                                          ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
-                                          : 'bg-zinc-900 border-zinc-800 text-zinc-500'
-                                      }`}>
-                                        {isActive ? '⚡ Active' : '💤 Inactive'}
-                                      </span>
-                                    </div>
-                                    <h5 className={`text-[10px] sm:text-xs font-black truncate tracking-tight mt-0.5 font-display ${
-                                      isActive ? 'text-white group-hover:text-emerald-300' : 'text-zinc-400'
+                                    {/* Hide status pill on unclaimed Fan-Curated Archive roster slots; never stamp active musicians as INACTIVE */}
+                                    {(isClaimed || !isUnclaimedArchiveCard) && (
+                                      <div className="flex items-center gap-1">
+                                        <span className={`text-[7px] sm:text-[8px] font-mono font-black uppercase px-1 sm:px-1.5 py-0.2 rounded border ${
+                                          isClaimed
+                                            ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                                            : 'bg-zinc-900/90 border-zinc-700/80 text-zinc-400 group-hover:border-emerald-500/40 group-hover:text-emerald-300'
+                                        }`}>
+                                          {isClaimed ? '⚡ Verified' : 'Unclaimed'}
+                                        </span>
+                                      </div>
+                                    )}
+                                    <h5 className={`text-[10.5px] sm:text-xs font-black truncate tracking-tight ${
+                                      isClaimed || !isUnclaimedArchiveCard ? 'mt-0.5' : ''
+                                    } font-display ${
+                                      isClaimed ? 'text-white group-hover:text-emerald-300' : 'text-zinc-100 group-hover:text-emerald-300'
                                     }`}>
                                       {mem.name}
                                     </h5>
-                                    <p className="text-[7.5px] sm:text-[9px] font-mono text-zinc-400 truncate leading-tight">
+                                    <p className="text-[8px] sm:text-[9px] font-mono text-zinc-400 truncate leading-tight">
                                       {mem.role || 'Member'}
                                     </p>
                                   </div>
 
                                   {/* Arrow */}
-                                  {isActive && (
-                                    <div className="shrink-0 pr-0.5 sm:pr-1 text-zinc-500 group-hover:text-emerald-300 transition-colors text-[10px] sm:text-xs font-bold hidden xs:block sm:block">
-                                      →
-                                    </div>
-                                  )}
+                                  <div className="shrink-0 pr-0.5 sm:pr-1 text-zinc-500 group-hover:text-emerald-300 transition-colors text-[10px] sm:text-xs font-bold hidden xs:block sm:block">
+                                    →
+                                  </div>
                                 </div>
                               );
                             })}
@@ -4750,8 +4998,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   );
                 })()}
 
-                                {/* Custom badges */}
-                {selectedUserProfile.customBadges && selectedUserProfile.customBadges.length > 0 && (
+                {/* Custom badges (Non-Band profiles only — Band badges are consolidated once above Discography) */}
+                {!isBandProfile && !isBandTarget && selectedUserProfile.customBadges && selectedUserProfile.customBadges.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {selectedUserProfile.customBadges
                       .filter((badge: string) => {
@@ -4787,8 +5035,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   </div>
                 )}
 
-                {/* Glowing Scrolling Marquee Text Box for Live Updates (Positioned directly under Associated Entities) */}
+                {/* Glowing Scrolling Marquee Text Box for Live Updates — hidden completely when empty for public visitors & Fan-Curated Archives */}
                 {(() => {
+                  const trimmedUpdate = (tickerUpdateText || '').trim();
+                  if (!isEditingTicker && !trimmedUpdate && (!selectedUserProfile.isYou || isUnclaimedArchiveCard)) {
+                    return null;
+                  }
+
                   const isTargetPromoter = Boolean(
                     effTarget?.isPromoterProfile ||
                     effTarget?.type === 'promoter' ||
@@ -4798,21 +5051,29 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     (effTarget?.role || '').toLowerCase().includes('venue')
                   );
 
-                  const tickerColorClass = isTargetPromoter ? 'text-yellow-400' : 'text-cyan-400';
-                  const tickerBgPing = isTargetPromoter ? 'bg-yellow-400' : 'bg-cyan-400';
-                  const tickerBgDot = isTargetPromoter ? 'bg-yellow-500' : 'bg-cyan-500';
+                  const tickerColorClass = isTargetPromoter ? 'text-yellow-400' : isBandTarget ? 'text-emerald-400' : 'text-cyan-400';
+                  const tickerBgPing = isTargetPromoter ? 'bg-yellow-400' : isBandTarget ? 'bg-emerald-400' : 'bg-cyan-400';
+                  const tickerBgDot = isTargetPromoter ? 'bg-yellow-500' : isBandTarget ? 'bg-emerald-500' : 'bg-cyan-500';
                   const editBtnClass = isTargetPromoter 
                     ? 'bg-yellow-950/60 hover:bg-yellow-900/80 border-yellow-800/60 text-yellow-300' 
-                    : 'bg-cyan-950/60 hover:bg-cyan-900/80 border-cyan-800/60 text-cyan-300';
+                    : isBandTarget
+                      ? 'bg-emerald-950/60 hover:bg-emerald-900/80 border-emerald-800/60 text-emerald-300'
+                      : 'bg-cyan-950/60 hover:bg-cyan-900/80 border-cyan-800/60 text-cyan-300';
                   const editBoxBorder = isTargetPromoter 
                     ? 'border-yellow-500/50 shadow-[0_0_15px_rgba(234,179,8,0.15)]' 
-                    : 'border-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,0.15)]';
+                    : isBandTarget
+                      ? 'border-emerald-500/50 shadow-[0_0_15px_rgba(16,185,129,0.15)]'
+                      : 'border-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,0.15)]';
                   const marqueeContainer = isTargetPromoter
                     ? 'bg-yellow-950/20 border-yellow-500/40 shadow-[0_0_15px_rgba(234,179,8,0.15)]'
-                    : 'bg-cyan-950/20 border-cyan-500/40 shadow-[0_0_15px_rgba(6,182,212,0.15)]';
+                    : isBandTarget
+                      ? 'bg-emerald-950/20 border-emerald-500/35 shadow-[0_0_15px_rgba(16,185,129,0.12)]'
+                      : 'bg-cyan-950/20 border-cyan-500/40 shadow-[0_0_15px_rgba(6,182,212,0.15)]';
                   const marqueeTextClass = isTargetPromoter
                     ? 'text-yellow-300 drop-shadow-[0_0_6px_rgba(234,179,8,0.6)]'
-                    : 'text-cyan-300 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)]';
+                    : isBandTarget
+                      ? 'text-emerald-300 drop-shadow-[0_0_6px_rgba(16,185,129,0.5)]'
+                      : 'text-cyan-300 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)]';
 
                   return (
                     <div className="mt-3.5 space-y-1">
@@ -4831,7 +5092,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             title="Edit Marquee Update"
                             className={`px-2 py-0.5 ${editBtnClass} hover:text-white rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold group`}
                           >
-                            <Pencil className={`w-3 h-3 ${tickerColorClass} group-hover:text-white`} /> Edit Update
+                            <Pencil className={`w-3 h-3 ${tickerColorClass} group-hover:text-white`} /> {trimmedUpdate ? 'Edit Update' : 'Add Update'}
                           </button>
                         )}
                       </div>
@@ -4849,7 +5110,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleSaveTickerUpdate(tickerUpdateText)}
-                                className={`px-2.5 py-1 ${isTargetPromoter ? 'bg-yellow-500/20 hover:bg-yellow-500/30 border-yellow-400/50 text-yellow-300' : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/50 text-cyan-300'} border text-[9.5px] font-mono font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer`}
+                                className={`px-2.5 py-1 ${isTargetPromoter ? 'bg-yellow-500/20 hover:bg-yellow-500/30 border-yellow-400/50 text-yellow-300' : isBandTarget ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-300' : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/50 text-cyan-300'} border text-[9.5px] font-mono font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer`}
                               >
                                 <Check className="w-3 h-3" /> Save
                               </button>
@@ -4867,26 +5128,34 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             value={tickerUpdateText}
                             onChange={(e) => setTickerUpdateText(e.target.value.slice(0, 200))}
                             placeholder="Post a quick live update, gig news, tape drop, or announcement (max 200 chars)..."
-                            className={`w-full bg-black/80 border border-zinc-800 ${isTargetPromoter ? 'focus:border-yellow-400 focus:ring-yellow-400/30 text-yellow-200' : 'focus:border-cyan-400 focus:ring-cyan-400/30 text-cyan-200'} rounded-lg p-2.5 text-xs font-mono tracking-wide focus:outline-none focus:ring-1 resize-none`}
+                            className={`w-full bg-black/80 border border-zinc-800 ${isTargetPromoter ? 'focus:border-yellow-400 focus:ring-yellow-400/30 text-yellow-200' : isBandTarget ? 'focus:border-emerald-400 focus:ring-emerald-400/30 text-emerald-200' : 'focus:border-cyan-400 focus:ring-cyan-400/30 text-cyan-200'} rounded-lg p-2.5 text-xs font-mono tracking-wide focus:outline-none focus:ring-1 resize-none`}
                             rows={2.5}
                             autoFocus
                           />
                         </div>
-                      ) : (
+                      ) : trimmedUpdate ? (
                         <div className={`flex items-center border rounded-xl overflow-hidden ${marqueeContainer} py-2.5 px-1 relative group/marquee cursor-default`}>
                           <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
                           <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
                           <div className="w-full relative flex items-center overflow-hidden">
                             <div className="flex whitespace-nowrap animate-[marquee_28s_linear_infinite] group-hover/marquee:[animation-play-state:paused] items-center">
                               <span className={`text-[10.5px] font-mono font-bold tracking-widest uppercase ${marqueeTextClass} px-6 flex items-center gap-2`}>
-                                ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
+                                ⚡ {trimmedUpdate}
                               </span>
                               <span className={`text-[10.5px] font-mono font-bold tracking-widest uppercase ${marqueeTextClass} px-6 flex items-center gap-2`}>
-                                ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
+                                ⚡ {trimmedUpdate}
                               </span>
                             </div>
                           </div>
                         </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingTicker(true)}
+                          className="w-full text-left border border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl px-3 py-2 text-[11px] font-mono text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
+                        >
+                          Click to post a live status update...
+                        </button>
                       )}
                     </div>
                   );
@@ -5065,11 +5334,29 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                            baseTarget?.isYou ||
                            (userProfile?.id && (selectedUserProfile?.id === userProfile.id || effTarget?.id === userProfile.id || baseTarget?.id === userProfile.id))
                          );
-                         const b = (resolvedBandBio || effTarget?.bio || '').trim();
-                         if (b && b !== fetchedProfileData?.bio) {
-                           return `"${b}"`;
-                         }
-                         return isOwner ? '"Click edit to add your band bio."' : '"no bio written yet"';
+                         const rawBio = (resolvedBandBio || effTarget?.bio || '').trim();
+                         const hasRealBio = Boolean(rawBio && rawBio !== fetchedProfileData?.bio && rawBio !== 'Not written yet.');
+                         const displayBio = hasRealBio
+                           ? `"${rawBio}"`
+                           : (isOwner ? '"Click edit to add your band bio."' : '"No bio written yet."');
+                         const isLongBio = hasRealBio && (rawBio.length > 220 || rawBio.split('\n').length > 4);
+
+                         return (
+                           <>
+                             <p className={isLongBio && !isBioExpanded ? 'line-clamp-5 sm:line-clamp-none' : ''}>
+                               {displayBio}
+                             </p>
+                             {isLongBio && (
+                               <button
+                                 type="button"
+                                 onClick={() => setIsBioExpanded((prev) => !prev)}
+                                 className="sm:hidden mt-2 inline-flex items-center gap-1 text-[11px] font-mono font-bold not-italic text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                               >
+                                 <span>{isBioExpanded ? 'Show less' : 'Read more'}</span>
+                               </button>
+                             )}
+                           </>
+                         );
                        })()}
                      </div>
                    </div>
@@ -5233,15 +5520,38 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   (embedUrl && typeof embedUrl === 'string' && embedUrl.includes('bandcamp.com'))
                 );
                 
+                const explicitVideoTrackName = String(
+                  effTarget?.featured_video_track_name ||
+                    bData?.featured_video_track_name ||
+                    fetchedBandData?.featured_video_track_name ||
+                    (communityArchiveMatch as any)?.featured_video_track_name ||
+                    ''
+                ).trim();
+                const explicitVideoBandName = String(
+                  effTarget?.featured_video_band_name ||
+                    bData?.featured_video_band_name ||
+                    fetchedBandData?.featured_video_band_name ||
+                    (communityArchiveMatch as any)?.featured_video_band_name ||
+                    ''
+                ).trim();
+                const isGenericTrackPlaceholder = (val: string) =>
+                  /^(featured track|featured release video|none selected)$/i.test(val.trim()) ||
+                  /-\s*featured track$/i.test(val.trim());
+
                 let songTitle = '';
-                if (effTarget?.top_song_artist && effTarget?.top_song_title) {
+                if (explicitVideoTrackName && !isGenericTrackPlaceholder(explicitVideoTrackName)) {
+                  songTitle =
+                    explicitVideoBandName && !explicitVideoTrackName.toLowerCase().includes(explicitVideoBandName.toLowerCase())
+                      ? `${explicitVideoBandName} - ${explicitVideoTrackName}`
+                      : explicitVideoTrackName;
+                } else if (effTarget?.top_song_artist && effTarget?.top_song_title && !isGenericTrackPlaceholder(effTarget.top_song_title)) {
                   songTitle = `${effTarget.top_song_artist} - ${effTarget.top_song_title}`;
-                } else if (effTarget?.top_song_title) {
+                } else if (effTarget?.top_song_title && !isGenericTrackPlaceholder(effTarget.top_song_title)) {
                   songTitle = effTarget.top_song_title;
-                } else if (effTarget?.favoriteSong && effTarget.favoriteSong !== 'None Selected') {
+                } else if (effTarget?.favoriteSong && !isGenericTrackPlaceholder(effTarget.favoriteSong)) {
                   songTitle = effTarget.favoriteSong;
-                } else if (isBandTypeCard) {
-                  songTitle = effTarget?.name ? `${effTarget.name} - Featured Track` : 'Featured Release Video';
+                } else if (resolvedOembedTitle && songUrl && extractYoutubeVideoId(songUrl)) {
+                  songTitle = resolvedOembedTitle;
                 } else if ((selectedUserProfile?.isYou || effTarget?.isYou) && profileTopSongArtist && profileTopSongTitle) {
                   songTitle = `${profileTopSongArtist} - ${profileTopSongTitle}`;
                 } else {
@@ -5617,20 +5927,41 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                     }
                                   }}
                                   className="bg-[#18181b] hover:bg-zinc-800 text-[#A855F7] border border-[#A855F7]/40 font-black text-[10px] px-2.5 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 flex items-center gap-1 cursor-pointer active:scale-95 disabled:opacity-50"
+                                  title={
+                                    isUnclaimedArchiveCard
+                                      ? 'Download Archive EPK PDF compiled from community discography & bio'
+                                      : 'Download Official Band EPK PDF'
+                                  }
                                 >
                                   <Download className="w-3 h-3" />
-                                  <span>{isExportingEpk ? 'Building...' : 'EPK PDF'}</span>
+                                  <span>{isExportingEpk ? 'Building...' : isUnclaimedArchiveCard ? 'Archive EPK' : 'EPK PDF'}</span>
                                 </button>
                                 <button 
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     e.preventDefault();
+                                    if (isUnclaimedArchiveCard) {
+                                      triggerNotification?.(
+                                        `Booking inquiries activate once ${cardDisplayName} claims this archive page.`
+                                      );
+                                      openBandClaimForSlot(null);
+                                      return;
+                                    }
                                     setShowBandBookingModal(true);
                                   }}
-                                  className="bg-emerald-600 hover:bg-emerald-500 text-neutral-950 font-black text-[10px] px-3 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 shadow-md flex items-center gap-1 cursor-pointer active:scale-95"
+                                  className={
+                                    isUnclaimedArchiveCard
+                                      ? 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700/80 font-bold text-[10px] px-3 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 flex items-center gap-1 cursor-pointer active:scale-95'
+                                      : 'bg-emerald-600 hover:bg-emerald-500 text-neutral-950 font-black text-[10px] px-3 py-1.5 rounded-lg transition-colors uppercase tracking-wider font-mono shrink-0 shadow-md flex items-center gap-1 cursor-pointer active:scale-95'
+                                  }
+                                  title={
+                                    isUnclaimedArchiveCard
+                                      ? 'Unclaimed archive — claim this band page to enable direct booking inquiries'
+                                      : 'Send booking inquiry to band management'
+                                  }
                                 >
-                                  📥 Book Band
+                                  {isUnclaimedArchiveCard ? '🔒 Claim to Book' : '📥 Book Band'}
                                 </button>
                               </div>
                             </div>
@@ -6471,7 +6802,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
                                 {displayLineup.map((mem: any, mIdx: number) => {
                                   const matchedProf = matchLineupMemberToProfile(mem);
-                                  const isActive = !!matchedProf;
+                                  const isClaimed = Boolean(matchedProf || isLineupMemberClaimed(mem));
                                   const avatarUrl = resolveLineupMemberAvatar(mem, matchedProf);
 
                                   const initials = mem.name
@@ -6485,16 +6816,33 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                   return (
                                     <div
                                       key={mem.id ? `roster-tab-${mem.id}-${mIdx}` : `roster-tab-${mIdx}-${mem.name || 'member'}`}
-                                      onClick={() => isActive && handleLineupMemberClick(mem)}
-                                      className={`p-1.5 sm:p-2 bg-gradient-to-r from-zinc-900/90 to-zinc-950 border transition-all relative overflow-hidden flex items-center gap-1.5 sm:gap-2.5 shadow-md ${
-                                        isActive
-                                          ? 'border-emerald-500/30 hover:border-emerald-500/70 hover:shadow-emerald-950/20 hover:scale-[1.01] cursor-pointer group'
-                                          : 'border-zinc-900/40 opacity-50 cursor-not-allowed select-none grayscale'
+                                      onClick={() => {
+                                        if (matchedProf) {
+                                          handleLineupMemberClick(mem);
+                                        } else {
+                                          openBandClaimForSlot({
+                                            id: mem.id || null,
+                                            index: mIdx,
+                                            name: mem.name || null,
+                                          });
+                                        }
+                                      }}
+                                      title={
+                                        isClaimed
+                                          ? `View ${mem.name}'s profile`
+                                          : `Are you ${mem.name}? Click to claim this roster slot`
+                                      }
+                                      className={`p-1.5 sm:p-2 bg-gradient-to-r from-zinc-900/90 to-zinc-950 border transition-all relative overflow-hidden flex items-center gap-1.5 sm:gap-2.5 shadow-md cursor-pointer group ${
+                                        isClaimed
+                                          ? 'border-emerald-500/35 hover:border-emerald-400/75 hover:shadow-emerald-950/25 hover:scale-[1.01]'
+                                          : 'border-zinc-800/80 hover:border-emerald-500/40'
                                       } rounded-lg sm:rounded-xl`}
                                     >
                                       {/* Avatar image with initials fallback */}
                                       <div className={`relative w-7 h-7 sm:w-9 sm:h-9 rounded-md sm:rounded-lg bg-zinc-950 border overflow-hidden shrink-0 transition-colors shadow-inner flex items-center justify-center font-mono text-[10px] sm:text-xs font-black ${
-                                        isActive ? 'border-emerald-500/40 text-emerald-400 group-hover:border-emerald-400' : 'border-zinc-800 text-zinc-600'
+                                        isClaimed
+                                          ? 'border-emerald-500/45 text-emerald-400 group-hover:border-emerald-400'
+                                          : 'border-zinc-700/80 text-zinc-300 group-hover:border-emerald-500/40'
                                       }`}>
                                         <span>{initials}</span>
                                         {avatarUrl && (
@@ -6513,31 +6861,33 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                                       {/* Info */}
                                       <div className="min-w-0 flex-1">
-                                        <div className="flex items-center gap-1">
-                                          <span className={`text-[7px] sm:text-[8px] font-mono font-black uppercase px-1 sm:px-1.5 py-0.2 rounded border ${
-                                            isActive
-                                              ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
-                                              : 'bg-zinc-900 border-zinc-800 text-zinc-500'
-                                          }`}>
-                                            {isActive ? '⚡ Active' : '💤 Inactive'}
-                                          </span>
-                                        </div>
-                                        <h5 className={`text-[10px] sm:text-xs font-black truncate tracking-tight mt-0.5 font-display ${
-                                          isActive ? 'text-white group-hover:text-emerald-300' : 'text-zinc-400'
+                                        {(isClaimed || !isUnclaimedArchiveCard) && (
+                                          <div className="flex items-center gap-1">
+                                            <span className={`text-[7px] sm:text-[8px] font-mono font-black uppercase px-1 sm:px-1.5 py-0.2 rounded border ${
+                                              isClaimed
+                                                ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                                                : 'bg-zinc-900/90 border-zinc-700/80 text-zinc-400 group-hover:border-emerald-500/40 group-hover:text-emerald-300'
+                                            }`}>
+                                              {isClaimed ? '⚡ Verified' : 'Unclaimed'}
+                                            </span>
+                                          </div>
+                                        )}
+                                        <h5 className={`text-[10.5px] sm:text-xs font-black truncate tracking-tight ${
+                                          isClaimed || !isUnclaimedArchiveCard ? 'mt-0.5' : ''
+                                        } font-display ${
+                                          isClaimed ? 'text-white group-hover:text-emerald-300' : 'text-zinc-100 group-hover:text-emerald-300'
                                         }`}>
                                           {mem.name}
                                         </h5>
-                                        <p className="text-[7.5px] sm:text-[9px] font-mono text-zinc-400 truncate leading-tight">
+                                        <p className="text-[8px] sm:text-[9px] font-mono text-zinc-400 truncate leading-tight">
                                           {mem.role || 'Member'}
                                         </p>
                                       </div>
 
                                       {/* Arrow */}
-                                      {isActive && (
-                                        <div className="shrink-0 pr-0.5 sm:pr-1 text-zinc-500 group-hover:text-emerald-300 transition-colors text-[10px] sm:text-xs font-bold hidden xs:block sm:block">
-                                          →
-                                        </div>
-                                      )}
+                                      <div className="shrink-0 pr-0.5 sm:pr-1 text-zinc-500 group-hover:text-emerald-300 transition-colors text-[10px] sm:text-xs font-bold hidden xs:block sm:block">
+                                        →
+                                      </div>
                                     </div>
                                   );
                                 })}
@@ -7050,38 +7400,61 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       }}
     />
 
-    {/* Band Claim Handover Modal (For official band members/managers claiming community pages) */}
+    {/* Band Claim Handover & Alias-Safe Lineup Slot Modal */}
     {communityArchiveMatch && (
       <BandClaimHandoverModal
         key="band-claim-handover-modal"
         isOpen={showClaimModal}
-        onClose={() => setShowClaimModal(false)}
+        onClose={() => {
+          setShowClaimModal(false);
+          setClaimInitialSlot(null);
+        }}
         bandRecord={
-          remoteClaimStatus
-            ? {
-                ...communityArchiveMatch,
-                verification_status: remoteClaimStatus.verification_status,
-                is_verified: remoteClaimStatus.is_verified,
-                owner_id: remoteClaimStatus.owner_id,
-              }
-            : communityArchiveMatch
+          {
+            ...communityArchiveMatch,
+            lineup:
+              Array.isArray(displayLineup) && displayLineup.length > 0
+                ? displayLineup
+                : communityArchiveMatch.lineup || [],
+            ...(remoteClaimStatus
+              ? {
+                  verification_status: remoteClaimStatus.verification_status,
+                  is_verified: remoteClaimStatus.is_verified,
+                  owner_id: remoteClaimStatus.owner_id,
+                }
+              : {}),
+          }
         }
         currentUserId={userProfile?.id || ''}
         userProfile={userProfile}
         triggerNotification={triggerNotification}
+        initialLineupSlotId={claimInitialSlot?.id ?? null}
+        initialLineupSlotIndex={claimInitialSlot?.index ?? null}
+        initialLineupSlotName={claimInitialSlot?.name ?? null}
+        isBandOwner={isBandOwnerOrAdmin}
+        pendingLineupClaims={pendingLineupClaimsForBand}
         onClaimSuccess={(claimedBand) => {
           setCommunityArchiveMatch(claimedBand);
-          setRemoteClaimStatus({
-            band_id: claimedBand.id,
-            verification_status: claimedBand.verification_status,
-            is_verified: false,
-            has_pending_claim: true,
-            claim_submitted_at: claimedBand.claim_submitted_at || new Date().toISOString(),
-            owner_id: null,
-          });
-          triggerNotification?.(
-            `Verification claim submitted for "${claimedBand.name}". Page edits remain locked until admin approval.`
-          );
+          if (isBandVerified(claimedBand)) {
+            setRemoteClaimStatus((prev: any) => ({
+              ...(prev || {}),
+              band_id: claimedBand.id,
+              verification_status: claimedBand.verification_status,
+              is_verified: true,
+              owner_id: claimedBand.owner_id || prev?.owner_id || null,
+              pending_lineup_claims: (claimedBand as any).pending_lineup_claims || prev?.pending_lineup_claims || [],
+            }));
+          } else {
+            setRemoteClaimStatus((prev: any) => ({
+              ...(prev || {}),
+              band_id: claimedBand.id,
+              verification_status: claimedBand.verification_status,
+              is_verified: false,
+              has_pending_claim: true,
+              claim_submitted_at: claimedBand.claim_submitted_at || new Date().toISOString(),
+              owner_id: null,
+            }));
+          }
         }}
       />
     )}

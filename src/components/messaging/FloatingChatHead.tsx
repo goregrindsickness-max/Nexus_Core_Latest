@@ -1,183 +1,543 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { getSupabase } from '../../supabase';
 import { openFloatingChat } from '../../store/useChatStore';
 import { markChatAsRead, handleMarkAllAsRead } from '../../lib/chat';
 import { extractUUID } from '../../utils/socialFeedUtils';
-import { useUserPresence, presenceManager, formatPresenceStatus } from '../../lib/presence';
+import { useUserPresence } from '../../lib/presence';
 import { pushManager } from '../../lib/pushNotifications';
 import { setActiveDmThreadId, setFloatingChatHeadOpen } from '../../lib/pushClient';
+import {
+  clearNativeThreadBubble,
+  expandBubbleWindowToMainApp,
+  isRunningInAndroidBubbleWindow,
+} from '../../lib/nativeChatBubbles';
 import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
-import { getDisplayPreviewForMessage, parseChatMessagePayload } from '../../utils/groupMessagingUtils';
+import {
+  readScopedStorageItem,
+  writeScopedStorageItem,
+  removeScopedStorageItem,
+  resolveActiveAuthScopeId,
+} from '../../utils/scopedStorage';
+import {
+  aggregateInboxConversations,
+  buildInboxScopeKey,
+  buildThreadTimeline,
+  buildWorkspaceContactId,
+  computeOfferStatuses,
+  createClientMsgId,
+  doesEndpointMatchScope,
+  doesRowMatchInboxScope,
+  encodeGroupMessagePayload,
+  encodeRichMessagePayload,
+  extractDirectUserId,
+  extractPersistedReactions,
+  formatWorkspaceRoleBadge,
+  getDisplayPreviewForMessage,
+  getScopeEntityId,
+  GROUP_PREFIX,
+  GroupMember,
+  HydratedThreadMessage,
+  InboxConversation,
+  InboxWorkspaceScope,
+  InboxWorkspaceType,
+  isMessageOutboundForScope,
+  isValidUuid,
+  normalizeCanonicalWorkspaceType,
+  OfferCardPayload,
+  parseChatMessagePayload,
+  parseWorkspaceContactId,
+  readCachedConversations,
+  resolveInboxDisplayName,
+  resolveRowWorkspaceEndpoints,
+  RICH_PREFIX,
+  sanitizeSafeExternalUrl,
+  writeCachedConversations,
+  writePersistedOfferStatus,
+} from '../../utils/groupMessagingUtils';
 import { subscribeToUserNexusChats } from '../../lib/nexusChatsRealtime';
 import {
   fetchCachedUserNexusChats,
   getCachedSupabaseValue,
   invalidateSupabaseQueryCache,
+  NEXUS_CHAT_LIST_COLUMNS,
 } from '../../lib/supabaseQueryCache';
 import { isEgressCircuitBreakerActive } from '../../lib/egressCircuitBreaker';
-import { 
-  X, 
-  Send, 
-  Minimize2, 
+import { InlineAudioWaveformCard } from './InlineAudioWaveformCard';
+import { TourOfferCard } from './TourOfferCard';
+import {
+  X,
+  Send,
+  Minimize2,
   Maximize2,
-  MessageSquare, 
-  ChevronLeft, 
-  Search, 
-  Radio, 
-  Sparkles, 
-  Flame,
-  ShieldCheck,
+  MessageSquare,
+  ChevronLeft,
+  Search,
+  Radio,
+  Sparkles,
   User,
+  Users,
   CheckCheck,
   ZoomIn,
   ZoomOut,
   RotateCcw,
+  FileText,
+  Download,
+  AlertCircle,
 } from 'lucide-react';
 import { usePinchZoom } from '../../hooks/usePinchZoom';
 
-interface ChatMessage {
-  id?: string | number;
-  sender_id: string;
-  receiver_id: string;
-  message: string;
-  created_at?: string;
-  is_read?: boolean;
+interface FloatingTargetThread {
+  id: string;
+  recipientUserId?: string;
+  name: string;
+  avatar_url?: string | null;
+  roleBadge?: string;
+  isGroup?: boolean;
+  groupId?: string;
+  groupName?: string;
+  members?: GroupMember[];
+  workspaceType?: InboxWorkspaceType;
+  bandId?: string | null;
+  promoterId?: string | null;
+  senderWorkspaceType?: InboxWorkspaceType;
+  senderEntityId?: string | null;
+  senderBandId?: string | null;
+  senderPromoterId?: string | null;
+  recipientWorkspaceType?: InboxWorkspaceType;
+  recipientEntityId?: string | null;
+  recipientBandId?: string | null;
+  recipientPromoterId?: string | null;
+  isInternalWorkspace?: boolean;
 }
 
-interface ConversationItem {
-  id: string;
-  name: string;
-  avatar?: string | null;
-  role?: string;
-  lastMessage?: string;
-  time?: string;
-  unread?: number;
-  last_seen_at?: any;
-  updated_at?: any;
+const DISMISSED_STORAGE_BASE = 'nexus_chat_head_dismissed';
+const POSITION_STORAGE_BASE = 'nexus_chat_head_position';
+
+function formatAttachmentBytes(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readStoredUserProfile(): any {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw =
+      localStorage.getItem('nexus_core_user_profile') ||
+      localStorage.getItem('nexus_user');
+    return raw && raw !== 'null' ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveActiveWorkspaceScopeFromProfile(
+  profile: any,
+  userId?: string | null
+): InboxWorkspaceScope {
+  const rawRole = String(
+    profile?.active_portal_role ||
+      profile?.active_workspace ||
+      profile?.account_type ||
+      ''
+  )
+    .toLowerCase()
+    .trim();
+
+  const bandId =
+    profile?.active_band_id ||
+    profile?.band_id ||
+    (rawRole === 'band' ? profile?.entity_id : null) ||
+    null;
+  const promoterId =
+    profile?.promoter_id ||
+    profile?.registered_promoter_id ||
+    profile?.promoter_metadata?.id ||
+    (rawRole === 'promoter' ? userId || profile?.id || null : null);
+
+  let scopeOverride: InboxWorkspaceType | null = null;
+  if (rawRole === 'promoter') scopeOverride = 'promoter';
+  else if (rawRole === 'band' && bandId) scopeOverride = 'band';
+  else if (rawRole === 'creative') scopeOverride = 'creative';
+  else if (rawRole === 'label') scopeOverride = 'label';
+  else if (rawRole === 'venue') scopeOverride = 'venue';
+  else if (rawRole === 'fan' || rawRole === 'fan_only' || rawRole === 'personal') {
+    scopeOverride = 'personal';
+  }
+
+  return buildInboxScopeKey(
+    rawRole || null,
+    bandId,
+    userId || profile?.id || null,
+    scopeOverride,
+    promoterId
+  );
+}
+
+function buildDirectoryProfileLookup(extraProfiles?: Map<string, any>): Map<string, any> {
+  const map = new Map<string, any>();
+
+  const registerRecord = (rec: any, prefix?: string) => {
+    if (!rec || typeof rec !== 'object') return;
+    const id = rec.id ? String(rec.id).trim() : '';
+    const userId = rec.user_id ? String(rec.user_id).trim() : '';
+    if (id) {
+      map.set(id, rec);
+      map.set(id.toLowerCase(), rec);
+      if (prefix) {
+        map.set(`${prefix}:${id.toLowerCase()}`, rec);
+      }
+    }
+    if (userId && prefix) {
+      map.set(`${prefix}:${userId.toLowerCase()}`, rec);
+    }
+    if (rec.email) {
+      map.set(String(rec.email).toLowerCase().trim(), rec);
+    }
+  };
+
+  const cachedProfiles = getCachedSupabaseValue<any[]>('profiles:dir:') || [];
+  cachedProfiles.forEach((p) => registerRecord(p));
+
+  const cachedBands = getCachedSupabaseValue<any[]>('bands:dir:') || [];
+  cachedBands.forEach((b) => registerRecord(b, 'band'));
+
+  const cachedPromoters = getCachedSupabaseValue<any[]>('promoters:dir:') || [];
+  cachedPromoters.forEach((p) => registerRecord(p, 'promoter'));
+
+  const cachedCreatives = getCachedSupabaseValue<any[]>('creatives:dir:') || [];
+  cachedCreatives.forEach((c) => registerRecord(c, 'creative'));
+
+  const cachedLabels = getCachedSupabaseValue<any[]>('labels:dir:') || [];
+  cachedLabels.forEach((l) => registerRecord(l, 'label'));
+
+  if (extraProfiles) {
+    extraProfiles.forEach((val, key) => {
+      map.set(key, val);
+      map.set(key.toLowerCase(), val);
+    });
+  }
+
+  return map;
+}
+
+function mapWorkspaceToPortalTab(workspaceType?: InboxWorkspaceType | string | null): string {
+  const norm = normalizeCanonicalWorkspaceType(workspaceType);
+  if (norm === 'promoter') return 'promoter';
+  if (norm === 'band') return 'band';
+  if (norm === 'creative') return 'creative';
+  if (norm === 'label') return 'label';
+  if (norm === 'venue') return 'venue';
+  return 'social';
+}
+
+function clampBubblePosition(pos: { x: number; y: number }): { x: number; y: number } {
+  if (typeof window === 'undefined') return pos;
+  return {
+    x: Math.max(12, Math.min(window.innerWidth - 74, pos.x)),
+    y: Math.max(72, Math.min(window.innerHeight - 165, pos.y)),
+  };
+}
+
+function readInitialBubblePosition(scopeUserId?: string | null): { x: number; y: number } {
+  if (typeof window !== 'undefined') {
+    const uid = scopeUserId || resolveActiveAuthScopeId();
+    const savedPos = readScopedStorageItem(POSITION_STORAGE_BASE, uid);
+    if (savedPos) {
+      try {
+        const parsed = JSON.parse(savedPos);
+        if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+          return clampBubblePosition(parsed);
+        }
+      } catch {
+        // fallback to default
+      }
+    }
+    return {
+      x: Math.max(16, window.innerWidth - 76),
+      y: Math.max(84, window.innerHeight - 210),
+    };
+  }
+  return { x: 20, y: 120 };
+}
+
+function readInitialDismissed(scopeUserId?: string | null): boolean {
+  const uid = scopeUserId || resolveActiveAuthScopeId();
+  const saved = readScopedStorageItem(DISMISSED_STORAGE_BASE, uid);
+  if (saved === 'true') return true;
+  if (saved === 'false') return false;
+  return true;
+}
+
+function formatConvTime(ts?: string): string {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
 }
 
 // Conversation row with dynamic, live presence indicator
 const FloatingConversationRow: React.FC<{
-  conv: ConversationItem;
+  conv: InboxConversation;
   onSelect: () => void;
 }> = ({ conv, onSelect }) => {
-  const { formatted, isOnline } = useUserPresence(conv);
+  const presenceTarget = useMemo(
+    () =>
+      conv.isGroup
+        ? null
+        : {
+            id: conv.recipientUserId || extractDirectUserId(conv.contactId),
+            name: conv.profileName,
+          },
+    [conv.isGroup, conv.recipientUserId, conv.contactId, conv.profileName]
+  );
+  const { formatted } = useUserPresence(presenceTarget);
+  const safeAvatar = sanitizeSafeExternalUrl(conv.avatarUrl);
+  const unreadCount = conv.unreadCount ?? conv.unread ?? 0;
 
   return (
     <button
+      type="button"
       onClick={onSelect}
       className="w-full p-3 flex items-center gap-3 hover:bg-zinc-900/80 transition-colors text-left cursor-pointer group"
     >
       <div className="relative w-10 h-10 rounded-full overflow-hidden border border-zinc-800 bg-zinc-900 shrink-0">
-        {conv.avatar ? (
-          <img src={conv.avatar} alt={conv.name} className="w-full h-full object-cover" />
+        {conv.isGroup ? (
+          <div className="w-full h-full flex items-center justify-center bg-orange-500/15 text-orange-400">
+            <Users size={16} />
+          </div>
+        ) : safeAvatar ? (
+          <img
+            src={safeAvatar}
+            alt={conv.profileName}
+            className="w-full h-full object-cover"
+            referrerPolicy="no-referrer"
+          />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-orange-400 font-mono font-bold text-xs">
-            {conv.name.substring(0, 2).toUpperCase()}
+            {(conv.profileName || 'NX').substring(0, 2).toUpperCase()}
           </div>
         )}
-        <span
-          className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-1 ring-black transition-colors ${formatted.dotClass}`}
-          title={formatted.text}
-        />
+        {!conv.isGroup && (
+          <span
+            className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-1 ring-black transition-colors ${formatted.dotClass}`}
+            title={formatted.text}
+          />
+        )}
       </div>
 
       <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between mb-0.5">
-          <span className="font-mono font-bold text-xs text-white truncate group-hover:text-orange-400 transition-colors">
-            {conv.name}
-          </span>
+        <div className="flex items-center justify-between gap-1.5 mb-0.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-mono font-bold text-xs text-white truncate group-hover:text-orange-400 transition-colors">
+              {conv.profileName}
+            </span>
+            {(conv.isInternalWorkspace || conv.isGroup || (conv.roleBadge && conv.roleBadge !== 'USER')) && (
+              <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-[8px] font-mono font-bold uppercase tracking-wider text-amber-400 shrink-0">
+                {conv.isInternalWorkspace ? 'YOUR WS' : conv.roleBadge}
+              </span>
+            )}
+          </div>
           <span className="text-[9px] font-mono text-zinc-500 shrink-0">
-            {formatted.isOnline ? (
+            {!conv.isGroup && formatted.isOnline ? (
               <span className="text-emerald-400 font-bold">NOW</span>
             ) : (
-              conv.time || formatted.shortText
+              formatConvTime(conv.timestamp) || (!conv.isGroup ? formatted.shortText : '')
             )}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
           <p className="text-[11px] font-mono text-zinc-400 truncate flex-1">
-            {conv.lastMessage}
+            {conv.lastMessage || 'No messages yet'}
           </p>
-          <span className="text-[9px] font-mono text-zinc-600 shrink-0">
-            {formatted.shortText}
-          </span>
+          {!conv.isGroup && (
+            <span className="text-[9px] font-mono text-zinc-600 shrink-0">
+              {formatted.shortText}
+            </span>
+          )}
         </div>
       </div>
 
-      {conv.unread && conv.unread > 0 ? (
+      {unreadCount > 0 ? (
         <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white font-mono text-[10px] font-extrabold shrink-0 shadow-sm">
-          {conv.unread}
+          {unreadCount}
         </span>
       ) : null}
     </button>
   );
 };
 
-const isValidUUID = (str: string | undefined | null): boolean => {
-  if (!str || typeof str !== 'string') return false;
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str.trim());
-};
-
 export const FloatingChatHead: React.FC = () => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [isDismissed, setIsDismissed] = useState(() => {
-    if (typeof localStorage !== 'undefined') {
-      const saved = localStorage.getItem('nexus_chat_head_dismissed');
-      if (saved === 'true') return true;
-      if (saved === 'false') return false;
-    }
-    return true;
-  });
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [targetUser, setTargetUser] = useState<{ id: string; name: string; avatar_url?: string | null } | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [conversations, setConversations] = useState<ConversationItem[]>([]);
+  const [isBubbleWindowMode, setIsBubbleWindowMode] = useState<boolean>(() =>
+    isRunningInAndroidBubbleWindow()
+  );
+  const [isOpen, setIsOpen] = useState<boolean>(() => isRunningInAndroidBubbleWindow());
+  const [currentUserId, setCurrentUserId] = useState<string | null>(() =>
+    resolveActiveAuthScopeId()
+  );
+  const [activeScope, setActiveScope] = useState<InboxWorkspaceScope>(() =>
+    resolveActiveWorkspaceScopeFromProfile(readStoredUserProfile(), resolveActiveAuthScopeId())
+  );
+  const [isDismissed, setIsDismissed] = useState(() =>
+    isRunningInAndroidBubbleWindow() ? false : readInitialDismissed(resolveActiveAuthScopeId())
+  );
+  const [targetUser, setTargetUser] = useState<FloatingTargetThread | null>(null);
+  const [messages, setMessages] = useState<HydratedThreadMessage[]>([]);
+  const [reactionsMap, setReactionsMap] = useState<Record<string, string[]>>({});
+  const [conversations, setConversations] = useState<InboxConversation[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'chat' | 'list'>('chat');
-  const [totalUnreadCount, setTotalUnreadCount] = useState(0);
   const [inputText, setInputText] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const sendingRef = useRef(false);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
   const fchZoom = usePinchZoom({ minScale: 1, maxScale: 5 });
+
+  // Cached raw rows & profile lookup to avoid redundant PostgREST queries
+  const rawRowsRef = useRef<any[]>([]);
+  const threadRawRowsRef = useRef<any[]>([]);
+  const profileCacheRef = useRef<Map<string, any>>(new Map());
+  const lastTriggerRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
   useEffect(() => {
     fchZoom.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lightboxImageUrl]);
 
-  // Explicitly dismiss chat head and persist preference across reloads
+  // Derived unread count from conversations (pure — no impure state updaters or stale closures)
+  const totalUnreadCount = useMemo(
+    () =>
+      conversations.reduce(
+        (acc, c) => acc + Math.max(0, Number(c.unreadCount ?? c.unread ?? 0)),
+        0
+      ),
+    [conversations]
+  );
+
+  // Derived offer status map for interactive TourOfferCard rendering
+  const offerStatusMap = useMemo(
+    () => computeOfferStatuses(messages, activeScope.scopeKey),
+    [messages, activeScope.scopeKey]
+  );
+
+  const myIdSet = useMemo(() => {
+    const s = new Set<string>();
+    if (currentUserId) s.add(currentUserId.toLowerCase());
+    const stored = readStoredUserProfile();
+    if (stored?.id) s.add(String(stored.id).toLowerCase());
+    return s;
+  }, [currentUserId]);
+
+  const effectiveThreadScope = useMemo<InboxWorkspaceScope>(() => {
+    const wsType = targetUser?.senderWorkspaceType || targetUser?.workspaceType;
+    if (wsType) {
+      const entityBandId =
+        wsType === 'band'
+          ? targetUser?.senderBandId ?? targetUser?.bandId ?? activeScope.bandId ?? null
+          : null;
+      const entityPromoterId =
+        wsType === 'promoter'
+          ? targetUser?.senderPromoterId ?? targetUser?.promoterId ?? activeScope.promoterId ?? currentUserId
+          : null;
+      return buildInboxScopeKey(
+        wsType,
+        entityBandId,
+        currentUserId,
+        wsType,
+        entityPromoterId
+      );
+    }
+    return activeScope;
+  }, [
+    targetUser?.senderWorkspaceType,
+    targetUser?.workspaceType,
+    targetUser?.senderBandId,
+    targetUser?.bandId,
+    targetUser?.senderPromoterId,
+    targetUser?.promoterId,
+    activeScope,
+    currentUserId,
+  ]);
+
+  // Explicitly dismiss chat head and persist preference in scopedStorage
   const handleDismissChatHead = useCallback(() => {
     setIsDismissed(true);
     setIsOpen(false);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('nexus_chat_head_dismissed', 'true');
-    }
+    const scopeUid = currentUserId || resolveActiveAuthScopeId();
+    writeScopedStorageItem(DISMISSED_STORAGE_BASE, scopeUid, 'true');
+  }, [currentUserId]);
+
+  // Live real-time presence for the currently targeted user (skipped for groups)
+  const presenceSubject = useMemo(
+    () =>
+      targetUser && !targetUser.isGroup
+        ? {
+            id: targetUser.recipientUserId || extractDirectUserId(targetUser.id),
+            name: targetUser.name,
+          }
+        : null,
+    [targetUser]
+  );
+  const { formatted: targetFormatted } = useUserPresence(presenceSubject);
+
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [keyboardOffsetPx, setKeyboardOffsetPx] = useState(0);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [targetUser?.avatar_url, targetUser?.id]);
+
+  // Track mobile virtual keyboard height so the expanded floating chat stays visible above the keyboard
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const updateOffset = () => {
+      const diff = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setKeyboardOffsetPx(diff > 80 ? Math.round(diff) : 0);
+    };
+    vv.addEventListener('resize', updateOffset);
+    vv.addEventListener('scroll', updateOffset);
+    return () => {
+      vv.removeEventListener('resize', updateOffset);
+      vv.removeEventListener('scroll', updateOffset);
+    };
   }, []);
 
-  // Live real-time presence for the currently targeted user
-  const { presence: targetPresence, formatted: targetFormatted, isOnline: isTargetOnline } = useUserPresence(targetUser);
+  // Position state (clamped away from Scene Radio & floating cart bubble, persisted in scopedStorage)
+  const [position, setPosition] = useState(() =>
+    readInitialBubblePosition(resolveActiveAuthScopeId())
+  );
 
-  // Position state (clamped to screen & persisted in localStorage)
-  const [position, setPosition] = useState(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const savedPos = localStorage.getItem('nexus_chat_head_position');
-        if (savedPos) {
-          const parsed = JSON.parse(savedPos);
-          if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
-            return {
-              x: Math.max(12, Math.min(window.innerWidth - 74, parsed.x)),
-              y: Math.max(68, Math.min(window.innerHeight - 90, parsed.y)),
-            };
-          }
-        }
-      } catch (_) {}
-      const x = Math.max(16, window.innerWidth - 76);
-      const y = Math.max(80, window.innerHeight - 140);
-      return { x, y };
-    }
-    return { x: 20, y: 100 };
-  });
+  // Re-hydrate scoped dismissed + position preferences whenever active user changes
+  useEffect(() => {
+    if (!currentUserId) return;
+    setIsDismissed(readInitialDismissed(currentUserId));
+    setPosition(readInitialBubblePosition(currentUserId));
+    setActiveScope(resolveActiveWorkspaceScopeFromProfile(readStoredUserProfile(), currentUserId));
+  }, [currentUserId]);
+
+  // Keep activeScope synced when the user switches portals / workspaces
+  useEffect(() => {
+    const syncScope = () => {
+      const prof = readStoredUserProfile();
+      setActiveScope((prev) => {
+        const next = resolveActiveWorkspaceScopeFromProfile(prof, currentUserId);
+        return prev.scopeKey === next.scopeKey ? prev : next;
+      });
+    };
+    window.addEventListener('nexus_core_user_profile_updated', syncScope);
+    window.addEventListener('storage', syncScope);
+    return () => {
+      window.removeEventListener('nexus_core_user_profile_updated', syncScope);
+      window.removeEventListener('storage', syncScope);
+    };
+  }, [currentUserId]);
 
   const [isDragging, setIsDragging] = useState(false);
   const [isOverDismiss, setIsOverDismiss] = useState(false);
@@ -190,6 +550,12 @@ export const FloatingChatHead: React.FC = () => {
   viewModeRef.current = viewMode;
   const targetUserRef = useRef(targetUser);
   targetUserRef.current = targetUser;
+  const activeScopeRef = useRef(activeScope);
+  activeScopeRef.current = activeScope;
+  const effectiveThreadScopeRef = useRef(effectiveThreadScope);
+  effectiveThreadScopeRef.current = effectiveThreadScope;
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
 
   // Keep pushClient aware of whether FloatingChatHead is open and which thread is actively viewed
   useEffect(() => {
@@ -221,32 +587,20 @@ export const FloatingChatHead: React.FC = () => {
     const supabase = getSupabase();
     if (supabase) {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
         if (session?.user?.id) return session.user.id;
-      } catch (e) {}
+      } catch {
+        // fallback below
+      }
     }
 
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const sbKey =
-          localStorage.getItem('nexus_core_auth_token')
-            ? 'nexus_core_auth_token'
-            : Object.keys(localStorage).find(k => k.includes('sb-') && k.includes('-auth-token'));
-        if (sbKey) {
-          const parsed = JSON.parse(localStorage.getItem(sbKey) || '{}');
-          if (parsed?.user?.id) return parsed.user.id;
-        }
-      } catch (e) {}
-      try {
-        const stored = localStorage.getItem('nexus_core_user_profile') || localStorage.getItem('nexus_user');
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed?.id) return parsed.id;
-        }
-      } catch (e) {}
-    }
+    const fromScoped = resolveActiveAuthScopeId();
+    if (fromScoped) return fromScoped;
 
-    let guestId = typeof localStorage !== 'undefined' ? localStorage.getItem('nexus_guest_user_id') : null;
+    let guestId =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('nexus_guest_user_id') : null;
     if (!guestId && typeof localStorage !== 'undefined') {
       guestId = `usr_${Date.now()}`;
       localStorage.setItem('nexus_guest_user_id', guestId);
@@ -266,7 +620,9 @@ export const FloatingChatHead: React.FC = () => {
     const supabase = getSupabase();
     if (!supabase) return;
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user?.id) {
         setCurrentUserId(session.user.id);
       }
@@ -275,166 +631,167 @@ export const FloatingChatHead: React.FC = () => {
     return () => subscription.unsubscribe();
   }, [getEffectiveSenderId]);
 
-  // Load conversations and unread stats from local storage & Supabase
+  // Helper: convert an InboxConversation to FloatingTargetThread preserving all workspace & group fields
+  const conversationToTarget = useCallback(
+    (conv: InboxConversation, scopeOverride?: InboxWorkspaceScope): FloatingTargetThread => {
+      const scope = scopeOverride || activeScopeRef.current;
+      const wsParsed = parseWorkspaceContactId(conv.contactId);
+      const senderWs = scope.workspaceType;
+      const senderEntity = getScopeEntityId(scope) || currentUserId || null;
+      const targetWs = conv.targetWorkspaceType || wsParsed?.workspaceType;
+      const targetEntity = conv.targetEntityId ?? wsParsed?.entityId ?? null;
+      const isGrp = Boolean(conv.isGroup || conv.contactId.startsWith('grp_'));
+
+      return {
+        id: conv.contactId,
+        recipientUserId: conv.recipientUserId || wsParsed?.userId || (isGrp ? undefined : conv.contactId),
+        name: conv.profileName || conv.groupName || 'Direct Signal',
+        avatar_url: conv.avatarUrl || null,
+        roleBadge: conv.roleBadge,
+        isGroup: isGrp,
+        groupId: isGrp ? conv.groupId || conv.contactId : undefined,
+        groupName: isGrp ? conv.groupName || conv.profileName : undefined,
+        members: conv.members,
+        workspaceType: senderWs,
+        bandId: scope.bandId ?? conv.bandId ?? null,
+        promoterId: scope.promoterId ?? conv.promoterId ?? null,
+        senderWorkspaceType: senderWs,
+        senderEntityId: senderEntity,
+        senderBandId: senderWs === 'band' ? scope.bandId ?? null : null,
+        senderPromoterId: senderWs === 'promoter' ? scope.promoterId ?? currentUserId ?? null : null,
+        recipientWorkspaceType: targetWs,
+        recipientEntityId: targetEntity,
+        recipientBandId: conv.targetBandId ?? (targetWs === 'band' ? targetEntity : null),
+        recipientPromoterId: conv.targetPromoterId ?? (targetWs === 'promoter' ? targetEntity : null),
+        isInternalWorkspace: Boolean(conv.isInternalWorkspace || wsParsed),
+      };
+    },
+    [currentUserId]
+  );
+
+  // Re-aggregate conversations from rawRowsRef using the shared InboxTerminal pipeline
+  const rebuildConversationsFromRows = useCallback(
+    (rows: any[], scope: InboxWorkspaceScope, uid: string) => {
+      const profileLookup = buildDirectoryProfileLookup(profileCacheRef.current);
+      const storedProfile = readStoredUserProfile();
+      const myIds = Array.from(
+        new Set(
+          [uid, storedProfile?.id, storedProfile?.email]
+            .filter(Boolean)
+            .map((v) => String(v))
+        )
+      );
+
+      const aggregated = aggregateInboxConversations(rows, myIds, profileLookup, scope);
+      setConversations(aggregated);
+      if (myIds.length > 0 && aggregated.length > 0) {
+        writeCachedConversations(myIds, aggregated, scope.scopeKey);
+      }
+
+      const nextUnreadTotal = aggregated.reduce(
+        (acc, c) => acc + Math.max(0, Number(c.unreadCount ?? c.unread ?? 0)),
+        0
+      );
+      if (nextUnreadTotal > 0) {
+        const explicitlyDismissed =
+          readScopedStorageItem(DISMISSED_STORAGE_BASE, uid) === 'true';
+        if (!explicitlyDismissed) {
+          setIsDismissed(false);
+        }
+      }
+
+      setTargetUser((prev) => {
+        if (prev) return prev;
+        if (aggregated.length > 0) {
+          return conversationToTarget(aggregated[0], scope);
+        }
+        return null;
+      });
+
+      return aggregated;
+    },
+    [conversationToTarget]
+  );
+
+  // Load conversations and unread counts using shared Supabase cache + InboxTerminal conversation cache
   const loadConversations = useCallback(async () => {
-    let currentUserEmail = '';
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const stored = localStorage.getItem('nexus_core_user_profile') || localStorage.getItem('nexus_user');
-        if (stored) {
-          const p = JSON.parse(stored);
-          if (p?.email) currentUserEmail = p.email.toLowerCase().trim();
-        }
-      } catch (e) {}
+    const uid = currentUserId;
+    const scope = activeScopeRef.current;
+    const storedProfile = readStoredUserProfile();
+    const myIds = Array.from(
+      new Set([uid, storedProfile?.id, storedProfile?.email].filter(Boolean).map(String))
+    );
+
+    // Seed immediately from the shared scoped InboxTerminal thread cache while Supabase refreshes
+    if (myIds.length > 0 && conversationsRef.current.length === 0) {
+      const cachedConvs = readCachedConversations(myIds, scope.scopeKey);
+      if (cachedConvs.length > 0) {
+        setConversations(cachedConvs);
+      }
     }
 
-    let loadedList: ConversationItem[] = [];
-    let unreadCount = 0;
-
-    if (currentUserEmail && typeof localStorage !== 'undefined') {
-      try {
-        const saved = localStorage.getItem(`nexus_chats_${currentUserEmail}`);
-        if (saved) {
-          const raw = JSON.parse(saved);
-          if (Array.isArray(raw)) {
-            loadedList = raw.map((c: any) => {
-              const unread = c.unread || 0;
-              unreadCount += unread;
-              const rawLast = c.messages && c.messages.length > 0 ? c.messages[c.messages.length - 1] : null;
-              const lastMsg = rawLast
-                ? getDisplayPreviewForMessage({ message: rawLast.text || rawLast.message || '' }).preview
-                : 'No messages yet';
-              const lastTime = rawLast?.time || '';
-              return {
-                id: c.id,
-                name: c.name || 'Anonymous User',
-                avatar: c.avatar || null,
-                role: c.role || 'User',
-                lastMessage: lastMsg,
-                time: lastTime,
-                unread,
-              };
-            });
-          }
-        }
-      } catch (e) {}
-    }
-
-    // Also check Supabase unread counts via shared nexus_chats cache (no duplicate HEAD query)
     const supabase = getSupabase();
-    if (supabase && currentUserId && isValidUUID(currentUserId)) {
-      try {
-        const cacheKey = `nexus_chats:user:${currentUserId.toLowerCase()}:50`;
-        const cachedMsgs = getCachedSupabaseValue<any[]>(cacheKey);
-        const recentMsgs =
-          cachedMsgs ??
-          (isEgressCircuitBreakerActive()
-            ? []
-            : await fetchCachedUserNexusChats(supabase, [currentUserId], { limit: 50 }));
+    if (!supabase || !uid || !isValidUuid(uid)) return;
 
-        if (Array.isArray(recentMsgs) && recentMsgs.length > 0) {
-          const remoteUnread = recentMsgs.filter(
-            (m: any) =>
-              m.sender_id !== currentUserId &&
-              (m.receiver_id === currentUserId || m.recipient_id === currentUserId) &&
-              (m.is_read === false || m.is_read === null)
-          ).length;
-          unreadCount = Math.max(unreadCount, remoteUnread);
+    try {
+      const cacheKey = `nexus_chats:user:${uid.toLowerCase()}:50`;
+      const cachedMsgs = getCachedSupabaseValue<any[]>(cacheKey);
+      const recentMsgs =
+        cachedMsgs ??
+        (isEgressCircuitBreakerActive()
+          ? []
+          : await fetchCachedUserNexusChats(supabase, [uid], { limit: 50 }));
 
-          // If loadedList is empty and chat head is actively opened, hydrate conversations from recentMsgs
-          if (isOpen && loadedList.length === 0) {
-            const partnerIds = new Set<string>();
-            recentMsgs.forEach((m: any) => {
-              const partner = m.sender_id === currentUserId ? (m.receiver_id || m.recipient_id) : m.sender_id;
-              if (partner && partner !== currentUserId) partnerIds.add(partner);
-            });
+      if (!Array.isArray(recentMsgs)) return;
+      rawRowsRef.current = recentMsgs;
 
-            if (partnerIds.size > 0) {
-              const cachedDir = getCachedSupabaseValue<any[]>('profiles:dir:');
-              const profileMap = new Map<string, any>();
-              const missingPartnerIds: string[] = [];
+      // Resolve any missing partner profiles once via cached directory before hitting Supabase
+      const lookup = buildDirectoryProfileLookup(profileCacheRef.current);
+      const missingPartnerIds: string[] = [];
+      const seenPartners = new Set<string>();
 
-              partnerIds.forEach((pid) => {
-                const found = cachedDir?.find((p: any) => p.id === pid);
-                if (found) {
-                  profileMap.set(pid, found);
-                } else {
-                  missingPartnerIds.push(pid);
-                }
-              });
-
-              if (missingPartnerIds.length > 0 && !isEgressCircuitBreakerActive()) {
-                const { data: partnerProfiles } = await supabase
-                  .from('profiles')
-                  .select('id, full_name, console_handle, email, avatar_url, account_type')
-                  .in('id', missingPartnerIds);
-                partnerProfiles?.forEach((p: any) => profileMap.set(p.id, p));
-              }
-
-              const newItems: ConversationItem[] = [];
-              partnerIds.forEach((pid) => {
-                const prof = profileMap.get(pid);
-                const msgsWithPartner = recentMsgs.filter(
-                  (m: any) =>
-                    (m.sender_id === pid && (m.receiver_id === currentUserId || m.recipient_id === currentUserId)) ||
-                    (m.sender_id === currentUserId && (m.receiver_id === pid || m.recipient_id === pid))
-                );
-                const lastM = msgsWithPartner[0];
-                const unreadInThread = msgsWithPartner.filter(
-                  (m: any) => m.sender_id === pid && (m.is_read === false || m.is_read === null)
-                ).length;
-
-                const displayMeta = lastM ? getDisplayPreviewForMessage(lastM) : null;
-                newItems.push({
-                  id: pid,
-                  name: prof?.full_name || prof?.console_handle || 'Direct Signal',
-                  avatar: prof?.avatar_url || null,
-                  role: prof?.account_type || 'User',
-                  lastMessage: displayMeta ? displayMeta.preview : '',
-                  time: lastM ? new Date(lastM.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
-                  unread: unreadInThread,
-                });
-              });
-
-              if (newItems.length > 0) {
-                loadedList = newItems;
-              }
-            }
+      for (const row of recentMsgs) {
+        if (!doesRowMatchInboxScope(row, scope)) continue;
+        const parsed = parseChatMessagePayload(row);
+        if (parsed.reactionUpdate) continue;
+        if (parsed.group) continue;
+        const candidates = [row.sender_id, row.receiver_id, row.recipient_id];
+        for (const cand of candidates) {
+          const cid = cand ? String(cand).trim() : '';
+          if (!cid || !isValidUuid(cid) || seenPartners.has(cid.toLowerCase())) continue;
+          seenPartners.add(cid.toLowerCase());
+          if (!lookup.has(cid) && !lookup.has(cid.toLowerCase())) {
+            missingPartnerIds.push(cid);
           }
         }
-      } catch (err) {
-        console.warn('Error hydrating conversations in FloatingChatHead:', err);
       }
+
+      if (missingPartnerIds.length > 0 && !isEgressCircuitBreakerActive()) {
+        const { data: partnerProfiles } = await supabase
+          .from('profiles')
+          .select('id, full_name, console_handle, email, avatar_url, account_type, promoter_metadata, creative_metadata, label_metadata')
+          .in('id', missingPartnerIds.slice(0, 40));
+        if (Array.isArray(partnerProfiles)) {
+          partnerProfiles.forEach((p: any) => {
+            if (p?.id) {
+              profileCacheRef.current.set(String(p.id), p);
+              profileCacheRef.current.set(String(p.id).toLowerCase(), p);
+            }
+          });
+        }
+      }
+
+      rebuildConversationsFromRows(recentMsgs, scope, uid);
+    } catch (err) {
+      console.warn('[FloatingChatHead] Error hydrating conversations:', err);
     }
+  }, [currentUserId, rebuildConversationsFromRows]);
 
-    setConversations(loadedList);
-    setTotalUnreadCount(unreadCount);
-
-    if (unreadCount > 0) {
-      // Respect user dismissal: only auto-show if user has NOT explicitly dismissed the chat head
-      const isExplicitlyDismissed = typeof localStorage !== 'undefined' && localStorage.getItem('nexus_chat_head_dismissed') === 'true';
-      if (!isExplicitlyDismissed) {
-        setIsDismissed(false);
-      }
-    }
-
-    // If no targetUser is selected yet, default targetUser to the most recent conversation if present
-    setTargetUser((prev) => {
-      if (prev) return prev;
-      if (loadedList.length > 0) {
-        return {
-          id: loadedList[0].id,
-          name: loadedList[0].name,
-          avatar_url: loadedList[0].avatar,
-        };
-      }
-      return null;
-    });
-  }, [currentUserId, isOpen]);
-
+  // Listen to shared cross-component Inbox events
   useEffect(() => {
     loadConversations();
     let syncTimer: ReturnType<typeof setTimeout> | null = null;
+
     const handleSync = () => {
       invalidateSupabaseQueryCache('nexus_chats:user:');
       if (syncTimer) clearTimeout(syncTimer);
@@ -443,26 +800,30 @@ export const FloatingChatHead: React.FC = () => {
         loadConversations();
       }, 300);
     };
+
     const handleChatRead = (e: Event) => {
-      const chatId = (e as CustomEvent)?.detail?.chatId;
+      const detail = (e as CustomEvent)?.detail || {};
+      const chatId = detail.chatId;
       if (!chatId) return;
       const needle = String(chatId).toLowerCase();
-      setConversations((prev) => {
-        let nextTotal = 0;
-        const next = prev.map((c) => {
-          const matches = c.id.toLowerCase() === needle || c.name.toLowerCase() === needle;
-          const nextUnread = matches ? 0 : (c.unread || 0);
-          nextTotal += nextUnread;
-          return matches ? { ...c, unread: 0 } : c;
-        });
-        setTotalUnreadCount(nextTotal);
-        return next;
-      });
+
+      setConversations((prev) =>
+        prev.map((c) => {
+          const matches =
+            c.contactId.toLowerCase() === needle ||
+            (c.groupId && c.groupId.toLowerCase() === needle) ||
+            c.profileName.toLowerCase() === needle;
+          return matches ? { ...c, unread: 0, unreadCount: 0, isRead: true } : c;
+        })
+      );
     };
+
     const handleAllRead = () => {
-      setConversations((prev) => prev.map((c) => ({ ...c, unread: 0 })));
-      setTotalUnreadCount(0);
+      setConversations((prev) =>
+        prev.map((c) => ({ ...c, unread: 0, unreadCount: 0, isRead: true }))
+      );
     };
+
     window.addEventListener('nexus_chats_updated', handleSync);
     window.addEventListener('nexus_chat_read', handleChatRead);
     window.addEventListener('nexus_all_read', handleAllRead);
@@ -472,7 +833,7 @@ export const FloatingChatHead: React.FC = () => {
       window.removeEventListener('nexus_chat_read', handleChatRead);
       window.removeEventListener('nexus_all_read', handleAllRead);
     };
-  }, [loadConversations]);
+  }, [loadConversations, activeScope.scopeKey]);
 
   // Keep position clamped on window resize
   useEffect(() => {
@@ -500,13 +861,11 @@ export const FloatingChatHead: React.FC = () => {
       const rawX = dragStartPos.current.startLeft + deltaX;
       const rawY = dragStartPos.current.startTop + deltaY;
 
-      // Clamp to screen bounds
       const clampedX = Math.max(10, Math.min(window.innerWidth - 74, rawX));
       const clampedY = Math.max(60, Math.min(window.innerHeight - 74, rawY));
 
       setPosition({ x: clampedX, y: clampedY });
 
-      // Check distance to dismiss area at bottom center
       const dismissX = window.innerWidth / 2;
       const dismissY = window.innerHeight - 70;
       const distToDismiss = Math.hypot(clampedX + 28 - dismissX, clampedY + 28 - dismissY);
@@ -523,14 +882,12 @@ export const FloatingChatHead: React.FC = () => {
         return;
       }
 
-      // Snap horizontally to the nearest screen edge so the bubble stays docked cleanly
       setPosition((prev) => {
         const midpoint = window.innerWidth / 2;
         const snappedX = prev.x + 28 < midpoint ? 16 : Math.max(16, window.innerWidth - 72);
         const nextPos = { x: snappedX, y: prev.y };
-        try {
-          localStorage.setItem('nexus_chat_head_position', JSON.stringify(nextPos));
-        } catch (_) {}
+        const scopeUid = currentUserId || resolveActiveAuthScopeId();
+        writeScopedStorageItem(POSITION_STORAGE_BASE, scopeUid, JSON.stringify(nextPos));
         return nextPos;
       });
     };
@@ -544,218 +901,285 @@ export const FloatingChatHead: React.FC = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [isDragging, isOverDismiss, handleDismissChatHead]);
+  }, [isDragging, isOverDismiss, handleDismissChatHead, currentUserId]);
 
   // Mark all chats & notifications as read
   const handleMarkAllRead = useCallback(async () => {
-    setTotalUnreadCount(0);
-    setConversations((prev) => prev.map((c) => ({ ...c, unread: 0 })));
+    setConversations((prev) =>
+      prev.map((c) => ({ ...c, unread: 0, unreadCount: 0, isRead: true }))
+    );
     setMessages((prev) => prev.map((m) => ({ ...m, is_read: true })));
+    rawRowsRef.current = rawRowsRef.current.map((r) => ({ ...r, is_read: true }));
 
-    if (typeof localStorage !== 'undefined') {
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith('nexus_chats_')) {
-            const val = localStorage.getItem(key);
-            if (val) {
-              const list = JSON.parse(val);
-              if (Array.isArray(list)) {
-                const updated = list.map((item: any) => ({
-                  ...item,
-                  unread: 0,
-                  isRead: true,
-                  is_read: true,
-                  messages: Array.isArray(item.messages)
-                    ? item.messages.map((m: any) => ({ ...m, is_read: true, read: true }))
-                    : item.messages,
-                }));
-                localStorage.setItem(key, JSON.stringify(updated));
-              }
-            }
-          }
-        }
-      } catch (e) {}
-    }
-
-    const supabase = getSupabase();
-    if (supabase && currentUserId) {
-      try {
-        await supabase.rpc('mark_all_chats_and_notifications_read', {
-          p_profile_id: currentUserId,
-        });
-      } catch (e) {}
-    }
-
-    await handleMarkAllAsRead(currentUserId || undefined);
-
-    window.dispatchEvent(new CustomEvent('nexus_all_read'));
-    window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+    const stored = readStoredUserProfile();
+    await handleMarkAllAsRead(currentUserId || undefined, undefined, {
+      scopeKey: activeScopeRef.current.scopeKey,
+      userEmail: stored?.email || null,
+    });
   }, [currentUserId]);
 
-  // Mark chat as read
-  const handleMarkThreadRead = useCallback(async (partnerId: string) => {
-    if (!partnerId) return;
+  // Mark a single thread (1:1 UUID, grp_*, or ws::*) as read cleanly
+  const handleMarkThreadRead = useCallback(
+    async (threadId: string, explicitMessageIds?: string[]) => {
+      if (!threadId) return;
+      const needle = String(threadId).toLowerCase();
+      const scope = effectiveThreadScopeRef.current || activeScopeRef.current;
 
-    setMessages((prev) =>
-      prev.map((msg) =>
-        msg.sender_id === partnerId || msg.receiver_id === partnerId
-          ? { ...msg, is_read: true }
-          : msg
-      )
-    );
-
-    setConversations((prev) =>
-      prev.map((c) =>
-        c.id === partnerId || c.name?.toLowerCase() === partnerId.toLowerCase()
-          ? { ...c, unread: 0 }
-          : c
-      )
-    );
-
-    setTotalUnreadCount((prev) => {
-      const remaining = conversations.reduce((acc, c) => {
-        if (c.id === partnerId || c.name?.toLowerCase() === partnerId.toLowerCase()) return acc;
-        return acc + (c.unread || 0);
-      }, 0);
-      return Math.max(0, remaining);
-    });
-
-    // Resolve partner details (UUID and Email) for resilient matching
-    let partnerEmail = partnerId.includes('@') ? partnerId.toLowerCase().trim() : '';
-    let partnerUuid = isValidUUID(partnerId) ? partnerId : '';
-
-    const supabase = getSupabase();
-    if (supabase && (!partnerEmail || !partnerUuid)) {
-      try {
-        const queryCol = partnerEmail ? 'email' : (isValidUUID(partnerId) ? 'id' : 'console_handle');
-        const queryVal = partnerEmail || partnerId;
-        const { data: pData } = await supabase
-          .from('profiles')
-          .select('id, email')
-          .eq(queryCol, queryVal)
-          .maybeSingle();
-
-        if (pData) {
-          if (pData.id) partnerUuid = pData.id;
-          if (pData.email) partnerEmail = pData.email.toLowerCase().trim();
-        }
-      } catch (e) {}
-    }
-
-    // Update local storage unread count across all caches
-    if (typeof localStorage !== 'undefined') {
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith('nexus_chats_')) {
-            const saved = localStorage.getItem(key);
-            if (saved) {
-              const list = JSON.parse(saved);
-              if (Array.isArray(list)) {
-                const updated = list.map((item: any) => {
-                  const isMatch =
-                    item.id === partnerId ||
-                    (partnerUuid && item.id === partnerUuid) ||
-                    (partnerEmail && item.id?.toLowerCase() === partnerEmail) ||
-                    (partnerUuid && item.contactId === partnerUuid) ||
-                    (partnerEmail && item.email?.toLowerCase() === partnerEmail) ||
-                    (item.name && item.name.toLowerCase() === partnerId.toLowerCase());
-
-                  if (isMatch) {
-                    return {
-                      ...item,
-                      unread: 0,
-                      isRead: true,
-                      is_read: true,
-                      messages: Array.isArray(item.messages)
-                        ? item.messages.map((m: any) => ({ ...m, is_read: true, read: true }))
-                        : item.messages,
-                    };
-                  }
-                  return item;
-                });
-                localStorage.setItem(key, JSON.stringify(updated));
-              }
-            }
-          }
-        }
-      } catch (e) {}
-    }
-
-    // markChatAsRead handles RPC + cache invalidation + nexus_chat_read dispatch
-    await markChatAsRead(partnerUuid || partnerId, currentUserId || undefined);
-  }, [currentUserId, conversations]);
-
-  // Open Chat Handler
-  const handleOpenChat = useCallback((threadId?: string) => {
-    const tid = threadId || targetUser?.id;
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('nexus_chat_head_dismissed');
-    }
-    setIsOpen(true);
-    setIsDismissed(false);
-    setViewMode(tid ? 'chat' : 'list');
-    if (tid) {
-      handleMarkThreadRead(tid);
-    }
-  }, [targetUser, handleMarkThreadRead]);
-
-  // Expand current thread into the full-page InboxTerminal view and minimize the floating head
-  const handleExpandToFullInbox = useCallback(() => {
-    setIsOpen(false);
-    window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: 'social' }));
-    if (targetUser?.id) {
-      window.dispatchEvent(
-        new CustomEvent('nexus_open_inbox_thread', {
-          detail: {
-            profile_id: targetUser.id,
-            name: targetUser.name,
-            username: targetUser.name,
-            avatar_url: targetUser.avatar_url,
-            feedTab: 'messages',
-          },
+      setConversations((prev) =>
+        prev.map((c) => {
+          const matches =
+            c.contactId.toLowerCase() === needle ||
+            (c.groupId && c.groupId.toLowerCase() === needle) ||
+            c.profileName.toLowerCase() === needle;
+          return matches ? { ...c, unread: 0, unreadCount: 0, isRead: true } : c;
         })
       );
-    } else {
+
+      setMessages((prev) => prev.map((m) => ({ ...m, is_read: true })));
+
+      const wsMessageIds =
+        explicitMessageIds && explicitMessageIds.length > 0
+          ? explicitMessageIds
+          : threadId.startsWith('ws::')
+            ? threadRawRowsRef.current
+                .filter((r) => !r.is_read && isValidUuid(String(r.id || '')))
+                .map((r) => String(r.id))
+            : undefined;
+
+      const stored = readStoredUserProfile();
+      await markChatAsRead(threadId, currentUserId || undefined, {
+        scopeKey: scope.scopeKey,
+        userEmail: stored?.email || null,
+        messageIds: wsMessageIds,
+      });
+      if (!isRunningInAndroidBubbleWindow()) {
+        clearNativeThreadBubble(threadId);
+      }
+    },
+    [currentUserId]
+  );
+
+  // Open Chat Handler
+  const handleOpenChat = useCallback(
+    (threadId?: string) => {
+      const tid = threadId || targetUser?.id;
+      const scopeUid = currentUserId || resolveActiveAuthScopeId();
+      removeScopedStorageItem(DISMISSED_STORAGE_BASE, scopeUid);
+      setIsOpen(true);
+      setIsDismissed(false);
+      setViewMode(tid ? 'chat' : 'list');
+      if (tid) {
+        handleMarkThreadRead(tid);
+      }
+    },
+    [targetUser?.id, currentUserId, handleMarkThreadRead]
+  );
+
+  // Expand current thread into the matching portal's InboxTerminal view and minimize the floating head
+  const handleExpandToFullInbox = useCallback(() => {
+    const activeTarget = targetUserRef.current;
+    const scope = effectiveThreadScopeRef.current || activeScopeRef.current;
+    const targetWorkspace =
+      activeTarget?.senderWorkspaceType ||
+      activeTarget?.workspaceType ||
+      scope.workspaceType;
+    const portalTab = mapWorkspaceToPortalTab(targetWorkspace);
+
+    const openPayload = activeTarget?.id
+      ? {
+          profile_id: activeTarget.id,
+          recipientUserId: activeTarget.recipientUserId,
+          name: activeTarget.name,
+          username: activeTarget.name,
+          avatar_url: activeTarget.avatar_url,
+          isGroup: Boolean(activeTarget.isGroup || activeTarget.id.startsWith('grp_')),
+          groupId:
+            activeTarget.groupId ||
+            (activeTarget.id.startsWith('grp_') ? activeTarget.id : undefined),
+          members: activeTarget.members,
+          workspaceType: targetWorkspace,
+          bandId: activeTarget.senderBandId ?? activeTarget.bandId ?? scope.bandId ?? null,
+          promoterId:
+            activeTarget.senderPromoterId ?? activeTarget.promoterId ?? scope.promoterId ?? null,
+          senderWorkspaceType: activeTarget.senderWorkspaceType || targetWorkspace,
+          senderEntityId: activeTarget.senderEntityId ?? getScopeEntityId(scope),
+          recipientWorkspaceType: activeTarget.recipientWorkspaceType,
+          recipientEntityId: activeTarget.recipientEntityId ?? null,
+          recipientBandId: activeTarget.recipientBandId ?? null,
+          recipientPromoterId: activeTarget.recipientPromoterId ?? null,
+          isInternalWorkspace: activeTarget.isInternalWorkspace,
+          role: activeTarget.roleBadge,
+          feedTab: 'messages',
+        }
+      : {
+          workspaceType: targetWorkspace,
+          bandId: scope.bandId ?? null,
+          promoterId: scope.promoterId ?? null,
+          feedTab: 'messages',
+        };
+
+    // If running inside Android BubbleChatActivity, hand off directly to MainActivity
+    if (isBubbleWindowMode && expandBubbleWindowToMainApp(openPayload)) {
+      return;
+    }
+
+    setIsOpen(false);
+    window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: portalTab }));
+
+    if (activeTarget?.id) {
+      window.dispatchEvent(
+        new CustomEvent('nexus_open_inbox_thread', { detail: openPayload })
+      );
+      setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent('nexus_open_inbox_thread', { detail: openPayload })
+        );
+      }, 180);
+    } else if (portalTab === 'social') {
       window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'messages' }));
     }
-  }, [targetUser]);
+  }, [isBubbleWindowMode]);
 
-  // Global listeners for nexus_open_chat & nexus_open_chat_thread & auto-minimize when full Inbox opens
+  // Global listeners for nexus_open_chat_thread, legacy nexus_open_chat & auto-minimize when full Inbox opens
   useEffect(() => {
     const handleTrigger = (e: any) => {
       const detail = e.detail || {};
-      const targetId = detail.profile_id || detail.id || detail.targetId || detail.partner_id || detail.user_id;
-      const rawName = String(detail.name || detail.full_name || detail.username || detail.display_name || 'Direct Signal')
+      const targetId =
+        detail.groupId ||
+        detail.profile_id ||
+        detail.id ||
+        detail.targetId ||
+        detail.partner_id ||
+        detail.user_id;
+
+      // Deduplicate burst dual-dispatches (e.g. legacy callers firing both nexus_open_chat and nexus_open_chat_thread)
+      const dedupeKey = `${String(targetId || 'list').toLowerCase()}::${String(
+        detail.recipientWorkspaceType || detail.targetWorkspaceType || detail.workspaceType || ''
+      ).toLowerCase()}`;
+      const now = Date.now();
+      if (
+        lastTriggerRef.current.key === dedupeKey &&
+        now - lastTriggerRef.current.ts < 150
+      ) {
+        return;
+      }
+      lastTriggerRef.current = { key: dedupeKey, ts: now };
+
+      const rawName = String(
+        detail.groupName ||
+          detail.name ||
+          detail.full_name ||
+          detail.username ||
+          detail.display_name ||
+          'Direct Signal'
+      )
         .replace(/^💬\s*Direct Message from\s+/i, '')
         .replace(/^💬\s*New Direct Message/i, '')
         .replace(/^💬\s*/i, '')
         .trim();
       const targetName = rawName || 'Direct Signal';
-      const targetAvatar = detail.avatar_url || detail.avatar || detail.image || detail.thumbnail || null;
+      const targetAvatar =
+        detail.avatar_url || detail.avatar || detail.image || detail.thumbnail || null;
       const initialText = detail.message || detail.initialMessage || detail.text || '';
 
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('nexus_chat_head_dismissed');
-      }
+      const scopeUid = currentUserId || resolveActiveAuthScopeId();
+      removeScopedStorageItem(DISMISSED_STORAGE_BASE, scopeUid);
 
       if (targetId) {
+        const cleanId = String(targetId).trim();
+        const isGroup = Boolean(detail.isGroup || cleanId.startsWith('grp_'));
+        const wsParsed = parseWorkspaceContactId(cleanId);
+        const existingConv = conversationsRef.current.find(
+          (c) => c.contactId.toLowerCase() === cleanId.toLowerCase()
+        );
+        const scope = activeScopeRef.current;
+
+        const senderWs: InboxWorkspaceType | undefined =
+          detail.senderWorkspaceType ||
+          detail.workspaceType ||
+          existingConv?.workspaceType ||
+          scope.workspaceType;
+        const senderBandId =
+          detail.senderBandId ?? detail.bandId ?? existingConv?.bandId ?? (senderWs === 'band' ? scope.bandId ?? null : null);
+        const senderPromoterId =
+          detail.senderPromoterId ??
+          detail.promoterId ??
+          existingConv?.promoterId ??
+          (senderWs === 'promoter' ? scope.promoterId ?? currentUserId ?? null : null);
+        const senderEntityId =
+          detail.senderEntityId ??
+          (senderWs === 'band'
+            ? senderBandId
+            : senderWs === 'promoter'
+              ? senderPromoterId
+              : getScopeEntityId(scope) || currentUserId || null);
+
+        const recipientWs: InboxWorkspaceType | undefined =
+          detail.recipientWorkspaceType ||
+          detail.targetWorkspaceType ||
+          wsParsed?.workspaceType ||
+          existingConv?.targetWorkspaceType;
+        const recipientEntityId =
+          detail.recipientEntityId ??
+          detail.targetEntityId ??
+          wsParsed?.entityId ??
+          existingConv?.targetEntityId ??
+          null;
+        const recipientBandId =
+          detail.recipientBandId ??
+          detail.targetBandId ??
+          existingConv?.targetBandId ??
+          (recipientWs === 'band' ? recipientEntityId : null);
+        const recipientPromoterId =
+          detail.recipientPromoterId ??
+          detail.targetPromoterId ??
+          existingConv?.targetPromoterId ??
+          (recipientWs === 'promoter' ? recipientEntityId : null);
+
         setTargetUser({
-          id: targetId,
+          id: cleanId,
+          recipientUserId:
+            detail.recipientUserId ||
+            wsParsed?.userId ||
+            existingConv?.recipientUserId ||
+            (isGroup ? undefined : cleanId),
           name: targetName,
-          avatar_url: targetAvatar,
+          avatar_url: targetAvatar || existingConv?.avatarUrl || null,
+          roleBadge: detail.roleBadge || detail.role || existingConv?.roleBadge,
+          isGroup,
+          groupId: isGroup ? detail.groupId || cleanId : undefined,
+          groupName: isGroup ? detail.groupName || targetName : undefined,
+          members: Array.isArray(detail.members) ? detail.members : existingConv?.members,
+          workspaceType: senderWs,
+          bandId: senderBandId,
+          promoterId: senderPromoterId,
+          senderWorkspaceType: senderWs,
+          senderEntityId,
+          senderBandId,
+          senderPromoterId,
+          recipientWorkspaceType: recipientWs,
+          recipientEntityId,
+          recipientBandId,
+          recipientPromoterId,
+          isInternalWorkspace: Boolean(
+            detail.isInternalWorkspace || wsParsed || existingConv?.isInternalWorkspace
+          ),
         });
+        if (detail.bubbleMode === true || String(detail.bubbleMode || '') === '1') {
+          setIsBubbleWindowMode(true);
+        }
+        setSendError(null);
         if (initialText) {
           setInputText(initialText);
         }
         setIsDismissed(false);
         setIsOpen(true);
         setViewMode('chat');
-        handleMarkThreadRead(targetId);
+        handleMarkThreadRead(cleanId);
       } else {
         setIsDismissed(false);
         setIsOpen(true);
+        setViewMode('list');
       }
     };
 
@@ -776,9 +1200,47 @@ export const FloatingChatHead: React.FC = () => {
       window.removeEventListener('nexus_open_inbox_thread' as any, handleMinimizeOnInbox as EventListener);
       window.removeEventListener('nexus_inbox_mounted' as any, handleMinimizeOnInbox as EventListener);
     };
-  }, [handleMarkThreadRead]);
+  }, [currentUserId, handleMarkThreadRead]);
 
-  // Global Realtime listener for incoming messages (shared, server-filtered channel)
+  // Helper to rebuild the active thread timeline & reactions map from raw rows
+  const applyActiveThreadRows = useCallback(
+    (rows: any[], target: FloatingTargetThread, scope: InboxWorkspaceScope, uid: string) => {
+      const myIds = [uid];
+      const stored = readStoredUserProfile();
+      if (stored?.id && stored.id !== uid) myIds.push(String(stored.id));
+
+      const isGrp = Boolean(target.isGroup || target.id.startsWith('grp_'));
+      const timelineOpts = isGrp
+        ? { groupId: target.groupId || target.id, myIds, scope }
+        : { contactId: target.id, myIds, scope };
+
+      const hydrated = buildThreadTimeline(rows, timelineOpts);
+      const persistedReactions = extractPersistedReactions(rows, timelineOpts);
+
+      setMessages(hydrated);
+      setReactionsMap(persistedReactions);
+
+      // Hydrate group members if discovered from history envelopes
+      if (isGrp && (!target.members || target.members.length === 0)) {
+        const latestWithMembers = [...hydrated].reverse().find((m) => m.group?.members?.length);
+        if (latestWithMembers?.group?.members) {
+          setTargetUser((prev) =>
+            prev && prev.id === target.id
+              ? {
+                  ...prev,
+                  members: latestWithMembers.group!.members,
+                  groupName: latestWithMembers.group!.groupName || prev.groupName,
+                  name: latestWithMembers.group!.groupName || prev.name,
+                }
+              : prev
+          );
+        }
+      }
+    },
+    []
+  );
+
+  // Global Realtime listener for INSERT, UPDATE, and DELETE on shared channel
   useEffect(() => {
     const supabase = getSupabase();
     if (!currentUserId || !supabase) return;
@@ -786,393 +1248,932 @@ export const FloatingChatHead: React.FC = () => {
     const unsubscribe = subscribeToUserNexusChats(
       currentUserId,
       async (payload) => {
-        if (payload.eventType && payload.eventType !== 'INSERT') return;
-        const newMsg = payload.new as any;
-        if (!newMsg) return;
-        if (
-          (newMsg.receiver_id === currentUserId || newMsg.recipient_id === currentUserId) &&
-          newMsg.sender_id !== currentUserId
-        ) {
-          let senderName = 'New Message';
-          let avatarUrl: string | null = null;
+        const eventType = payload?.eventType;
+        const scope = activeScopeRef.current;
 
-          try {
-            const { data: senderProfile } = await supabase
-              .from('profiles')
-              .select('id, full_name, console_handle, avatar_url')
-              .eq('id', newMsg.sender_id)
-              .maybeSingle();
-
-            if (senderProfile) {
-              const sp = senderProfile as any;
-              senderName = sp.full_name || sp.name || sp.console_handle || 'Direct Signal';
-              avatarUrl = sp.avatar_url || sp.avatar || null;
-            }
-          } catch (err) {}
-
-          // Only auto-show bubble if the user hasn't explicitly dismissed it
-          const isExplicitlyDismissed =
-            typeof localStorage !== 'undefined' &&
-            localStorage.getItem('nexus_chat_head_dismissed') === 'true';
-          if (!isExplicitlyDismissed) {
-            setIsDismissed(false);
+        // 1. Handle DELETE live
+        if (eventType === 'DELETE') {
+          const deletedId = payload?.old?.id;
+          if (!deletedId) return;
+          rawRowsRef.current = rawRowsRef.current.filter((r) => String(r.id) !== String(deletedId));
+          threadRawRowsRef.current = threadRawRowsRef.current.filter(
+            (r) => String(r.id) !== String(deletedId)
+          );
+          rebuildConversationsFromRows(rawRowsRef.current, scope, currentUserId);
+          if (targetUserRef.current) {
+            applyActiveThreadRows(
+              threadRawRowsRef.current,
+              targetUserRef.current,
+              effectiveThreadScopeRef.current || scope,
+              currentUserId
+            );
           }
+          return;
+        }
 
-          const activelyViewingThisSender =
-            isOpenRef.current &&
-            viewModeRef.current === 'chat' &&
-            targetUserRef.current?.id === newMsg.sender_id;
+        const row = payload?.new as any;
+        if (!row) return;
 
-          if (activelyViewingThisSender) {
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === newMsg.id)) return prev;
-              return [
-                ...prev,
-                {
-                  id: newMsg.id,
-                  sender_id: newMsg.sender_id,
-                  receiver_id: newMsg.receiver_id || newMsg.recipient_id,
-                  message: newMsg.message || newMsg.content || '',
-                  created_at: newMsg.created_at || new Date().toISOString(),
-                  is_read: true,
-                },
-              ];
-            });
-            handleMarkThreadRead(newMsg.sender_id);
-          } else {
-            if (!isOpenRef.current || !targetUserRef.current) {
-              setTargetUser({
-                id: newMsg.sender_id,
-                name: senderName,
-                avatar_url: avatarUrl,
-              });
+        // 2. Handle UPDATE live (e.g., remote read receipt synced from InboxTerminal or another device)
+        if (eventType === 'UPDATE') {
+          const idx = rawRowsRef.current.findIndex((r) => String(r.id) === String(row.id));
+          if (idx >= 0) {
+            rawRowsRef.current = rawRowsRef.current.map((r) =>
+              String(r.id) === String(row.id) ? { ...r, ...row } : r
+            );
+            rebuildConversationsFromRows(rawRowsRef.current, scope, currentUserId);
+          }
+          if (threadRawRowsRef.current.some((r) => String(r.id) === String(row.id))) {
+            threadRawRowsRef.current = threadRawRowsRef.current.map((r) =>
+              String(r.id) === String(row.id) ? { ...r, ...row } : r
+            );
+            if (targetUserRef.current) {
+              applyActiveThreadRows(
+                threadRawRowsRef.current,
+                targetUserRef.current,
+                effectiveThreadScopeRef.current || scope,
+                currentUserId
+              );
             }
-            setTotalUnreadCount((c) => c + 1);
-            loadConversations();
+          }
+          return;
+        }
+
+        // 3. Handle INSERT live
+        if (eventType && eventType !== 'INSERT') return;
+
+        const senderLower = String(row.sender_id || '').toLowerCase();
+        const receiverLower = String(row.receiver_id || row.recipient_id || '').toLowerCase();
+        const myLower = currentUserId.toLowerCase();
+        const involvesMe = senderLower === myLower || receiverLower === myLower;
+        if (!involvesMe) return;
+
+        const parsed = parseChatMessagePayload(row);
+        const endpoints = resolveRowWorkspaceEndpoints(row, parsed);
+        const isSelfCrossWs = endpoints.isSameUserCrossWorkspace;
+        const matchesCurrentScope = doesRowMatchInboxScope(row, scope);
+
+        // Merge into shared raw rows cache
+        if (!rawRowsRef.current.some((r) => String(r.id) === String(row.id))) {
+          rawRowsRef.current = [row, ...rawRowsRef.current].slice(0, 120);
+        }
+
+        const isOutboundForScope = isMessageOutboundForScope(
+          row,
+          parsed,
+          new Set([myLower]),
+          scope
+        );
+
+        // Resolve sender profile from cache first (only fall back to DB if completely unknown)
+        const lookup = buildDirectoryProfileLookup(profileCacheRef.current);
+        let senderProfile =
+          lookup.get(String(row.sender_id || '')) || lookup.get(senderLower) || null;
+        if (!senderProfile && isValidUuid(row.sender_id) && !isEgressCircuitBreakerActive()) {
+          try {
+            const { data: sp } = await supabase
+              .from('profiles')
+              .select('id, full_name, console_handle, avatar_url, account_type')
+              .eq('id', row.sender_id)
+              .maybeSingle();
+            if (sp?.id) {
+              senderProfile = sp;
+              profileCacheRef.current.set(String(sp.id), sp);
+              profileCacheRef.current.set(String(sp.id).toLowerCase(), sp);
+            }
+          } catch {
+            // ignore profile lookup error
+          }
+        }
+
+        // Check if this INSERT belongs to the currently open chat thread
+        const activeTarget = targetUserRef.current;
+        const activeThreadScope = effectiveThreadScopeRef.current || scope;
+        const belongsToOpenThread = (() => {
+          if (!activeTarget) return false;
+          if (!doesRowMatchInboxScope(row, activeThreadScope)) return false;
+          if (activeTarget.isGroup || activeTarget.id.startsWith('grp_')) {
+            return Boolean(parsed.group && parsed.group.groupId === (activeTarget.groupId || activeTarget.id));
+          }
+          if (parsed.group) return false;
+          const wsTarget = parseWorkspaceContactId(activeTarget.id);
+          if (wsTarget) {
+            if (!endpoints.hasDualEndpoints || !endpoints.sender || !endpoints.recipient) return false;
+            const sentToTarget =
+              doesEndpointMatchScope(endpoints.sender, activeThreadScope) &&
+              endpoints.recipient.scopeKey.toLowerCase() === wsTarget.scopeKey.toLowerCase();
+            const receivedFromTarget =
+              doesEndpointMatchScope(endpoints.recipient, activeThreadScope) &&
+              endpoints.sender.scopeKey.toLowerCase() === wsTarget.scopeKey.toLowerCase();
+            return sentToTarget || receivedFromTarget;
+          }
+          if (isSelfCrossWs) return false;
+          const partnerLower = activeTarget.id.toLowerCase();
+          return senderLower === partnerLower || receiverLower === partnerLower;
+        })();
+
+        if (belongsToOpenThread && activeTarget) {
+          const isActivelyViewing = isOpenRef.current && viewModeRef.current === 'chat';
+          const rowForThread =
+            isActivelyViewing && !isOutboundForScope && !parsed.reactionUpdate
+              ? { ...row, is_read: true }
+              : row;
+
+          if (!threadRawRowsRef.current.some((r) => String(r.id) === String(row.id))) {
+            threadRawRowsRef.current = [...threadRawRowsRef.current, rowForThread];
+          }
+          applyActiveThreadRows(
+            threadRawRowsRef.current,
+            activeTarget,
+            activeThreadScope,
+            currentUserId
+          );
+
+          if (isActivelyViewing && !isOutboundForScope && !parsed.reactionUpdate) {
+            rawRowsRef.current = rawRowsRef.current.map((r) =>
+              String(r.id) === String(row.id) ? { ...r, is_read: true } : r
+            );
+            handleMarkThreadRead(
+              activeTarget.id,
+              row.id ? [String(row.id)] : undefined
+            );
+          }
+        }
+
+        // Reaction envelopes never bump unread badges or auto-pop the bubble
+        if (parsed.reactionUpdate) {
+          return;
+        }
+
+        // Re-aggregate conversations purely from rawRowsRef so unread counts stay exact
+        if (matchesCurrentScope) {
+          const updatedConvs = rebuildConversationsFromRows(
+            rawRowsRef.current,
+            scope,
+            currentUserId
+          );
+
+          const isIncomingForThisScope = !isOutboundForScope;
+          if (isIncomingForThisScope) {
+            const explicitlyDismissed =
+              readScopedStorageItem(DISMISSED_STORAGE_BASE, currentUserId) === 'true';
+            if (!explicitlyDismissed) {
+              setIsDismissed(false);
+            }
+
+            if (!isOpenRef.current || !targetUserRef.current) {
+              // Preserve full workspace & group metadata when auto-targeting incoming thread
+              const incomingContactId = parsed.group
+                ? parsed.group.groupId
+                : isSelfCrossWs && endpoints.sender
+                  ? buildWorkspaceContactId(
+                      endpoints.sender.workspaceType,
+                      endpoints.sender.entityId,
+                      String(row.sender_id)
+                    )
+                  : String(row.sender_id);
+
+              const matchedConv = updatedConvs.find(
+                (c) => c.contactId.toLowerCase() === incomingContactId.toLowerCase()
+              );
+              if (matchedConv) {
+                setTargetUser(conversationToTarget(matchedConv, scope));
+              } else {
+                const displayName = parsed.group
+                  ? parsed.group.groupName || 'Group Chat'
+                  : resolveInboxDisplayName(senderProfile, parsed.senderName, row.sender_id);
+                setTargetUser({
+                  id: incomingContactId,
+                  recipientUserId: parsed.group ? undefined : String(row.sender_id),
+                  name: displayName,
+                  avatar_url: parsed.senderAvatar || senderProfile?.avatar_url || null,
+                  isGroup: Boolean(parsed.group),
+                  groupId: parsed.group?.groupId,
+                  groupName: parsed.group?.groupName,
+                  members: parsed.group?.members,
+                  workspaceType: scope.workspaceType,
+                  bandId: scope.bandId ?? null,
+                  promoterId: scope.promoterId ?? null,
+                  senderWorkspaceType: scope.workspaceType,
+                  senderEntityId: getScopeEntityId(scope) || currentUserId,
+                  senderBandId: scope.workspaceType === 'band' ? scope.bandId ?? null : null,
+                  senderPromoterId: scope.workspaceType === 'promoter' ? scope.promoterId ?? currentUserId : null,
+                  recipientWorkspaceType: endpoints.sender?.workspaceType,
+                  recipientEntityId: endpoints.sender?.entityId ?? null,
+                  recipientBandId:
+                    endpoints.sender?.workspaceType === 'band' ? endpoints.sender.entityId : null,
+                  recipientPromoterId:
+                    endpoints.sender?.workspaceType === 'promoter' ? endpoints.sender.entityId : null,
+                  isInternalWorkspace: isSelfCrossWs,
+                });
+              }
+            }
           }
         }
       },
-      'INSERT'
+      '*'
     );
 
     return () => {
       unsubscribe();
     };
-  }, [currentUserId, handleMarkThreadRead, loadConversations]);
+  }, [
+    currentUserId,
+    handleMarkThreadRead,
+    rebuildConversationsFromRows,
+    applyActiveThreadRows,
+    conversationToTarget,
+  ]);
 
-  // Fetch conversation history when targetUser changes
+  // Fetch conversation history when targetUser changes (supports 1:1 UUID, grp_*, and ws::* cross-workspace threads)
   useEffect(() => {
-    if (!targetUser?.id) return;
+    if (!targetUser?.id || !currentUserId) return;
+    let cancelled = false;
 
-    let localMsgs: ChatMessage[] = [];
-    let currentUserEmail = '';
+    const target = targetUser;
+    const scope = effectiveThreadScope;
+    const isGrp = Boolean(target.isGroup || target.id.startsWith('grp_'));
 
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const stored = localStorage.getItem('nexus_core_user_profile') || localStorage.getItem('nexus_user');
-        if (stored) {
-          const p = JSON.parse(stored);
-          if (p?.email) currentUserEmail = p.email.toLowerCase().trim();
-        }
-        if (currentUserEmail) {
-          const saved = localStorage.getItem(`nexus_chats_${currentUserEmail}`);
-          if (saved) {
-            const chatList = JSON.parse(saved);
-            const thread = chatList.find((c: any) =>
-              c.id === targetUser.id ||
-              c.id?.toLowerCase() === targetUser.id?.toLowerCase() ||
-              c.name?.toLowerCase() === targetUser.name?.toLowerCase()
-            );
-            if (thread?.messages) {
-              localMsgs = thread.messages.map((m: any) => ({
-                id: m.id,
-                sender_id: m.sender === 'user' ? (currentUserId || 'me') : targetUser.id,
-                receiver_id: m.sender === 'user' ? targetUser.id : (currentUserId || 'me'),
-                message: m.text || m.message,
-                created_at: m.rawTime ? new Date(m.rawTime).toISOString() : new Date().toISOString(),
-                is_read: true,
-              }));
-            }
-          }
-        }
-      } catch (e) {}
+    // Immediately show any matching rows already in memory so switching threads feels instant
+    if (rawRowsRef.current.length > 0) {
+      threadRawRowsRef.current = rawRowsRef.current;
+      applyActiveThreadRows(rawRowsRef.current, target, scope, currentUserId);
     }
 
     const fetchSupabaseHistory = async () => {
       const supabase = getSupabase();
-      let remoteMsgs: ChatMessage[] = [];
+      if (!supabase || !isValidUuid(currentUserId)) return;
 
-      if (supabase && currentUserId && targetUser.id && isValidUUID(currentUserId) && isValidUUID(targetUser.id)) {
-        try {
-          const { data, error } = await supabase
-            .from('nexus_chats')
-            .select('id, sender_id, receiver_id, recipient_id, message, content, is_read, created_at')
-            .or(`and(sender_id.eq.${currentUserId},receiver_id.eq.${targetUser.id}),and(sender_id.eq.${targetUser.id},receiver_id.eq.${currentUserId}),and(sender_id.eq.${currentUserId},recipient_id.eq.${targetUser.id}),and(sender_id.eq.${targetUser.id},recipient_id.eq.${currentUserId})`)
-            .order('created_at', { ascending: false })
-            .limit(50);
-
-          if (!error && data) {
-            remoteMsgs = data.slice().reverse().map((d: any) => ({
-              id: d.id,
-              sender_id: d.sender_id,
-              receiver_id: d.receiver_id || d.recipient_id,
-              message: d.message || d.content,
-              created_at: d.created_at,
-              is_read: d.is_read
-            }));
+      let remoteRows: any[] = [];
+      try {
+        if (isGrp) {
+          const safeGroupId = String(target.groupId || target.id).replace(/[%_\\"']/g, '');
+          if (safeGroupId) {
+            const { data, error } = await supabase
+              .from('nexus_chats')
+              .select(NEXUS_CHAT_LIST_COLUMNS)
+              .ilike('message', `%"groupId":"${safeGroupId}"%`)
+              .or(
+                `sender_id.eq.${currentUserId},receiver_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`
+              )
+              .order('created_at', { ascending: false })
+              .limit(80);
+            if (!error && Array.isArray(data)) {
+              remoteRows = data;
+            }
           }
-        } catch (e) {}
+        } else {
+          const directPartnerUid =
+            target.recipientUserId || extractDirectUserId(target.id);
+          if (isValidUuid(directPartnerUid)) {
+            const { data, error } = await supabase
+              .from('nexus_chats')
+              .select(NEXUS_CHAT_LIST_COLUMNS)
+              .or(
+                `and(sender_id.eq.${currentUserId},receiver_id.eq.${directPartnerUid}),and(sender_id.eq.${directPartnerUid},receiver_id.eq.${currentUserId}),and(sender_id.eq.${currentUserId},recipient_id.eq.${directPartnerUid}),and(sender_id.eq.${directPartnerUid},recipient_id.eq.${currentUserId})`
+              )
+              .order('created_at', { ascending: false })
+              .limit(80);
+            if (!error && Array.isArray(data)) {
+              remoteRows = data;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[FloatingChatHead] History fetch warning:', err);
       }
 
-      const combined = [...localMsgs];
-      remoteMsgs.forEach((rm) => {
-        if (!combined.some((lm) => lm.id === rm.id || lm.message === rm.message)) {
-          combined.push(rm);
-        }
-      });
+      if (cancelled) return;
 
-      setMessages(combined);
+      // Merge fetched rows with any in-memory rows (deduped by id)
+      const mergedMap = new Map<string, any>();
+      [...rawRowsRef.current, ...remoteRows].forEach((r) => {
+        if (r?.id) mergedMap.set(String(r.id), r);
+      });
+      const mergedRows = Array.from(mergedMap.values());
+      threadRawRowsRef.current = mergedRows;
+      applyActiveThreadRows(mergedRows, target, scope, currentUserId);
     };
 
     fetchSupabaseHistory();
-  }, [targetUser, currentUserId]);
 
-  // Send Message Handler
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inputText.trim() || !targetUser?.id) return;
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUser, currentUserId, effectiveThreadScope, applyActiveThreadRows]);
 
-    const text = inputText.trim();
-    if (text.includes('data:image/')) {
-      return;
-    }
-    setInputText('');
+  // Core send dispatcher (shared by quick text input and interactive TourOfferCard accept/counter)
+  const dispatchMessage = useCallback(
+    async (opts: { text: string; offerCard?: OfferCardPayload }) => {
+      const target = targetUserRef.current;
+      if (sendingRef.current || !target?.id) return false;
+      const text = String(opts.text || '').trim();
+      if (!text && !opts.offerCard) return false;
 
-    const supabase = getSupabase();
-    const senderId = currentUserId || (await getEffectiveSenderId());
+      if (text.includes('data:image/') || text.includes('data:audio/')) {
+        setSendError('Inline media payloads are not supported here.');
+        return false;
+      }
 
-    let currentUserEmail = '';
-    let currentUserProfileId = senderId;
-    if (typeof localStorage !== 'undefined') {
+      sendingRef.current = true;
+      setIsSending(true);
+      setSendError(null);
+
+      const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const nowIso = new Date().toISOString();
+      const scope = effectiveThreadScopeRef.current || activeScopeRef.current;
+      const storedProfile = readStoredUserProfile();
+      const senderId = currentUserId || (await getEffectiveSenderId());
+      const currentUserEmail = String(storedProfile?.email || '').toLowerCase().trim();
+      const senderDisplayName = resolveInboxDisplayName(storedProfile, null, senderId);
+      const senderAvatar = storedProfile?.avatar_url || storedProfile?.avatar || undefined;
+
+      const isGrp = Boolean(target.isGroup || target.id.startsWith('grp_'));
+
+      // Optimistic bubble append
+      const optimisticMsg: HydratedThreadMessage = {
+        id: tempId,
+        sender_id: senderId,
+        receiver_id: target.recipientUserId || extractDirectUserId(target.id),
+        created_at: nowIso,
+        is_read: true,
+        textContent: text,
+        offerCard: opts.offerCard,
+        senderName: senderDisplayName,
+        senderAvatar,
+        workspaceType: scope.workspaceType,
+        bandId: scope.bandId ?? null,
+        senderWorkspaceType: scope.workspaceType,
+        senderEntityId: getScopeEntityId(scope) || senderId,
+        senderBandId: scope.workspaceType === 'band' ? scope.bandId ?? null : null,
+        senderPromoterId:
+          scope.workspaceType === 'promoter' ? scope.promoterId ?? senderId : null,
+        recipientWorkspaceType: target.recipientWorkspaceType,
+        recipientEntityId: target.recipientEntityId ?? null,
+        recipientBandId: target.recipientBandId ?? null,
+        recipientPromoterId: target.recipientPromoterId ?? null,
+        deliveryStatus: 'sending',
+        isSystemEvent: false,
+        raw: {
+          id: tempId,
+          sender_id: senderId,
+          receiver_id: target.recipientUserId || extractDirectUserId(target.id),
+          created_at: nowIso,
+          is_read: true,
+        },
+      };
+      setMessages((prev) => [...prev, optimisticMsg]);
+
       try {
-        const stored = localStorage.getItem('nexus_core_user_profile') || localStorage.getItem('nexus_user');
-        if (stored) {
-          const p = JSON.parse(stored);
-          if (p?.email) currentUserEmail = p.email.toLowerCase().trim();
-          if (p?.id) currentUserProfileId = p.id;
+        const supabase = getSupabase();
+
+        // GROUP THREAD SEND PATH ([[NX_GROUP_V1]] -> /api/social/group-dm with Supabase fallback)
+        if (isGrp) {
+          const groupId = target.groupId || target.id;
+          const groupName = target.groupName || target.name || 'Group Thread';
+          const members: GroupMember[] =
+            target.members && target.members.length > 0
+              ? target.members
+              : conversationsRef.current.find((c) => c.contactId === groupId)?.members || [];
+
+          const recipientIds = Array.from(
+            new Set(
+              members
+                .map((m) => String(m.id || '').trim())
+                .filter((id) => Boolean(id) && id.toLowerCase() !== senderId.toLowerCase())
+            )
+          );
+
+          if (recipientIds.length === 0) {
+            setMessages((prev) => prev.filter((m) => m.id !== tempId));
+            setSendError('No group recipients found for this thread.');
+            return false;
+          }
+
+          const clientMsgId = createClientMsgId();
+          const encodedGroupPayload = encodeGroupMessagePayload({
+            v: 1,
+            groupId,
+            groupName,
+            members,
+            msgId: clientMsgId,
+            senderName: senderDisplayName,
+            senderAvatar,
+            text,
+            offerCard: opts.offerCard,
+            workspaceType: scope.workspaceType,
+            bandId: scope.bandId ?? null,
+            promoterId: scope.promoterId ?? null,
+          });
+
+          let delivered = false;
+          let persistedId: string | null = null;
+          let deliveryError = '';
+
+          try {
+            const accessToken = await getSupabaseAccessToken();
+            if (accessToken) {
+              const apiRes = await authFetch('/api/social/group-dm', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  groupId,
+                  groupName,
+                  recipientIds,
+                  encodedPayload: encodedGroupPayload,
+                  previewText: text || (opts.offerCard ? `📋 ${opts.offerCard.title}` : 'New group message'),
+                  senderId,
+                  senderName: senderDisplayName,
+                  workspaceType: scope.workspaceType,
+                  bandId: scope.bandId ?? null,
+                  promoterId: scope.promoterId ?? null,
+                }),
+              });
+              if (apiRes.ok) {
+                const json = await apiRes.json().catch(() => null);
+                persistedId = json?.messages?.[0]?.id ? String(json.messages[0].id) : null;
+                delivered = true;
+              } else {
+                const errJson = await apiRes.json().catch(() => null);
+                deliveryError = errJson?.error || `Server error (${apiRes.status})`;
+              }
+            }
+          } catch (err: any) {
+            deliveryError = err?.message || 'Network error';
+          }
+
+          if (!delivered && supabase) {
+            try {
+              const fanoutRows = recipientIds.map((rid) => ({
+                sender_id: senderId,
+                receiver_id: rid,
+                recipient_id: rid,
+                message: encodedGroupPayload,
+                content: encodedGroupPayload,
+                is_read: false,
+                created_at: nowIso,
+              }));
+              const { data: insertedRows, error: fanErr } = await supabase
+                .from('nexus_chats')
+                .insert(fanoutRows)
+                .select('id');
+              if (fanErr) {
+                deliveryError = fanErr.message || deliveryError;
+              } else {
+                delivered = true;
+                persistedId = insertedRows?.[0]?.id ? String(insertedRows[0].id) : null;
+              }
+            } catch (err: any) {
+              deliveryError = err?.message || deliveryError;
+            }
+          }
+
+          if (!delivered) {
+            setMessages((prev) => prev.filter((m) => m.id !== tempId));
+            setSendError(deliveryError || 'Group message failed to send.');
+            return false;
+          }
+
+          if (persistedId) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempId ? { ...m, id: persistedId!, deliveryStatus: 'sent' } : m
+              )
+            );
+          } else {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === tempId ? { ...m, deliveryStatus: 'sent' } : m))
+            );
+          }
+
+          invalidateSupabaseQueryCache('nexus_chats:user:');
+          window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+          return true;
         }
-      } catch (e) {}
-    }
 
-    let resolvedRecipientId = targetUser.id;
-    let recipientEmail = targetUser.id.includes('@') ? targetUser.id.toLowerCase().trim() : '';
+        // 1:1 & CROSS-WORKSPACE DM SEND PATH
+        const wsParsed = parseWorkspaceContactId(target.id);
+        let resolvedRecipientId =
+          target.recipientUserId || wsParsed?.userId || extractDirectUserId(target.id);
+        let recipientEmail = resolvedRecipientId.includes('@')
+          ? resolvedRecipientId.toLowerCase().trim()
+          : '';
 
-    if (supabase && targetUser.id) {
-      try {
-        const filterParts: string[] = [];
-        if (isValidUUID(targetUser.id)) filterParts.push(`id.eq.${targetUser.id}`);
-        if (targetUser.id.includes('@')) filterParts.push(`email.eq.${targetUser.id.toLowerCase().trim()}`);
-        else if (!isValidUUID(targetUser.id)) filterParts.push(`console_handle.eq.${targetUser.id}`);
-
-        if (filterParts.length > 0) {
-          const { data: recipientProfile } = await supabase
-            .from('profiles')
-            .select('id, email')
-            .or(filterParts.join(','))
-            .maybeSingle();
-
-          if (recipientProfile) {
-            if (recipientProfile.id) resolvedRecipientId = recipientProfile.id;
-            if (recipientProfile.email) recipientEmail = recipientProfile.email.toLowerCase().trim();
+        if (supabase && resolvedRecipientId && !isValidUuid(resolvedRecipientId)) {
+          try {
+            let recipientProfile: { id?: string; email?: string } | null = null;
+            if (resolvedRecipientId.includes('@')) {
+              const { data } = await supabase
+                .from('profiles')
+                .select('id, email')
+                .eq('email', resolvedRecipientId.toLowerCase())
+                .maybeSingle();
+              recipientProfile = data;
+            } else {
+              const safeHandle = resolvedRecipientId.replace(/[,().%_*\\'"`]/g, '').trim();
+              if (safeHandle) {
+                const { data } = await supabase
+                  .from('profiles')
+                  .select('id, email')
+                  .eq('console_handle', safeHandle)
+                  .maybeSingle();
+                recipientProfile = data;
+              }
+            }
+            if (recipientProfile?.id) resolvedRecipientId = recipientProfile.id;
+            if (recipientProfile?.email) {
+              recipientEmail = recipientProfile.email.toLowerCase().trim();
+            }
+          } catch {
+            // keep existing resolvedRecipientId
           }
         }
-      } catch (e) {}
-    }
 
-    if (!recipientEmail) {
-      recipientEmail = targetUser.id.includes('@') ? targetUser.id.toLowerCase().trim() : `${targetUser.name.toLowerCase().replace(/[^a-z0-9]/g, '')}@nexus.network`;
-    }
+        const resolvedWorkspaceType: InboxWorkspaceType =
+          target.senderWorkspaceType || target.workspaceType || scope.workspaceType;
+        const resolvedBandId =
+          resolvedWorkspaceType === 'band'
+            ? target.senderBandId ?? target.bandId ?? scope.bandId ?? null
+            : null;
+        const resolvedPromoterId =
+          resolvedWorkspaceType === 'promoter'
+            ? target.senderPromoterId ?? target.promoterId ?? scope.promoterId ?? senderId
+            : null;
+        const resolvedSenderEntityId =
+          target.senderEntityId ??
+          (resolvedWorkspaceType === 'band'
+            ? resolvedBandId
+            : resolvedWorkspaceType === 'promoter'
+              ? resolvedPromoterId || senderId
+              : senderId);
 
-    // Optimistic UI Append
-    const tempMsg: ChatMessage = {
-      id: `temp_${Date.now()}`,
-      sender_id: currentUserProfileId || senderId,
-      receiver_id: resolvedRecipientId,
-      message: text,
-      created_at: new Date().toISOString(),
-      is_read: true,
-    };
-    setMessages((prev) => [...prev, tempMsg]);
-
-    // 1. Write to localStorage
-    if (currentUserEmail) {
-      try {
-        const storageKey = `nexus_chats_${currentUserEmail}`;
-        const existingStr = localStorage.getItem(storageKey);
-        let chatList: any[] = existingStr ? JSON.parse(existingStr) : [];
-
-        let thread = chatList.find((c: any) =>
-          c.id === recipientEmail ||
-          c.id === resolvedRecipientId ||
-          c.name?.toLowerCase() === targetUser.name.toLowerCase()
+        const resolvedRecipientWorkspaceType: InboxWorkspaceType | undefined =
+          target.recipientWorkspaceType || wsParsed?.workspaceType;
+        const resolvedRecipientEntityId =
+          target.recipientEntityId ??
+          wsParsed?.entityId ??
+          (resolvedRecipientWorkspaceType === 'band'
+            ? target.recipientBandId ?? null
+            : resolvedRecipientWorkspaceType === 'promoter'
+              ? target.recipientPromoterId ?? resolvedRecipientId
+              : resolvedRecipientWorkspaceType
+                ? resolvedRecipientId
+                : null);
+        const resolvedRecipientBandId =
+          target.recipientBandId ??
+          (resolvedRecipientWorkspaceType === 'band' ? resolvedRecipientEntityId : null);
+        const resolvedRecipientPromoterId =
+          target.recipientPromoterId ??
+          (resolvedRecipientWorkspaceType === 'promoter' ? resolvedRecipientEntityId : null);
+        const hasRecipientScope = Boolean(
+          resolvedRecipientWorkspaceType ||
+            resolvedRecipientEntityId ||
+            resolvedRecipientBandId ||
+            resolvedRecipientPromoterId
         );
 
-        if (!thread) {
-          thread = {
-            id: recipientEmail,
-            name: targetUser.name,
-            avatar: targetUser.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-            role: 'User',
-            roleBadge: 'USER',
-            roleColor: 'text-purple-400 bg-purple-955/10 border-purple-900/30',
-            online: true,
-            unread: 0,
-            messages: []
-          };
-          chatList.push(thread);
-        }
+        const isSameUser =
+          Boolean(resolvedRecipientId && senderId) &&
+          resolvedRecipientId.toLowerCase() === senderId.toLowerCase();
+        const validPushEmail =
+          recipientEmail && !recipientEmail.endsWith('@nexus.network')
+            ? recipientEmail
+            : undefined;
 
-        const formattedMsg = {
-          id: `sent-${Date.now()}`,
-          sender: 'user',
-          text,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          rawTime: Date.now()
-        };
-
-        if (!thread.messages) thread.messages = [];
-        thread.messages.push(formattedMsg);
-
-        localStorage.setItem(storageKey, JSON.stringify(chatList));
-      } catch (e) {}
-    }
-
-    // 2. Supabase DB Insert & Background Web Push Dispatch
-    let senderDisplayName = 'Nexus Contact';
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const stored = localStorage.getItem('nexus_core_user_profile') || localStorage.getItem('nexus_user');
-        if (stored) {
-          const p = JSON.parse(stored);
-          senderDisplayName = p?.full_name || p?.name || p?.console_handle || senderDisplayName;
-        }
-      } catch (_) {}
-    }
-
-    const insertSender = currentUserProfileId || senderId;
-    const insertReceiver = resolvedRecipientId;
-    const validPushEmail = recipientEmail && !recipientEmail.endsWith('@nexus.network') ? recipientEmail : undefined;
-
-    let serverDispatched = false;
-    if (insertReceiver && insertReceiver !== insertSender) {
-      try {
-        const accessToken = await getSupabaseAccessToken();
-        if (accessToken) {
-          const apiRes = await authFetch('/api/social/dm', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              recipientId: insertReceiver,
-              recipientEmail: validPushEmail,
-              message: text,
-              senderId: insertSender,
+        // If carrying an interactive offerCard response, encode as [[NX_RICH_V1]] so server enriches & preserves it
+        const outboundMessageStr = opts.offerCard
+          ? encodeRichMessagePayload({
+              v: 1,
+              text,
+              offerCard: opts.offerCard,
+              workspaceType: resolvedWorkspaceType,
+              bandId: resolvedBandId,
+              promoterId: resolvedPromoterId,
               senderName: senderDisplayName,
-            }),
-          });
-          if (apiRes.ok) {
-            serverDispatched = true;
+              senderAvatar,
+              senderWorkspaceType: resolvedWorkspaceType,
+              senderEntityId: resolvedSenderEntityId,
+              senderBandId: resolvedBandId,
+              senderPromoterId: resolvedPromoterId,
+              recipientWorkspaceType: resolvedRecipientWorkspaceType,
+              recipientEntityId: resolvedRecipientEntityId,
+              recipientBandId: resolvedRecipientBandId,
+              recipientPromoterId: resolvedRecipientPromoterId,
+              recipientName: target.name || undefined,
+              recipientAvatar: target.avatar_url || undefined,
+            })
+          : text;
+
+        let serverDispatched = false;
+        let persistedMsgId: string | null = null;
+        let deliveryError = '';
+
+        if (resolvedRecipientId && (!isSameUser || hasRecipientScope)) {
+          try {
+            const accessToken = await getSupabaseAccessToken();
+            if (accessToken) {
+              const apiRes = await authFetch('/api/social/dm', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  recipientId: resolvedRecipientId,
+                  recipientEmail: validPushEmail,
+                  message: outboundMessageStr,
+                  senderId,
+                  senderName: senderDisplayName,
+                  senderAvatar,
+                  workspaceType: resolvedWorkspaceType,
+                  bandId: resolvedBandId,
+                  promoterId: resolvedPromoterId,
+                  senderWorkspaceType: resolvedWorkspaceType,
+                  senderEntityId: resolvedSenderEntityId,
+                  senderBandId: resolvedBandId,
+                  senderPromoterId: resolvedPromoterId,
+                  recipientWorkspaceType: resolvedRecipientWorkspaceType,
+                  recipientEntityId: resolvedRecipientEntityId,
+                  recipientBandId: resolvedRecipientBandId,
+                  recipientPromoterId: resolvedRecipientPromoterId,
+                  recipientName: target.name || undefined,
+                  recipientAvatar: target.avatar_url || undefined,
+                }),
+              });
+              if (apiRes.ok) {
+                const apiJson = await apiRes.json().catch(() => null);
+                persistedMsgId = apiJson?.message?.id ? String(apiJson.message.id) : null;
+                serverDispatched = true;
+              } else {
+                const errJson = await apiRes.json().catch(() => null);
+                deliveryError = errJson?.error || `Server error (${apiRes.status})`;
+              }
+            }
+          } catch (apiErr: any) {
+            deliveryError = apiErr?.message || 'Network error';
           }
         }
-      } catch (_) {}
-    }
 
-    if (!serverDispatched && supabase) {
-      try {
-        await supabase.from('nexus_chats').insert([{
-          sender_id: insertSender,
-          receiver_id: insertReceiver,
-          recipient_id: insertReceiver,
-          message: text,
-          content: text,
-          is_read: false
-        }]);
+        let delivered = serverDispatched;
+        if (!serverDispatched && supabase) {
+          try {
+            const shouldEncodeScope =
+              !outboundMessageStr.startsWith(RICH_PREFIX) &&
+              !outboundMessageStr.startsWith(GROUP_PREFIX) &&
+              Boolean(
+                resolvedBandId ||
+                  resolvedPromoterId ||
+                  hasRecipientScope ||
+                  resolvedWorkspaceType !== 'personal'
+              );
+            const dbMessagePayload = shouldEncodeScope
+              ? encodeRichMessagePayload({
+                  v: 1,
+                  text: outboundMessageStr,
+                  workspaceType: resolvedWorkspaceType,
+                  bandId: resolvedBandId,
+                  promoterId: resolvedPromoterId,
+                  senderName: senderDisplayName,
+                  senderAvatar,
+                  senderWorkspaceType: resolvedWorkspaceType,
+                  senderEntityId: resolvedSenderEntityId,
+                  senderBandId: resolvedBandId,
+                  senderPromoterId: resolvedPromoterId,
+                  recipientWorkspaceType: resolvedRecipientWorkspaceType,
+                  recipientEntityId: resolvedRecipientEntityId,
+                  recipientBandId: resolvedRecipientBandId,
+                  recipientPromoterId: resolvedRecipientPromoterId,
+                  recipientName: target.name || undefined,
+                  recipientAvatar: target.avatar_url || undefined,
+                })
+              : outboundMessageStr;
 
-        const receiverUUID = insertReceiver && extractUUID(insertReceiver);
-        if (receiverUUID) {
-          const newNotifId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : '00000000-0000-0000-0000-000000000000';
-          await supabase
-            .from('nexus_notifications')
-            .insert([{
-              id: newNotifId,
-              user_id: receiverUUID,
-              actor_id: extractUUID(insertSender) || null,
-              title: '💬 NEW MESSAGE',
-              message: `New message from ${senderDisplayName}: "${text.substring(0, 60)}"`,
-              category: 'CHAT',
-              type: 'chat_message',
-              is_read: false,
-              created_at: new Date().toISOString()
-            }]);
+            const { data: insertedRow, error: insertErr } = await supabase
+              .from('nexus_chats')
+              .insert([
+                {
+                  sender_id: senderId,
+                  receiver_id: resolvedRecipientId,
+                  recipient_id: resolvedRecipientId,
+                  message: dbMessagePayload,
+                  content: dbMessagePayload,
+                  is_read: false,
+                },
+              ])
+              .select('id')
+              .single();
+
+            if (insertErr) {
+              deliveryError = insertErr.message || deliveryError || 'Failed to save message.';
+            } else {
+              delivered = true;
+              persistedMsgId = insertedRow?.id ? String(insertedRow.id) : null;
+
+              const receiverUUID = resolvedRecipientId && extractUUID(resolvedRecipientId);
+              if (receiverUUID && !isSameUser) {
+                const newNotifId =
+                  typeof crypto !== 'undefined' && crypto.randomUUID
+                    ? crypto.randomUUID()
+                    : '00000000-0000-0000-0000-000000000000';
+                await supabase.from('nexus_notifications').insert([
+                  {
+                    id: newNotifId,
+                    user_id: receiverUUID,
+                    actor_id: extractUUID(senderId) || null,
+                    title: '💬 NEW MESSAGE',
+                    message: `New message from ${senderDisplayName}: "${text.substring(0, 60)}"`,
+                    category: 'CHAT',
+                    type: 'chat_message',
+                    is_read: false,
+                    created_at: new Date().toISOString(),
+                  },
+                ]);
+              }
+            }
+          } catch (err: any) {
+            deliveryError = err?.message || deliveryError || 'Failed to send message.';
+          }
         }
-      } catch (err) {}
-    }
 
-    if (!serverDispatched && insertReceiver && insertReceiver !== insertSender) {
-      pushManager.sendPushToServer({
-        userId: insertReceiver,
-        userEmail: validPushEmail,
-        excludeUserId: insertSender,
-        excludeUserEmail: currentUserEmail || undefined,
-        title: `💬 Direct Message from ${senderDisplayName}`,
-        body: text.substring(0, 120),
-        category: 'direct_messages',
-        targetTab: 'messages',
-        priority: 'P1',
-        tag: `nexus-dm-${insertSender}`,
-        data: {
-          senderId: insertSender,
-          senderName: senderDisplayName,
+        if (!delivered) {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId));
+          setSendError(deliveryError || 'Message failed to send. Please try again.');
+          return false;
         }
-      }).catch(pErr => console.warn('[FloatingChatHead] Push send notice:', pErr));
-    }
 
-    window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
-  };
+        if (persistedMsgId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempId ? { ...m, id: persistedMsgId!, deliveryStatus: 'sent' } : m
+            )
+          );
+        } else {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempId ? { ...m, deliveryStatus: 'sent' } : m))
+          );
+        }
 
-  // Filter conversations for the thread picker
-  const filteredConversations = conversations.filter(
-    (c) =>
-      c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (c.lastMessage && c.lastMessage.toLowerCase().includes(searchQuery.toLowerCase()))
+        if (!serverDispatched && resolvedRecipientId && !isSameUser) {
+          pushManager
+            .sendPushToServer({
+              userId: resolvedRecipientId,
+              userEmail: validPushEmail,
+              excludeUserId: senderId,
+              excludeUserEmail: currentUserEmail || undefined,
+              title: `💬 Direct Message from ${senderDisplayName}`,
+              body: text.substring(0, 120),
+              category: 'direct_messages',
+              targetTab: 'messages',
+              priority: 'P1',
+              tag: `nexus-dm-${senderId}`,
+              data: {
+                type: 'dm',
+                messageId: persistedMsgId || '',
+                senderId,
+                senderName: senderDisplayName,
+                workspaceType: resolvedWorkspaceType,
+                bandId: resolvedBandId || '',
+                promoterId: resolvedPromoterId || '',
+              },
+            })
+            .catch((pErr) => console.warn('[FloatingChatHead] Push send notice:', pErr));
+        }
+
+        invalidateSupabaseQueryCache('nexus_chats:user:');
+        window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+        return true;
+      } finally {
+        sendingRef.current = false;
+        setIsSending(false);
+      }
+    },
+    [currentUserId, getEffectiveSenderId]
   );
 
-  // If dismissed, render a small, subtle reopen trigger in bottom corner if needed or stay dismissed
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputText.trim() || isSending) return;
+    const textToSend = inputText.trim();
+    setInputText('');
+    const ok = await dispatchMessage({ text: textToSend });
+    if (!ok) {
+      setInputText((curr) => (curr ? curr : textToSend));
+    }
+  };
+
+  // Interactive TourOfferCard handlers matching InboxTerminal
+  const handleAcceptOffer = useCallback(
+    async (card: OfferCardPayload) => {
+      const storedProfile = readStoredUserProfile();
+      const responder = resolveInboxDisplayName(storedProfile, null, currentUserId);
+      const scope = effectiveThreadScopeRef.current || activeScopeRef.current;
+      writePersistedOfferStatus(
+        card.id,
+        { status: 'accepted', guarantee: card.guarantee, respondedBy: responder },
+        scope.scopeKey
+      );
+      await dispatchMessage({
+        text: `Accepted tour offer: ${card.title}${card.guarantee ? ` (${card.guarantee})` : ''}`,
+        offerCard: {
+          id: createClientMsgId(),
+          type: 'offer_response',
+          targetOfferId: card.id,
+          title: card.title,
+          venue: card.venue,
+          city: card.city,
+          date: card.date,
+          guarantee: card.guarantee,
+          status: 'accepted',
+          respondedBy: responder,
+        },
+      });
+    },
+    [currentUserId, dispatchMessage]
+  );
+
+  const handleCounterOffer = useCallback(
+    async (card: OfferCardPayload, counterGuarantee: string, note: string) => {
+      const storedProfile = readStoredUserProfile();
+      const responder = resolveInboxDisplayName(storedProfile, null, currentUserId);
+      const scope = effectiveThreadScopeRef.current || activeScopeRef.current;
+      writePersistedOfferStatus(
+        card.id,
+        {
+          status: 'countered',
+          guarantee: counterGuarantee || card.guarantee,
+          respondedBy: responder,
+        },
+        scope.scopeKey
+      );
+      await dispatchMessage({
+        text: `Counter offer on ${card.title}: ${counterGuarantee || card.guarantee || 'Revised terms'}${note ? ` — ${note}` : ''}`,
+        offerCard: {
+          id: createClientMsgId(),
+          type: 'offer_response',
+          targetOfferId: card.id,
+          title: card.title,
+          venue: card.venue,
+          city: card.city,
+          date: card.date,
+          guarantee: counterGuarantee || card.guarantee,
+          terms: note || card.terms,
+          status: 'countered',
+          respondedBy: responder,
+        },
+      });
+    },
+    [currentUserId, dispatchMessage]
+  );
+
+  const handleViewShowFromCard = useCallback((card: OfferCardPayload) => {
+    setIsOpen(false);
+    window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: 'social' }));
+    if (card.showId) {
+      window.dispatchEvent(
+        new CustomEvent('nexus_open_show_details', {
+          detail: { showId: card.showId, title: card.title },
+        })
+      );
+    }
+  }, []);
+
+  // Filter conversations for the thread picker
+  const filteredConversations = useMemo(
+    () =>
+      conversations.filter(
+        (c) =>
+          c.profileName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (c.lastMessage && c.lastMessage.toLowerCase().includes(searchQuery.toLowerCase()))
+      ),
+    [conversations, searchQuery]
+  );
+
+  const safeTargetAvatar = sanitizeSafeExternalUrl(targetUser?.avatar_url);
+
   if (isDismissed) {
     return null;
   }
 
-  // COLLAPSED / MOVEABLE CHAT HEAD BUBBLE
+  // COLLAPSED / MOVEABLE CHAT HEAD BUBBLE (below modal overlays z-[10040+])
   if (!isOpen) {
     return (
       <>
-        <div 
-          className="fixed z-[10000000] flex items-center select-none"
-          style={{ 
-            left: `${position.x}px`, 
-            top: `${position.y}px`, 
-            touchAction: 'none' 
+        <div
+          className="fixed z-[9980] flex items-center select-none"
+          style={{
+            left: `${position.x}px`,
+            top: `${position.y}px`,
+            touchAction: 'none',
           }}
         >
           <div className="relative group">
-            {/* Dismiss button on hover */}
+            {/* Tap-accessible dismiss control */}
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 handleDismissChatHead();
               }}
-              className="absolute -top-1.5 -left-1.5 z-30 w-5 h-5 rounded-full bg-zinc-950 border border-zinc-700 text-zinc-400 hover:text-white hover:bg-red-600 hover:border-red-500 flex items-center justify-center transition-all shadow-lg cursor-pointer opacity-0 group-hover:opacity-100"
+              className="absolute -top-2 -left-2 z-30 w-6 h-6 rounded-full bg-zinc-950 border border-zinc-600 text-zinc-200 hover:text-white hover:bg-red-600 hover:border-red-500 flex items-center justify-center transition-all shadow-lg cursor-pointer opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
               title="Dismiss Chat Head"
+              aria-label="Dismiss chat bubble"
             >
               <X size={12} />
             </button>
@@ -1201,18 +2202,19 @@ export const FloatingChatHead: React.FC = () => {
               } flex items-center justify-center transition-transform ${
                 isDragging ? 'scale-110 cursor-grabbing' : 'hover:scale-105 cursor-grab active:scale-95'
               }`}
-              title={targetUser ? `Open Chat with ${targetUser.name}` : 'Open Encrypted Messages'}
+              title={targetUser ? `Open Chat with ${targetUser.name}` : 'Open Direct Messages'}
             >
-              {targetUser?.avatar_url ? (
+              {targetUser?.isGroup ? (
+                <div className="w-full h-full rounded-full bg-orange-500/20 flex items-center justify-center text-orange-400 pointer-events-none">
+                  <Users className="w-6 h-6" />
+                </div>
+              ) : safeTargetAvatar && !avatarLoadError ? (
                 <img
-                  src={targetUser.avatar_url}
-                  alt={targetUser.name}
+                  src={safeTargetAvatar}
+                  alt={targetUser?.name || 'Chat'}
                   className="w-full h-full rounded-full object-cover pointer-events-none"
                   referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    e.currentTarget.onerror = null;
-                    e.currentTarget.src = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150';
-                  }}
+                  onError={() => setAvatarLoadError(true)}
                 />
               ) : targetUser?.name ? (
                 <span className="font-mono font-black text-orange-400 text-sm pointer-events-none">
@@ -1234,13 +2236,13 @@ export const FloatingChatHead: React.FC = () => {
               {/* Live Signal Status Dot */}
               <span
                 className={`absolute bottom-0 right-0 w-3.5 h-3.5 border-2 border-zinc-950 rounded-full pointer-events-none transition-colors ${
-                  targetUser
+                  targetUser && !targetUser.isGroup
                     ? targetFormatted.dotClass
                     : totalUnreadCount > 0
-                    ? 'bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.8)] animate-pulse'
-                    : 'bg-emerald-500/80 ring-1 ring-emerald-950'
+                      ? 'bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.8)] animate-pulse'
+                      : 'bg-emerald-500/80 ring-1 ring-emerald-950'
                 }`}
-                title={targetUser ? targetFormatted.text : 'Direct Comms'}
+                title={targetUser && !targetUser.isGroup ? targetFormatted.text : 'Direct Messages'}
               />
             </div>
           </div>
@@ -1248,14 +2250,18 @@ export const FloatingChatHead: React.FC = () => {
 
         {/* Drag-to-Dismiss Drop Target at bottom center */}
         {isDragging && (
-          <div className="fixed inset-x-0 bottom-6 z-[9999999] pointer-events-none flex flex-col justify-end items-center">
-            <div className={`w-16 h-16 rounded-full flex flex-col items-center justify-center transition-all duration-200 border ${
-              isOverDismiss 
-                ? 'bg-red-600 border-red-400 scale-125 text-white shadow-[0_0_35px_rgba(239,68,68,0.9)]' 
-                : 'bg-zinc-900/90 border-zinc-700 text-zinc-400 scale-100 backdrop-blur-md shadow-2xl'
-            }`}>
+          <div className="fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-[9975] pointer-events-none flex flex-col justify-end items-center">
+            <div
+              className={`w-16 h-16 rounded-full flex flex-col items-center justify-center transition-all duration-200 border ${
+                isOverDismiss
+                  ? 'bg-red-600 border-red-400 scale-125 text-white shadow-[0_0_35px_rgba(239,68,68,0.9)]'
+                  : 'bg-zinc-900/90 border-zinc-700 text-zinc-400 scale-100 backdrop-blur-md shadow-2xl'
+              }`}
+            >
               <X size={24} className="stroke-[3]" />
-              <span className="text-[8px] font-mono font-bold uppercase tracking-wider mt-0.5">Dismiss</span>
+              <span className="text-[8px] font-mono font-bold uppercase tracking-wider mt-0.5">
+                Dismiss
+              </span>
             </div>
           </div>
         )}
@@ -1263,16 +2269,29 @@ export const FloatingChatHead: React.FC = () => {
     );
   }
 
-  // EXPANDED FLOATING CHAT PANE
+  // EXPANDED FLOATING CHAT PANE (full-bleed inside Android BubbleChatActivity)
   return (
-    <div 
-      className="fixed z-[10000000] bottom-4 right-4 sm:bottom-6 sm:right-6 w-[calc(100vw-32px)] sm:w-[380px] h-[520px] max-h-[85vh] bg-[#0c0a0e] border border-orange-500/40 rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden text-white animate-in fade-in zoom-in-95 duration-200"
+    <div
+      className={
+        isBubbleWindowMode
+          ? 'fixed inset-0 z-[10090] w-full h-full bg-[#090a0f] flex flex-col overflow-hidden text-white'
+          : 'fixed z-[9980] bottom-[max(5.5rem,env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 w-[calc(100vw-32px)] sm:w-[380px] h-[500px] max-h-[82dvh] bg-[#0c0a0e] border border-orange-500/40 rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden text-white animate-in fade-in zoom-in-95 duration-200'
+      }
+      style={
+        !isBubbleWindowMode && keyboardOffsetPx > 0
+          ? {
+              bottom: `${keyboardOffsetPx + 8}px`,
+              maxHeight: `calc(100dvh - ${keyboardOffsetPx + 24}px)`,
+            }
+          : undefined
+      }
     >
       {/* Top Header Bar */}
       <div className="flex items-center justify-between px-3.5 py-3 bg-zinc-950/90 border-b border-orange-500/30 backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
           {viewMode === 'chat' && (
             <button
+              type="button"
               onClick={() => setViewMode('list')}
               className="p-1 text-zinc-400 hover:text-orange-400 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer"
               title="All Conversations"
@@ -1284,30 +2303,60 @@ export const FloatingChatHead: React.FC = () => {
           {viewMode === 'chat' && targetUser ? (
             <div className="flex items-center gap-2 min-w-0">
               <div className="relative w-8 h-8 rounded-full overflow-hidden border border-orange-500/50 shrink-0 bg-zinc-900">
-                {targetUser.avatar_url ? (
-                  <img src={targetUser.avatar_url} alt={targetUser.name} className="w-full h-full object-cover" />
+                {targetUser.isGroup ? (
+                  <div className="w-full h-full flex items-center justify-center text-orange-400">
+                    <Users size={15} />
+                  </div>
+                ) : safeTargetAvatar ? (
+                  <img
+                    src={safeTargetAvatar}
+                    alt={targetUser.name}
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-orange-400 font-mono text-xs font-bold">
                     {targetUser.name.substring(0, 2).toUpperCase()}
                   </div>
                 )}
-                <span className={`absolute bottom-0 right-0 w-2 h-2 rounded-full ring-1 ring-black ${targetFormatted.dotClass}`} />
+                {!targetUser.isGroup && (
+                  <span
+                    className={`absolute bottom-0 right-0 w-2 h-2 rounded-full ring-1 ring-black ${targetFormatted.dotClass}`}
+                  />
+                )}
               </div>
               <div className="min-w-0">
-                <h4 className="font-mono font-bold text-xs sm:text-sm text-white truncate">
-                  {targetUser.name}
-                </h4>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h4 className="font-mono font-bold text-xs sm:text-sm text-white truncate">
+                    {targetUser.name}
+                  </h4>
+                  {(targetUser.isInternalWorkspace || targetUser.recipientWorkspaceType) && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[8px] font-mono font-bold uppercase text-amber-400 shrink-0">
+                      {formatWorkspaceRoleBadge(targetUser.recipientWorkspaceType)}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1.5">
-                  <span className={`w-1.5 h-1.5 rounded-full ${targetFormatted.dotClass}`} />
-                  <span className={`text-[10px] font-mono font-bold tracking-wider uppercase ${
-                    targetFormatted.isOnline
-                      ? 'text-emerald-400'
-                      : targetFormatted.isRecentlyActive
-                      ? 'text-amber-400'
-                      : 'text-zinc-500'
-                  }`}>
-                    {targetFormatted.text}
-                  </span>
+                  {targetUser.isGroup ? (
+                    <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-zinc-400">
+                      GROUP • {Math.max(2, targetUser.members?.length || 2)} MEMBERS
+                    </span>
+                  ) : (
+                    <>
+                      <span className={`w-1.5 h-1.5 rounded-full ${targetFormatted.dotClass}`} />
+                      <span
+                        className={`text-[10px] font-mono font-bold tracking-wider uppercase ${
+                          targetFormatted.isOnline
+                            ? 'text-emerald-400'
+                            : targetFormatted.isRecentlyActive
+                              ? 'text-amber-400'
+                              : 'text-zinc-500'
+                        }`}
+                      >
+                        {targetFormatted.text}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1320,7 +2369,9 @@ export const FloatingChatHead: React.FC = () => {
                 <h4 className="font-mono font-bold text-xs text-white uppercase tracking-wider">
                   NEXUS DIRECT COMM
                 </h4>
-                <span className="text-[10px] font-mono text-zinc-400">Direct Transmissions</span>
+                <span className="text-[10px] font-mono text-zinc-400">
+                  {formatWorkspaceRoleBadge(activeScope.workspaceType)} INBOX
+                </span>
               </div>
             </div>
           )}
@@ -1330,6 +2381,7 @@ export const FloatingChatHead: React.FC = () => {
         <div className="flex items-center gap-1">
           {totalUnreadCount > 0 && (
             <button
+              type="button"
               onClick={handleMarkAllRead}
               className="flex items-center gap-1 px-2 py-1 text-[11px] font-mono font-medium text-zinc-400 hover:text-emerald-400 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer mr-0.5"
               title="Mark All Conversations As Read"
@@ -1339,6 +2391,7 @@ export const FloatingChatHead: React.FC = () => {
             </button>
           )}
           <button
+            type="button"
             onClick={handleExpandToFullInbox}
             className="p-1.5 text-zinc-400 hover:text-cyan-400 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer"
             title="Open in Full Inbox"
@@ -1346,6 +2399,7 @@ export const FloatingChatHead: React.FC = () => {
             <Maximize2 size={15} />
           </button>
           <button
+            type="button"
             onClick={() => setIsOpen(false)}
             className="p-1.5 text-zinc-400 hover:text-orange-400 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer"
             title="Minimize to Floating Bubble"
@@ -1353,6 +2407,7 @@ export const FloatingChatHead: React.FC = () => {
             <Minimize2 size={16} />
           </button>
           <button
+            type="button"
             onClick={handleDismissChatHead}
             className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer"
             title="Close & Dismiss"
@@ -1371,29 +2426,58 @@ export const FloatingChatHead: React.FC = () => {
               <div className="h-full flex flex-col items-center justify-center text-center p-6 text-zinc-500 space-y-2">
                 <Sparkles className="w-8 h-8 text-orange-400/60 animate-pulse" />
                 <p className="font-mono text-xs text-zinc-400">
-                  Encrypted frequency established with <span className="text-orange-400 font-bold">{targetUser.name}</span>.
+                  Encrypted frequency established with{' '}
+                  <span className="text-orange-400 font-bold">{targetUser.name}</span>.
                 </p>
                 <p className="text-[11px] text-zinc-600 font-mono">
-                  Type below to send an instant direct message.
+                  Type below to send an instant message.
                 </p>
               </div>
             ) : (
               messages.map((msg, idx) => {
-                const isMe = msg.sender_id === currentUserId || msg.sender_id === 'me' || (msg as any).sender === 'user';
-                const parsed = parseChatMessagePayload(msg);
-                const displayPreview = getDisplayPreviewForMessage(msg);
-                const mediaUrl = parsed.mediaUrl || (msg as any).mediaUrl || (msg as any).media_url;
-                const cleanText = parsed.text || (!mediaUrl ? displayPreview.preview || msg.message : '');
-                return (
-                  <div key={msg.id ? `msg-${msg.id}-${idx}` : `msg-${idx}`} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
+                const isMe = isMessageOutboundForScope(
+                  msg.raw || msg,
+                  msg,
+                  myIdSet,
+                  effectiveThreadScope
+                );
+                const safeMediaUrl = sanitizeSafeExternalUrl(msg.mediaUrl);
+                const msgReactions =
+                  reactionsMap[msg.id] ||
+                  (msg.group?.msgId ? reactionsMap[msg.group.msgId] : undefined) ||
+                  [];
+
+                if (msg.isSystemEvent && msg.group?.systemAction) {
+                  return (
                     <div
-                      className={`max-w-[82%] px-3.5 py-2 rounded-2xl text-xs font-mono break-words shadow-md ${
+                      key={msg.id ? `sys-${msg.id}-${idx}` : `sys-${idx}`}
+                      className="flex justify-center my-1"
+                    >
+                      <span className="px-2.5 py-1 rounded-full bg-zinc-900/80 border border-zinc-800 text-[10px] font-mono text-zinc-400">
+                        {msg.textContent}
+                      </span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={msg.id ? `msg-${msg.id}-${idx}` : `msg-${idx}`}
+                    className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
+                  >
+                    {targetUser.isGroup && !isMe && msg.senderName && (
+                      <span className="text-[9px] font-mono text-zinc-500 px-1 mb-0.5">
+                        {msg.senderName}
+                      </span>
+                    )}
+                    <div
+                      className={`max-w-[85%] px-3.5 py-2 rounded-2xl text-xs font-mono break-words shadow-md ${
                         isMe
                           ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-black font-bold rounded-br-xs'
                           : 'bg-zinc-900 border border-zinc-800 text-zinc-100 rounded-bl-xs'
                       }`}
                     >
-                      {parsed.replyTo && (
+                      {msg.replyTo && (
                         <div
                           className={`mb-1.5 px-2 py-1 rounded border-l-2 text-[10px] truncate ${
                             isMe
@@ -1401,41 +2485,118 @@ export const FloatingChatHead: React.FC = () => {
                               : 'bg-zinc-950/80 border-orange-500/70 text-zinc-400'
                           }`}
                         >
-                          <span className="font-extrabold">{parsed.replyTo.senderName}: </span>
-                          <span>{parsed.replyTo.excerpt}</span>
+                          <span className="font-extrabold">{msg.replyTo.senderName}: </span>
+                          <span>{msg.replyTo.excerpt}</span>
                         </div>
                       )}
-                      {parsed.audioCard && (
-                        <div className={`mb-1 text-[10px] font-extrabold uppercase tracking-wider ${isMe ? 'text-black/80' : 'text-cyan-400'}`}>
-                          🎵 {parsed.audioCard.kind === 'voice' ? 'Voice Note' : 'Audio Demo'}: {parsed.audioCard.title}
+
+                      {msg.audioCard && (
+                        <div className="mb-1.5 text-white font-normal">
+                          <InlineAudioWaveformCard card={msg.audioCard} isSentByMe={isMe} />
                         </div>
                       )}
-                      {parsed.offerCard && (
-                        <div className={`mb-1 text-[10px] font-extrabold uppercase tracking-wider ${isMe ? 'text-black/80' : 'text-amber-400'}`}>
-                          ⚡ {parsed.offerCard.title || 'Tour Offer'}{parsed.offerCard.venue ? ` • ${parsed.offerCard.venue}` : ''}{parsed.offerCard.guarantee ? ` (${parsed.offerCard.guarantee})` : ''}
+
+                      {msg.offerCard && (
+                        <div className="mb-1.5 text-white font-normal">
+                          <TourOfferCard
+                            card={msg.offerCard}
+                            resolvedStatus={offerStatusMap[msg.offerCard.id]}
+                            isSentByMe={isMe}
+                            onAcceptOffer={handleAcceptOffer}
+                            onCounterOffer={handleCounterOffer}
+                            onViewShow={handleViewShowFromCard}
+                          />
                         </div>
                       )}
-                      {cleanText ? <div>{cleanText}</div> : null}
-                      {mediaUrl && (
-                        <div className={`${cleanText ? 'mt-2' : ''} flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+
+                      {msg.attachment &&
+                        (() => {
+                          const safeAttachmentUrl = sanitizeSafeExternalUrl(msg.attachment.url);
+                          if (!safeAttachmentUrl) {
+                            return (
+                              <div className="mb-1.5 flex items-center gap-2 p-2 rounded-xl bg-black/40 border border-rose-500/40 text-zinc-300 font-normal">
+                                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[11px] font-semibold truncate">
+                                    {msg.attachment.name}
+                                  </p>
+                                  <p className="text-[9px] text-rose-400 truncate">
+                                    Blocked unsafe attachment URL
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <a
+                              href={safeAttachmentUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mb-1.5 flex items-center gap-2 p-2 rounded-xl bg-black/40 border border-white/15 hover:border-amber-400/50 text-white font-normal transition-colors"
+                            >
+                              <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/35 flex items-center justify-center shrink-0">
+                                <FileText className="w-4 h-4 text-amber-400" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[11px] font-semibold text-white truncate">
+                                  {msg.attachment.name}
+                                </p>
+                                <p className="text-[9px] text-zinc-400 truncate">
+                                  {formatAttachmentBytes(msg.attachment.sizeBytes) || 'Attachment'} ·
+                                  Open
+                                </p>
+                              </div>
+                              <Download className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                            </a>
+                          );
+                        })()}
+
+                      {msg.textContent ? (
+                        <div className="whitespace-pre-wrap break-words">{msg.textContent}</div>
+                      ) : null}
+
+                      {safeMediaUrl && (
+                        <div
+                          className={`${msg.textContent ? 'mt-2' : ''} flex ${
+                            isMe ? 'justify-end' : 'justify-start'
+                          }`}
+                        >
                           <button
                             type="button"
-                            onClick={() => setLightboxImageUrl(mediaUrl)}
+                            onClick={() => setLightboxImageUrl(safeMediaUrl)}
                             className="inline-block w-fit max-w-full rounded-xl overflow-hidden border border-white/15 shadow-md relative group/fchimg cursor-zoom-in"
                             title="Tap to view full size with pinch-to-zoom"
                           >
                             <img
-                              src={mediaUrl}
+                              src={safeMediaUrl}
                               alt="Attachment"
                               className="block max-h-64 w-auto max-w-full h-auto object-contain rounded-xl select-none"
+                              referrerPolicy="no-referrer"
                             />
                           </button>
                         </div>
                       )}
                     </div>
+
+                    {msgReactions.length > 0 && (
+                      <div className="flex items-center gap-1 px-1 mt-0.5 flex-wrap">
+                        {msgReactions.map((emoji) => (
+                          <span
+                            key={emoji}
+                            className="px-1.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700/80 text-[10px] leading-none shadow-sm"
+                          >
+                            {emoji}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {msg.created_at && (
                       <span className="text-[9px] font-mono text-zinc-600 px-1 mt-0.5">
-                        {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(msg.created_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
                       </span>
                     )}
                   </div>
@@ -1446,18 +2607,42 @@ export const FloatingChatHead: React.FC = () => {
           </div>
 
           {/* Quick Input Bar */}
-          <form onSubmit={handleSend} className="p-2.5 bg-zinc-950 border-t border-zinc-800/80 flex items-center gap-2">
+          {sendError && (
+            <div className="px-3 py-1.5 bg-red-950/70 border-t border-red-800/60 text-[11px] font-mono text-red-300 flex items-center justify-between gap-2">
+              <span className="truncate">{sendError}</span>
+              <button
+                type="button"
+                onClick={() => setSendError(null)}
+                className="text-red-400 hover:text-white shrink-0 cursor-pointer"
+                aria-label="Dismiss send error"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          <form
+            onSubmit={handleSend}
+            className="p-2.5 bg-zinc-950 border-t border-zinc-800/80 flex items-center gap-2"
+          >
             <input
               type="text"
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder={`Message @${targetUser.name}...`}
-              className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-orange-500 transition-colors"
+              onChange={(e) => {
+                setInputText(e.target.value);
+                if (sendError) setSendError(null);
+              }}
+              placeholder={
+                targetUser.isGroup
+                  ? `Message ${targetUser.name}...`
+                  : `Message @${targetUser.name}...`
+              }
+              disabled={isSending}
+              className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-orange-500 transition-colors disabled:opacity-60"
               autoFocus
             />
             <button
               type="submit"
-              disabled={!inputText.trim()}
+              disabled={!inputText.trim() || isSending}
               className="p-2.5 bg-orange-500 hover:bg-orange-400 disabled:opacity-40 disabled:hover:bg-orange-500 text-black font-bold rounded-xl transition-all cursor-pointer shadow-md"
             >
               <Send size={15} />
@@ -1480,6 +2665,7 @@ export const FloatingChatHead: React.FC = () => {
             </div>
             {totalUnreadCount > 0 && (
               <button
+                type="button"
                 onClick={handleMarkAllRead}
                 className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 bg-zinc-900 hover:bg-emerald-950/50 border border-zinc-800 hover:border-emerald-500/50 text-zinc-300 hover:text-emerald-400 rounded-xl text-[11px] font-mono transition-colors cursor-pointer"
                 title="Mark all as read"
@@ -1495,21 +2681,19 @@ export const FloatingChatHead: React.FC = () => {
               <div className="p-6 text-center text-zinc-500 font-mono text-xs space-y-2">
                 <User className="w-8 h-8 mx-auto text-zinc-600" />
                 <p>No active conversations found.</p>
-                <p className="text-[10px] text-zinc-600">Click "Message" on any user or band profile to start a thread.</p>
+                <p className="text-[10px] text-zinc-600">
+                  Click &ldquo;Message&rdquo; on any user or band profile to start a thread.
+                </p>
               </div>
             ) : (
               filteredConversations.map((conv, idx) => (
                 <FloatingConversationRow
-                  key={`${conv.id}-${idx}`}
+                  key={`${conv.contactId}-${idx}`}
                   conv={conv}
                   onSelect={() => {
-                    setTargetUser({
-                      id: conv.id,
-                      name: conv.name,
-                      avatar_url: conv.avatar,
-                    });
+                    setTargetUser(conversationToTarget(conv));
                     setViewMode('chat');
-                    handleMarkThreadRead(conv.id);
+                    handleMarkThreadRead(conv.contactId);
                   }}
                 />
               ))
@@ -1520,7 +2704,7 @@ export const FloatingChatHead: React.FC = () => {
 
       {lightboxImageUrl && (
         <div
-          className="fixed inset-0 z-[999999] bg-black/95 backdrop-blur-2xl flex flex-col justify-between select-none"
+          className="fixed inset-0 z-[10080] bg-black/95 backdrop-blur-2xl flex flex-col justify-between select-none"
           onClick={() => setLightboxImageUrl(null)}
         >
           <div
@@ -1580,6 +2764,7 @@ export const FloatingChatHead: React.FC = () => {
               style={fchZoom.imageStyle}
               className="max-w-full max-h-[82vh] w-auto h-auto object-contain rounded-lg shadow-2xl select-none"
               draggable={false}
+              referrerPolicy="no-referrer"
             />
           </div>
           <div className="h-4 shrink-0" />

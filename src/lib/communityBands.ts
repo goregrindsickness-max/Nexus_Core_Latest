@@ -15,6 +15,8 @@ import {
   invalidateSupabaseQueryCache,
 } from './supabaseQueryCache';
 
+import { applyClaimedUserToLineup } from '../utils/bandClaimUtils';
+
 export type BandVerificationStatus =
   | 'unclaimed'
   | 'pending_verification'
@@ -31,6 +33,11 @@ export interface LineupMember {
   status?: 'active' | 'past' | 'touring';
   years?: string;
   avatar_url?: string;
+  user_id?: string | null;
+  claimed_by_user_id?: string | null;
+  stage_name?: string | null;
+  alias?: string | null;
+  claimed_at?: string | null;
 }
 
 export interface DiscographyTrack {
@@ -123,6 +130,7 @@ export interface CommunityBandRecord {
   claim_token?: string | null;
   claim_submitted_at?: string | null;
   claim_metadata?: Record<string, any> | null;
+  pending_lineup_claims?: Array<Record<string, any>>;
   followers_count?: number;
   custom_slug?: string;
   slug?: string;
@@ -3381,13 +3389,21 @@ export class CommunityBandManager {
   }
 
   // Pending claim submission: records claim metadata & token WITHOUT granting owner_id or edit permissions
+  // Supports both unclaimed band ownership claims AND alias-safe lineup member slot claims on verified bands
   public submitBandClaim(
     bandIdOrName: string,
     claimingUserId: string,
     payload: {
+      claim_id?: string;
+      claim_type?: 'band_ownership' | 'lineup_member';
       claim_token: string;
       claim_submitted_at?: string;
       band_role?: string;
+      lineup_slot_id?: string | null;
+      lineup_slot_index?: number | null;
+      lineup_slot_name?: string | null;
+      stage_name?: string | null;
+      keep_existing_lineup_name?: boolean;
       contact_email?: string;
       bandcamp_url?: string;
       instagram_url?: string;
@@ -3412,9 +3428,63 @@ export class CommunityBandManager {
 
     const current = all[index];
     const currentStatus = String(current.verification_status || '').toLowerCase();
-    if (current.is_verified || currentStatus === 'verified' || currentStatus === 'verified_official') {
-      throw new Error('This band page is already verified.');
+    const isAlreadyVerified = Boolean(
+      current.is_verified || currentStatus === 'verified' || currentStatus === 'verified_official'
+    );
+    const isLineupMemberClaim = payload.claim_type === 'lineup_member';
+    const submittedAt = payload.claim_submitted_at || new Date().toISOString();
+
+    // Allow bandmates to submit an alias-safe lineup slot claim on an already-verified band
+    // without disturbing the band's verified ownership or locking the page
+    if (isAlreadyVerified) {
+      if (!isLineupMemberClaim) {
+        throw new Error('This band page is already verified. Select a lineup slot to claim your bandmate role.');
+      }
+      const existingLineupClaims = Array.isArray(current.pending_lineup_claims)
+        ? current.pending_lineup_claims
+        : [];
+      const claimId = payload.claim_id || `lc-${claimingUserId.slice(0, 8)}-${Date.now()}`;
+      const newLineupClaim = {
+        claim_id: claimId,
+        claim_type: 'lineup_member' as const,
+        band_id: current.id,
+        band_name: current.name || current.band_name || 'Band',
+        claimed_by_user_id: claimingUserId,
+        claimant_name: payload.claimant_name || '',
+        band_role: payload.band_role || 'Member',
+        lineup_slot_id: payload.lineup_slot_id ?? null,
+        lineup_slot_index: payload.lineup_slot_index ?? null,
+        lineup_slot_name: payload.lineup_slot_name ?? null,
+        stage_name: payload.stage_name ?? null,
+        keep_existing_lineup_name: payload.keep_existing_lineup_name !== false,
+        contact_email: payload.contact_email || '',
+        bandcamp_url: payload.bandcamp_url || '',
+        instagram_url: payload.instagram_url || '',
+        facebook_url: payload.facebook_url || '',
+        metal_archives_url: payload.metal_archives_url || '',
+        proof_notes: payload.proof_notes || '',
+        claim_token: payload.claim_token,
+        claim_submitted_at: submittedAt,
+        verification_status: 'pending_verification',
+      };
+      const filtered = existingLineupClaims.filter(
+        (c: any) =>
+          String(c?.claimed_by_user_id || '') !== String(claimingUserId) ||
+          String(c?.lineup_slot_name || '').toLowerCase() !== String(payload.lineup_slot_name || '').toLowerCase()
+      );
+      const updated: CommunityBandRecord = {
+        ...current,
+        pending_lineup_claims: [newLineupClaim, ...filtered],
+      };
+      all[index] = updated;
+      this.saveToStorage(all);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+        window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
+      }
+      return updated;
     }
+
     if (currentStatus === 'pending_verification' || currentStatus === 'claim_pending') {
       throw new Error('Verification is already pending for this band page.');
     }
@@ -3425,9 +3495,16 @@ export class CommunityBandManager {
       is_verified: false,
       claimed_by_user_id: claimingUserId,
       claim_token: payload.claim_token,
-      claim_submitted_at: payload.claim_submitted_at || new Date().toISOString(),
+      claim_submitted_at: submittedAt,
       claim_metadata: {
+        claim_id: payload.claim_id || `claim-${current.id}-${Date.now()}`,
+        claim_type: payload.claim_type || 'band_ownership',
         band_role: payload.band_role || '',
+        lineup_slot_id: payload.lineup_slot_id ?? null,
+        lineup_slot_index: payload.lineup_slot_index ?? null,
+        lineup_slot_name: payload.lineup_slot_name ?? null,
+        stage_name: payload.stage_name ?? null,
+        keep_existing_lineup_name: payload.keep_existing_lineup_name !== false,
         contact_email: payload.contact_email || '',
         bandcamp_url: payload.bandcamp_url || '',
         instagram_url: payload.instagram_url || '',
@@ -3449,7 +3526,19 @@ export class CommunityBandManager {
 
   public approveBandClaim(
     bandIdOrName: string,
-    claimingUserId?: string
+    claimingUserId?: string,
+    options?: {
+      claimId?: string;
+      claimType?: 'band_ownership' | 'lineup_member';
+      keepExistingLineupName?: boolean;
+      lineupSlotId?: string | null;
+      lineupSlotIndex?: number | null;
+      lineupSlotName?: string | null;
+      stageName?: string | null;
+      accountName?: string | null;
+      bandRole?: string | null;
+      avatarUrl?: string | null;
+    }
   ): CommunityBandRecord | null {
     const all = this.getAll();
     const cleanSearch = bandIdOrName.toLowerCase().trim();
@@ -3462,16 +3551,80 @@ export class CommunityBandManager {
     if (index === -1) return null;
 
     const current = all[index];
-    const resolvedOwner = claimingUserId || current.claimed_by_user_id || current.creator_id || '';
-    const updated: CommunityBandRecord = {
-      ...current,
-      owner_id: resolvedOwner || null,
-      creator_id: resolvedOwner || current.creator_id,
-      claimed_by_user_id: resolvedOwner || current.claimed_by_user_id,
-      verification_status: 'verified',
-      is_verified: true,
-      claimed_at: new Date().toISOString(),
-    };
+    const isLineupOnly = options?.claimType === 'lineup_member' && Boolean(current.is_verified || current.owner_id);
+    const meta = current.claim_metadata || {};
+    const pendingLineupList = Array.isArray(current.pending_lineup_claims) ? current.pending_lineup_claims : [];
+    const matchedPendingLineup = isLineupOnly
+      ? pendingLineupList.find(
+          (c: any) =>
+            (options?.claimId && String(c?.claim_id || '') === String(options.claimId)) ||
+            (claimingUserId && String(c?.claimed_by_user_id || '') === String(claimingUserId))
+        )
+      : null;
+
+    const resolvedClaimantId =
+      claimingUserId ||
+      matchedPendingLineup?.claimed_by_user_id ||
+      current.claimed_by_user_id ||
+      current.creator_id ||
+      '';
+
+    const slotId = options?.lineupSlotId ?? matchedPendingLineup?.lineup_slot_id ?? meta.lineup_slot_id ?? null;
+    const slotIndex = options?.lineupSlotIndex ?? matchedPendingLineup?.lineup_slot_index ?? meta.lineup_slot_index ?? null;
+    const slotName = options?.lineupSlotName ?? matchedPendingLineup?.lineup_slot_name ?? meta.lineup_slot_name ?? null;
+    const stageName = options?.stageName ?? matchedPendingLineup?.stage_name ?? meta.stage_name ?? null;
+    const accountName = options?.accountName ?? matchedPendingLineup?.claimant_name ?? meta.claimant_name ?? null;
+    const bandRole = options?.bandRole ?? matchedPendingLineup?.band_role ?? meta.band_role ?? 'Member';
+    const keepExistingLineupName =
+      options?.keepExistingLineupName ??
+      matchedPendingLineup?.keep_existing_lineup_name ??
+      meta.keep_existing_lineup_name ??
+      true;
+
+    const shouldBindLineup = Boolean(
+      resolvedClaimantId && (slotId !== null || slotIndex !== null || slotName || stageName || isLineupOnly)
+    );
+    const updatedLineup = shouldBindLineup
+      ? applyClaimedUserToLineup(current.lineup, {
+          userId: resolvedClaimantId,
+          accountName,
+          stageName,
+          bandRole,
+          lineupSlotId: slotId,
+          lineupSlotIndex: slotIndex,
+          lineupSlotName: slotName,
+          keepExistingLineupName,
+          avatarUrl: options?.avatarUrl || null,
+        })
+      : current.lineup;
+
+    const remainingPendingLineup = isLineupOnly
+      ? pendingLineupList.filter(
+          (c: any) =>
+            !(
+              (options?.claimId && String(c?.claim_id || '') === String(options.claimId)) ||
+              (resolvedClaimantId && String(c?.claimed_by_user_id || '') === String(resolvedClaimantId))
+            )
+        )
+      : pendingLineupList;
+
+    const updated: CommunityBandRecord = isLineupOnly
+      ? {
+          ...current,
+          lineup: updatedLineup,
+          pending_lineup_claims: remainingPendingLineup,
+          updated_at: new Date().toISOString(),
+        }
+      : {
+          ...current,
+          lineup: updatedLineup,
+          owner_id: resolvedClaimantId || null,
+          creator_id: resolvedClaimantId || current.creator_id,
+          claimed_by_user_id: resolvedClaimantId || current.claimed_by_user_id,
+          verification_status: 'verified',
+          is_verified: true,
+          claimed_at: new Date().toISOString(),
+        };
 
     all[index] = updated;
     this.saveToStorage(all);
@@ -3479,11 +3632,14 @@ export class CommunityBandManager {
       window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
       window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
     }
-    syncBandDiscographyToPhysicalAndDigital(updated).catch(console.warn);
+    this.syncToSupabaseTables(updated).catch(console.warn);
+    if (!isLineupOnly) {
+      syncBandDiscographyToPhysicalAndDigital(updated).catch(console.warn);
+    }
     return updated;
   }
 
-  public rejectBandClaim(bandIdOrName: string): CommunityBandRecord | null {
+  public rejectBandClaim(bandIdOrName: string, claimId?: string): CommunityBandRecord | null {
     const all = this.getAll();
     const cleanSearch = bandIdOrName.toLowerCase().trim();
     const index = all.findIndex(
@@ -3495,6 +3651,20 @@ export class CommunityBandManager {
     if (index === -1) return null;
 
     const current = all[index];
+    if (claimId && Array.isArray(current.pending_lineup_claims) && current.pending_lineup_claims.some((c: any) => String(c?.claim_id || '') === String(claimId))) {
+      const updated: CommunityBandRecord = {
+        ...current,
+        pending_lineup_claims: current.pending_lineup_claims.filter((c: any) => String(c?.claim_id || '') !== String(claimId)),
+      };
+      all[index] = updated;
+      this.saveToStorage(all);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+        window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
+      }
+      return updated;
+    }
+
     const updated: CommunityBandRecord = {
       ...current,
       verification_status: 'unclaimed',

@@ -10,7 +10,12 @@ import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
 import { markChatAsRead, handleMarkAllAsRead } from '../lib/chat';
 import { pushManager } from '../lib/pushNotifications';
 import { isViewingDmThread } from '../lib/pushClient';
-import { getDisplayPreviewForMessage, isValidUuid } from '../utils/groupMessagingUtils';
+import {
+  getDisplayPreviewForMessage,
+  isValidUuid,
+  parseWorkspaceContactId,
+  resolveRowWorkspaceEndpoints,
+} from '../utils/groupMessagingUtils';
 
 export interface ChatMessage {
   id: string;
@@ -22,6 +27,56 @@ export interface ChatMessage {
   is_read?: boolean | null;
   created_at?: string;
   [key: string]: any;
+}
+
+function isMessageUnreadForUser(msg: ChatMessage, myIdLowerSet: Set<string>): boolean {
+  const rawBody = String(msg?.message || msg?.content || '');
+  if (rawBody.includes('"reactionUpdate"')) return false;
+  const unreadFlag = msg.is_read === false || msg.is_read === null || msg.is_read === undefined;
+  if (!unreadFlag) return false;
+  const senderLower = String(msg.sender_id || '').toLowerCase().trim();
+  const isFromMe = myIdLowerSet.has(senderLower);
+  if (!isFromMe) return true;
+  const endpoints = resolveRowWorkspaceEndpoints(msg);
+  return endpoints.isSameUserCrossWorkspace;
+}
+
+function doesMessageMatchThreadId(msg: ChatMessage, threadId: string, scopeKey?: string): boolean {
+  if (!threadId) return false;
+  if (threadId.startsWith('grp_')) {
+    const display = getDisplayPreviewForMessage(msg);
+    return display.group?.groupId === threadId;
+  }
+  const wsTarget = parseWorkspaceContactId(threadId);
+  if (wsTarget) {
+    const endpoints = resolveRowWorkspaceEndpoints(msg);
+    if (!endpoints.hasDualEndpoints || !endpoints.sender || !endpoints.recipient) return false;
+    const targetUserLower = wsTarget.userId.toLowerCase();
+    const senderLower = String(msg.sender_id || '').toLowerCase();
+    const recLower = String(msg.receiver_id || msg.recipient_id || '').toLowerCase();
+    if (senderLower !== targetUserLower && recLower !== targetUserLower) return false;
+    const wsKeyLower = wsTarget.scopeKey.toLowerCase();
+    const activeScopeLower = scopeKey ? scopeKey.toLowerCase().trim() : '';
+    if (activeScopeLower) {
+      return (
+        (endpoints.sender.scopeKey.toLowerCase() === wsKeyLower &&
+          endpoints.recipient.scopeKey.toLowerCase() === activeScopeLower) ||
+        (endpoints.recipient.scopeKey.toLowerCase() === wsKeyLower &&
+          endpoints.sender.scopeKey.toLowerCase() === activeScopeLower)
+      );
+    }
+    return (
+      endpoints.sender.scopeKey.toLowerCase() === wsKeyLower ||
+      endpoints.recipient.scopeKey.toLowerCase() === wsKeyLower
+    );
+  }
+  const endpoints = resolveRowWorkspaceEndpoints(msg);
+  if (endpoints.isSameUserCrossWorkspace) return false;
+  return (
+    msg.sender_id === threadId ||
+    msg.receiver_id === threadId ||
+    msg.recipient_id === threadId
+  );
 }
 
 export const useChats = () => {
@@ -101,12 +156,7 @@ export const useChats = () => {
           const myIdLowerSet = new Set(validUuids.map((id) => id.toLowerCase()));
           const unreadSet = new Set<string>();
           ordered.forEach((msg: ChatMessage) => {
-            const rawMsg = String((msg as any).message || (msg as any).content || '');
-            if (rawMsg.includes('"reactionUpdate"')) return;
-            if (
-              !myIdLowerSet.has(String(msg.sender_id || '').toLowerCase()) &&
-              (msg.is_read === false || msg.is_read === null)
-            ) {
+            if (isMessageUnreadForUser(msg, myIdLowerSet)) {
               unreadSet.add(msg.id);
             }
           });
@@ -143,20 +193,19 @@ export const useChats = () => {
     };
     const handleRead = (e: any) => {
       const readChatId = e.detail?.chatId;
+      const readScopeKey = e.detail?.scopeKey;
       if (readChatId) {
         setMessages((prev) =>
-          prev.map((msg) => {
-            const isMatch =
-              msg.sender_id === readChatId ||
-              msg.receiver_id === readChatId ||
-              msg.recipient_id === readChatId;
-            return isMatch ? { ...msg, is_read: true } : msg;
-          })
+          prev.map((msg) =>
+            doesMessageMatchThreadId(msg, readChatId, readScopeKey)
+              ? { ...msg, is_read: true }
+              : msg
+          )
         );
         setUnreadMessageIds((prev) => {
           const next = new Set(prev);
           messagesRef.current
-            .filter((m) => m.sender_id === readChatId)
+            .filter((m) => doesMessageMatchThreadId(m, readChatId, readScopeKey))
             .forEach((m) => next.delete(m.id));
           return next;
         });
@@ -174,6 +223,21 @@ export const useChats = () => {
     }
 
     const unsubChats = subscribeToUserNexusChats(currentUserId, (payload: any) => {
+      const eventType = payload?.eventType;
+
+      if (eventType === 'DELETE') {
+        const deletedId = payload?.old?.id;
+        if (!deletedId) return;
+        setMessages((prev) => prev.filter((m) => m.id !== deletedId));
+        setUnreadMessageIds((prev) => {
+          if (!prev.has(deletedId)) return prev;
+          const next = new Set(prev);
+          next.delete(deletedId);
+          return next;
+        });
+        return;
+      }
+
       const incomingMessage = payload?.new;
       if (!incomingMessage) return;
 
@@ -189,21 +253,63 @@ export const useChats = () => {
 
       if (!isFromMe && !isForMe) return;
 
-      if (activePartnerId && activePartnerId === incomingMessage.sender_id) {
-        incomingMessage.is_read = true;
-        markChatAsRead(incomingMessage.sender_id, activeUid || undefined);
-      } else if (!incomingMessage.is_read && !isFromMe) {
-        setUnreadMessageIds((prev) => new Set(prev).add(incomingMessage.id));
+      const rawBody = String(incomingMessage.message || incomingMessage.content || '');
+      const isReactionOnly = rawBody.includes('"reactionUpdate"');
+
+      if (eventType === 'UPDATE') {
+        setMessages((prev) => {
+          const exists = prev.some((m) => m.id === incomingMessage.id);
+          if (!exists) return prev;
+          return prev.map((m) => (m.id === incomingMessage.id ? { ...m, ...incomingMessage } : m));
+        });
+        if (incomingMessage.is_read === true || isReactionOnly) {
+          setUnreadMessageIds((prev) => {
+            if (!prev.has(incomingMessage.id)) return prev;
+            const next = new Set(prev);
+            next.delete(incomingMessage.id);
+            return next;
+          });
+        }
+        return;
+      }
+
+      const display = getDisplayPreviewForMessage(incomingMessage);
+      const endpoints = resolveRowWorkspaceEndpoints(incomingMessage);
+      const isSelfCrossWorkspace = endpoints.isSameUserCrossWorkspace;
+      const effectiveThreadId = display.group?.groupId || incomingMessage.sender_id;
+      const isViewingActive = Boolean(
+        activePartnerId &&
+          (doesMessageMatchThreadId(incomingMessage, activePartnerId) ||
+            (display.group?.groupId && activePartnerId === display.group.groupId))
+      );
+
+      if (!isReactionOnly) {
+        if (isViewingActive && (!isFromMe || isSelfCrossWorkspace)) {
+          incomingMessage.is_read = true;
+          markChatAsRead(
+            activePartnerId || effectiveThreadId,
+            activeUid || undefined,
+            isSelfCrossWorkspace && incomingMessage.id ? { messageIds: [String(incomingMessage.id)] } : undefined
+          );
+        } else if (!incomingMessage.is_read && (!isFromMe || isSelfCrossWorkspace)) {
+          setUnreadMessageIds((prev) => new Set(prev).add(incomingMessage.id));
+        }
       }
 
       setMessages((prev) => {
-        if (prev.some((m) => m.id === incomingMessage.id)) return prev;
+        const idx = prev.findIndex((m) => m.id === incomingMessage.id);
+        if (idx >= 0) {
+          const updated = prev.slice();
+          updated[idx] = { ...updated[idx], ...incomingMessage };
+          return updated;
+        }
         return [...prev, incomingMessage];
       });
 
-      const display = getDisplayPreviewForMessage(incomingMessage);
+      if (isReactionOnly) return;
+
       const isActivelyViewingSender = Boolean(
-        (activePartnerId && activePartnerId === incomingMessage.sender_id) ||
+        isViewingActive ||
         isViewingDmThread(incomingMessage.sender_id) ||
         (display.group?.groupId && isViewingDmThread(display.group.groupId))
       );
@@ -222,10 +328,12 @@ export const useChats = () => {
           priority: 'P1',
           targetTab: 'messages',
           data: {
-            messageId: incomingMessage.id,
+            type: 'dm',
+            messageId: String(incomingMessage.id || ''),
             senderId: incomingMessage.sender_id,
             groupId: display.group?.groupId,
             groupName: display.group?.groupName,
+            canonicalBody: display.preview,
           }
         });
       }
@@ -245,69 +353,90 @@ export const useChats = () => {
     };
   }, [fetchAllMessages, currentUserId]);
 
- // Sum ALL individual unread incoming messages dynamically
+  // Sum ALL individual unread incoming messages dynamically (ignoring reactionUpdate entries)
   const totalUnreadCount = useMemo(() => {
     if (!currentUserId) return 0;
 
-    // Filter directly from messages array (single source of truth)
-    const unreadFromMessages = messages.filter(
-      (msg) =>
-        msg.sender_id !== currentUserId &&
-        (msg.is_read === false || msg.is_read === null)
+    const myIdLowerSet = new Set(
+      [currentUserId, ...myUserIds].filter(Boolean).map((id) => String(id).toLowerCase())
+    );
+
+    const unreadFromMessages = messages.filter((msg) =>
+      isMessageUnreadForUser(msg, myIdLowerSet)
     ).length;
 
     // Use unreadMessageIds as a fallback ONLY if messages array hasn't loaded yet
     return Math.max(unreadFromMessages, unreadMessageIds.size);
-  }, [messages, currentUserId, unreadMessageIds]);
+  }, [messages, currentUserId, myUserIds, unreadMessageIds]);
 
   const handleSelectThread = useCallback(
     async (thread: any) => {
       const partnerId =
         typeof thread === 'string'
           ? thread
-          : thread?.partner_id || thread?.sender_id || thread?.id;
+          : thread?.partner_id || thread?.contactId || thread?.groupId || thread?.sender_id || thread?.id;
 
       if (!partnerId) return;
 
+      const isGroupThread = String(partnerId).startsWith('grp_');
+      const isWorkspaceThread = String(partnerId).startsWith('ws::');
+
       // 1. Instantly update local React state array for all messages in this thread
       setMessages((prev) =>
-        prev.map((msg) =>
-          msg.sender_id === partnerId || msg.receiver_id === partnerId
-            ? { ...msg, is_read: true }
-            : msg
-        )
+        prev.map((msg) => (doesMessageMatchThreadId(msg, partnerId) ? { ...msg, is_read: true } : msg))
       );
 
-      // 2. Clear ONLY unread IDs belonging to this sender thread (never wipe other senders' unread badges)
+      // 2. Clear ONLY unread IDs belonging to this thread (never wipe other threads' unread badges)
+      const matchingIds: string[] = [];
       setUnreadMessageIds((prev) => {
         const next = new Set(prev);
         messagesRef.current
-          .filter((m) => m.sender_id === partnerId)
-          .forEach((m) => next.delete(m.id));
+          .filter((m) => doesMessageMatchThreadId(m, partnerId))
+          .forEach((m) => {
+            matchingIds.push(String(m.id));
+            next.delete(m.id);
+          });
         return next;
       });
 
-      // 3. Persist Read Status scoped strictly to this partner's thread and notifications
+      // 3. Persist Read Status scoped strictly to this thread and notifications
       const supabase = getSupabase();
-      if (partnerId && currentUserId && supabase) {
+      if (partnerId && currentUserId && supabase && !isGroupThread && !isWorkspaceThread) {
         try {
-          await supabase.rpc('mark_thread_as_read', {
+          const { data: rpcData, error: rpcError } = await supabase.rpc('mark_thread_as_read', {
             p_chat_id: partnerId,
             p_profile_id: currentUserId,
           });
 
-          await supabase
-            .from('nexus_notifications')
-            .update({ is_read: true })
-            .eq('user_id', currentUserId)
-            .eq('actor_id', partnerId)
-            .eq('is_read', false);
+          if (rpcError || rpcData === false) {
+            if (rpcError) {
+              console.warn('[useChats] mark_thread_as_read RPC error:', rpcError.message);
+            }
+            await markChatAsRead(partnerId, currentUserId || undefined);
+          } else {
+            if (isValidUuid(partnerId)) {
+              await supabase
+                .from('nexus_notifications')
+                .update({ is_read: true })
+                .eq('user_id', currentUserId)
+                .eq('actor_id', partnerId)
+                .or('is_read.eq.false,is_read.is.null');
+            }
+            invalidateSupabaseQueryCache('nexus_chats:user:');
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('nexus_chat_read', { detail: { chatId: partnerId } }));
+            }
+          }
         } catch (e) {
           console.warn('Error marking thread/notifications as read:', e);
           await markChatAsRead(partnerId, currentUserId || undefined);
         }
       } else {
-        await markChatAsRead(partnerId, currentUserId || undefined);
+        await markChatAsRead(
+          partnerId,
+          currentUserId || undefined,
+          isWorkspaceThread ? { messageIds: matchingIds } : undefined
+        );
       }
     },
     [currentUserId]

@@ -8,11 +8,44 @@ interface LinkPreviewCardProps {
 export const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ message }) => {
   const urls = message?.match(/(https?:\/\/[^\s]+)/g);
   if (!urls || urls.length === 0) return null;
-  const firstUrl = urls[0];
+
+  const isInternalOrLocalUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host.endsWith('.local') ||
+        parsed.protocol === 'capacitor:' ||
+        parsed.protocol === 'file:'
+      ) {
+        return true;
+      }
+      if (parsed.searchParams.has('event')) {
+        return true;
+      }
+      if (
+        typeof window !== 'undefined' &&
+        window.location?.hostname &&
+        host === window.location.hostname.toLowerCase()
+      ) {
+        return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  const firstUrl = urls.find((u) => !isInternalOrLocalUrl(u));
+  if (!firstUrl) return null;
+
   let domain = 'external-link.com';
   try {
     domain = new URL(firstUrl).hostname.replace(/^www\./, '');
-  } catch (e) {}
+  } catch {}
 
   return (
     <a

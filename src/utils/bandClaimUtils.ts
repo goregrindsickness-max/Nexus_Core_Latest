@@ -8,11 +8,19 @@ export type CanonicalBandVerificationStatus =
   | 'verified_official';
 
 export interface BandClaimDetails {
+  claim_id?: string;
+  claim_type?: 'band_ownership' | 'lineup_member';
   band_id: string;
   band_name?: string;
   claimed_by_user_id: string;
   claimant_name?: string;
+  claimant_account_name?: string;
   band_role: string;
+  lineup_slot_id?: string | null;
+  lineup_slot_index?: number | null;
+  lineup_slot_name?: string | null;
+  stage_name?: string | null;
+  keep_existing_lineup_name?: boolean;
   contact_email: string;
   bandcamp_url?: string;
   instagram_url?: string;
@@ -123,6 +131,125 @@ export function canUserEditBand(band?: any, userProfile?: any): boolean {
     return true;
   }
   return false;
+}
+
+export function isLineupMemberClaimed(member?: any): boolean {
+  if (!member || typeof member !== 'object') return false;
+  const linkedUid = String(member.claimed_by_user_id || member.user_id || '').trim();
+  return Boolean(linkedUid);
+}
+
+export interface LineupSlotBindingParams {
+  userId: string;
+  accountName?: string | null;
+  stageName?: string | null;
+  bandRole?: string | null;
+  lineupSlotId?: string | null;
+  lineupSlotIndex?: number | null;
+  lineupSlotName?: string | null;
+  keepExistingLineupName?: boolean;
+  avatarUrl?: string | null;
+}
+
+/**
+ * Binds an approved claimant to an existing lineup roster slot by user_id / claimed_by_user_id
+ * without ever duplicating roster rows or gating on display-name equality.
+ */
+export function applyClaimedUserToLineup(
+  existingLineup: any[] | undefined | null,
+  params: LineupSlotBindingParams
+): any[] {
+  const list = Array.isArray(existingLineup) ? existingLineup.map((m) => ({ ...m })) : [];
+  const uid = String(params.userId || '').trim();
+  if (!uid) return list;
+
+  const cleanSlotId = params.lineupSlotId ? String(params.lineupSlotId).trim() : '';
+  const cleanSlotName = params.lineupSlotName ? String(params.lineupSlotName).trim().toLowerCase() : '';
+  const cleanStageName = params.stageName ? String(params.stageName).trim() : '';
+  const cleanAccountName = params.accountName ? String(params.accountName).trim() : '';
+  const cleanRole = params.bandRole ? String(params.bandRole).trim() : '';
+  const keepExisting = params.keepExistingLineupName !== false;
+  const nowIso = new Date().toISOString();
+
+  // 1. Locate target existing slot by id, index, case-insensitive billing name, or existing user link
+  let targetIdx = -1;
+  if (cleanSlotId) {
+    targetIdx = list.findIndex((m) => String(m?.id || '').trim() === cleanSlotId);
+  }
+  if (
+    targetIdx === -1 &&
+    typeof params.lineupSlotIndex === 'number' &&
+    Number.isInteger(params.lineupSlotIndex) &&
+    params.lineupSlotIndex >= 0 &&
+    params.lineupSlotIndex < list.length
+  ) {
+    targetIdx = params.lineupSlotIndex;
+  }
+  if (targetIdx === -1 && cleanSlotName) {
+    targetIdx = list.findIndex(
+      (m) => String(m?.name || '').trim().toLowerCase() === cleanSlotName
+    );
+  }
+  if (targetIdx === -1) {
+    targetIdx = list.findIndex(
+      (m) =>
+        String(m?.claimed_by_user_id || '').trim() === uid ||
+        String(m?.user_id || '').trim() === uid
+    );
+  }
+
+  if (targetIdx >= 0) {
+    const existing = list[targetIdx];
+    const existingName = String(existing?.name || '').trim();
+    const resolvedBillingName = keepExisting
+      ? (existingName || cleanStageName || cleanAccountName || 'Band Member')
+      : (cleanAccountName || cleanStageName || existingName || 'Band Member');
+    const resolvedStageName =
+      cleanStageName ||
+      existing?.stage_name ||
+      existing?.alias ||
+      (keepExisting && existingName && cleanAccountName && existingName.toLowerCase() !== cleanAccountName.toLowerCase()
+        ? existingName
+        : undefined);
+
+    list[targetIdx] = {
+      ...existing,
+      name: resolvedBillingName,
+      role: existing?.role || cleanRole || 'Member',
+      user_id: uid,
+      claimed_by_user_id: uid,
+      claimed_at: nowIso,
+      ...(resolvedStageName ? { stage_name: resolvedStageName, alias: resolvedStageName } : {}),
+      ...(params.avatarUrl && !existing?.avatar_url ? { avatar_url: params.avatarUrl } : {}),
+    };
+    return list;
+  }
+
+  // 2. If claimant chose "Not listed yet" and wants to be added as a band member, append once (no duplicates)
+  const shouldAppend = Boolean(cleanStageName || cleanAccountName) && params.lineupSlotId !== '__skip_lineup__';
+  if (shouldAppend) {
+    const alreadyLinked = list.some(
+      (m) =>
+        String(m?.claimed_by_user_id || '').trim() === uid ||
+        String(m?.user_id || '').trim() === uid
+    );
+    if (!alreadyLinked) {
+      const displayBilling = cleanStageName || cleanAccountName || 'Band Member';
+      list.push({
+        id: `mem-${uid.slice(0, 8)}-${Date.now()}`,
+        name: displayBilling,
+        role: cleanRole || 'Member',
+        status: 'active',
+        user_id: uid,
+        claimed_by_user_id: uid,
+        claimed_at: nowIso,
+        ...(cleanStageName ? { stage_name: cleanStageName, alias: cleanStageName } : {}),
+        ...(params.avatarUrl ? { avatar_url: params.avatarUrl } : {}),
+      });
+    }
+  }
+
+  return list;
 }
 
 const CLAIM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

@@ -28,14 +28,43 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private boolean isAudioInterruptionReceiverRegistered = false;
+    private boolean isDirectReplyReceiverRegistered = false;
     private static volatile boolean isAudioActive = false;
     private static final int REQUEST_LOCATION_PERMISSIONS = 101;
     private static final int REQUEST_NOTIFICATION_PERMISSIONS = 102;
     private static final int REQUEST_CAMERA_PERMISSION = 103;
     private PermissionRequest pendingWebPermissionRequest = null;
+
+    private final BroadcastReceiver directReplyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !NexusBubbleHelper.ACTION_DIRECT_REPLY.equals(intent.getAction())) return;
+            final String rawJson = intent.getStringExtra("replyPayloadJson");
+            if (rawJson == null || rawJson.trim().isEmpty()) return;
+
+            // Validate JSON before forwarding to WebView and clear queued duplicate
+            final String safeJson;
+            try {
+                safeJson = new JSONObject(rawJson).toString();
+                NexusBubbleHelper.consumePendingDirectRepliesJson(MainActivity.this);
+            } catch (Exception e) {
+                return;
+            }
+
+            runOnUiThread(() -> {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().evaluateJavascript(
+                        "(function(p){try{window.dispatchEvent(new CustomEvent('nexus_native_direct_reply',{detail:p}));}catch(e){}})(" + safeJson + ");",
+                        null
+                    );
+                }
+            });
+        }
+    };
 
     private final BroadcastReceiver audioInterruptionReceiver = new BroadcastReceiver() {
         @Override
@@ -231,6 +260,82 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public class NativeChatBubbleBridge {
+        @JavascriptInterface
+        public String getBubbleStatusJson() {
+            return NexusBubbleHelper.getBubbleStatusJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean openBubbleSettings() {
+            return NexusBubbleHelper.openBubbleSettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean openChannelSettings() {
+            return NexusBubbleHelper.openChannelSettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean triggerTestBubble(String senderName, String messageText, String workspaceType) {
+            NexusBubbleHelper.ThreadMessagePayload payload = new NexusBubbleHelper.ThreadMessagePayload();
+            payload.senderId = "nexus_test_bubble";
+            payload.threadId = "nexus_test_bubble";
+            payload.senderName = NexusBubbleHelper.safeClamp(
+                senderName != null && !senderName.trim().isEmpty() ? senderName : "Nexus Dispatch",
+                60
+            );
+            payload.previewText = NexusBubbleHelper.safeClamp(
+                messageText != null && !messageText.trim().isEmpty()
+                    ? messageText
+                    : "Floating chat bubble active. Tap to reply or expand into Inbox.",
+                200
+            );
+            payload.workspaceType = NexusBubbleHelper.safeClamp(
+                workspaceType != null && !workspaceType.trim().isEmpty() ? workspaceType : "personal",
+                32
+            );
+            payload.recipientWorkspaceType = payload.workspaceType;
+            payload.timestamp = System.currentTimeMillis();
+            return NexusBubbleHelper.postBubbleMessageNotification(MainActivity.this, payload, true);
+        }
+
+        @JavascriptInterface
+        public void clearThreadBubble(String threadId) {
+            NexusBubbleHelper.cancelThreadBubble(MainActivity.this, threadId);
+        }
+
+        @JavascriptInterface
+        public void setBubblesEnabledPref(boolean enabled) {
+            NexusBubbleHelper.setBubblesEnabledPref(MainActivity.this, enabled);
+        }
+
+        @JavascriptInterface
+        public boolean isBubblesEnabledPref() {
+            return NexusBubbleHelper.isBubblesEnabledPref(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String consumePendingDirectRepliesJson() {
+            return NexusBubbleHelper.consumePendingDirectRepliesJson(MainActivity.this);
+        }
+    }
+
+    private void dispatchNativeChatDeeplink(Intent intent) {
+        final JSONObject payload = NexusBubbleHelper.extractThreadPayloadJson(intent);
+        if (payload == null) return;
+        final String safeJson = payload.toString();
+
+        runOnUiThread(() -> {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(
+                    "(function(d){try{window.__NEXUS_PENDING_NATIVE_CHAT_DEEPLINK=d;window.dispatchEvent(new CustomEvent('nexus_native_chat_deeplink',{detail:d}));}catch(e){}})(" + safeJson + ");",
+                    null
+                );
+            }
+        });
+    }
+
     private void dispatchCameraPermissionEvent(boolean granted) {
         runOnUiThread(() -> {
             if (bridge != null && bridge.getWebView() != null) {
@@ -371,13 +476,17 @@ public class MainActivity extends BridgeActivity {
                     }
                 });
 
-                // Register native audio and on-demand camera bridges into JavaScript
+                // Register native audio, camera, and Android Chat Bubbles bridges into JavaScript
                 webView.addJavascriptInterface(new NativeAudioBridge(), "NexusNativeAudio");
                 webView.addJavascriptInterface(new NativeCameraBridge(), "NexusNativeCamera");
+                webView.addJavascriptInterface(new NativeChatBubbleBridge(), "NexusNativeChatBubble");
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
+
+        // Ensure Android 11+ Conversation Bubbles channel is registered for system settings & FCM
+        NexusBubbleHelper.ensureBubblesChannel(this);
 
         // Do NOT request runtime permissions on app startup; permissions are requested only on user gesture.
 
@@ -401,6 +510,24 @@ public class MainActivity extends BridgeActivity {
         filter.addAction("com.nexus.core.AUDIO_CONTROL_STOP");
         ContextCompat.registerReceiver(this, audioInterruptionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
         isAudioInterruptionReceiverRegistered = true;
+
+        // Register receiver for live inline Direct Reply broadcasts from NexusDirectReplyReceiver
+        IntentFilter replyFilter = new IntentFilter(NexusBubbleHelper.ACTION_DIRECT_REPLY);
+        ContextCompat.registerReceiver(this, directReplyReceiver, replyFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        isDirectReplyReceiverRegistered = true;
+
+        // Forward initial launch intent if opened from a notification or Bubble Expand handoff
+        final Intent launchIntent = getIntent();
+        if (launchIntent != null && bridge != null && bridge.getWebView() != null) {
+            bridge.getWebView().postDelayed(() -> dispatchNativeChatDeeplink(launchIntent), 450);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        dispatchNativeChatDeeplink(intent);
     }
 
     @Override
@@ -571,6 +698,12 @@ public class MainActivity extends BridgeActivity {
             try {
                 unregisterReceiver(audioInterruptionReceiver);
                 isAudioInterruptionReceiverRegistered = false;
+            } catch (Exception ignored) {}
+        }
+        if (isDirectReplyReceiverRegistered) {
+            try {
+                unregisterReceiver(directReplyReceiver);
+                isDirectReplyReceiverRegistered = false;
             } catch (Exception ignored) {}
         }
         super.onDestroy();

@@ -1,5 +1,4 @@
 export { LabelSettingsDrawer } from './LabelSettingsDrawer';
-export { LabelInboxDrawer } from './LabelInboxDrawer';
 export { LabelBundleModal } from './LabelBundleModal';
 export {
   LabelOnboardBandModal,

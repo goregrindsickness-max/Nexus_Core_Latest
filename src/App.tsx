@@ -1416,15 +1416,21 @@ export default function App() {
   }, [userProfile?.id, isLoggedOut]);
 
   useEffect(() => {
+    const normalizeNavTab = (raw: any) => {
+      const s = String(raw || '').toLowerCase().trim();
+      if (s === 'band') return 'home-v2';
+      if (s === 'venue') return 'promoter';
+      return raw;
+    };
     const handleNavigate = (e: any) => {
       if (e.detail && typeof e.detail === 'string') {
-        setActiveTab(e.detail as any);
+        setActiveTab(normalizeNavTab(e.detail) as any);
       } else if (e.detail && typeof e.detail === 'object') {
         if (e.detail.subNav) {
           setDashboardV2ActiveNav(e.detail.subNav);
         }
         if (e.detail.tab) {
-          setActiveTab(e.detail.tab);
+          setActiveTab(normalizeNavTab(e.detail.tab));
         }
       }
     };

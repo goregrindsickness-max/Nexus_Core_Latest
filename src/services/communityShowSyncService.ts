@@ -172,6 +172,10 @@ export async function syncCommunityShowToCloud(
     id: showId,
     creator_id: resolvedCreatorId,
     flyer_url: resolvedFlyerUrl,
+    status: rawShow?.status || 'Active',
+    visibility: rawShow?.visibility || 'announced',
+    is_published: rawShow?.is_published ?? true,
+    publication_status: rawShow?.publication_status || 'public_announced',
     is_community_submitted: rawShow?.is_community_submitted ?? true,
   };
 

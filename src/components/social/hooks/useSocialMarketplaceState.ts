@@ -1,18 +1,62 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   readStoredCart,
   writeStoredCart,
   getItemAvailableStock,
   getItemFormatPrice,
+  isSameCartVariantLine,
+  readSavedForLaterItems,
+  writeSavedForLaterItems,
+  syncSavedForLaterFromSupabase,
   type CartFulfillmentMap,
+  type SavedCartItem,
+  type SavedItemChangeStatus,
 } from '../../../services/shopCommerceService';
+import {
+  normalizeScopeId,
+  readScopedStorageItem,
+  writeScopedStorageItem,
+} from '../../../utils/scopedStorage';
+
+const FLOATING_CART_DISMISSED_SCOPE_BASE = 'nexus_floating_cart_dismissed_v1';
+const FLOATING_CART_DISMISSED_GUEST_KEY = 'nexus_floating_cart_dismissed_guest_v1';
+
+function readFloatingCartDismissed(userId?: string | null): boolean {
+  try {
+    const cleanUid = normalizeScopeId(userId);
+    const raw = cleanUid
+      ? readScopedStorageItem(FLOATING_CART_DISMISSED_SCOPE_BASE, cleanUid)
+      : typeof window !== 'undefined'
+        ? localStorage.getItem(FLOATING_CART_DISMISSED_GUEST_KEY)
+        : null;
+    return raw === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeFloatingCartDismissed(dismissed: boolean, userId?: string | null): void {
+  const val = dismissed ? 'true' : 'false';
+  const cleanUid = normalizeScopeId(userId);
+  try {
+    if (cleanUid) {
+      writeScopedStorageItem(FLOATING_CART_DISMISSED_SCOPE_BASE, cleanUid, val);
+    } else if (typeof window !== 'undefined') {
+      localStorage.setItem(FLOATING_CART_DISMISSED_GUEST_KEY, val);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface UseSocialMarketplaceStateParams {
+  userId?: string | null;
   triggerNotification?: (msg: string) => void;
 }
 
 export function useSocialMarketplaceState({
-  triggerNotification
+  userId,
+  triggerNotification,
 }: UseSocialMarketplaceStateParams) {
   // Checkout & Purchasing
   const [checkoutItem, setCheckoutItem] = useState<{ type: 'merch' | 'ticket' | 'music' | 'cart'; data: any } | null>(null);
@@ -47,6 +91,8 @@ export function useSocialMarketplaceState({
     bandName: string;
     quantity: number;
     size?: string;
+    color?: string;
+    variant?: string;
     category?: string;
     subcategory?: string;
     stock?: number;
@@ -67,6 +113,17 @@ export function useSocialMarketplaceState({
     shippingScope?: string;
     allowLocalPickup?: boolean;
   }[]>(() => readStoredCart());
+
+  // Saved for Later / Wishlist items (Supabase + scopedStorage fallback)
+  const [savedForLaterItems, setSavedForLaterItems] = useState<SavedCartItem[]>(() =>
+    readSavedForLaterItems(userId)
+  );
+
+  // Floating Cart Bubble dismissal preference (persisted per user)
+  const [isFloatingCartDismissed, setIsFloatingCartDismissed] = useState<boolean>(() =>
+    readFloatingCartDismissed(userId)
+  );
+
   const [fulfillmentMap, setFulfillmentMap] = useState<CartFulfillmentMap>({});
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [showStripeCartCheckout, setShowStripeCartCheckout] = useState(false);
@@ -75,9 +132,166 @@ export function useSocialMarketplaceState({
     writeStoredCart(cartItems);
   }, [cartItems]);
 
+  // Sync Saved for Later & Bubble dismissal whenever authenticated userId changes
+  useEffect(() => {
+    let active = true;
+    setSavedForLaterItems(readSavedForLaterItems(userId));
+    setIsFloatingCartDismissed(readFloatingCartDismissed(userId));
+
+    const cleanUid = normalizeScopeId(userId);
+    if (cleanUid) {
+      syncSavedForLaterFromSupabase(cleanUid)
+        .then((synced) => {
+          if (active) setSavedForLaterItems(synced);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  const dismissFloatingCart = useCallback(() => {
+    setIsFloatingCartDismissed(true);
+    writeFloatingCartDismissed(true, userId);
+    triggerNotification?.('Floating cart hidden. Your bag stays accessible in the header.');
+  }, [userId, triggerNotification]);
+
+  const restoreFloatingCart = useCallback(() => {
+    setIsFloatingCartDismissed(false);
+    writeFloatingCartDismissed(false, userId);
+  }, [userId]);
+
+  const saveCartItemForLater = useCallback(
+    (item: any) => {
+      if (!item) return;
+      setCartItems((prev) => prev.filter((i) => !isSameCartVariantLine(i, item) && i.id !== item.id));
+      setSavedForLaterItems((prev) => {
+        const snapshotPrice = Number(item.price) || 0;
+        const entry: SavedCartItem = {
+          ...item,
+          id: item.id || `saved_${item.productId || Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          productId: String(item.productId || item.id || ''),
+          name: item.name || 'Item',
+          price: snapshotPrice,
+          savedPrice: snapshotPrice,
+          image: item.image || '',
+          bandName: item.bandName || item.sellerName || 'Nexus Merchant',
+          quantity: Math.max(1, Number(item.quantity) || 1),
+          size: item.size || item.variant || undefined,
+          color: item.color || undefined,
+          savedAt: new Date().toISOString(),
+        };
+        const existingIdx = prev.findIndex((s) => isSameCartVariantLine(s, entry));
+        const next =
+          existingIdx >= 0
+            ? prev.map((s, idx) =>
+                idx === existingIdx
+                  ? {
+                      ...entry,
+                      quantity: Math.max(1, Number(entry.quantity) || 1),
+                    }
+                  : s
+              )
+            : [entry, ...prev];
+        writeSavedForLaterItems(next, userId);
+        return next;
+      });
+      triggerNotification?.(`Saved "${item.name || 'Item'}" for later.`);
+    },
+    [userId, triggerNotification]
+  );
+
+  const moveSavedItemToCart = useCallback(
+    (savedItem: SavedCartItem, status?: SavedItemChangeStatus) => {
+      if (!savedItem) return;
+      if (status?.isOutOfStock) {
+        triggerNotification?.(`"${savedItem.name}" is currently out of stock.`);
+        return;
+      }
+
+      const liveUnitPrice =
+        status && Number.isFinite(status.currentPrice) && status.currentPrice >= 0
+          ? status.currentPrice
+          : Number(savedItem.price) || 0;
+      const availableStock =
+        status && typeof status.availableStock === 'number'
+          ? status.availableStock
+          : typeof savedItem.maxStock === 'number'
+            ? savedItem.maxStock
+            : null;
+      const desiredQty = Math.max(1, Number(savedItem.quantity) || 1);
+
+      setCartItems((prev) => {
+        const existing = prev.find((i) => isSameCartVariantLine(i, savedItem));
+        if (existing) {
+          const nextQty = existing.quantity + desiredQty;
+          const clampedQty =
+            availableStock !== null ? Math.min(availableStock, nextQty) : nextQty;
+          return prev.map((i) =>
+            isSameCartVariantLine(i, savedItem)
+              ? {
+                  ...i,
+                  quantity: Math.max(1, clampedQty),
+                  price: liveUnitPrice,
+                  maxStock: availableStock,
+                }
+              : i
+          );
+        }
+
+        const clampedQty =
+          availableStock !== null ? Math.min(availableStock, desiredQty) : desiredQty;
+
+        return [
+          ...prev,
+          {
+            ...savedItem,
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+            productId: savedItem.productId || savedItem.id,
+            price: liveUnitPrice,
+            quantity: Math.max(1, clampedQty),
+            maxStock: availableStock,
+          },
+        ];
+      });
+
+      setSavedForLaterItems((prev) => {
+        const next = prev.filter(
+          (s) => !isSameCartVariantLine(s, savedItem) && s.id !== savedItem.id
+        );
+        writeSavedForLaterItems(next, userId);
+        return next;
+      });
+
+      triggerNotification?.(
+        status?.priceChanged
+          ? `Moved "${savedItem.name}" to cart at updated price.`
+          : `Moved "${savedItem.name}" back to your active cart.`
+      );
+    },
+    [userId, triggerNotification]
+  );
+
+  const removeSavedItem = useCallback(
+    (savedItem: SavedCartItem) => {
+      if (!savedItem) return;
+      setSavedForLaterItems((prev) => {
+        const next = prev.filter(
+          (s) => !isSameCartVariantLine(s, savedItem) && s.id !== savedItem.id
+        );
+        writeSavedForLaterItems(next, userId);
+        return next;
+      });
+      triggerNotification?.(`Removed "${savedItem.name}" from Saved for Later.`);
+    },
+    [userId, triggerNotification]
+  );
+
   const addToCart = (product: any, size?: string, qty: number = 1) => {
     const requestedQty = Math.max(1, Number(qty) || 1);
     const normalizedSize = size || product.size || undefined;
+    const normalizedColor = product.color || undefined;
     const stockCheck = getItemAvailableStock(product, normalizedSize);
 
     if (stockCheck.isSoldOut || stockCheck.isVariantSoldOut || product.is_sold || product.status === 'sold') {
@@ -100,7 +314,10 @@ export function useSocialMarketplaceState({
 
     setCartItems(prev => {
       const existing = prev.find(
-        item => item.productId === product.id && (item.size || '') === (normalizedSize || '')
+        item =>
+          item.productId === product.id &&
+          (item.size || '') === (normalizedSize || '') &&
+          (item.color || '') === (normalizedColor || '')
       );
       if (existing) {
         const nextQty = existing.quantity + requestedQty;
@@ -153,6 +370,7 @@ export function useSocialMarketplaceState({
           bandName: resolvedSellerName,
           quantity: initialQty,
           size: normalizedSize,
+          color: normalizedColor,
           category: product.category,
           subcategory: product.subcategory,
           stock: isClosetP2P ? 1 : product.stock,
@@ -226,6 +444,14 @@ export function useSocialMarketplaceState({
 
     cartItems,
     setCartItems,
+    savedForLaterItems,
+    setSavedForLaterItems,
+    saveCartItemForLater,
+    moveSavedItemToCart,
+    removeSavedItem,
+    isFloatingCartDismissed,
+    dismissFloatingCart,
+    restoreFloatingCart,
     fulfillmentMap,
     setFulfillmentMap,
     isCartOpen,
@@ -241,6 +467,6 @@ export function useSocialMarketplaceState({
     isCheckoutModalOpen,
     setIsCheckoutModalOpen,
     checkoutSuccess,
-    setCheckoutSuccess
+    setCheckoutSuccess,
   };
 }

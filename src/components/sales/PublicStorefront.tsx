@@ -52,6 +52,7 @@ interface PublicStorefrontProps {
   onCreateShow?: () => void;
   venueCapacity?: number;
   userId?: string;
+  userProfile?: any;
   shows?: any[];
   promoterName?: string;
   onOpenSettlement?: (ev: any) => void;
@@ -76,6 +77,7 @@ export default function PublicStorefront({
   onCreateShow,
   venueCapacity = 0,
   userId,
+  userProfile,
   shows = [],
   promoterName = 'Promoter',
   onOpenSettlement,
@@ -1643,6 +1645,7 @@ export default function PublicStorefront({
             promoterOffers={promoterOffers}
             localSalesList={localSalesList}
             promoterName={promoterName}
+            userProfile={userProfile}
             defaultCurrency={activeCurrency}
             onOpenSettlement={onOpenSettlement}
             triggerNotification={triggerNotification}

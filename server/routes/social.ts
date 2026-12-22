@@ -2189,6 +2189,68 @@ socialRouter.post(
 // ============================================================
 // DIRECT MESSAGE CREATION + SERVER-TRIGGERED PUSH DISPATCH
 // ============================================================
+const VALID_INBOX_WORKSPACES = new Set([
+  'band',
+  'promoter',
+  'creative',
+  'label',
+  'venue',
+  'industry_pro',
+  'personal',
+]);
+
+function normalizeServerWorkspaceType(
+  requestedWorkspaceType: unknown,
+  verifiedBandId: string | null,
+  verifiedPromoterId: string | null
+): string {
+  if (verifiedBandId) return 'band';
+  const raw = String(requestedWorkspaceType || '').toLowerCase().trim();
+  if (raw && VALID_INBOX_WORKSPACES.has(raw) && raw !== 'band') {
+    return raw;
+  }
+  if (verifiedPromoterId) return 'promoter';
+  return 'personal';
+}
+
+function sanitizeServerAvatarUrl(url: unknown): string | undefined {
+  if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('data:') ||
+    lower.startsWith('javascript:') ||
+    lower.startsWith('vbscript:') ||
+    lower.startsWith('blob:') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/\\')
+  ) {
+    return undefined;
+  }
+  if (trimmed.startsWith('/')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function canonicalizeServerScopeKey(
+  workspaceType: string,
+  entityId: string | null,
+  fallbackUserId: string
+): string {
+  const normType =
+    workspaceType === 'industry_pro' ? 'personal' : workspaceType || 'personal';
+  const resolvedEntity = String(entityId || fallbackUserId || 'default').trim().toLowerCase();
+  return `${normType}:${resolvedEntity}`;
+}
+
 async function handleCreateDirectMessage(req: express.Request, res: express.Response) {
   try {
     const authUser = req.authUser!;
@@ -2210,7 +2272,19 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       senderAvatar,
       senderId: requestedSenderId,
       bandId: requestedBandId,
+      promoterId: requestedPromoterId,
+      threadType: requestedThreadType,
       workspaceType: requestedWorkspaceType,
+      senderWorkspaceType: requestedSenderWorkspaceType,
+      senderEntityId: requestedSenderEntityId,
+      senderBandId: requestedSenderBandId,
+      senderPromoterId: requestedSenderPromoterId,
+      recipientWorkspaceType: requestedRecipientWorkspaceType,
+      recipientEntityId: requestedRecipientEntityId,
+      recipientBandId: requestedRecipientBandId,
+      recipientPromoterId: requestedRecipientPromoterId,
+      recipientName: requestedRecipientName,
+      recipientAvatar: requestedRecipientAvatar,
       previewText,
     } = req.body || {};
 
@@ -2241,17 +2315,34 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
         ? String(requestedSenderId)
         : authUser.id;
 
-    // Verify bandId ownership so callers cannot spoof another band's workspace
+    // Verify sender bandId & promoterId ownership so callers cannot spoof another entity's workspace
+    const candidateSenderBandId = requestedSenderBandId || requestedBandId || (String(requestedSenderWorkspaceType || requestedWorkspaceType || '').toLowerCase() === 'band' ? requestedSenderEntityId : null);
+    const candidateSenderPromoterId = requestedSenderPromoterId || requestedPromoterId || (String(requestedSenderWorkspaceType || requestedWorkspaceType || '').toLowerCase() === 'promoter' ? requestedSenderEntityId : null);
+
     const verifiedBandId =
-      requestedBandId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedBandId)])
-        ? String(requestedBandId).trim()
+      candidateSenderBandId && hasAnyOwnershipMatch(authUser, ownedIds, [String(candidateSenderBandId)])
+        ? String(candidateSenderBandId).trim()
         : null;
-    const normalizedWorkspaceType =
-      verifiedBandId
-        ? 'band'
-        : requestedWorkspaceType === 'industry_pro'
-          ? 'industry_pro'
-          : 'personal';
+    const verifiedPromoterId =
+      candidateSenderPromoterId && hasAnyOwnershipMatch(authUser, ownedIds, [String(candidateSenderPromoterId)])
+        ? String(candidateSenderPromoterId).trim()
+        : null;
+    const normalizedWorkspaceType = normalizeServerWorkspaceType(
+      requestedSenderWorkspaceType || requestedWorkspaceType,
+      verifiedBandId,
+      verifiedPromoterId
+    );
+    const verifiedSenderEntityId =
+      normalizedWorkspaceType === 'band'
+        ? verifiedBandId
+        : normalizedWorkspaceType === 'promoter'
+          ? verifiedPromoterId || authUser.id
+          : authUser.id;
+
+    const normalizedThreadType =
+      requestedThreadType && ['booking', 'promoter', 'offer', 'personal'].includes(String(requestedThreadType).toLowerCase().trim())
+        ? String(requestedThreadType).toLowerCase().trim()
+        : undefined;
 
     let resolvedRecipientId = rawTarget;
     let resolvedRecipientEmail = recipientEmail ? String(recipientEmail).trim().toLowerCase() : '';
@@ -2296,12 +2387,104 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       } catch (_) {}
     }
 
+    const isSameUserTarget = Boolean(
+      (resolvedRecipientId &&
+        (resolvedRecipientId.toLowerCase() === verifiedSenderId.toLowerCase() ||
+          resolvedRecipientId.toLowerCase() === authUser.id.toLowerCase())) ||
+        (resolvedRecipientEmail &&
+          authUser.email &&
+          resolvedRecipientEmail === authUser.email.toLowerCase())
+    );
+
+    const rawRecWs = String(requestedRecipientWorkspaceType || '').toLowerCase().trim();
+    const hasRecipientScope = Boolean(
+      rawRecWs ||
+        requestedRecipientEntityId ||
+        requestedRecipientBandId ||
+        requestedRecipientPromoterId
+    );
+
+    let verifiedRecipientWorkspaceType: string | undefined;
+    let verifiedRecipientEntityId: string | null = null;
+    let verifiedRecipientBandId: string | null = null;
+    let verifiedRecipientPromoterId: string | null = null;
+
+    if (hasRecipientScope) {
+      if (rawRecWs && VALID_INBOX_WORKSPACES.has(rawRecWs)) {
+        verifiedRecipientWorkspaceType = rawRecWs;
+      } else if (requestedRecipientBandId) {
+        verifiedRecipientWorkspaceType = 'band';
+      } else if (requestedRecipientPromoterId) {
+        verifiedRecipientWorkspaceType = 'promoter';
+      } else {
+        verifiedRecipientWorkspaceType = 'personal';
+      }
+
+      if (verifiedRecipientWorkspaceType === 'band') {
+        const candidateRecBand = String(requestedRecipientBandId || requestedRecipientEntityId || '').trim();
+        if (candidateRecBand) {
+          if (isSameUserTarget && !hasAnyOwnershipMatch(authUser, ownedIds, [candidateRecBand])) {
+            return res.status(403).json({
+              error: 'Cannot route an internal workspace message to a band you do not own',
+            });
+          }
+          verifiedRecipientBandId = candidateRecBand;
+          verifiedRecipientEntityId = candidateRecBand;
+        }
+      } else if (verifiedRecipientWorkspaceType === 'promoter') {
+        const candidateRecPromoter = String(
+          requestedRecipientPromoterId || requestedRecipientEntityId || resolvedRecipientId || authUser.id
+        ).trim();
+        if (
+          isSameUserTarget &&
+          candidateRecPromoter &&
+          !hasAnyOwnershipMatch(authUser, ownedIds, [candidateRecPromoter])
+        ) {
+          return res.status(403).json({
+            error: 'Cannot route an internal workspace message to an unowned promoter scope',
+          });
+        }
+        verifiedRecipientPromoterId = candidateRecPromoter || null;
+        verifiedRecipientEntityId = candidateRecPromoter || null;
+      } else {
+        verifiedRecipientEntityId = resolvedRecipientId || authUser.id;
+      }
+    }
+
+    if (isSameUserTarget) {
+      if (!hasRecipientScope || !verifiedRecipientWorkspaceType) {
+        return res.status(400).json({
+          error: 'Select a distinct target workspace to message between your own workspaces.',
+        });
+      }
+      const senderKey = canonicalizeServerScopeKey(
+        normalizedWorkspaceType,
+        verifiedSenderEntityId,
+        authUser.id
+      );
+      const recipientKey = canonicalizeServerScopeKey(
+        verifiedRecipientWorkspaceType,
+        verifiedRecipientEntityId,
+        resolvedRecipientId || authUser.id
+      );
+      if (senderKey === recipientKey) {
+        return res.status(400).json({
+          error: 'Cannot send a direct message to the exact same active workspace.',
+        });
+      }
+    }
+
     const displaySender =
       senderProfileName ||
       authUser.userMetadata?.full_name ||
       authUser.userMetadata?.name ||
       authUser.email?.split('@')[0] ||
       'Nexus Contact';
+    const safeSenderAvatar = sanitizeServerAvatarUrl(senderAvatar);
+    const safeRecipientAvatar = sanitizeServerAvatarUrl(requestedRecipientAvatar);
+    const cleanRecipientName = requestedRecipientName
+      ? String(requestedRecipientName).trim().slice(0, 120)
+      : undefined;
 
     let cleanMessageBody = String(previewText || '').trim();
     if (!cleanMessageBody) {
@@ -2327,6 +2510,26 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       }
     }
 
+    const dualEndpointFields = hasRecipientScope
+      ? {
+          senderWorkspaceType: normalizedWorkspaceType,
+          senderEntityId: verifiedSenderEntityId,
+          senderBandId: verifiedBandId,
+          senderPromoterId: verifiedPromoterId,
+          recipientWorkspaceType: verifiedRecipientWorkspaceType,
+          recipientEntityId: verifiedRecipientEntityId,
+          recipientBandId: verifiedRecipientBandId,
+          recipientPromoterId: verifiedRecipientPromoterId,
+          recipientName: cleanRecipientName,
+          recipientAvatar: safeRecipientAvatar,
+        }
+      : {
+          senderWorkspaceType: normalizedWorkspaceType,
+          senderEntityId: verifiedSenderEntityId,
+          senderBandId: verifiedBandId,
+          senderPromoterId: verifiedPromoterId,
+        };
+
     let dbMessagePayload = rawText || 'Sent an attachment';
     if (rawText.startsWith('[[NX_RICH_V1]]')) {
       try {
@@ -2336,22 +2539,36 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
           mediaUrl: parsedRich.mediaUrl || resolvedMediaUrl || undefined,
           workspaceType: normalizedWorkspaceType,
           bandId: verifiedBandId,
+          promoterId: verifiedPromoterId,
+          threadType: normalizedThreadType || parsedRich.threadType || undefined,
           senderName: parsedRich.senderName || displaySender,
-          senderAvatar: parsedRich.senderAvatar || senderAvatar || undefined,
+          senderAvatar:
+            sanitizeServerAvatarUrl(parsedRich.senderAvatar) || safeSenderAvatar || undefined,
+          ...dualEndpointFields,
         };
         dbMessagePayload = `[[NX_RICH_V1]]${JSON.stringify(enriched)}`;
       } catch {
         dbMessagePayload = rawText;
       }
-    } else if (resolvedMediaUrl || verifiedBandId || requestedWorkspaceType) {
+    } else if (
+      resolvedMediaUrl ||
+      verifiedBandId ||
+      verifiedPromoterId ||
+      normalizedThreadType ||
+      hasRecipientScope ||
+      (normalizedWorkspaceType && normalizedWorkspaceType !== 'personal')
+    ) {
       dbMessagePayload = `[[NX_RICH_V1]]${JSON.stringify({
         v: 1,
         text: rawText || '',
         mediaUrl: resolvedMediaUrl || undefined,
         workspaceType: normalizedWorkspaceType,
         bandId: verifiedBandId,
+        promoterId: verifiedPromoterId,
+        threadType: normalizedThreadType,
         senderName: displaySender,
-        senderAvatar: senderAvatar || undefined,
+        senderAvatar: safeSenderAvatar,
+        ...dualEndpointFields,
       })}`;
     }
 
@@ -2400,7 +2617,13 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
         dbMessagePayload.includes('"reactionUpdate"');
 
       const recipientTarget = resolvedRecipientId || resolvedRecipientEmail;
-      if (!isReactionOnly && recipientTarget && recipientTarget !== verifiedSenderId) {
+      if (
+        !isReactionOnly &&
+        !isSameUserTarget &&
+        recipientTarget &&
+        recipientTarget !== verifiedSenderId &&
+        recipientTarget !== authUser.id
+      ) {
         try {
           await sb.from('nexus_notifications').insert([
             {
@@ -2442,18 +2665,21 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
     const recipientTarget = resolvedRecipientId || resolvedRecipientEmail;
     if (
       !isReactionOnlyPush &&
+      !isSameUserTarget &&
       recipientTarget &&
       recipientTarget !== verifiedSenderId &&
       recipientTarget !== authUser.id
     ) {
+      const dmPreview = cleanMessageBody.slice(0, 120);
+      const dmThreadId = verifiedSenderId;
       pushResult = await dispatchPushToUsers({
         userIds: resolvedRecipientId ? [resolvedRecipientId] : [],
         userEmails: resolvedRecipientEmail ? [resolvedRecipientEmail] : [],
         excludeUserId: verifiedSenderId,
         excludeUserEmail: authUser.email,
         title: `💬 Direct Message from ${displaySender}`,
-        body: cleanMessageBody.slice(0, 120),
-        tag: `nexus-dm-${verifiedSenderId}`,
+        body: dmPreview,
+        tag: `nexus-dm-${dmThreadId}`,
         data: {
           type: 'dm',
           targetId: String(insertedChat?.id || verifiedSenderId),
@@ -2463,8 +2689,15 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
           priority: 'P1',
           senderId: verifiedSenderId,
           senderName: displaySender,
-          bandId: verifiedBandId || '',
+          senderAvatar: safeSenderAvatar || '',
+          threadId: dmThreadId,
+          groupId: '',
           workspaceType: normalizedWorkspaceType,
+          bandId: verifiedBandId || '',
+          promoterId: verifiedPromoterId || '',
+          recipientWorkspaceType: verifiedRecipientWorkspaceType || 'personal',
+          recipientEntityId: verifiedRecipientEntityId || resolvedRecipientId || '',
+          previewText: dmPreview,
           messageId: String(insertedChat?.id || ''),
         },
       });
@@ -2495,8 +2728,12 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       previewText,
       senderId: requestedSenderId,
       senderName,
+      senderAvatar: requestedSenderAvatar,
       bandId: requestedBandId,
+      promoterId: requestedPromoterId,
       workspaceType: requestedWorkspaceType,
+      recipientWorkspaceType: requestedRecipientWorkspaceType,
+      recipientEntityId: requestedRecipientEntityId,
     } = req.body || {};
 
     const targets: string[] = Array.isArray(recipientIds)
@@ -2522,12 +2759,16 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       requestedBandId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedBandId)])
         ? String(requestedBandId).trim()
         : null;
-    const normalizedWorkspaceType =
-      verifiedBandId
-        ? 'band'
-        : requestedWorkspaceType === 'industry_pro'
-          ? 'industry_pro'
-          : 'personal';
+    const verifiedPromoterId =
+      requestedPromoterId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedPromoterId)])
+        ? String(requestedPromoterId).trim()
+        : null;
+    const normalizedWorkspaceType = normalizeServerWorkspaceType(
+      requestedWorkspaceType,
+      verifiedBandId,
+      verifiedPromoterId
+    );
+    const safeGroupSenderAvatar = sanitizeServerAvatarUrl(requestedSenderAvatar);
 
     const displaySender =
       (senderName && String(senderName).trim()) ||
@@ -2550,11 +2791,20 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
     if (sb && !authUser.isAdmin) {
       try {
         const escapedGroupNeedle = cleanGroupId.replace(/[%_\\]/g, '\\$&');
-        const { data: existingGroupRows } = await sb
+        const { data: existingGroupRows, error: membershipLookupErr } = await sb
           .from('nexus_chats')
           .select('sender_id, receiver_id, recipient_id')
           .ilike('message', `%"groupId":"${escapedGroupNeedle}"%`)
-          .limit(30);
+          .order('created_at', { ascending: false })
+          .limit(200);
+
+        if (membershipLookupErr) {
+          console.error('[SOCIAL GROUP DM] Group membership check failed:', membershipLookupErr.message);
+          return res.status(503).json({
+            error: 'Unable to verify group membership right now. Please try again.',
+          });
+        }
+
         if (Array.isArray(existingGroupRows) && existingGroupRows.length > 0) {
           const participantIds = new Set<string>();
           existingGroupRows.forEach((row: any) => {
@@ -2570,7 +2820,12 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
             });
           }
         }
-      } catch (_) {}
+      } catch (membershipEx: any) {
+        console.error('[SOCIAL GROUP DM] Exception verifying group membership:', membershipEx?.message || membershipEx);
+        return res.status(503).json({
+          error: 'Unable to verify group membership right now. Please try again.',
+        });
+      }
     }
 
     let safeEncodedPayload = payloadStr;
@@ -2580,6 +2835,7 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
         safeEncodedPayload = `[[NX_GROUP_V1]]${JSON.stringify({
           ...parsedGrp,
           bandId: verifiedBandId,
+          promoterId: verifiedPromoterId,
           workspaceType: normalizedWorkspaceType,
         })}`;
       } catch {
@@ -2647,6 +2903,9 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
     const snippet = String(previewText || 'Sent a group message').slice(0, 120);
     const safeGroupTitle = String(groupName || 'Group Thread').slice(0, 50);
     const isReactionOnlyGroupPush = safeEncodedPayload.includes('"reactionUpdate"');
+    const normalizedGroupRecWorkspace = requestedRecipientWorkspaceType
+      ? normalizeServerWorkspaceType(requestedRecipientWorkspaceType, null, null)
+      : normalizedWorkspaceType;
     const pushResult =
       !isReactionOnlyGroupPush && cleanTargets.length > 0
         ? await dispatchPushToUsers({
@@ -2655,19 +2914,29 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
             excludeUserEmail: authUser.email,
             title: `💬 ${safeGroupTitle}`,
             body: `${displaySender}: ${snippet}`,
-            tag: `nexus-group-${groupId}`,
+            tag: `nexus-group-${cleanGroupId}`,
             data: {
               type: 'dm',
-              targetId: String(groupId),
-              groupId: String(groupId),
+              targetId: cleanGroupId,
+              threadId: cleanGroupId,
+              groupId: cleanGroupId,
+              groupName: safeGroupTitle,
               route: '/messages',
               targetTab: 'messages',
               category: 'direct_messages',
               priority: 'P1',
               senderId: verifiedSenderId,
               senderName: displaySender,
-              bandId: verifiedBandId || '',
+              senderAvatar: safeGroupSenderAvatar || '',
               workspaceType: normalizedWorkspaceType,
+              bandId: verifiedBandId || '',
+              promoterId: verifiedPromoterId || '',
+              recipientWorkspaceType: normalizedGroupRecWorkspace,
+              recipientEntityId: requestedRecipientEntityId
+                ? String(requestedRecipientEntityId).trim().slice(0, 128)
+                : verifiedBandId || verifiedPromoterId || '',
+              previewText: snippet,
+              messageId: String(insertedRows[0]?.id || ''),
             },
           })
         : {

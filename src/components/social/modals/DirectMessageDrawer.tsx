@@ -1,12 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  ArrowLeft, MoreVertical, User, DollarSign, Search, Palette,
-  Image as ImageIcon, Pin as PinIcon, BellOff, Volume2, Download,
-  Share2, Clock, Eye, MessageSquare, Shield, Lock, MinusCircle,
-  Slash, AlertTriangle, Trash2, Send, X, Users, Check
+  ArrowLeft, MoreVertical, User, Search,
+  BellOff, MessageSquare, MinusCircle,
+  Slash, AlertTriangle, Trash2, Send, X
 } from 'lucide-react';
 import { setActiveDmThreadId } from '../../../lib/pushClient';
+import { supabase } from '../../../lib/supabase';
+import { isValidUuid } from '../../../utils/groupMessagingUtils';
 
 export interface DirectMessageDrawerProps {
   isOpen: boolean;
@@ -22,6 +23,12 @@ export interface DirectMessageDrawerProps {
   setReportReason?: (reason: string) => void;
   onSendMessage?: (chatId: string, text: string) => void;
 }
+
+const getInitials = (name?: string): string => {
+  const parts = String(name || 'U').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return (parts[0]?.slice(0, 2) || 'U').toUpperCase();
+};
 
 export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
   isOpen,
@@ -41,8 +48,13 @@ export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
   const [inputText, setInputText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [selectedChatId]);
 
   useEffect(() => {
     if (activeTab === 'chat') {
@@ -92,7 +104,7 @@ export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
 
   const handleViewProfile = () => {
     onClose();
-    if (setSelectedUserProfile && getProfileForUser) {
+    if (setSelectedUserProfile && getProfileForUser && activeChat) {
       setSelectedUserProfile(getProfileForUser({
         name: activeChat.name,
         avatar: activeChat.avatar,
@@ -101,10 +113,98 @@ export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
     }
   };
 
+  const handleToggleBlock = async () => {
+    if (!activeChat) return;
+    const nextBlocked = !activeChat.settings?.blocked;
+    const targetId = String(activeChat.contactId || activeChat.id || '').trim();
+
+    setChats(prev => prev.map(c =>
+      c.id === activeChat.id ? { ...c, settings: { ...c.settings, blocked: nextBlocked } } : c
+    ));
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const myId = sessionData?.session?.user?.id;
+      if (myId && isValidUuid(myId) && isValidUuid(targetId)) {
+        if (nextBlocked) {
+          await supabase
+            .from('blocks')
+            .upsert({ blocker_id: myId, blocked_id: targetId }, { onConflict: 'blocker_id,blocked_id' });
+        } else {
+          await supabase.from('blocks').delete().eq('blocker_id', myId).eq('blocked_id', targetId);
+        }
+      }
+      triggerNotification?.(nextBlocked ? `Blocked ${activeChat.name}` : `Unblocked ${activeChat.name}`);
+    } catch {
+      triggerNotification?.(nextBlocked ? `Blocked ${activeChat.name}` : `Unblocked ${activeChat.name}`);
+    }
+  };
+
+  const handleToggleRestrict = async () => {
+    if (!activeChat) return;
+    const nextRestricted = !activeChat.settings?.restricted;
+    const targetId = String(activeChat.contactId || activeChat.id || '').trim();
+
+    setChats(prev => prev.map(c =>
+      c.id === activeChat.id ? { ...c, settings: { ...c.settings, restricted: nextRestricted } } : c
+    ));
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const myId = sessionData?.session?.user?.id;
+      if (myId && isValidUuid(myId) && isValidUuid(targetId)) {
+        if (nextRestricted) {
+          await supabase
+            .from('restricted_profiles')
+            .upsert(
+              { restricting_id: myId, restricted_id: targetId },
+              { onConflict: 'restricting_id,restricted_id' }
+            );
+        } else {
+          await supabase
+            .from('restricted_profiles')
+            .delete()
+            .eq('restricting_id', myId)
+            .eq('restricted_id', targetId);
+        }
+      }
+      triggerNotification?.(nextRestricted ? `Restricted ${activeChat.name}` : `Unrestricted ${activeChat.name}`);
+    } catch {
+      triggerNotification?.(nextRestricted ? `Restricted ${activeChat.name}` : `Unrestricted ${activeChat.name}`);
+    }
+  };
+
+  const handleDeleteChat = async () => {
+    if (!activeChat) return;
+    const targetId = String(activeChat.contactId || activeChat.id || '').trim();
+    const targetName = activeChat.name;
+
+    setChats(prev => prev.filter(c => c.id !== activeChat.id));
+    onClose();
+    if (setSelectedChatId) setSelectedChatId(null);
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const myId = sessionData?.session?.user?.id;
+      if (myId && isValidUuid(myId) && targetId) {
+        await supabase.from('hidden_conversations').upsert(
+          {
+            user_id: myId,
+            conversation_id: targetId,
+          },
+          { onConflict: 'user_id,conversation_id' }
+        );
+      }
+    } catch {}
+    triggerNotification?.(`Chat with ${targetName} removed`);
+  };
+
   const filteredMessages = (activeChat?.messages || []).filter((m: any) => {
     if (!searchQuery.trim()) return true;
     return (m.text || m.message || '').toLowerCase().includes(searchQuery.toLowerCase());
   });
+
+  const hasValidAvatar = Boolean(activeChat?.avatar && !avatarFailed);
 
   return (
     <AnimatePresence>
@@ -112,315 +212,266 @@ export const DirectMessageDrawer: React.FC<DirectMessageDrawerProps> = ({
         <motion.div
           key="direct-message-drawer"
           initial={{ x: '100%' }}
-        animate={{ x: 0 }}
-        exit={{ x: '100%' }}
-        transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-        className="fixed inset-y-0 right-0 h-[100dvh] max-h-[100dvh] w-full sm:w-[420px] max-w-full bg-black z-[100] flex flex-col shadow-2xl border-l border-zinc-900"
-      >
-        {/* Header */}
-        <div className="sticky top-0 z-20 flex items-center justify-between p-4 pt-[max(1rem,env(safe-area-inset-top))] bg-black/90 backdrop-blur-md border-b border-zinc-900 shrink-0">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onClose}
-              className="p-2 -ml-2 text-zinc-300 hover:text-white rounded-full hover:bg-zinc-900 transition-colors"
-              title="Close Drawer"
-            >
-              <ArrowLeft className="w-6 h-6" />
-            </button>
-            <div className="flex items-center gap-2.5 cursor-pointer" onClick={handleViewProfile}>
-              <img
-                src={activeChat?.avatar || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=150'}
-                className="w-9 h-9 rounded-full object-cover border border-zinc-800 shrink-0"
-                alt={activeChat?.name}
-              />
-              <div className="flex flex-col min-w-0">
-                <span className="text-sm font-bold text-white truncate leading-tight">{activeChat?.name}</span>
-                <span className="text-[11px] text-zinc-400 font-mono flex items-center gap-1">
-                  <span className={`w-1.5 h-1.5 rounded-full ${activeChat?.online !== false ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-600'}`} />
-                  {activeChat?.role || 'Direct Message'}
-                </span>
+          animate={{ x: 0 }}
+          exit={{ x: '100%' }}
+          transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+          className="fixed inset-y-0 right-0 h-[100dvh] max-h-[100dvh] w-full sm:w-[420px] max-w-full bg-black z-[10040] flex flex-col shadow-2xl border-l border-zinc-900"
+        >
+          {/* Header */}
+          <div className="sticky top-0 z-20 flex items-center justify-between p-4 pt-[max(1rem,env(safe-area-inset-top))] bg-black/90 backdrop-blur-md border-b border-zinc-900 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTab === 'settings') {
+                    setActiveTab('chat');
+                  } else {
+                    onClose();
+                  }
+                }}
+                className="p-2 -ml-2 text-zinc-300 hover:text-white rounded-full hover:bg-zinc-900 transition-colors shrink-0"
+                title={activeTab === 'settings' ? 'Back to Messages' : 'Close Drawer'}
+                aria-label={activeTab === 'settings' ? 'Back to Messages' : 'Close Drawer'}
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <div className="flex items-center gap-2.5 cursor-pointer min-w-0" onClick={handleViewProfile}>
+                {hasValidAvatar ? (
+                  <img
+                    src={activeChat.avatar}
+                    onError={() => setAvatarFailed(true)}
+                    className="w-9 h-9 rounded-full object-cover border border-zinc-800 shrink-0"
+                    alt={activeChat?.name}
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-200 shrink-0">
+                    {getInitials(activeChat?.name)}
+                  </div>
+                )}
+                <div className="flex flex-col min-w-0">
+                  <span className="text-sm font-bold text-white truncate leading-tight">{activeChat?.name}</span>
+                  <span className="text-[11px] text-zinc-400 font-mono flex items-center gap-1 truncate">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeChat?.online !== false ? 'bg-emerald-500' : 'bg-zinc-600'}`} />
+                    {activeChat?.role || 'Direct Message'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1">
             <button
+              type="button"
               onClick={() => setActiveTab(activeTab === 'settings' ? 'chat' : 'settings')}
-              className={`p-2 rounded-full transition-colors ${activeTab === 'settings' ? 'bg-zinc-800 text-cyan-400' : 'text-zinc-400 hover:text-white hover:bg-zinc-900'}`}
-              title={activeTab === 'settings' ? 'View Messages' : 'Conversation Settings'}
+              className={`p-2 rounded-full transition-colors shrink-0 ${activeTab === 'settings' ? 'bg-zinc-800 text-cyan-400' : 'text-zinc-400 hover:text-white hover:bg-zinc-900'}`}
+              title={activeTab === 'settings' ? 'View Messages' : 'Conversation Details'}
+              aria-label={activeTab === 'settings' ? 'View Messages' : 'Conversation Details'}
             >
               <MoreVertical className="w-5 h-5" />
             </button>
-            <button
-              onClick={onClose}
-              className="p-2 text-zinc-400 hover:text-white rounded-full hover:bg-zinc-900 transition-colors"
-              title="Dismiss"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
-        </div>
 
-        {/* Content Tabs */}
-        {activeTab === 'chat' ? (
-          <div className="flex flex-col flex-1 h-full min-h-0 bg-zinc-950/60 overflow-hidden">
-            {/* Search Bar Toggle */}
-            {showSearch && (
-              <div className="p-3 bg-zinc-900/80 border-b border-zinc-800 flex items-center gap-2 shrink-0">
-                <Search className="w-4 h-4 text-zinc-400 shrink-0" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search in conversation..."
-                  className="w-full bg-transparent text-xs text-white focus:outline-none placeholder-zinc-500 font-mono"
-                  autoFocus
-                />
-                <button
-                  onClick={() => { setShowSearch(false); setSearchQuery(''); }}
-                  className="text-zinc-400 hover:text-white text-xs font-mono"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            {/* Scrollable Message History Container */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-0">
-              {filteredMessages.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-zinc-500">
-                  <MessageSquare className="w-10 h-10 mb-2 opacity-30 text-cyan-500" />
-                  <p className="text-xs font-mono">No messages in this conversation yet.</p>
-                  <p className="text-[11px] text-zinc-600 mt-1">Send a direct message below to start the signal.</p>
+          {/* Content Tabs */}
+          {activeTab === 'chat' ? (
+            <div className="flex flex-col flex-1 h-full min-h-0 bg-zinc-950/60 overflow-hidden">
+              {/* Search Bar Toggle */}
+              {showSearch && (
+                <div className="p-3 bg-zinc-900/80 border-b border-zinc-800 flex items-center gap-2 shrink-0">
+                  <Search className="w-4 h-4 text-zinc-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search in conversation..."
+                    className="w-full bg-transparent text-xs text-white focus:outline-none placeholder-zinc-500 font-mono"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => { setShowSearch(false); setSearchQuery(''); }}
+                    className="text-zinc-400 hover:text-white text-xs font-mono"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-              ) : (
-                filteredMessages.map((msg: any, idx: number) => {
-                  const isMe = msg.sender === 'user' || msg.sender_id === 'user';
-                  return (
-                    <div key={msg.id ? `msg-${msg.id}-${idx}` : `msg-${idx}`} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                      <div className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-xs shadow-sm ${
-                        isMe
-                          ? 'bg-gradient-to-r from-red-900 to-red-950 text-red-100 border border-red-800/40 rounded-br-none'
-                          : 'bg-zinc-900 text-zinc-200 border border-zinc-800 rounded-bl-none'
-                      }`}>
-                        <div className="break-words leading-relaxed">{msg.text || msg.message}</div>
-                        <div className={`text-[9px] font-mono mt-1 text-right ${isMe ? 'text-red-300/60' : 'text-zinc-500'}`}>
-                          {msg.time || 'Just now'}
+              )}
+
+              {/* Scrollable Message History Container */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-0">
+                {filteredMessages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-zinc-500">
+                    <MessageSquare className="w-10 h-10 mb-2 opacity-30 text-cyan-500" />
+                    <p className="text-xs font-mono">No messages in this conversation yet.</p>
+                    <p className="text-[11px] text-zinc-600 mt-1">Send a direct message below to start the conversation.</p>
+                  </div>
+                ) : (
+                  filteredMessages.map((msg: any, idx: number) => {
+                    const isMe = msg.sender === 'user' || msg.sender_id === 'user';
+                    return (
+                      <div key={msg.id ? `msg-${msg.id}-${idx}` : `msg-${idx}`} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                        <div className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-xs shadow-sm ${
+                          isMe
+                            ? 'bg-gradient-to-r from-red-900 to-red-950 text-red-100 border border-red-800/40 rounded-br-none'
+                            : 'bg-zinc-900 text-zinc-200 border border-zinc-800 rounded-bl-none'
+                        }`}>
+                          <div className="break-words leading-relaxed">{msg.text || msg.message}</div>
+                          <div className={`text-[9px] font-mono mt-1 text-right ${isMe ? 'text-red-300/60' : 'text-zinc-500'}`}>
+                            {msg.time || 'Just now'}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
-              <div ref={messagesEndRef} />
+                    );
+                  })
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* Sticky Bottom Input Form */}
+              <form onSubmit={handleSend} className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-black border-t border-zinc-900 flex items-center gap-2 shrink-0">
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder={`Message ${activeChat.name}...`}
+                  className="flex-1 bg-zinc-900/90 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-red-600 font-mono transition-colors"
+                />
+                <button
+                  type="submit"
+                  disabled={!inputText.trim()}
+                  aria-label="Send message"
+                  className="p-2.5 bg-red-700 hover:bg-red-600 disabled:opacity-40 text-white rounded-xl transition-all cursor-pointer shadow-md shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
             </div>
-
-            {/* Sticky Bottom Input Form */}
-            <form onSubmit={handleSend} className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-black border-t border-zinc-900 flex items-center gap-2 shrink-0">
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder={`Message ${activeChat.name}...`}
-                className="flex-1 bg-zinc-900/90 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-red-600 font-mono transition-colors"
-              />
-              <button
-                type="submit"
-                disabled={!inputText.trim()}
-                className="p-2.5 bg-red-700 hover:bg-red-600 disabled:opacity-40 text-white rounded-xl transition-all cursor-pointer shadow-md shrink-0"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
-        ) : (
-          <div className="flex flex-col flex-1 min-h-0 overflow-y-auto pb-8">
-            {/* Profile Info Header */}
-            <div className="flex flex-col items-center pt-4 pb-6 border-b border-zinc-900/80">
-              <img
-                src={activeChat?.avatar || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=150'}
-                className="w-24 h-24 rounded-full object-cover mb-3 border-2 border-zinc-800 shadow-xl"
-                alt={activeChat?.name}
-              />
-              <h2 className="text-2xl font-bold text-white mb-5 tracking-tight">{activeChat?.name}</h2>
-
-              {/* Action Buttons Row */}
-              <div className="flex justify-center gap-5 w-full px-4">
-                <div onClick={handleViewProfile} className="flex flex-col items-center gap-1.5 cursor-pointer group">
-                  <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 group-hover:border-red-500/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-all shadow-md">
-                    <User className="w-4 h-4" />
+          ) : (
+            <div className="flex flex-col flex-1 min-h-0 overflow-y-auto pb-[max(2rem,env(safe-area-inset-bottom))]">
+              {/* Profile Info Header */}
+              <div className="flex flex-col items-center pt-5 pb-6 border-b border-zinc-900/80">
+                {hasValidAvatar ? (
+                  <img
+                    src={activeChat.avatar}
+                    onError={() => setAvatarFailed(true)}
+                    className="w-24 h-24 rounded-full object-cover mb-3 border-2 border-zinc-800 shadow-xl"
+                    alt={activeChat?.name}
+                  />
+                ) : (
+                  <div className="w-24 h-24 rounded-full bg-zinc-900 border-2 border-zinc-800 flex items-center justify-center text-2xl font-bold text-zinc-200 mb-3 shadow-xl">
+                    {getInitials(activeChat?.name)}
                   </div>
-                  <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Profile</span>
-                </div>
+                )}
+                <h2 className="text-xl font-bold text-white mb-5 tracking-tight">{activeChat?.name}</h2>
 
-                <div onClick={() => { setActiveTab('chat'); setShowSearch(true); }} className="flex flex-col items-center gap-1.5 cursor-pointer group">
-                  <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 group-hover:border-cyan-500/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-all shadow-md">
-                    <Search className="w-4 h-4" />
-                  </div>
-                  <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Search</span>
+                {/* Action Buttons Row */}
+                <div className="flex justify-center gap-6 w-full px-4">
+                  <button type="button" onClick={handleViewProfile} className="flex flex-col items-center gap-1.5 cursor-pointer group">
+                    <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 group-hover:border-red-500/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-all shadow-md">
+                      <User className="w-4 h-4" />
+                    </div>
+                    <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Profile</span>
+                  </button>
+
+                  <button type="button" onClick={() => { setActiveTab('chat'); setShowSearch(true); }} className="flex flex-col items-center gap-1.5 cursor-pointer group">
+                    <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 group-hover:border-cyan-500/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-all shadow-md">
+                      <Search className="w-4 h-4" />
+                    </div>
+                    <span className="text-[11px] font-medium text-zinc-400 group-hover:text-zinc-200">Search</span>
+                  </button>
                 </div>
               </div>
-            </div>
 
-            {/* Chat Info & Media */}
-            <div className="px-4 py-3">
-              <h3 className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-wider mb-3">Shared Media</h3>
-              {(() => {
-                const sharedImages = (activeChat?.messages || [])
-                  .map((m: any) => m?.mediaUrl || m?.imageUrl || m?.image)
-                  .filter((u: any) => typeof u === 'string' && /^https?:\/\//i.test(u))
-                  .slice(0, 4);
-                if (sharedImages.length === 0) {
-                  return (
-                    <div className="mb-4 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-3 py-4 text-center text-xs font-mono text-zinc-500">
-                      No media shared in this conversation yet.
-                    </div>
-                  );
-                }
-                return (
-                  <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden border border-zinc-800/80">
-                    {sharedImages.map((src: string, idx: number) => (
-                      <div key={idx} className="aspect-[4/3] bg-zinc-900">
-                        <img src={src} className="w-full h-full object-cover" alt="" />
+              {/* Chat Info & Media */}
+              <div className="px-4 py-3">
+                <h3 className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-wider mb-3">Shared Media</h3>
+                {(() => {
+                  const sharedImages = (activeChat?.messages || [])
+                    .map((m: any) => m?.mediaUrl || m?.imageUrl || m?.image)
+                    .filter((u: any) => typeof u === 'string' && /^https?:\/\//i.test(u))
+                    .slice(0, 4);
+                  if (sharedImages.length === 0) {
+                    return (
+                      <div className="mb-4 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-3 py-4 text-center text-xs font-mono text-zinc-500">
+                        No media shared in this conversation yet.
                       </div>
-                    ))}
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* Options */}
-            <div className="px-4 py-2">
-              <h3 className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-wider mb-2">Options</h3>
-              <div className="space-y-1 divide-y divide-zinc-900 border-b border-zinc-900 pb-2">
-                <button
-                  onClick={() => setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, muted: !c.settings?.muted } } : c))}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <BellOff className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.muted ? 'text-rose-400' : 'text-zinc-400 group-hover:text-white'}`} />
-                  <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">
-                    {activeChat.settings?.muted ? 'Unmute notifications' : 'Mute notifications'}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, notifications: !(c.settings?.notifications ?? true) } } : c))}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <Volume2 className={`w-5 h-5 transition-colors shrink-0 ${!(activeChat.settings?.notifications ?? true) ? 'text-zinc-600' : 'text-zinc-400 group-hover:text-white'}`} />
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Sound notifications</span>
-                    <span className="text-[11px] text-zinc-500 font-mono">{activeChat.settings?.notifications !== false ? 'Enabled' : 'Disabled'}</span>
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, autoSavePhotos: !c.settings?.autoSavePhotos } } : c))}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <Download className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.autoSavePhotos ? 'text-cyan-400' : 'text-zinc-400 group-hover:text-white'}`} />
-                  <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Auto-save photos</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Privacy & Support */}
-            <div className="px-4 py-2">
-              <h3 className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-wider mb-2">Privacy & Support</h3>
-              <div className="space-y-1 divide-y divide-zinc-900">
-                <button
-                  onClick={() => setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, disappearing: c.settings?.disappearing === '24 hours' ? '7 days' : c.settings?.disappearing === '7 days' ? 'Off' : '24 hours' } } : c))}
-                  className="w-full flex items-center justify-between py-2.5 text-left group"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <Clock className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.disappearing && activeChat.settings.disappearing !== 'Off' ? 'text-rose-400' : 'text-zinc-400 group-hover:text-white'}`} />
-                    <div className="flex flex-col">
-                      <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Disappearing messages</span>
-                      <span className="text-[11px] text-zinc-500 font-mono">{activeChat.settings?.disappearing || 'Off'}</span>
+                    );
+                  }
+                  return (
+                    <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden border border-zinc-800/80">
+                      {sharedImages.map((src: string, idx: number) => (
+                        <div key={idx} className="aspect-[4/3] bg-zinc-900">
+                          <img src={src} className="w-full h-full object-cover" alt="" />
+                        </div>
+                      ))}
                     </div>
-                  </div>
-                  <span className="bg-red-950 text-red-400 border border-red-900/50 text-[10px] font-bold px-2 py-0.5 rounded-full font-mono">ENCRYPTED</span>
-                </button>
+                  );
+                })()}
+              </div>
 
-                <button
-                  onClick={() => setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, readReceipts: !(c.settings?.readReceipts ?? true) } } : c))}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <Eye className={`w-5 h-5 transition-colors shrink-0 ${!(activeChat.settings?.readReceipts ?? true) ? 'text-zinc-600' : 'text-zinc-400 group-hover:text-white'}`} />
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Read receipts</span>
-                    <span className="text-[11px] text-zinc-500 font-mono">{activeChat.settings?.readReceipts !== false ? 'On' : 'Off'}</span>
-                  </div>
-                </button>
+              {/* Options & Moderation */}
+              <div className="px-4 py-2">
+                <h3 className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-wider mb-2">Notifications &amp; Safety</h3>
+                <div className="space-y-1 divide-y divide-zinc-900">
+                  <button
+                    type="button"
+                    onClick={() => setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, muted: !c.settings?.muted } } : c))}
+                    className="w-full flex items-center gap-3.5 py-2.5 text-left group cursor-pointer"
+                  >
+                    <BellOff className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.muted ? 'text-rose-400' : 'text-zinc-400 group-hover:text-white'}`} />
+                    <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">
+                      {activeChat.settings?.muted ? 'Unmute notifications' : 'Mute notifications'}
+                    </span>
+                  </button>
 
-                <button
-                  onClick={() => setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, typingIndicator: !(c.settings?.typingIndicator ?? true) } } : c))}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <MessageSquare className={`w-5 h-5 transition-colors shrink-0 ${!(activeChat.settings?.typingIndicator ?? true) ? 'text-zinc-600' : 'text-zinc-400 group-hover:text-white'}`} />
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Typing indicator</span>
-                    <span className="text-[11px] text-zinc-500 font-mono">{activeChat.settings?.typingIndicator !== false ? 'On' : 'Off'}</span>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleBlock}
+                    className="w-full flex items-center gap-3.5 py-2.5 text-left group cursor-pointer"
+                  >
+                    <MinusCircle className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.blocked ? 'text-red-500' : 'text-zinc-400 group-hover:text-white'}`} />
+                    <span className={`text-sm font-medium transition-colors ${activeChat.settings?.blocked ? 'text-red-400' : 'text-zinc-200 group-hover:text-white'}`}>
+                      {activeChat.settings?.blocked ? 'Unblock user' : 'Block user'}
+                    </span>
+                  </button>
 
-                <button
-                  onClick={() => {
-                    setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, blocked: !c.settings?.blocked } } : c));
-                    triggerNotification?.(activeChat.settings?.blocked ? `Unblocked ${activeChat?.name}` : `Blocked ${activeChat?.name}`);
-                  }}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <MinusCircle className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.blocked ? 'text-red-500' : 'text-zinc-400 group-hover:text-white'}`} />
-                  <span className={`text-sm font-medium transition-colors ${activeChat.settings?.blocked ? 'text-red-400' : 'text-zinc-200 group-hover:text-white'}`}>
-                    {activeChat.settings?.blocked ? 'Unblock user' : 'Block user'}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleRestrict}
+                    className="w-full flex items-center gap-3.5 py-2.5 text-left group cursor-pointer"
+                  >
+                    <Slash className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.restricted ? 'text-orange-500' : 'text-zinc-400 group-hover:text-white'}`} />
+                    <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">
+                      {activeChat.settings?.restricted ? 'Unrestrict account' : 'Restrict account'}
+                    </span>
+                  </button>
 
-                <button
-                  onClick={() => {
-                    setChats(prev => prev.map(c => c.id === activeChat.id ? { ...c, settings: { ...c.settings, restricted: !c.settings?.restricted } } : c));
-                    triggerNotification?.(activeChat.settings?.restricted ? `Unrestricted ${activeChat?.name}` : `Restricted ${activeChat?.name}`);
-                  }}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <Slash className={`w-5 h-5 transition-colors shrink-0 ${activeChat.settings?.restricted ? 'text-orange-500' : 'text-zinc-400 group-hover:text-white'}`} />
-                  <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">
-                    {activeChat.settings?.restricted ? 'Unrestrict account' : 'Restrict account'}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (setShowReportModal) setShowReportModal(true);
+                      if (setReportReason) setReportReason('');
+                    }}
+                    className="w-full flex items-center gap-3.5 py-2.5 text-left group cursor-pointer"
+                  >
+                    <AlertTriangle className="w-5 h-5 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
+                    <div className="flex flex-col">
+                      <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Report conversation</span>
+                      <span className="text-[11px] text-zinc-500 font-mono">Submit a safety or abuse report</span>
+                    </div>
+                  </button>
 
-                <button
-                  onClick={() => {
-                    if (setShowReportModal) setShowReportModal(true);
-                    if (setReportReason) setReportReason('');
-                  }}
-                  className="w-full flex items-center gap-3.5 py-2.5 text-left group"
-                >
-                  <AlertTriangle className="w-5 h-5 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-zinc-200 group-hover:text-white transition-colors">Report conversation</span>
-                    <span className="text-[11px] text-zinc-500 font-mono">Give feedback or report safety issues</span>
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setChats(prev => prev.filter(c => c.id !== activeChat.id));
-                    onClose();
-                    if (setSelectedChatId) setSelectedChatId(null);
-                    triggerNotification?.(`Chat with ${activeChat?.name} deleted`);
-                  }}
-                  className="w-full flex items-center gap-3.5 py-3 text-left group mt-2"
-                >
-                  <Trash2 className="w-5 h-5 text-red-500 group-hover:text-red-400 transition-colors shrink-0" />
-                  <span className="text-sm font-medium text-red-500 group-hover:text-red-400 transition-colors">Delete chat</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteChat}
+                    className="w-full flex items-center gap-3.5 py-3 text-left group mt-2 cursor-pointer"
+                  >
+                    <Trash2 className="w-5 h-5 text-red-500 group-hover:text-red-400 transition-colors shrink-0" />
+                    <span className="text-sm font-medium text-red-500 group-hover:text-red-400 transition-colors">Delete chat</span>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
-      </motion.div>
+          )}
+        </motion.div>
       )}
     </AnimatePresence>
   );

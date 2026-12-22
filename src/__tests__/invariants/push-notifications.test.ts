@@ -405,29 +405,33 @@ describe('Invariant 6: Server-Triggered Background Push Notifications (FCM ADC +
       ([msg]) => msg.token === 'fcm_recipient_android'
     )?.[0];
     expect(androidCall).toBeDefined();
-    expect(androidCall.android).toMatchObject({
-      priority: 'high',
-      notification: {
-        channelId: 'nexus_alerts',
-        sound: 'default',
-      },
-    });
+    // Android DM dispatches MUST be high-priority data-only (no notification block) so
+    // NexusFirebaseMessagingService.onMessageReceived() always runs for Android Bubbles.
+    expect(androidCall.notification).toBeUndefined();
+    expect(androidCall.android).toEqual({ priority: 'high' });
     expect(androidCall.data).toMatchObject({
       type: 'dm',
       route: '/messages',
+      channelId: 'nexus_messages_bubbles',
       senderId: SENDER_ID,
+      threadId: SENDER_ID,
+      workspaceType: 'personal',
+      recipientWorkspaceType: 'personal',
+      previewText: 'Load-in moved up to 5:30 PM at Trees Dallas!',
     });
     expect(typeof androidCall.data.targetId).toBe('string');
 
     const iosCall = fcmMocks.send.mock.calls.find(
       ([msg]) => msg.token === 'fcm_recipient_ios'
     )?.[0];
+    expect(iosCall?.notification?.body).toBe('Load-in moved up to 5:30 PM at Trees Dallas!');
     expect(iosCall?.apns?.headers?.['apns-priority']).toBe('10');
 
     expect(webpushMocks.sendNotification).toHaveBeenCalledTimes(1);
     const webPayload = JSON.parse(webpushMocks.sendNotification.mock.calls[0][1]);
     expect(webPayload.data.type).toBe('dm');
     expect(webPayload.data.route).toBe('/messages');
+    expect(webPayload.data.threadId).toBe(SENDER_ID);
   });
 
   it('dispatches server-triggered push notifications for show reminders, settlements, and ticket alerts', async () => {

@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Home,
   ShoppingBag,
+  ShoppingCart,
   Users,
   Camera,
   Video,
@@ -123,6 +124,7 @@ export interface FeedTopHeaderProps {
   adminPINRef: React.MutableRefObject<any>;
   setIsCartOpen: (val: boolean) => void;
   cartItems: any[];
+  savedForLaterCount?: number;
   profileFullLegalName: string;
   profileAvatarUrl?: string | null;
   profileCoverUrl?: string | null;
@@ -170,6 +172,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
   adminPINRef,
   setIsCartOpen,
   cartItems,
+  savedForLaterCount = 0,
   profileFullLegalName,
   profileAvatarUrl,
   profileCoverUrl,
@@ -645,7 +648,39 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
           />
         </div>
 
-        <div className="flex items-center">
+        <div className="flex items-center gap-2">
+          {/* Persistent Header Cart Icon — always accessible even when floating bubble is dismissed */}
+          {(() => {
+            const activeCartCount = (cartItems || []).reduce(
+              (sum: number, ci: any) => sum + Math.max(1, Number(ci?.quantity) || 1),
+              0
+            );
+            return (
+              <button
+                type="button"
+                onClick={() => setIsCartOpen(true)}
+                aria-label={`Open shopping bag (${activeCartCount} active${savedForLaterCount > 0 ? `, ${savedForLaterCount} saved` : ''})`}
+                title="Open Bag & Saved Items"
+                className={`relative w-9 h-9 rounded-full bg-[#090a0f]/90 hover:bg-zinc-900 border flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0 ${
+                  activeCartCount > 0
+                    ? 'border-[#00ffcc]/55 text-[#00ffcc] shadow-[0_0_12px_rgba(0,255,204,0.16)]'
+                    : savedForLaterCount > 0
+                      ? 'border-amber-500/45 text-amber-300'
+                      : 'border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
+                }`}
+              >
+                <ShoppingCart className="w-4 h-4" />
+                {activeCartCount > 0 ? (
+                  <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 border border-[#090a0f] flex items-center justify-center text-[9px] font-mono font-black text-white tabular-nums">
+                    {activeCartCount}
+                  </span>
+                ) : savedForLaterCount > 0 ? (
+                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-[#090a0f]" />
+                ) : null}
+              </button>
+            );
+          })()}
+
           <div className="relative z-[99999]">
             <button
               type="button"

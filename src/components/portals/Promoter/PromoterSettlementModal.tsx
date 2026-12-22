@@ -14,6 +14,7 @@ import {
   Globe,
   ChevronDown,
   ChevronUp,
+  Wine,
 } from 'lucide-react';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
@@ -34,6 +35,13 @@ import {
   generateFinancialPdfBlob,
   triggerSafeFileDownload,
 } from '../../../utils/financeExport';
+import {
+  EMPTY_VENUE_BAR_METRICS,
+  VenueBarMetrics,
+  computeVenueBarPnL,
+  resolvePromoterOperatingConfig,
+  shouldShowVenueBarModule,
+} from '../../../utils/promoterOperatingModel';
 
 export type DealTermsType = 'flat_guarantee' | 'door_split' | 'guarantee_vs_split';
 export type SettlementPayMethod =
@@ -91,6 +99,14 @@ export interface ShowSettlementRecord {
   co_promoter_split_pct?: number;
   co_promoter_share?: number;
   promoter_net: number;
+  is_home_venue?: boolean;
+  venue_bar_metrics?: VenueBarMetrics;
+  venue_bar_gross?: number;
+  venue_bar_per_head?: number;
+  venue_bar_net?: number;
+  venue_misc_income?: number;
+  venue_house_operating_costs?: number;
+  true_net_nightly_profit?: number;
   expenses: SettlementExpenseItem[];
   payouts: SettlementBandPayout[];
   updated_at: string;
@@ -133,6 +149,24 @@ export default function PromoterSettlementModal({
   const [coPromoterSplitPct, setCoPromoterSplitPct] = useState<number>(0);
   const [expenses, setExpenses] = useState<SettlementExpenseItem[]>([]);
   const [bandRows, setBandRows] = useState<Omit<SettlementBandPayout, 'computed_payout'>[]>([]);
+  const [presaleTicketCount, setPresaleTicketCount] = useState<number>(0);
+  const [venueBarMetrics, setVenueBarMetrics] = useState<VenueBarMetrics>(EMPTY_VENUE_BAR_METRICS);
+  const [showVenueBarCard, setShowVenueBarCard] = useState<boolean>(false);
+  const [opModelRev, setOpModelRev] = useState<number>(0);
+  useEffect(() => {
+    const onOpChanged = () => setOpModelRev((r) => r + 1);
+    window.addEventListener('nexus_promoter_operating_model_changed', onOpChanged);
+    return () => window.removeEventListener('nexus_promoter_operating_model_changed', onOpChanged);
+  }, []);
+  const operatingConfig = useMemo(
+    () => resolvePromoterOperatingConfig(userProfile),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [userProfile, opModelRev]
+  );
+  const showVenueBarModule = useMemo(
+    () => shouldShowVenueBarModule(operatingConfig.operating_model, eventData),
+    [operatingConfig.operating_model, eventData]
+  );
   const [newExpLabel, setNewExpLabel] = useState('');
   const [newExpCat, setNewExpCat] = useState<SettlementExpenseItem['category']>('Sound / Lighting Tech');
   const [newExpAmount, setNewExpAmount] = useState('');
@@ -175,8 +209,9 @@ export default function PromoterSettlementModal({
         savedRecord = orig.settlement_data;
       }
 
-      // 1. Pre-sale revenue from SALES tiers + localSalesList
+      // 1. Pre-sale revenue & ticket count from SALES tiers + localSalesList
       let computedPresale = 0;
+      let computedPresaleCount = 0;
       try {
         const ticketsStr = readScopedStorageItem('nexus_storefront_tickets_list', userProfile?.id);
         const allTiers = ticketsStr ? JSON.parse(ticketsStr) : [];
@@ -185,6 +220,7 @@ export default function PromoterSettlementModal({
           : [];
         matchingTiers.forEach((t: any) => {
           computedPresale += (Number(t.price) || 0) * (Number(t.sold) || 0);
+          computedPresaleCount += Number(t.sold) || 0;
         });
       } catch {
         // ignore
@@ -195,13 +231,27 @@ export default function PromoterSettlementModal({
           (sum: number, t: any) => sum + (Number(t.price) || 0) * (Number(t.sold) || 0),
           0
         );
+        const tierCount = orig.ticket_tiers.reduce(
+          (sum: number, t: any) => sum + (Number(t.sold) || 0),
+          0
+        );
         if (tierSum > computedPresale) computedPresale = tierSum;
+        if (tierCount > computedPresaleCount) computedPresaleCount = tierCount;
       }
 
-      const directSalesSum = (localSalesList || [])
-        .filter((s: any) => s.show_id === eventId || s.show_id === ensureUUID(eventId))
-        .reduce((sum: number, s: any) => sum + (Number(s.amount || s.total || 0) || 0), 0);
+      const matchingDirectSales = (localSalesList || []).filter(
+        (s: any) => s.show_id === eventId || s.show_id === ensureUUID(eventId)
+      );
+      const directSalesSum = matchingDirectSales.reduce(
+        (sum: number, s: any) => sum + (Number(s.amount || s.total || 0) || 0),
+        0
+      );
+      const directSalesQty = matchingDirectSales.reduce(
+        (sum: number, s: any) => sum + (Number(s.quantity) || 1),
+        0
+      );
       computedPresale += directSalesSum;
+      computedPresaleCount += directSalesQty;
 
       // 2. Walk-up door sales: prefer latest multi-device Supabase sync, fall back to localStorage
       let computedWalkupCount = Number(orig?.door_walkup_data?.doorSales || 0) || 0;
@@ -264,6 +314,7 @@ export default function PromoterSettlementModal({
 
       setWalkupSourceLabel(sourceLabel);
       setPresaleRevenue(savedRecord?.presale_revenue ?? computedPresale);
+      setPresaleTicketCount(computedPresaleCount);
       setWalkupCount(
         savedRecord ? Math.max(savedRecord.walkup_door_count, computedWalkupCount) : computedWalkupCount
       );
@@ -277,6 +328,32 @@ export default function PromoterSettlementModal({
       setMerchCutPct(Number(savedRecord?.merch_cut_pct || 0) || 0);
       setCoPromoterName(String(savedRecord?.co_promoter_name || ''));
       setCoPromoterSplitPct(Number(savedRecord?.co_promoter_split_pct || 0) || 0);
+
+      // Hydrate optional Venue & Bar P&L metrics (safe 0 defaults for legacy shows)
+      const savedBar: Partial<VenueBarMetrics> = savedRecord?.venue_bar_metrics || {};
+      const hydratedBarMetrics: VenueBarMetrics = {
+        ...EMPTY_VENUE_BAR_METRICS,
+        ...savedBar,
+        bar_gross_sales: Number(savedBar.bar_gross_sales ?? savedRecord?.venue_bar_gross ?? 0) || 0,
+        bar_cogs_pct:
+          savedBar.bar_cogs_pct !== undefined && savedBar.bar_cogs_pct !== null
+            ? Number(savedBar.bar_cogs_pct) || 0
+            : EMPTY_VENUE_BAR_METRICS.bar_cogs_pct,
+      };
+      setVenueBarMetrics(hydratedBarMetrics);
+      const hasSavedBar =
+        hydratedBarMetrics.bar_gross_sales > 0 ||
+        (hydratedBarMetrics.bar_draft_sales || 0) > 0 ||
+        (hydratedBarMetrics.bar_liquor_sales || 0) > 0 ||
+        (hydratedBarMetrics.bar_na_sales || 0) > 0 ||
+        (hydratedBarMetrics.misc_coat_check || 0) > 0 ||
+        (hydratedBarMetrics.misc_atm_split || 0) > 0 ||
+        (hydratedBarMetrics.misc_parking || 0) > 0 ||
+        (hydratedBarMetrics.misc_vip_tables || 0) > 0 ||
+        (hydratedBarMetrics.misc_rentals_sponsors || 0) > 0 ||
+        (hydratedBarMetrics.house_staff_payroll || 0) > 0 ||
+        (hydratedBarMetrics.house_utilities_cleaning || 0) > 0;
+      setShowVenueBarCard(hasSavedBar);
 
       // Hydrate per-show currency & optional international tax/rights lines (from saved record or linked offers)
       const matchingOffersForTax = (offers || []).filter((o) => {
@@ -536,6 +613,39 @@ export default function PromoterSettlementModal({
 
   const promoterNet = useMemo(() => preSplitNet - coPromoterShare, [preSplitNet, coPromoterShare]);
 
+  const estimatedTotalAttendance = useMemo(() => {
+    const inferredPresaleCount =
+      presaleTicketCount > 0
+        ? presaleTicketCount
+        : presaleRevenue > 0 && walkupPrice > 0
+          ? Math.round(presaleRevenue / walkupPrice)
+          : 0;
+    return Math.max(0, inferredPresaleCount + walkupCount);
+  }, [presaleTicketCount, presaleRevenue, walkupPrice, walkupCount]);
+
+  const venueBarPnL = useMemo(
+    () => computeVenueBarPnL(venueBarMetrics, promoterNet, estimatedTotalAttendance),
+    [venueBarMetrics, promoterNet, estimatedTotalAttendance]
+  );
+
+  const updateVenueBarMetric = <K extends keyof VenueBarMetrics>(key: K, value: VenueBarMetrics[K]) => {
+    setVenueBarMetrics((prev) => {
+      const next = { ...prev, [key]: value };
+      if (
+        key === 'bar_draft_sales' ||
+        key === 'bar_liquor_sales' ||
+        key === 'bar_na_sales'
+      ) {
+        const sum =
+          (Number(next.bar_draft_sales) || 0) +
+          (Number(next.bar_liquor_sales) || 0) +
+          (Number(next.bar_na_sales) || 0);
+        next.bar_gross_sales = Math.round(sum * 100) / 100;
+      }
+      return next;
+    });
+  };
+
   if (!isOpen || !eventData) return null;
 
   const buildCurrentRecord = (payoutsList: SettlementBandPayout[]): ShowSettlementRecord => {
@@ -546,6 +656,10 @@ export default function PromoterSettlementModal({
       splitPct > 0 && rawPreSplit > 0 ? Math.round(((rawPreSplit * splitPct) / 100) * 100) / 100 : 0;
     const whPct = Math.min(100, Math.max(0, Number(withholdingTaxPercent) || 0));
     const whTotal = whPct > 0 && bandSum > 0 ? Math.round(((bandSum * whPct) / 100) * 100) / 100 : 0;
+    const doorPromoterNet = rawPreSplit - coShare;
+    const finalVenuePnL = showVenueBarModule
+      ? computeVenueBarPnL(venueBarMetrics, doorPromoterNet, estimatedTotalAttendance)
+      : null;
 
     return {
       event_id: eventId,
@@ -574,7 +688,22 @@ export default function PromoterSettlementModal({
       co_promoter_name: coPromoterName.trim() || undefined,
       co_promoter_split_pct: splitPct || undefined,
       co_promoter_share: coShare || undefined,
-      promoter_net: rawPreSplit - coShare,
+      promoter_net: doorPromoterNet,
+      is_home_venue: showVenueBarModule,
+      ...(showVenueBarModule && finalVenuePnL
+        ? {
+            venue_bar_metrics: {
+              ...venueBarMetrics,
+              bar_gross_sales: finalVenuePnL.grossBarSales,
+            },
+            venue_bar_gross: finalVenuePnL.grossBarSales,
+            venue_bar_per_head: finalVenuePnL.perHeadBarSpend,
+            venue_bar_net: finalVenuePnL.barNet,
+            venue_misc_income: finalVenuePnL.totalMiscIncome,
+            venue_house_operating_costs: finalVenuePnL.totalHouseOperatingCosts,
+            true_net_nightly_profit: finalVenuePnL.trueNetNightlyProfit,
+          }
+        : {}),
       expenses,
       payouts: payoutsList,
       updated_at: new Date().toISOString(),
@@ -796,6 +925,20 @@ export default function PromoterSettlementModal({
                 ]
               : ['No band payouts listed.'],
         },
+        ...(showVenueBarModule && venueBarPnL.hasAnyData
+          ? [
+              {
+                title: 'Venue Revenue & Bar Metrics (In-House P&L)',
+                lines: [
+                  `Gross Bar & F&B Ring: ${fmtMoney(venueBarPnL.grossBarSales)} (Attendance: ${venueBarPnL.attendance} | Per-Head Bar Spend: ${fmtMoney(venueBarPnL.perHeadBarSpend)})`,
+                  `Bar COGS (${venueBarPnL.barCogsPct}%): -${fmtMoney(venueBarPnL.barCogsAmount)} -> Bar Net: ${fmtMoney(venueBarPnL.barNet)}`,
+                  `Ancillary / Misc Income (Coat/ATM/Parking/VIP/Sponsors): +${fmtMoney(venueBarPnL.totalMiscIncome)}`,
+                  `House Operating Costs (Staff Payroll ${fmtMoney(venueBarPnL.houseStaffPayroll)} + Utilities/Cleaning ${fmtMoney(venueBarPnL.houseUtilitiesCleaning)}): -${fmtMoney(venueBarPnL.totalHouseOperatingCosts)}`,
+                  `TRUE NET NIGHTLY PROFIT (Door Net + Bar Net + Misc - House Labor): ${venueBarPnL.trueNetNightlyProfit >= 0 ? '+' : '-'}${fmtMoney(Math.abs(venueBarPnL.trueNetNightlyProfit))}`,
+                ],
+              },
+            ]
+          : []),
         {
           title: 'Final Net & Sign-Off',
           lines: [
@@ -805,7 +948,12 @@ export default function PromoterSettlementModal({
                   `Co-Promoter Share (${coPromoterName || 'Co-Promoter'} @ ${coPromoterSplitPct}%): ${fmtMoney(coPromoterShare)}`,
                 ]
               : []),
-            `FINAL PROMOTER NET P/L: ${promoterNet >= 0 ? '+' : '-'}${fmtMoney(Math.abs(promoterNet))}`,
+            `FINAL PROMOTER DOOR NET P/L: ${promoterNet >= 0 ? '+' : '-'}${fmtMoney(Math.abs(promoterNet))}`,
+            ...(showVenueBarModule && venueBarPnL.hasAnyData
+              ? [
+                  `TRUE NET NIGHTLY PROFIT (WITH VENUE & BAR): ${venueBarPnL.trueNetNightlyProfit >= 0 ? '+' : '-'}${fmtMoney(Math.abs(venueBarPnL.trueNetNightlyProfit))}`,
+                ]
+              : []),
             ``,
             `Promoter Signature: _______________________________   Date: _______________`,
             `Artist / Tour Manager Signature: ____________________   Date: _______________`,
@@ -856,6 +1004,15 @@ export default function PromoterSettlementModal({
         ? [['Split', coPromoterName || 'Co-Promoter', `${coPromoterSplitPct}% Net Split`, (-Math.abs(coPromoterShare)).toFixed(2), 'Co-Pro']]
         : []),
       ['Summary', 'Final Promoter Net P/L', 'Net', promoterNet.toFixed(2), settlementCurrency],
+      ...(showVenueBarModule && venueBarPnL.hasAnyData
+        ? [
+            ['Venue & Bar', 'Gross Bar & F&B Sales', `Per-Head ${fmtMoney(venueBarPnL.perHeadBarSpend)}`, venueBarPnL.grossBarSales.toFixed(2), `${venueBarPnL.attendance} attendees`],
+            ['Venue & Bar', `Bar COGS (${venueBarPnL.barCogsPct}%)`, 'COGS', (-Math.abs(venueBarPnL.barCogsAmount)).toFixed(2), 'Bar Net ' + venueBarPnL.barNet.toFixed(2)],
+            ['Venue & Bar', 'Ancillary / Misc Income', 'Coat/ATM/Parking/VIP/Sponsors', venueBarPnL.totalMiscIncome.toFixed(2), settlementCurrency],
+            ['Venue & Bar', 'House Staff Payroll & Utilities', 'House Operating Costs', (-Math.abs(venueBarPnL.totalHouseOperatingCosts)).toFixed(2), settlementCurrency],
+            ['Summary', 'True Net Nightly Profit', 'Door + Bar Net + Misc - House', venueBarPnL.trueNetNightlyProfit.toFixed(2), settlementCurrency],
+          ]
+        : []),
     ];
     const csv = buildCsvString(headers, rows);
     await triggerSafeFileDownload({
@@ -944,6 +1101,28 @@ export default function PromoterSettlementModal({
               </div>
             </div>
           </div>
+
+          {showVenueBarModule && venueBarPnL.hasAnyData && (
+            <div className="bg-amber-500/10 border border-amber-500/35 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest font-black text-amber-300">
+                <Wine className="w-3.5 h-3.5 text-amber-400" />
+                <span>True Net Nightly Profit (Door + Bar Net + Misc − House)</span>
+              </div>
+              <div className="flex items-center gap-3 tabular-nums">
+                <span className="text-[10px] text-zinc-400">
+                  Bar {fmtMoney(venueBarPnL.grossBarSales)} ({fmtMoney(venueBarPnL.perHeadBarSpend)}/hd)
+                </span>
+                <span
+                  className={`text-sm sm:text-base font-black ${
+                    venueBarPnL.trueNetNightlyProfit >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                  }`}
+                >
+                  {venueBarPnL.trueNetNightlyProfit >= 0 ? '+' : '-'}
+                  {fmtMoney(Math.abs(venueBarPnL.trueNetNightlyProfit))}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* 1. Gross Receipts Reconciliation */}
           <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-4 space-y-3">
@@ -1298,6 +1477,320 @@ export default function PromoterSettlementModal({
               </div>
             )}
           </div>
+
+          {/* 3C. Optional Collapsible Venue Revenue & Bar Metrics (In-House / Hybrid Home Shows Only) */}
+          {showVenueBarModule && (
+            <div className="bg-[#0d1017] border border-amber-500/35 rounded-xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowVenueBarCard((prev) => !prev)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-zinc-900/40 transition-colors cursor-pointer"
+              >
+                <span className="text-[10px] text-amber-400 uppercase tracking-widest font-black flex items-center gap-1.5">
+                  <Wine className="w-3.5 h-3.5 text-amber-400" />
+                  Venue Revenue &amp; Bar Metrics (In-House P&amp;L)
+                </span>
+                <span className="flex items-center gap-2 text-[10px] text-zinc-400 tabular-nums">
+                  {venueBarPnL.hasAnyData && (
+                    <span
+                      className={`font-black ${
+                        venueBarPnL.trueNetNightlyProfit >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                      }`}
+                    >
+                      True Net: {venueBarPnL.trueNetNightlyProfit >= 0 ? '+' : '-'}
+                      {fmtMoney(Math.abs(venueBarPnL.trueNetNightlyProfit))}
+                    </span>
+                  )}
+                  {showVenueBarCard ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-amber-400" />
+                  )}
+                </span>
+              </button>
+
+              {showVenueBarCard && (
+                <div className="px-4 pb-4 pt-3 border-t border-zinc-800/80 space-y-4">
+                  {/* A. Bar & F&B Sales */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-300">
+                        Bar &amp; F&amp;B Sales
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateVenueBarMetric('use_bar_breakdown', !venueBarMetrics.use_bar_breakdown)
+                          }
+                          className={`px-2 py-0.5 rounded-md border text-[9px] font-bold uppercase tracking-wider cursor-pointer ${
+                            venueBarMetrics.use_bar_breakdown
+                              ? 'bg-amber-500/20 border-amber-400/60 text-amber-300'
+                              : 'bg-black border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {venueBarMetrics.use_bar_breakdown
+                            ? 'Draft / Liquor / NA On'
+                            : '+ Draft / Liquor / NA Split'}
+                        </button>
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[9.5px] font-black tabular-nums">
+                          Per-Head: {fmtMoney(venueBarPnL.perHeadBarSpend)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[9px] text-zinc-400 uppercase font-bold block mb-1">
+                          Gross Bar Ring ({currencySymbol})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={Boolean(venueBarMetrics.use_bar_breakdown)}
+                          value={venueBarPnL.grossBarSales || ''}
+                          onChange={(e) =>
+                            updateVenueBarMetric(
+                              'bar_gross_sales',
+                              Math.max(0, Number(e.target.value) || 0)
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full bg-black border border-zinc-800 focus:border-amber-400 rounded-lg px-3 py-2 text-xs text-emerald-300 font-bold tabular-nums focus:outline-none disabled:opacity-65"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[9px] text-zinc-400 uppercase font-bold block mb-1">
+                          Total Attendance (Default: {estimatedTotalAttendance})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={venueBarMetrics.total_attendance || ''}
+                          onChange={(e) =>
+                            updateVenueBarMetric(
+                              'total_attendance',
+                              Math.max(0, parseInt(e.target.value, 10) || 0)
+                            )
+                          }
+                          placeholder={String(estimatedTotalAttendance || 0)}
+                          className="w-full bg-black border border-zinc-800 focus:border-amber-400 rounded-lg px-3 py-2 text-xs text-amber-300 font-bold tabular-nums focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {venueBarMetrics.use_bar_breakdown && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-2.5 rounded-lg bg-black/70 border border-zinc-800/80">
+                        <div>
+                          <label className="text-[8.5px] text-zinc-500 uppercase font-bold block mb-1">
+                            Draft / Beer ({currencySymbol})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={venueBarMetrics.bar_draft_sales || ''}
+                            onChange={(e) =>
+                              updateVenueBarMetric(
+                                'bar_draft_sales',
+                                Math.max(0, Number(e.target.value) || 0)
+                              )
+                            }
+                            placeholder="0"
+                            className="w-full bg-[#090a0f] border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-zinc-200 tabular-nums focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[8.5px] text-zinc-500 uppercase font-bold block mb-1">
+                            Liquor / Cocktails ({currencySymbol})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={venueBarMetrics.bar_liquor_sales || ''}
+                            onChange={(e) =>
+                              updateVenueBarMetric(
+                                'bar_liquor_sales',
+                                Math.max(0, Number(e.target.value) || 0)
+                              )
+                            }
+                            placeholder="0"
+                            className="w-full bg-[#090a0f] border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-zinc-200 tabular-nums focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[8.5px] text-zinc-500 uppercase font-bold block mb-1">
+                            NA / Food ({currencySymbol})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={venueBarMetrics.bar_na_sales || ''}
+                            onChange={(e) =>
+                              updateVenueBarMetric(
+                                'bar_na_sales',
+                                Math.max(0, Number(e.target.value) || 0)
+                              )
+                            }
+                            placeholder="0"
+                            className="w-full bg-[#090a0f] border border-zinc-800 rounded px-2.5 py-1.5 text-xs text-zinc-200 tabular-nums focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* B. Ancillary / Misc Income */}
+                  <div className="space-y-2 pt-2.5 border-t border-zinc-800/80">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9.5px] font-black uppercase tracking-widest text-amber-300">
+                        Ancillary / Misc Income
+                      </span>
+                      <span className="text-[10px] font-bold text-emerald-400 tabular-nums">
+                        +{fmtMoney(venueBarPnL.totalMiscIncome)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {(
+                        [
+                          { key: 'misc_coat_check', label: 'Coat Check' },
+                          { key: 'misc_atm_split', label: 'ATM Split' },
+                          { key: 'misc_parking', label: 'Parking' },
+                          { key: 'misc_vip_tables', label: 'VIP Tables' },
+                          { key: 'misc_rentals_sponsors', label: 'Rentals/Sponsors' },
+                        ] as const
+                      ).map((field) => (
+                        <div key={field.key}>
+                          <label className="text-[8.5px] text-zinc-500 uppercase font-bold block mb-1 truncate">
+                            {field.label} ({currencySymbol})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={venueBarMetrics[field.key] || ''}
+                            onChange={(e) =>
+                              updateVenueBarMetric(
+                                field.key,
+                                Math.max(0, Number(e.target.value) || 0)
+                              )
+                            }
+                            placeholder="0"
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 rounded-lg px-2 py-1.5 text-xs text-zinc-200 tabular-nums focus:outline-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* C. House Operating Costs */}
+                  <div className="space-y-2 pt-2.5 border-t border-zinc-800/80">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9.5px] font-black uppercase tracking-widest text-rose-300">
+                        House Operating Costs
+                      </span>
+                      <span className="text-[10px] font-bold text-rose-400 tabular-nums">
+                        -{fmtMoney(venueBarPnL.barCogsAmount + venueBarPnL.totalHouseOperatingCosts)} total
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="text-[9px] text-zinc-400 uppercase font-bold block mb-1">
+                          Bar / Door Staff Payroll ({currencySymbol})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={venueBarMetrics.house_staff_payroll || ''}
+                          onChange={(e) =>
+                            updateVenueBarMetric(
+                              'house_staff_payroll',
+                              Math.max(0, Number(e.target.value) || 0)
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full bg-black border border-zinc-800 focus:border-rose-400 rounded-lg px-2.5 py-2 text-xs text-rose-300 font-bold tabular-nums focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[9px] text-zinc-400 uppercase font-bold block mb-1">
+                          Bar COGS (%) {venueBarPnL.barCogsAmount > 0 ? `· -${fmtMoney(venueBarPnL.barCogsAmount)}` : ''}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.5"
+                          value={venueBarMetrics.bar_cogs_pct ?? ''}
+                          onChange={(e) =>
+                            updateVenueBarMetric(
+                              'bar_cogs_pct',
+                              Math.min(100, Math.max(0, Number(e.target.value) || 0))
+                            )
+                          }
+                          placeholder="22"
+                          className="w-full bg-black border border-zinc-800 focus:border-rose-400 rounded-lg px-2.5 py-2 text-xs text-amber-300 font-bold tabular-nums focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[9px] text-zinc-400 uppercase font-bold block mb-1">
+                          Utilities &amp; Cleaning ({currencySymbol})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={venueBarMetrics.house_utilities_cleaning || ''}
+                          onChange={(e) =>
+                            updateVenueBarMetric(
+                              'house_utilities_cleaning',
+                              Math.max(0, Number(e.target.value) || 0)
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full bg-black border border-zinc-800 focus:border-rose-400 rounded-lg px-2.5 py-2 text-xs text-rose-300 font-bold tabular-nums focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* D. True Net Nightly Profit Rollup */}
+                  <div className="p-3 rounded-xl bg-black border border-amber-500/30 space-y-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] tabular-nums">
+                      <div>
+                        <div className="text-[8.5px] text-zinc-500 uppercase">Door Net</div>
+                        <div className={promoterNet >= 0 ? 'text-emerald-300 font-bold' : 'text-rose-400 font-bold'}>
+                          {promoterNet >= 0 ? '+' : '-'}{fmtMoney(Math.abs(promoterNet))}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] text-zinc-500 uppercase">Bar Net (After COGS)</div>
+                        <div className="text-emerald-300 font-bold">+{fmtMoney(venueBarPnL.barNet)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] text-zinc-500 uppercase">Misc Income</div>
+                        <div className="text-amber-300 font-bold">+{fmtMoney(venueBarPnL.totalMiscIncome)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] text-zinc-500 uppercase">House Labor &amp; Ops</div>
+                        <div className="text-rose-400 font-bold">-{fmtMoney(venueBarPnL.totalHouseOperatingCosts)}</div>
+                      </div>
+                    </div>
+                    <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+                        True Net Nightly Profit
+                      </span>
+                      <span
+                        className={`text-base font-black tabular-nums ${
+                          venueBarPnL.trueNetNightlyProfit >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                        }`}
+                      >
+                        {venueBarPnL.trueNetNightlyProfit >= 0 ? '+' : '-'}
+                        {fmtMoney(Math.abs(venueBarPnL.trueNetNightlyProfit))}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 4. Band Payout Reconciliation */}
           <div className="bg-[#0d1017] border border-zinc-800/90 rounded-xl p-4 space-y-3">

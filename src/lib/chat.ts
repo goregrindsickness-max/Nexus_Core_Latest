@@ -1,25 +1,50 @@
 import { supabase } from './supabaseClient';
 import { invalidateSupabaseQueryCache } from './supabaseQueryCache';
+import {
+  InboxWorkspaceScope,
+  isMessageOutboundForScope,
+  parseWorkspaceContactId,
+  resolveRowWorkspaceEndpoints,
+} from '../utils/groupMessagingUtils';
 
-export const isUnread = (chatItem: any, currentUserId: string) => {
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const isUnread = (
+  chatItem: any,
+  currentUserId: string,
+  scope?: InboxWorkspaceScope | null
+) => {
   if (!chatItem || !currentUserId) return false;
 
-  // If user sent it, it's never unread for them
-  if (String(chatItem.sender_id).toLowerCase() === String(currentUserId).toLowerCase()) return false;
-  
-  // Check if user is the intended target (receiver_id or recipient_id)
-  const isRecipient = 
-    (chatItem.receiver_id && String(chatItem.receiver_id).toLowerCase() === String(currentUserId).toLowerCase()) ||
-    (chatItem.recipient_id && String(chatItem.recipient_id).toLowerCase() === String(currentUserId).toLowerCase());
-  
-  // Return unread status
-  return isRecipient && (chatItem.is_read === false || chatItem.is_read === null);
+  const rawBody = String(chatItem.message || chatItem.content || '');
+  if (rawBody.includes('"reactionUpdate"')) return false;
+
+  const meLower = String(currentUserId).toLowerCase().trim();
+  const senderLower = String(chatItem.sender_id || '').toLowerCase().trim();
+  const isRecipient =
+    (chatItem.receiver_id && String(chatItem.receiver_id).toLowerCase().trim() === meLower) ||
+    (chatItem.recipient_id && String(chatItem.recipient_id).toLowerCase().trim() === meLower);
+
+  const isUnreadFlag =
+    chatItem.is_read === false || chatItem.is_read === null || chatItem.is_read === undefined;
+  if (!isRecipient || !isUnreadFlag) return false;
+
+  if (senderLower === meLower) {
+    const endpoints = resolveRowWorkspaceEndpoints(chatItem);
+    if (!endpoints.isSameUserCrossWorkspace) return false;
+    if (scope) {
+      return !isMessageOutboundForScope(chatItem, null, new Set([meLower]), scope);
+    }
+    return true;
+  }
+
+  return true;
 };
 
 export const markChatAsRead = async (
   chatId?: string,
   currentUserId?: string,
-  options?: { scopeKey?: string; userEmail?: string | null }
+  options?: { scopeKey?: string; userEmail?: string | null; messageIds?: string[] }
 ) => {
   try {
     // 1. Resolve Active User ID safely from explicit arg or live Supabase auth session only
@@ -47,9 +72,12 @@ export const markChatAsRead = async (
       session?.user?.email ||
       (typeof localStorage !== 'undefined' ? localStorage.getItem('nexus_user_email') : null);
 
-    // 2. Call thread-scoped RPC when chatId is provided (NEVER fall back to mark-all!)
+    const isGroupThread = Boolean(chatId && String(chatId).startsWith('grp_'));
+    const isWorkspaceThread = Boolean(chatId && String(chatId).startsWith('ws::'));
+
+    // 2. Call thread-scoped RPC when chatId is a standard DM (NEVER fall back to mark-all!)
     let rpcSuccess = false;
-    if (chatId) {
+    if (chatId && !isGroupThread && !isWorkspaceThread) {
       try {
         const { data, error } = await supabase.rpc('mark_thread_as_read', {
           p_chat_id: chatId,
@@ -57,6 +85,8 @@ export const markChatAsRead = async (
         });
         if (!error && data !== false) {
           rpcSuccess = true;
+        } else if (error) {
+          console.warn('[MARK READ RPC ERROR]:', error.message);
         }
       } catch (e) {
         console.warn('[MARK READ RPC EXCEPTION]:', e);
@@ -64,27 +94,95 @@ export const markChatAsRead = async (
     }
 
     // Direct scoped fallback update on nexus_chats (ALWAYS requires targetUserId)
-    if (chatId && targetUserId && !rpcSuccess) {
-      const { error: updErr } = await supabase
-        .from('nexus_chats')
-        .update({ is_read: true })
-        .eq('sender_id', chatId)
-        .eq('is_read', false)
-        .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`);
+    // Also handles grp_* threads and ws::* cross-workspace threads without touching sibling workspaces
+    if (chatId && targetUserId && (!rpcSuccess || isGroupThread || isWorkspaceThread)) {
+      if (isWorkspaceThread) {
+        let cleanIds = (options?.messageIds || []).filter((id) =>
+          UUID_PATTERN.test(String(id || ''))
+        );
 
-      if (updErr) {
-        console.warn('[MARK READ DIRECT FALLBACK ERROR]:', updErr.message);
+        // If caller did not pass explicit messageIds, resolve matching unread rows for this ws::* thread
+        if (cleanIds.length === 0) {
+          const wsTarget = parseWorkspaceContactId(chatId);
+          if (wsTarget && UUID_PATTERN.test(wsTarget.userId)) {
+            const { data: candidateRows } = await supabase
+              .from('nexus_chats')
+              .select('id, sender_id, receiver_id, recipient_id, message, content, is_read')
+              .eq('sender_id', wsTarget.userId)
+              .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`)
+              .or('is_read.eq.false,is_read.is.null')
+              .order('created_at', { ascending: false })
+              .limit(100);
+
+            if (Array.isArray(candidateRows)) {
+              const targetScopeKeyLower = wsTarget.scopeKey.toLowerCase();
+              const activeScopeKeyLower = options?.scopeKey?.toLowerCase().trim() || '';
+              cleanIds = candidateRows
+                .filter((row: any) => {
+                  const endpoints = resolveRowWorkspaceEndpoints(row);
+                  if (!endpoints.hasDualEndpoints || !endpoints.sender || !endpoints.recipient) {
+                    return false;
+                  }
+                  const senderMatchesTarget =
+                    endpoints.sender.scopeKey.toLowerCase() === targetScopeKeyLower;
+                  if (!senderMatchesTarget) return false;
+                  if (activeScopeKeyLower) {
+                    return endpoints.recipient.scopeKey.toLowerCase() === activeScopeKeyLower;
+                  }
+                  return true;
+                })
+                .map((row: any) => String(row.id))
+                .filter((id: string) => UUID_PATTERN.test(id));
+            }
+          }
+        }
+
+        if (cleanIds.length > 0) {
+          const { error: wsUpdErr } = await supabase
+            .from('nexus_chats')
+            .update({ is_read: true })
+            .in('id', cleanIds)
+            .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`);
+          if (wsUpdErr) {
+            console.warn('[MARK READ WORKSPACE THREAD ERROR]:', wsUpdErr.message);
+          }
+        }
+      } else if (isGroupThread) {
+        const safeGroupId = String(chatId).replace(/[%_\\"']/g, '');
+        if (safeGroupId) {
+          const { error: grpUpdErr } = await supabase
+            .from('nexus_chats')
+            .update({ is_read: true })
+            .ilike('message', `%"groupId":"${safeGroupId}"%`)
+            .or('is_read.eq.false,is_read.is.null')
+            .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`);
+
+          if (grpUpdErr) {
+            console.warn('[MARK READ GROUP FALLBACK ERROR]:', grpUpdErr.message);
+          }
+        }
+      } else {
+        const { error: updErr } = await supabase
+          .from('nexus_chats')
+          .update({ is_read: true })
+          .eq('sender_id', chatId)
+          .or('is_read.eq.false,is_read.is.null')
+          .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`);
+
+        if (updErr) {
+          console.warn('[MARK READ DIRECT FALLBACK ERROR]:', updErr.message);
+        }
       }
     }
 
-    // Scope notification read update strictly to actor_id = chatId when marking a single thread
-    if (targetUserId) {
+    // Scope notification read update strictly to actor_id = chatId when marking a single 1-on-1 UUID thread
+    if (targetUserId && (!chatId || UUID_PATTERN.test(chatId))) {
       try {
         let notifQuery = supabase
           .from('nexus_notifications')
           .update({ is_read: true })
           .eq('user_id', targetUserId)
-          .eq('is_read', false);
+          .or('is_read.eq.false,is_read.is.null');
 
         if (chatId) {
           notifQuery = notifQuery.eq('actor_id', chatId);
@@ -112,6 +210,7 @@ export const markChatAsRead = async (
         candidateKeys.add(`nexus_inbox_threads_${options.scopeKey.toLowerCase()}`);
       }
 
+      const needleLower = chatId ? chatId.toLowerCase() : '';
       candidateKeys.forEach((key) => {
         const saved = localStorage.getItem(key);
         if (!saved) return;
@@ -121,10 +220,10 @@ export const markChatAsRead = async (
             const updated = parsed.map((c: any) => {
               if (
                 !chatId ||
-                c.id === chatId ||
-                c.contactId === chatId ||
-                c.groupId === chatId ||
-                (c.email && c.email.toLowerCase() === chatId.toLowerCase())
+                String(c.id || '').toLowerCase() === needleLower ||
+                String(c.contactId || '').toLowerCase() === needleLower ||
+                String(c.groupId || '').toLowerCase() === needleLower ||
+                (c.email && c.email.toLowerCase() === needleLower)
               ) {
                 const msgs = Array.isArray(c.messages)
                   ? c.messages.map((m: any) => ({ ...m, is_read: true, read: true }))
@@ -191,7 +290,7 @@ export const handleMarkAllAsRead = async (
       return;
     }
 
-    // 2. Persist to database via Security Definer RPC + scoped fallback
+    // 2. Persist to database via Security Definer RPC + scoped fallback (matching false OR null)
     const { error } = await supabase.rpc('mark_all_chats_and_notifications_read', {
       p_profile_id: targetUserId,
     });
@@ -203,14 +302,14 @@ export const handleMarkAllAsRead = async (
     await supabase
       .from('nexus_chats')
       .update({ is_read: true })
-      .eq('is_read', false)
+      .or('is_read.eq.false,is_read.is.null')
       .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`);
 
     await supabase
       .from('nexus_notifications')
       .update({ is_read: true })
       .eq('user_id', targetUserId)
-      .eq('is_read', false);
+      .or('is_read.eq.false,is_read.is.null');
 
     // 3. Update localStorage caches strictly for the active user / workspace scope
     if (typeof localStorage !== 'undefined') {

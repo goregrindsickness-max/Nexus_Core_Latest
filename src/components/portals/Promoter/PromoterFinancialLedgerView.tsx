@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -11,6 +11,9 @@ import {
   DollarSign,
   Users,
   Calendar,
+  Wine,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { Offer, EventLineup } from '../../../types';
 import {
@@ -24,6 +27,11 @@ import {
   triggerSafeFileDownload,
 } from '../../../utils/financeExport';
 import { ShowSettlementRecord } from './PromoterSettlementModal';
+import {
+  computeVenueBarPnL,
+  resolvePromoterOperatingConfig,
+  shouldShowVenueBarModule,
+} from '../../../utils/promoterOperatingModel';
 
 export interface LedgerShowRow {
   id: string;
@@ -65,6 +73,7 @@ interface PromoterFinancialLedgerViewProps {
   promoterOffers?: Offer[];
   localSalesList?: any[];
   promoterName?: string;
+  userProfile?: any;
   defaultCurrency?: string;
   onOpenSettlement?: (eventObj: any) => void;
   triggerNotification?: (msg: string) => void;
@@ -79,6 +88,7 @@ export default function PromoterFinancialLedgerView({
   promoterOffers = [],
   localSalesList = [],
   promoterName = 'Promoter',
+  userProfile,
   defaultCurrency,
   onOpenSettlement,
   triggerNotification,
@@ -88,6 +98,22 @@ export default function PromoterFinancialLedgerView({
   const [rangeFilter, setRangeFilter] = useState<DateRangeFilter>('all');
   const [subView, setSubView] = useState<LedgerSubView>('shows');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showVenueBarAnalytics, setShowVenueBarAnalytics] = useState(true);
+  const [opModelRev, setOpModelRev] = useState(0);
+
+  useEffect(() => {
+    const onOpChanged = () => setOpModelRev((r) => r + 1);
+    window.addEventListener('nexus_promoter_operating_model_changed', onOpChanged);
+    return () => window.removeEventListener('nexus_promoter_operating_model_changed', onOpChanged);
+  }, []);
+
+  const operatingConfig = useMemo(
+    () => resolvePromoterOperatingConfig(userProfile),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [userProfile, opModelRev]
+  );
+  const showVenueBarAnalyticsModule =
+    operatingConfig.operating_model === 'venue' || operatingConfig.operating_model === 'hybrid';
 
   const fmtMoney = (val: number, cur?: string) =>
     formatCurrency(val, normalizeCurrencyCode(cur || baseCurrency));
@@ -378,7 +404,74 @@ export default function PromoterFinancialLedgerView({
     };
   }, [filteredShows, filteredPayouts]);
 
+  // Progressive disclosure: In-House / Hybrid Home Venue Bar & Venue P&L rollup
+  const venueBarRollup = useMemo(() => {
+    if (!showVenueBarAnalyticsModule) {
+      return {
+        rows: [] as Array<{
+          row: LedgerShowRow;
+          barGross: number;
+          perHead: number;
+          barNet: number;
+          miscIncome: number;
+          houseCosts: number;
+          trueNet: number;
+          hasData: boolean;
+        }>,
+        totalBarGross: 0,
+        avgPerHead: 0,
+        totalBarNet: 0,
+        totalMiscIncome: 0,
+        totalHouseCosts: 0,
+        totalTrueNet: 0,
+        showsWithBarData: 0,
+      };
+    }
+
+    const eligibleRows = filteredShows
+      .filter((r) => shouldShowVenueBarModule(operatingConfig.operating_model, r.rawEvent))
+      .map((row) => {
+        const savedBarMetrics = row.settlement?.venue_bar_metrics || {
+          bar_gross_sales: Number(row.settlement?.venue_bar_gross || 0) || 0,
+        };
+        const computed = computeVenueBarPnL(savedBarMetrics, row.netProfit, row.ticketsSold);
+        return {
+          row,
+          barGross: computed.grossBarSales,
+          perHead: computed.perHeadBarSpend,
+          barNet: computed.barNet,
+          miscIncome: computed.totalMiscIncome,
+          houseCosts: computed.totalHouseOperatingCosts,
+          trueNet: computed.trueNetNightlyProfit,
+          hasData: computed.hasAnyData,
+        };
+      });
+
+    const totalBarGross = eligibleRows.reduce((s, x) => s + x.barGross, 0);
+    const totalBarNet = eligibleRows.reduce((s, x) => s + x.barNet, 0);
+    const totalMiscIncome = eligibleRows.reduce((s, x) => s + x.miscIncome, 0);
+    const totalHouseCosts = eligibleRows.reduce((s, x) => s + x.houseCosts, 0);
+    const totalTrueNet = eligibleRows.reduce((s, x) => s + x.trueNet, 0);
+    const withPerHead = eligibleRows.filter((x) => x.perHead > 0);
+    const avgPerHead =
+      withPerHead.length > 0
+        ? Math.round((withPerHead.reduce((s, x) => s + x.perHead, 0) / withPerHead.length) * 100) / 100
+        : 0;
+
+    return {
+      rows: eligibleRows,
+      totalBarGross,
+      avgPerHead,
+      totalBarNet,
+      totalMiscIncome,
+      totalHouseCosts,
+      totalTrueNet,
+      showsWithBarData: eligibleRows.filter((x) => x.hasData).length,
+    };
+  }, [filteredShows, showVenueBarAnalyticsModule, operatingConfig.operating_model]);
+
   const handleExportPnlCsv = async () => {
+    const includeVenueCols = showVenueBarAnalyticsModule && venueBarRollup.showsWithBarData > 0;
     const headers = [
       'Date',
       'Show Name',
@@ -391,24 +484,41 @@ export default function PromoterFinancialLedgerView({
       'Band Payouts',
       'Co-Promoter Split',
       'Promoter Net P/L',
+      ...(includeVenueCols
+        ? ['Bar Gross', 'Per-Head Bar Spend', 'Bar Net', 'Misc Venue Income', 'House Labor & Ops', 'True Net Nightly Profit']
+        : []),
       'Status',
       'Currency',
     ];
-    const rows = filteredShows.map((r) => [
-      r.date || 'TBA',
-      r.name,
-      r.venueName,
-      r.capacity,
-      r.ticketsSold,
-      `${r.sellThroughPct}%`,
-      r.grossRevenue.toFixed(2),
-      r.expenses.toFixed(2),
-      r.bandPayouts.toFixed(2),
-      r.coPromoterShare.toFixed(2),
-      r.netProfit.toFixed(2),
-      r.isSettled ? 'Settled' : r.hasSettlementRecord ? 'In Progress' : 'Projected',
-      r.currency,
-    ]);
+    const barById = new Map(venueBarRollup.rows.map((x) => [x.row.id, x]));
+    const rows = filteredShows.map((r) => {
+      const vb = barById.get(r.id);
+      return [
+        r.date || 'TBA',
+        r.name,
+        r.venueName,
+        r.capacity,
+        r.ticketsSold,
+        `${r.sellThroughPct}%`,
+        r.grossRevenue.toFixed(2),
+        r.expenses.toFixed(2),
+        r.bandPayouts.toFixed(2),
+        r.coPromoterShare.toFixed(2),
+        r.netProfit.toFixed(2),
+        ...(includeVenueCols
+          ? [
+              (vb?.barGross || 0).toFixed(2),
+              (vb?.perHead || 0).toFixed(2),
+              (vb?.barNet || 0).toFixed(2),
+              (vb?.miscIncome || 0).toFixed(2),
+              (vb?.houseCosts || 0).toFixed(2),
+              (vb ? vb.trueNet : r.netProfit).toFixed(2),
+            ]
+          : []),
+        r.isSettled ? 'Settled' : r.hasSettlementRecord ? 'In Progress' : 'Projected',
+        r.currency,
+      ];
+    });
     const csv = buildCsvString(headers, rows);
     await triggerSafeFileDownload({
       content: csv,
@@ -468,6 +578,13 @@ export default function PromoterFinancialLedgerView({
             `Total Artist Guarantees & Payouts: ${fmtMoney(kpis.totalPayouts)} (Paid: ${fmtMoney(kpis.paidOutTotal)} | Open: ${fmtMoney(kpis.unpaidTotal)})`,
             `Average Sell-Through: ${kpis.avgSellThrough}%`,
             `Net Promoter P/L: ${kpis.totalNet >= 0 ? '+' : '-'}${fmtMoney(Math.abs(kpis.totalNet))}`,
+            ...(showVenueBarAnalyticsModule && venueBarRollup.showsWithBarData > 0
+              ? [
+                  `Gross Bar Sales (Home Venue): ${fmtMoney(venueBarRollup.totalBarGross)} (Avg Per-Head: ${fmtMoney(venueBarRollup.avgPerHead)})`,
+                  `Bar Net (After COGS): ${fmtMoney(venueBarRollup.totalBarNet)} | Misc Income: ${fmtMoney(venueBarRollup.totalMiscIncome)} | House Labor & Ops: -${fmtMoney(venueBarRollup.totalHouseCosts)}`,
+                  `TRUE NET NIGHTLY PROFIT ROLLUP: ${venueBarRollup.totalTrueNet >= 0 ? '+' : '-'}${fmtMoney(Math.abs(venueBarRollup.totalTrueNet))}`,
+                ]
+              : []),
           ],
         },
         {
@@ -569,6 +686,153 @@ export default function PromoterFinancialLedgerView({
           </div>
         </div>
       </div>
+
+      {/* Collapsible Venue Revenue & Bar Metrics Rollup (Hidden for Independent Promoters) */}
+      {showVenueBarAnalyticsModule && (
+        <div className="bg-[#090a0f] border border-amber-500/35 rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowVenueBarAnalytics((prev) => !prev)}
+            className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-zinc-900/40 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400">
+                <Wine className="w-3.5 h-3.5" />
+              </div>
+              <div>
+                <div className="text-[10.5px] font-mono font-black uppercase tracking-widest text-amber-400">
+                  Venue Revenue &amp; Bar Metrics
+                </div>
+                <div className="text-[10px] text-zinc-500 font-mono">
+                  {operatingConfig.operating_model === 'hybrid'
+                    ? `Home Venue Shows Only (${venueBarRollup.rows.length} eligible · ${venueBarRollup.showsWithBarData} logged)`
+                    : `In-House Room P&L Rollup (${venueBarRollup.showsWithBarData}/${venueBarRollup.rows.length} shows logged)`}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 font-mono tabular-nums">
+              <span className="text-xs font-black text-emerald-300">
+                True Net: {venueBarRollup.totalTrueNet >= 0 ? '+' : '-'}
+                {fmtMoney(Math.abs(venueBarRollup.totalTrueNet))}
+              </span>
+              {showVenueBarAnalytics ? (
+                <ChevronUp className="w-4 h-4 text-amber-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-amber-400" />
+              )}
+            </div>
+          </button>
+
+          {showVenueBarAnalytics && (
+            <div className="px-4 pb-4 pt-3 border-t border-zinc-800/80 space-y-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div className="bg-black border border-zinc-800/90 rounded-xl p-2.5">
+                  <div className="text-[9px] font-mono text-zinc-500 uppercase">Gross Bar Ring</div>
+                  <div className="text-sm font-mono font-black text-emerald-400 tabular-nums mt-0.5">
+                    {fmtMoney(venueBarRollup.totalBarGross)}
+                  </div>
+                </div>
+                <div className="bg-black border border-zinc-800/90 rounded-xl p-2.5">
+                  <div className="text-[9px] font-mono text-zinc-500 uppercase">Avg Per-Head</div>
+                  <div className="text-sm font-mono font-black text-amber-300 tabular-nums mt-0.5">
+                    {fmtMoney(venueBarRollup.avgPerHead)}
+                  </div>
+                </div>
+                <div className="bg-black border border-zinc-800/90 rounded-xl p-2.5">
+                  <div className="text-[9px] font-mono text-zinc-500 uppercase">Bar Net</div>
+                  <div className="text-sm font-mono font-black text-emerald-300 tabular-nums mt-0.5">
+                    {fmtMoney(venueBarRollup.totalBarNet)}
+                  </div>
+                </div>
+                <div className="bg-black border border-zinc-800/90 rounded-xl p-2.5">
+                  <div className="text-[9px] font-mono text-zinc-500 uppercase">Misc Income</div>
+                  <div className="text-sm font-mono font-black text-amber-200 tabular-nums mt-0.5">
+                    {fmtMoney(venueBarRollup.totalMiscIncome)}
+                  </div>
+                </div>
+                <div className="bg-black border border-zinc-800/90 rounded-xl p-2.5">
+                  <div className="text-[9px] font-mono text-zinc-500 uppercase">House Labor &amp; Ops</div>
+                  <div className="text-sm font-mono font-black text-rose-400 tabular-nums mt-0.5">
+                    -{fmtMoney(venueBarRollup.totalHouseCosts)}
+                  </div>
+                </div>
+                <div
+                  className={`bg-black border rounded-xl p-2.5 ${
+                    venueBarRollup.totalTrueNet >= 0 ? 'border-emerald-500/40' : 'border-rose-500/40'
+                  }`}
+                >
+                  <div className="text-[9px] font-mono text-amber-400 uppercase font-bold">
+                    True Net Profit
+                  </div>
+                  <div
+                    className={`text-sm font-mono font-black tabular-nums mt-0.5 ${
+                      venueBarRollup.totalTrueNet >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                    }`}
+                  >
+                    {venueBarRollup.totalTrueNet >= 0 ? '+' : '-'}
+                    {fmtMoney(Math.abs(venueBarRollup.totalTrueNet))}
+                  </div>
+                </div>
+              </div>
+
+              {venueBarRollup.rows.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-zinc-800/80">
+                  <table className="w-full text-left border-collapse font-mono text-[11px]">
+                    <thead>
+                      <tr className="bg-black/70 border-b border-zinc-800/90 text-[9px] uppercase tracking-wider text-zinc-400">
+                        <th className="py-2 px-3">Home Show</th>
+                        <th className="py-2 px-2.5 text-right">Bar Ring</th>
+                        <th className="py-2 px-2.5 text-right">Per-Head</th>
+                        <th className="py-2 px-2.5 text-right">Misc</th>
+                        <th className="py-2 px-2.5 text-right">House Costs</th>
+                        <th className="py-2 px-3 text-right">True Net</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/60">
+                      {venueBarRollup.rows.map((item) => (
+                        <tr
+                          key={`vb-${item.row.id}`}
+                          className="hover:bg-zinc-900/40 transition-colors"
+                        >
+                          <td className="py-2 px-3">
+                            <div className="font-bold text-zinc-200 truncate max-w-[180px]">
+                              {item.row.name}
+                            </div>
+                            <div className="text-[9.5px] text-zinc-500">
+                              {item.row.date || 'TBA'} · Door Net {item.row.netProfit >= 0 ? '+' : '-'}
+                              {fmtMoney(Math.abs(item.row.netProfit), item.row.currency)}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2.5 text-right tabular-nums text-emerald-400 whitespace-nowrap">
+                            {item.barGross > 0 ? fmtMoney(item.barGross, item.row.currency) : '—'}
+                          </td>
+                          <td className="py-2 px-2.5 text-right tabular-nums text-amber-300 whitespace-nowrap">
+                            {item.perHead > 0 ? fmtMoney(item.perHead, item.row.currency) : '—'}
+                          </td>
+                          <td className="py-2 px-2.5 text-right tabular-nums text-zinc-300 whitespace-nowrap">
+                            {item.miscIncome > 0 ? fmtMoney(item.miscIncome, item.row.currency) : '—'}
+                          </td>
+                          <td className="py-2 px-2.5 text-right tabular-nums text-rose-400 whitespace-nowrap">
+                            {item.houseCosts > 0 ? `-${fmtMoney(item.houseCosts, item.row.currency)}` : '—'}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right tabular-nums font-black whitespace-nowrap ${
+                              item.trueNet >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                            }`}
+                          >
+                            {item.trueNet >= 0 ? '+' : '-'}
+                            {fmtMoney(Math.abs(item.trueNet), item.row.currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Controls Bar: Sub-view Switch, Date Range Filters, Search & Exports */}
       <div className="bg-[#090a0f] border border-zinc-800/90 rounded-2xl p-3.5 space-y-3">

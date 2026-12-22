@@ -142,6 +142,12 @@ export async function getUserOwnedEntityIds(
       addId(pData.band_id);
       addId(pData.bandId);
       addId(pData.activeEntityId);
+      addId(pData.promoter_id);
+      addId(pData.registered_promoter_id);
+      addId(pData.promoter_metadata?.id);
+      addId(pData.creative_id);
+      addId(pData.label_id);
+      addId(pData.venue_id);
 
       const managedArrays = [
         pData.managedBands,
@@ -149,6 +155,7 @@ export async function getUserOwnedEntityIds(
         pData.ownedEntities,
         pData.entities,
         pData.bands,
+        pData.registered_workspaces,
       ];
       for (const arr of managedArrays) {
         if (Array.isArray(arr)) {
@@ -158,6 +165,9 @@ export async function getUserOwnedEntityIds(
               addId(item.id);
               addId(item.band_id);
               addId(item.bandId);
+              addId(item.promoter_id);
+              addId(item.creative_id);
+              addId(item.label_id);
             }
           }
         }
@@ -166,13 +176,22 @@ export async function getUserOwnedEntityIds(
   } catch (_) {}
 
   try {
-    const { data: bandRows } = await supabase
+    const { data: bandRows, error: bandErr } = await supabase
       .from('bands')
       .select('id')
-      .or(`owner_id.eq.${user.id},created_by.eq.${user.id},user_id.eq.${user.id}`);
+      .or(`creator_id.eq.${user.id},owner_id.eq.${user.id},created_by.eq.${user.id},user_id.eq.${user.id}`);
 
-    if (Array.isArray(bandRows)) {
-      for (const row of bandRows) {
+    let resolvedBands = bandRows;
+    if (bandErr) {
+      const { data: fallbackBands } = await supabase
+        .from('bands')
+        .select('id')
+        .or(`creator_id.eq.${user.id},owner_id.eq.${user.id}`);
+      resolvedBands = fallbackBands;
+    }
+
+    if (Array.isArray(resolvedBands)) {
+      for (const row of resolvedBands) {
         if (row?.id) {
           owned.add(row.id);
           owned.add(`band:${row.id}`);

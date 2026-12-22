@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { getSupabase } from '../supabase';
 
 export type NexusChatRealtimeCallback = (payload: any) => void;
@@ -6,12 +7,20 @@ interface SharedChatChannelEntry {
   userId: string;
   channel: any;
   listeners: Set<NexusChatRealtimeCallback>;
+  status: string;
+  retryCount: number;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  generation: number;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_RECONNECT_ATTEMPTS = 6;
 
 let activeEntry: SharedChatChannelEntry | null = null;
 const recentEvents = new Map<string, number>();
+
+let lifecycleBound = false;
+let cleanupLifecycleFn: (() => void) | null = null;
 
 function dispatchToListeners(payload: any) {
   if (!activeEntry) return;
@@ -38,11 +47,247 @@ function dispatchToListeners(payload: any) {
   }
 }
 
+function clearReconnectTimer(entry: SharedChatChannelEntry | null) {
+  if (entry?.reconnectTimer) {
+    clearTimeout(entry.reconnectTimer);
+    entry.reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect(entry: SharedChatChannelEntry, immediate = false) {
+  if (!activeEntry || activeEntry !== entry) return;
+  if (entry.listeners.size === 0) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (entry.reconnectTimer) return;
+
+  if (!immediate && entry.retryCount >= MAX_RECONNECT_ATTEMPTS) {
+    return;
+  }
+
+  const delayMs = immediate
+    ? 250
+    : Math.min(30000, 1000 * Math.pow(2, entry.retryCount));
+
+  entry.reconnectTimer = setTimeout(() => {
+    entry.reconnectTimer = null;
+    if (!activeEntry || activeEntry !== entry || entry.listeners.size === 0) return;
+    if (!immediate) {
+      entry.retryCount += 1;
+    } else {
+      entry.retryCount = 0;
+    }
+    rebuildChannel(entry);
+  }, delayMs);
+}
+
+function createChannelForEntry(entry: SharedChatChannelEntry) {
+  const supabase = getSupabase();
+  if (!supabase) return null;
+
+  const cleanId = entry.userId;
+  const gen = ++entry.generation;
+  const channel = supabase
+    .channel(`nexus_chats_shared_${cleanId}_${gen}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `receiver_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `recipient_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `sender_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `receiver_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `recipient_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `sender_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `receiver_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `recipient_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'nexus_chats',
+        filter: `sender_id=eq.${cleanId}`,
+      },
+      (payload: any) => dispatchToListeners(payload)
+    )
+    .subscribe((status: string) => {
+      // Ignore callbacks from superseded channels
+      if (!activeEntry || activeEntry !== entry || entry.generation !== gen) return;
+      entry.status = status;
+
+      if (status === 'SUBSCRIBED') {
+        entry.retryCount = 0;
+        clearReconnectTimer(entry);
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        scheduleReconnect(entry, false);
+      }
+    });
+
+  return channel;
+}
+
+function rebuildChannel(entry: SharedChatChannelEntry) {
+  const supabase = getSupabase();
+  if (!supabase || !activeEntry || activeEntry !== entry) return;
+
+  const prevChannel = entry.channel;
+  entry.channel = null;
+  if (prevChannel) {
+    try {
+      supabase.removeChannel(prevChannel);
+    } catch (_) {}
+  }
+
+  entry.status = 'JOINING';
+  entry.channel = createChannelForEntry(entry);
+}
+
+function ensureLifecycleListeners() {
+  if (lifecycleBound || typeof window === 'undefined') return;
+  lifecycleBound = true;
+
+  const handleResume = () => {
+    const entry = activeEntry;
+    if (!entry || entry.listeners.size === 0) return;
+
+    if (entry.status !== 'SUBSCRIBED') {
+      clearReconnectTimer(entry);
+      scheduleReconnect(entry, true);
+    }
+    window.dispatchEvent(new CustomEvent('nexus_chats_updated', { detail: { source: 'reconnect' } }));
+  };
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      handleResume();
+    }
+  };
+
+  const handleOnline = () => {
+    handleResume();
+  };
+
+  window.addEventListener('online', handleOnline);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+
+  let capListenerHandle: { remove: () => Promise<void> } | null = null;
+  let disposed = false;
+
+  if (Capacitor.isNativePlatform()) {
+    import('@capacitor/app')
+      .then(({ App }) => {
+        if (disposed) return;
+        return App.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) {
+            handleResume();
+          }
+        });
+      })
+      .then((handle) => {
+        if (disposed && handle) {
+          handle.remove().catch(() => {});
+        } else if (handle) {
+          capListenerHandle = handle;
+        }
+      })
+      .catch(() => {});
+  }
+
+  cleanupLifecycleFn = () => {
+    disposed = true;
+    lifecycleBound = false;
+    window.removeEventListener('online', handleOnline);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    if (capListenerHandle) {
+      capListenerHandle.remove().catch(() => {});
+      capListenerHandle = null;
+    }
+  };
+}
+
+function teardownLifecycleListeners() {
+  if (cleanupLifecycleFn) {
+    cleanupLifecycleFn();
+    cleanupLifecycleFn = null;
+  }
+}
+
 /**
  * Single shared Supabase Realtime subscription for `public.nexus_chats`
- * filtered server-side by `receiver_id`, `recipient_id`, and `sender_id` for both INSERT and UPDATE.
- * Consolidates duplicate channels across useSocialFeedSync, useChats, FloatingChatHead,
- * InboxTerminal, and useChatStore into one channel per active user session.
+ * filtered server-side by `receiver_id`, `recipient_id`, and `sender_id` for INSERT, UPDATE, and DELETE.
+ * Includes bounded exponential backoff reconnect and foreground/network recovery (web + Capacitor Android/iOS).
  */
 export function subscribeToUserNexusChats(
   userId: string | null | undefined,
@@ -68,82 +313,28 @@ export function subscribeToUserNexusChats(
       : callback;
 
   if (activeEntry && activeEntry.userId !== cleanId) {
-    try {
-      supabase.removeChannel(activeEntry.channel);
-    } catch (_) {}
+    clearReconnectTimer(activeEntry);
+    if (activeEntry.channel) {
+      try {
+        supabase.removeChannel(activeEntry.channel);
+      } catch (_) {}
+    }
     activeEntry = null;
   }
 
   if (!activeEntry) {
-    const channel = supabase
-      .channel(`nexus_chats_shared_${cleanId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'nexus_chats',
-          filter: `receiver_id=eq.${cleanId}`,
-        },
-        (payload: any) => dispatchToListeners(payload)
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'nexus_chats',
-          filter: `recipient_id=eq.${cleanId}`,
-        },
-        (payload: any) => dispatchToListeners(payload)
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'nexus_chats',
-          filter: `sender_id=eq.${cleanId}`,
-        },
-        (payload: any) => dispatchToListeners(payload)
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'nexus_chats',
-          filter: `receiver_id=eq.${cleanId}`,
-        },
-        (payload: any) => dispatchToListeners(payload)
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'nexus_chats',
-          filter: `recipient_id=eq.${cleanId}`,
-        },
-        (payload: any) => dispatchToListeners(payload)
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'nexus_chats',
-          filter: `sender_id=eq.${cleanId}`,
-        },
-        (payload: any) => dispatchToListeners(payload)
-      )
-      .subscribe();
-
-    activeEntry = {
+    const newEntry: SharedChatChannelEntry = {
       userId: cleanId,
-      channel,
+      channel: null,
       listeners: new Set(),
+      status: 'JOINING',
+      retryCount: 0,
+      reconnectTimer: null,
+      generation: 0,
     };
+    activeEntry = newEntry;
+    newEntry.channel = createChannelForEntry(newEntry);
+    ensureLifecycleListeners();
   }
 
   const entryRef = activeEntry;
@@ -152,10 +343,15 @@ export function subscribeToUserNexusChats(
   return () => {
     entryRef.listeners.delete(wrappedCallback);
     if (entryRef.listeners.size === 0 && activeEntry === entryRef) {
-      try {
-        supabase.removeChannel(entryRef.channel);
-      } catch (_) {}
+      clearReconnectTimer(entryRef);
+      entryRef.generation += 1;
+      if (entryRef.channel) {
+        try {
+          supabase.removeChannel(entryRef.channel);
+        } catch (_) {}
+      }
       activeEntry = null;
+      teardownLifecycleListeners();
     }
   };
 }

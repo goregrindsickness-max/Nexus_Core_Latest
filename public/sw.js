@@ -1,5 +1,14 @@
 // Nexus Core Service Worker for Real-Time Device Push Notifications & App Icon Badging
 
+function mapWorkspaceToPortalTab(workspaceType) {
+  const normalized = String(workspaceType || '').trim().toLowerCase();
+  if (normalized === 'promoter' || normalized === 'venue') return 'promoter';
+  if (normalized === 'band' || normalized === 'artist') return 'home-v2';
+  if (normalized === 'creative') return 'creative';
+  if (normalized === 'label') return 'label';
+  return 'social';
+}
+
 self.addEventListener('push', function(event) {
   let data = {};
   if (event.data) {
@@ -10,21 +19,33 @@ self.addEventListener('push', function(event) {
     }
   }
 
+  const nested = data.data && typeof data.data === 'object' ? data.data : {};
   const title = data.title || '⚡ Nexus Push Alert';
   const options = {
-    body: data.body || 'New operational update from Nexus Core.',
+    body: data.body || nested.previewText || 'New operational update from Nexus Core.',
     icon: data.icon || '/icon-192.png',
     badge: data.badge || '/icon-192.png',
     tag: data.tag || 'nexus-alert-' + Date.now(),
     renotify: data.renotify !== false,
     vibrate: data.vibrate || [200, 100, 200, 100, 300],
     data: {
-      url: data.url || '/',
-      targetTab: data.targetTab,
-      category: data.category,
-      workspace: data.workspace,
-      senderId: data.senderId || data.data?.senderId,
-      senderName: data.senderName || data.data?.senderName,
+      url: data.url || nested.route || '/',
+      targetTab: data.targetTab || nested.targetTab,
+      category: data.category || nested.category,
+      workspace: data.workspace || nested.workspace,
+      senderId: data.senderId || nested.senderId,
+      senderName: data.senderName || nested.senderName,
+      senderAvatar: data.senderAvatar || nested.senderAvatar,
+      threadId: data.threadId || nested.threadId,
+      groupId: data.groupId || nested.groupId,
+      groupName: data.groupName || nested.groupName,
+      workspaceType: data.workspaceType || nested.workspaceType,
+      bandId: data.bandId || nested.bandId,
+      promoterId: data.promoterId || nested.promoterId,
+      recipientWorkspaceType: data.recipientWorkspaceType || nested.recipientWorkspaceType,
+      recipientEntityId: data.recipientEntityId || nested.recipientEntityId,
+      previewText: data.previewText || nested.previewText || data.body,
+      messageId: data.messageId || nested.messageId,
       timestamp: Date.now(),
       ...data
     },
@@ -64,15 +85,33 @@ self.addEventListener('notificationclick', function(event) {
   const targetId = notifData.targetId || nestedData.targetId || '';
   const showId = notifData.showId || nestedData.showId || '';
   const groupId = notifData.groupId || nestedData.groupId || '';
+  const groupName = notifData.groupName || nestedData.groupName || '';
+  const threadId = notifData.threadId || nestedData.threadId || '';
   const senderId = groupId || notifData.senderId || nestedData.senderId || (pushType === 'dm' ? targetId : '');
   const senderName = notifData.senderName || nestedData.senderName || event.notification.title;
+  const senderAvatar = notifData.senderAvatar || nestedData.senderAvatar || '';
+  const workspaceType = notifData.workspaceType || nestedData.workspaceType || '';
+  const bandId = notifData.bandId || nestedData.bandId || '';
+  const promoterId = notifData.promoterId || nestedData.promoterId || '';
+  const recipientWorkspaceType = notifData.recipientWorkspaceType || nestedData.recipientWorkspaceType || '';
+  const recipientEntityId = notifData.recipientEntityId || nestedData.recipientEntityId || '';
+  const effectiveWorkspace = recipientWorkspaceType || workspaceType;
+  const resolvedPortalTab = effectiveWorkspace ? mapWorkspaceToPortalTab(effectiveWorkspace) : (targetTab || (senderId || showId ? 'social' : undefined));
 
   let deepLinkUrl = baseTargetUrl;
   try {
     const parsedUrl = new URL(baseTargetUrl, self.location.origin);
-    if (targetTab) parsedUrl.searchParams.set('openTab', String(targetTab));
+    if (resolvedPortalTab) parsedUrl.searchParams.set('openTab', String(resolvedPortalTab));
     if (senderId) parsedUrl.searchParams.set('chatWith', String(senderId));
+    if (threadId) parsedUrl.searchParams.set('threadId', String(threadId));
+    if (groupId) parsedUrl.searchParams.set('groupId', String(groupId));
+    if (groupName) parsedUrl.searchParams.set('groupName', String(groupName));
     if (senderName && senderId) parsedUrl.searchParams.set('senderName', String(senderName));
+    if (workspaceType) parsedUrl.searchParams.set('workspaceType', String(workspaceType));
+    if (bandId) parsedUrl.searchParams.set('bandId', String(bandId));
+    if (promoterId) parsedUrl.searchParams.set('promoterId', String(promoterId));
+    if (recipientWorkspaceType) parsedUrl.searchParams.set('recipientWorkspaceType', String(recipientWorkspaceType));
+    if (recipientEntityId) parsedUrl.searchParams.set('recipientEntityId', String(recipientEntityId));
     if (showId) parsedUrl.searchParams.set('showId', String(showId));
     if (targetId) parsedUrl.searchParams.set('targetId', String(targetId));
     if (pushType) parsedUrl.searchParams.set('pushType', String(pushType));
@@ -89,11 +128,19 @@ self.addEventListener('notificationclick', function(event) {
           client.postMessage({
             type: senderId ? 'NEXUS_OPEN_CHAT' : 'NEXUS_PUSH_NAVIGATE',
             pushType: pushType,
-            targetTab: targetTab || (senderId || showId ? 'social' : undefined),
+            targetTab: resolvedPortalTab,
             senderId: senderId || undefined,
+            senderAvatar: senderAvatar || undefined,
+            threadId: threadId || undefined,
             groupId: groupId || undefined,
-            name: senderName,
+            groupName: groupName || undefined,
+            name: groupName || senderName,
             senderName: senderName,
+            workspaceType: workspaceType || undefined,
+            bandId: bandId || undefined,
+            promoterId: promoterId || undefined,
+            recipientWorkspaceType: recipientWorkspaceType || undefined,
+            recipientEntityId: recipientEntityId || undefined,
             targetId: targetId || undefined,
             showId: showId || undefined,
             route: route || undefined,

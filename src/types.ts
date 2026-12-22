@@ -687,6 +687,14 @@ export interface UserProfile {
     target_region?: string;
     saved_venues?: string[]; // Added for profile directory bookmarks
     home_venue?: any;
+    operating_model?: 'independent' | 'venue' | 'hybrid';
+    home_venue_name?: string;
+    home_address?: string;
+    home_city?: string;
+    home_state?: string;
+    home_capacity?: number;
+    home_doors_time?: string;
+    home_production_cost?: number;
     [key: string]: any; // Allow arbitrary fields for backwards compatibility
   };
   genre_tags?: string[]; // Added: postgresql SCHEMA EXTENSION
@@ -1130,8 +1138,11 @@ export interface EventLineup {
   settlement_data?: any;
   flyer_url?: string;
   city?: string;
+  state?: string;
   state_province?: string;
   venue_address?: string;
+  venue_mode?: 'home' | 'offsite';
+  is_home_venue?: boolean;
   currency?: string;
   settlement_currency?: string;
 }

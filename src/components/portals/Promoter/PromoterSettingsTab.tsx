@@ -22,6 +22,11 @@ import {
   readScopedStorageItem,
   writeScopedStorageItem,
 } from '../../../utils/scopedStorage';
+import {
+  PromoterOperatingModel,
+  resolvePromoterOperatingConfig,
+  savePromoterOperatingConfigToStorage,
+} from '../../../utils/promoterOperatingModel';
 
 interface PromoterTeamMember {
   id: string;
@@ -209,6 +214,33 @@ export default function PromoterSettingsTab({
   );
 
   // 2. Section A: Agency & Operating Identity (Matching Promoter Onboarding Form Section A)
+  const initialOpConfig = resolvePromoterOperatingConfig(userProfile);
+  const [operatingModel, setOperatingModel] = useState<PromoterOperatingModel>(
+    initialOpConfig.operating_model
+  );
+  const [homeVenueName, setHomeVenueName] = useState<string>(
+    initialOpConfig.home_venue.home_venue_name
+  );
+  const [homeVenueAddress, setHomeVenueAddress] = useState<string>(
+    initialOpConfig.home_venue.home_address
+  );
+  const [homeVenueCity, setHomeVenueCity] = useState<string>(
+    initialOpConfig.home_venue.home_city
+  );
+  const [homeVenueState, setHomeVenueState] = useState<string>(
+    initialOpConfig.home_venue.home_state
+  );
+  const [homeVenueCapacity, setHomeVenueCapacity] = useState<string>(
+    initialOpConfig.home_venue.home_capacity > 0 ? String(initialOpConfig.home_venue.home_capacity) : ''
+  );
+  const [homeDoorsTime, setHomeDoorsTime] = useState<string>(
+    initialOpConfig.home_venue.doors_time || '19:00'
+  );
+  const [homeProductionCost, setHomeProductionCost] = useState<string>(
+    initialOpConfig.home_venue.default_production_cost > 0
+      ? String(initialOpConfig.home_venue.default_production_cost)
+      : ''
+  );
   const [promoterPipeline, setPromoterPipeline] = useState<'subscription' | 'festival'>(
     userProfile.promoter_metadata?.pipeline || 'subscription'
   );
@@ -367,6 +399,19 @@ export default function PromoterSettingsTab({
       userProfile.promoter_cover_image !== undefined
         ? (userProfile.promoter_cover_image || '')
         : (meta.promoter_cover_image || meta.cover_url || meta.banner_url || '')
+    );
+    const hydratedOp = resolvePromoterOperatingConfig(userProfile);
+    setOperatingModel(hydratedOp.operating_model);
+    setHomeVenueName(hydratedOp.home_venue.home_venue_name);
+    setHomeVenueAddress(hydratedOp.home_venue.home_address);
+    setHomeVenueCity(hydratedOp.home_venue.home_city);
+    setHomeVenueState(hydratedOp.home_venue.home_state);
+    setHomeVenueCapacity(hydratedOp.home_venue.home_capacity > 0 ? String(hydratedOp.home_venue.home_capacity) : '');
+    setHomeDoorsTime(hydratedOp.home_venue.doors_time || '19:00');
+    setHomeProductionCost(
+      hydratedOp.home_venue.default_production_cost > 0
+        ? String(hydratedOp.home_venue.default_production_cost)
+        : ''
     );
     setPromoterPipeline(meta.pipeline || 'subscription');
     setPromoterAgency(userProfile.promoter_agency || userProfile.promoter_brand || userProfile.promoter_name || meta.agency_name || meta.brand_name || meta.business_name || '');
@@ -615,13 +660,50 @@ export default function PromoterSettingsTab({
     const pLogo = overrides?.promoter_logo !== undefined ? overrides.promoter_logo : promoterLogo;
     const pCover = overrides?.promoter_cover_image !== undefined ? overrides.promoter_cover_image : promoterCoverImage;
 
+    const pOperatingModel: PromoterOperatingModel =
+      overrides?.operating_model !== undefined ? overrides.operating_model : operatingModel;
+    const pHomeVenueName =
+      overrides?.home_venue_name !== undefined ? overrides.home_venue_name : homeVenueName;
+    const pHomeAddress =
+      overrides?.home_address !== undefined ? overrides.home_address : (homeVenueAddress || pStreet);
+    const pHomeCity =
+      overrides?.home_city !== undefined ? overrides.home_city : (homeVenueCity || pCity);
+    const pHomeState =
+      overrides?.home_state !== undefined ? overrides.home_state : (homeVenueState || pState);
+    const pHomeCapacityNum = Math.max(
+      0,
+      parseInt(
+        String(
+          overrides?.home_capacity !== undefined
+            ? overrides.home_capacity
+            : (homeVenueCapacity || pCapacity || '0')
+        ),
+        10
+      ) || 0
+    );
+    const pHomeDoors =
+      overrides?.home_doors_time !== undefined
+        ? overrides.home_doors_time
+        : (homeDoorsTime || '19:00');
+    const pHomeProdCost = Math.max(
+      0,
+      Number(
+        overrides?.home_production_cost !== undefined
+          ? overrides.home_production_cost
+          : (homeProductionCost || 0)
+      ) || 0
+    );
+
     const updatedHomeVenue = {
-      name: pAgency.trim() || 'Main Operating Venue',
-      address: pStreet.trim(),
-      city: pCity.trim(),
-      state_province: pState.trim(),
+      name: pHomeVenueName.trim() || pAgency.trim() || 'Main Operating Venue',
+      address: pHomeAddress.trim() || pStreet.trim(),
+      city: pHomeCity.trim() || pCity.trim(),
+      state: pHomeState.trim() || pState.trim(),
+      state_province: pHomeState.trim() || pState.trim(),
       country: normalizeCountryCode(pCountry, 'US'),
-      capacity: pCapacity ? (Number(pCapacity) || pCapacity) : undefined,
+      capacity: pHomeCapacityNum > 0 ? pHomeCapacityNum : (pCapacity ? (Number(pCapacity) || pCapacity) : undefined),
+      doors_time: pHomeDoors.trim() || '19:00',
+      default_production_cost: pHomeProdCost,
       gear_provided: pTechRider.trim(),
       audio_requirements: pVenueSpecs.trim() || pTechRider.trim(),
       backline_requirements: pSecurityMap.trim()
@@ -652,6 +734,14 @@ export default function PromoterSettingsTab({
       ...(pCapacity ? { capacity: Number(pCapacity) || pCapacity } : {}),
       currency: pCurrency,
       pipeline: pPipeline,
+      operating_model: pOperatingModel,
+      home_venue_name: pHomeVenueName.trim(),
+      home_address: pHomeAddress.trim(),
+      home_city: pHomeCity.trim(),
+      home_state: pHomeState.trim(),
+      home_capacity: pHomeCapacityNum,
+      home_doors_time: pHomeDoors.trim() || '19:00',
+      home_production_cost: pHomeProdCost,
       instagram: pInstagram.trim(),
       twitter: pTwitter.trim(),
       website: pWebsite.trim(),
@@ -713,6 +803,18 @@ export default function PromoterSettingsTab({
       if (pBookingPolicies) {
         writeScopedStorageItem('nexus_promoter_booking_policies', userProfile?.id, JSON.stringify(pBookingPolicies));
       }
+      savePromoterOperatingConfigToStorage(userProfile?.id, {
+        operating_model: pOperatingModel,
+        home_venue: {
+          home_venue_name: pHomeVenueName.trim(),
+          home_address: pHomeAddress.trim(),
+          home_city: pHomeCity.trim(),
+          home_state: pHomeState.trim(),
+          home_capacity: pHomeCapacityNum,
+          doors_time: pHomeDoors.trim() || '19:00',
+          default_production_cost: pHomeProdCost,
+        },
+      });
     } catch (_) {}
 
     const supabase = getSupabase();
@@ -1023,6 +1125,227 @@ export default function PromoterSettingsTab({
                   <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
                   Section B: Agency &amp; Operating Identity
                 </h4>
+
+                {/* Promoter Operating Model Toggle */}
+                <div className="space-y-3 text-left border-b border-zinc-900/80 pb-4 font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[9.5px] uppercase tracking-widest text-amber-400 font-black">
+                      Promoter Operating Model
+                    </label>
+                    <span className="text-[9px] uppercase tracking-wider text-zinc-400">
+                      Adapts New Show forms &amp; Venue/Bar P&amp;L
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: 'independent' as PromoterOperatingModel,
+                          title: 'Independent / Roaming',
+                          subtitle: 'Books across multiple rooms & cities',
+                          detail: 'Keeps venue blank per show with Favorite Rooms quick-pick. Hides in-house Bar P&L.',
+                        },
+                        {
+                          id: 'venue' as PromoterOperatingModel,
+                          title: 'In-House / Single Venue',
+                          subtitle: 'Owns or exclusively books one room',
+                          detail: 'Auto-fills home venue details on every show/hold & unlocks Bar & Venue P&L.',
+                        },
+                        {
+                          id: 'hybrid' as PromoterOperatingModel,
+                          title: 'Hybrid',
+                          subtitle: 'Home venue + occasional off-site dates',
+                          detail: 'Defaults to home venue with a 1-tap Home / Off-Site toggle per show.',
+                        },
+                      ]
+                    ).map((opt) => {
+                      const active = operatingModel === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setOperatingModel(opt.id);
+                            void handleSavePromoterProfile(
+                              { operating_model: opt.id },
+                              { successMessage: `✓ Operating model set to ${opt.title}.` }
+                            );
+                          }}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1 ${
+                            active
+                              ? 'bg-amber-500/12 border-amber-400/70 shadow-[0_0_14px_rgba(245,158,11,0.16)]'
+                              : 'bg-[#090a0f] border-zinc-800/90 hover:border-zinc-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-[11px] font-black uppercase tracking-wider ${
+                                active ? 'text-amber-300' : 'text-zinc-200'
+                              }`}
+                            >
+                              {opt.title}
+                            </span>
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full border shrink-0 ${
+                                active
+                                  ? 'bg-amber-400 border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.7)]'
+                                  : 'border-zinc-700 bg-transparent'
+                              }`}
+                            />
+                          </div>
+                          <span className="text-[10px] font-sans font-semibold text-zinc-300">
+                            {opt.subtitle}
+                          </span>
+                          <span className="text-[10px] font-sans text-zinc-500 leading-snug">
+                            {opt.detail}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Conditional Home Venue Defaults Section */}
+                  {(operatingModel === 'venue' || operatingModel === 'hybrid') && (
+                    <div className="mt-3 p-4 rounded-xl bg-[#090a0f] border border-amber-500/35 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
+                        <div>
+                          <div className="text-[10px] font-black uppercase tracking-widest text-amber-400">
+                            Home Venue Defaults
+                          </div>
+                          <p className="text-[10px] font-sans text-zinc-400 mt-0.5">
+                            Pre-populates new shows &amp; holds automatically{operatingModel === 'hybrid' ? ' unless switched to Off-Site.' : '.'}
+                          </p>
+                        </div>
+                        <span className="text-[9px] uppercase tracking-wider text-emerald-400 font-bold">
+                          Bar &amp; Venue P&amp;L Unlocked
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="space-y-1 md:col-span-2">
+                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                            Home Venue Name
+                          </label>
+                          <input
+                            type="text"
+                            value={homeVenueName}
+                            onChange={(e) => setHomeVenueName(e.target.value)}
+                            placeholder="e.g. The Obsidian Vault"
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 text-amber-200 px-3 py-2 rounded-lg focus:outline-none text-xs font-mono"
+                          />
+                        </div>
+
+                        <div className="space-y-1 md:col-span-2">
+                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                            Street Address
+                          </label>
+                          <input
+                            type="text"
+                            value={homeVenueAddress}
+                            onChange={(e) => {
+                              setHomeVenueAddress(e.target.value);
+                              if (!promoterStreetAddress) setPromoterStreetAddress(e.target.value);
+                            }}
+                            placeholder="e.g. 412 Red River St"
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none text-xs font-mono"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                            City
+                          </label>
+                          <input
+                            type="text"
+                            value={homeVenueCity}
+                            onChange={(e) => {
+                              setHomeVenueCity(e.target.value);
+                              if (!promoterCity) setPromoterCity(e.target.value);
+                            }}
+                            placeholder="e.g. Austin"
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none text-xs font-mono"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                            State / Province
+                          </label>
+                          <input
+                            type="text"
+                            value={homeVenueState}
+                            onChange={(e) => {
+                              setHomeVenueState(e.target.value);
+                              if (!promoterState) setPromoterState(e.target.value);
+                            }}
+                            placeholder="e.g. TX"
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none text-xs font-mono"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                            Home Room Capacity
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={homeVenueCapacity}
+                            onChange={(e) => {
+                              setHomeVenueCapacity(e.target.value);
+                              setPromoterCapacity(e.target.value);
+                            }}
+                            placeholder="e.g. 350"
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 text-amber-300 px-3 py-2 rounded-lg focus:outline-none text-xs font-mono tabular-nums"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                            Default Doors Time
+                          </label>
+                          <input
+                            type="time"
+                            value={homeDoorsTime}
+                            onChange={(e) => setHomeDoorsTime(e.target.value || '19:00')}
+                            style={{ colorScheme: 'dark' }}
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 text-amber-300 px-3 py-2 rounded-lg focus:outline-none text-xs font-mono"
+                          />
+                        </div>
+
+                        <div className="space-y-1 md:col-span-2">
+                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                            Default Room / House Production Cost ({getCurrencySymbol(promoterCurrency || localePrefs.currency)}, Optional)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={homeProductionCost}
+                            onChange={(e) => setHomeProductionCost(e.target.value)}
+                            placeholder="e.g. 250 (house FOH, lighting, sound tech)"
+                            className="w-full bg-black border border-zinc-800 focus:border-amber-400 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none text-xs font-mono tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSavePromoterProfile(undefined, {
+                              successMessage: '✓ Home Venue Defaults saved.',
+                            })
+                          }
+                          className="bg-amber-400 hover:bg-amber-300 text-black px-3.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Save Home Venue Defaults</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* Account Pipeline Toggle */}
                 <div className="space-y-1.5 text-left border-b border-zinc-900/80 pb-3 font-mono">

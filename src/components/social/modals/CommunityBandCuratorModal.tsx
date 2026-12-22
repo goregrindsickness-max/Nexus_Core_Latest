@@ -272,6 +272,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   const [claimsLoading, setClaimsLoading] = useState(false);
   const [claimActionBusyId, setClaimActionBusyId] = useState<string | null>(null);
   const [claimVerifyInputs, setClaimVerifyInputs] = useState<Record<string, string>>({});
+  const [claimKeepNameMap, setClaimKeepNameMap] = useState<Record<string, boolean>>({});
   const [claimsError, setClaimsError] = useState<string | null>(null);
   const [bandsList, setBandsList] = useState<CommunityBandRecord[]>([]);
   const [selectedBand, setSelectedBand] = useState<CommunityBandRecord | null>(null);
@@ -678,6 +679,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     };
   }, []);
 
+  const getPendingClaimKey = (c: any): string =>
+    String(
+      c?.claim_id ||
+        `${c?.band_id || ''}:${c?.claim_type || 'band_ownership'}:${c?.claimed_by_user_id || ''}:${c?.lineup_slot_name || ''}`
+    );
+
   const loadPendingClaims = async () => {
     if (!isAdmin) return;
     setClaimsLoading(true);
@@ -689,19 +696,26 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
         const data = await res.json().catch(() => ({}));
         if (Array.isArray(data?.claims)) {
           for (const c of data.claims) {
-            if (c?.band_id) mergedMap.set(String(c.band_id), c);
+            if (c?.band_id) mergedMap.set(getPendingClaimKey(c), c);
           }
         }
       }
-      const localPending = communityBandManager.getAll().filter(isBandClaimPending);
-      for (const b of localPending) {
-        if (!mergedMap.has(String(b.id))) {
-          mergedMap.set(String(b.id), {
+      const allLocalBands = communityBandManager.getAll();
+      for (const b of allLocalBands) {
+        if (isBandClaimPending(b)) {
+          const localOwnershipClaim = {
+            claim_id: b.claim_metadata?.claim_id || undefined,
+            claim_type: b.claim_metadata?.claim_type || 'band_ownership',
             band_id: b.id,
             band_name: b.name || (b as any).band_name || 'Unknown Band',
             claimed_by_user_id: b.claimed_by_user_id || '',
             claimant_name: b.claim_metadata?.claimant_name || '',
             band_role: b.claim_metadata?.band_role || '',
+            lineup_slot_id: b.claim_metadata?.lineup_slot_id ?? null,
+            lineup_slot_index: b.claim_metadata?.lineup_slot_index ?? null,
+            lineup_slot_name: b.claim_metadata?.lineup_slot_name ?? null,
+            stage_name: b.claim_metadata?.stage_name ?? null,
+            keep_existing_lineup_name: b.claim_metadata?.keep_existing_lineup_name !== false,
             contact_email: b.claim_metadata?.contact_email || '',
             bandcamp_url: b.claim_metadata?.bandcamp_url || b.bandcamp_url || '',
             instagram_url: b.claim_metadata?.instagram_url || '',
@@ -711,10 +725,41 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
             claim_token: b.claim_token || '',
             claim_submitted_at: b.claim_submitted_at || '',
             verification_status: 'pending_verification',
-          });
+          };
+          const key = getPendingClaimKey(localOwnershipClaim);
+          if (!mergedMap.has(key)) {
+            mergedMap.set(key, localOwnershipClaim);
+          }
+        }
+        if (Array.isArray(b.pending_lineup_claims)) {
+          for (const lc of b.pending_lineup_claims) {
+            if (!lc || (lc.verification_status && lc.verification_status !== 'pending_verification')) continue;
+            const normalizedLc = {
+              ...lc,
+              band_id: lc.band_id || b.id,
+              band_name: lc.band_name || b.name || (b as any).band_name || 'Unknown Band',
+              claim_type: 'lineup_member',
+              keep_existing_lineup_name: lc.keep_existing_lineup_name !== false,
+            };
+            const key = getPendingClaimKey(normalizedLc);
+            if (!mergedMap.has(key)) {
+              mergedMap.set(key, normalizedLc);
+            }
+          }
         }
       }
-      setPendingClaims(Array.from(mergedMap.values()));
+      const nextClaims = Array.from(mergedMap.values());
+      setPendingClaims(nextClaims);
+      setClaimKeepNameMap((prev) => {
+        const next = { ...prev };
+        for (const c of nextClaims) {
+          const k = getPendingClaimKey(c);
+          if (next[k] === undefined) {
+            next[k] = c.keep_existing_lineup_name !== false;
+          }
+        }
+        return next;
+      });
     } catch (err: any) {
       setClaimsError(err?.message || 'Unable to load pending claims.');
     } finally {
@@ -724,15 +769,25 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
   const handleApproveClaim = async (claim: any) => {
     if (!isAdmin || !claim?.band_id) return;
-    setClaimActionBusyId(claim.band_id);
+    const claimKey = getPendingClaimKey(claim);
+    const keepExistingLineupName =
+      claimKeepNameMap[claimKey] ?? claim.keep_existing_lineup_name !== false;
+    const isLineupClaim = claim.claim_type === 'lineup_member';
+    setClaimActionBusyId(claimKey);
     setClaimsError(null);
     try {
-      const codeInput = (claimVerifyInputs[claim.band_id] || '').trim();
+      const codeInput = (claimVerifyInputs[claimKey] || '').trim();
       const res = await authFetch(`/api/bands/${encodeURIComponent(claim.band_id)}/claim/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          claim_id: claim.claim_id || undefined,
           verification_code: codeInput || undefined,
+          keep_existing_lineup_name: keepExistingLineupName,
+          lineup_slot_id: claim.lineup_slot_id ?? null,
+          lineup_slot_index: claim.lineup_slot_index ?? null,
+          lineup_slot_name: claim.lineup_slot_name ?? null,
+          stage_name: claim.stage_name ?? null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -742,10 +797,22 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
       const approvedLocal = communityBandManager.approveBandClaim(
         claim.band_id,
-        claim.claimed_by_user_id
+        claim.claimed_by_user_id,
+        {
+          claimId: claim.claim_id,
+          claimType: isLineupClaim ? 'lineup_member' : 'band_ownership',
+          keepExistingLineupName,
+          lineupSlotId: claim.lineup_slot_id ?? null,
+          lineupSlotIndex: claim.lineup_slot_index ?? null,
+          lineupSlotName: claim.lineup_slot_name ?? null,
+          stageName: claim.stage_name ?? null,
+          accountName: claim.claimant_name || null,
+          bandRole: claim.band_role || null,
+        }
       );
 
       if (
+        !isLineupClaim &&
         claim.claimed_by_user_id &&
         userProfile?.id &&
         String(claim.claimed_by_user_id) === String(userProfile.id)
@@ -766,6 +833,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
             bandId: claim.band_id,
             band: approvedLocal || data?.band,
             ownerId: claim.claimed_by_user_id,
+            claimType: isLineupClaim ? 'lineup_member' : 'band_ownership',
             trialApplied: Boolean(data?.trialApplied),
             trialStartedAt: data?.trialStartedAt || data?.trial_started_at || null,
             trialEndsAt: data?.trialEndsAt || data?.trial_ends_at || null,
@@ -773,10 +841,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
         })
       );
 
-      setPendingClaims((prev) => prev.filter((c) => String(c.band_id) !== String(claim.band_id)));
+      setPendingClaims((prev) => prev.filter((c) => getPendingClaimKey(c) !== claimKey));
       setBandsList(communityBandManager.getAll());
       triggerNotification?.(
-        `Approved claim for "${claim.band_name}". Ownership transferred${data?.trialApplied ? ' & 14-day Touring Pro Trial activated' : ''}.`
+        isLineupClaim
+          ? `Approved lineup slot "${claim.lineup_slot_name || claim.stage_name || claim.claimant_name || 'Member'}" for "${claim.band_name}".`
+          : `Approved claim for "${claim.band_name}". Ownership transferred${data?.trialApplied ? ' & 14-day Touring Pro Trial activated' : ''}.`
       );
     } catch (err: any) {
       setClaimsError(err?.message || 'Failed to approve verification claim.');
@@ -787,23 +857,32 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
   const handleRejectClaim = async (claim: any) => {
     if (!isAdmin || !claim?.band_id) return;
-    setClaimActionBusyId(claim.band_id);
+    const claimKey = getPendingClaimKey(claim);
+    const isLineupClaim = claim.claim_type === 'lineup_member';
+    setClaimActionBusyId(claimKey);
     setClaimsError(null);
     try {
       const res = await authFetch(`/api/bands/${encodeURIComponent(claim.band_id)}/claim/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Rejected by moderator' }),
+        body: JSON.stringify({
+          claim_id: claim.claim_id || undefined,
+          reason: 'Rejected by moderator',
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data?.error || 'Failed to reject claim.');
       }
 
-      communityBandManager.rejectBandClaim(claim.band_id);
-      setPendingClaims((prev) => prev.filter((c) => String(c.band_id) !== String(claim.band_id)));
+      communityBandManager.rejectBandClaim(claim.band_id, isLineupClaim ? claim.claim_id : undefined);
+      setPendingClaims((prev) => prev.filter((c) => getPendingClaimKey(c) !== claimKey));
       setBandsList(communityBandManager.getAll());
-      triggerNotification?.(`Rejected claim for "${claim.band_name}". Band page returned to unclaimed status.`);
+      triggerNotification?.(
+        isLineupClaim
+          ? `Rejected lineup slot claim for "${claim.band_name}".`
+          : `Rejected claim for "${claim.band_name}". Band page returned to unclaimed status.`
+      );
     } catch (err: any) {
       setClaimsError(err?.message || 'Failed to reject verification claim.');
     } finally {
@@ -2119,7 +2198,19 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
             ) : (
               <div className="space-y-3 pb-4">
                 {pendingClaims.map((claim) => {
-                  const busy = claimActionBusyId === claim.band_id;
+                  const claimKey = getPendingClaimKey(claim);
+                  const busy = claimActionBusyId === claimKey;
+                  const isLineupClaim = claim.claim_type === 'lineup_member';
+                  const keepName =
+                    claimKeepNameMap[claimKey] ?? claim.keep_existing_lineup_name !== false;
+                  const hasTargetSlot = Boolean(
+                    claim.lineup_slot_name ||
+                      claim.lineup_slot_id ||
+                      typeof claim.lineup_slot_index === 'number'
+                  );
+                  const targetSlotLabel = claim.lineup_slot_name || 'Selected Roster Slot';
+                  const accountLabel =
+                    claim.claimant_name || claim.stage_name || 'Claimant Account';
                   const links = [
                     { label: 'Bandcamp', url: claim.bandcamp_url },
                     { label: 'Instagram', url: claim.instagram_url },
@@ -2129,7 +2220,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
                   return (
                     <div
-                      key={claim.band_id}
+                      key={claimKey}
                       className="p-4 rounded-2xl border border-zinc-800 bg-[#0d1017] space-y-3"
                     >
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -2138,12 +2229,27 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             <h5 className="text-base font-black text-white truncate">
                               {claim.band_name}
                             </h5>
-                            <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-violet-950/60 border border-violet-500/40 text-violet-300">
-                              Pending Verification
+                            <span
+                              className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border ${
+                                isLineupClaim
+                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                                  : 'bg-violet-950/60 border-violet-500/40 text-violet-300'
+                              }`}
+                            >
+                              {isLineupClaim ? 'Lineup Member Claim' : 'Ownership Claim'}
                             </span>
                           </div>
                           <div className="text-xs text-zinc-400 font-mono flex flex-wrap items-center gap-x-3 gap-y-1">
+                            {claim.claimant_name && (
+                              <span>Account: <strong className="text-zinc-200">{claim.claimant_name}</strong></span>
+                            )}
                             <span>Role: <strong className="text-zinc-200">{claim.band_role}</strong></span>
+                            {claim.lineup_slot_name && (
+                              <span>Roster Slot: <strong className="text-emerald-300">{claim.lineup_slot_name}</strong></span>
+                            )}
+                            {claim.stage_name && (
+                              <span>Stage Name / Alias: <strong className="text-emerald-200">{claim.stage_name}</strong></span>
+                            )}
                             <span className="inline-flex items-center gap-1">
                               <Mail className="w-3 h-3 text-emerald-400" />
                               <strong className="text-zinc-200">{claim.contact_email}</strong>
@@ -2189,14 +2295,50 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         </p>
                       )}
 
+                      {hasTargetSlot && (
+                        <div className="p-2.5 rounded-xl bg-black/40 border border-zinc-800/80 space-y-1.5">
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 block">
+                            Lineup Slot Binding (No Duplicate Row Created)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setClaimKeepNameMap((prev) => ({ ...prev, [claimKey]: true }))
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+                                keepName
+                                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
+                                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              Keep lineup name as &ldquo;{targetSlotLabel}&rdquo;
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setClaimKeepNameMap((prev) => ({ ...prev, [claimKey]: false }))
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+                                !keepName
+                                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
+                                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              Update to &ldquo;{accountLabel}&rdquo;
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="pt-2 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <input
                           type="text"
-                          value={claimVerifyInputs[claim.band_id] || ''}
+                          value={claimVerifyInputs[claimKey] || ''}
                           onChange={(e) =>
                             setClaimVerifyInputs((prev) => ({
                               ...prev,
-                              [claim.band_id]: e.target.value,
+                              [claimKey]: e.target.value,
                             }))
                           }
                           placeholder={`Confirm code (optional, e.g. ${claim.claim_token})`}

@@ -1136,7 +1136,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
     }
 
     // 5. Award Sonic Footprint points!
-    awardSonicPoints('signal_contributor', 2, `Commented on scene transmission: "${draft.substring(0, 30)}${draft.length > 30 ? '...' : ''}"`);
+    awardSonicPoints('signal_contributor', 2, `Commented on timeline post: "${draft.substring(0, 30)}${draft.length > 30 ? '...' : ''}"`);
 
     // 6. Push notification to the author of the post (if someone else comments on their post)
     try {
@@ -1146,7 +1146,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       if (!isSelfPost && postAuthorId) {
         pushManager.sendPushToServer({
           userId: postAuthorId,
-          title: `💬 ${authorName} commented on your transmission`,
+          title: `💬 ${authorName} commented on your post`,
           body: `"${draft.slice(0, 100)}${draft.length > 100 ? '...' : ''}"`,
           category: 'artist_interactions',
           targetTab: 'social',
@@ -1156,13 +1156,13 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       }
     } catch (_) {}
 
-    triggerNotification?.("💬 Comment published to transmission thread.");
+    triggerNotification?.("💬 Comment published to post thread.");
   };
 
   const handleShare = async (post: TimelinePost) => {
     const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}/?post=${post.id}` : '';
-    const shareTitle = `Underground Transmission by ${post.author?.name || 'Nexus Artist'}`;
-    const shareText = post.content ? post.content.substring(0, 120) : 'Check out this underground transmission on the Nexus Network.';
+    const shareTitle = `Timeline Post by ${post.author?.name || 'Nexus Artist'}`;
+    const shareText = post.content ? post.content.substring(0, 120) : 'Check out this post on the Nexus Network.';
 
     let sharedNatively = false;
     if (typeof navigator !== 'undefined' && navigator.share) {
@@ -1190,9 +1190,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
     setTimeout(() => setCopiedPostId(null), 2500);
 
     // Award Sonic Footprint points!
-    awardSonicPoints('signal_contributor', 1, `Shared scene transmission by ${post.author?.name || 'artist'}`);
+    awardSonicPoints('signal_contributor', 1, `Shared timeline post by ${post.author?.name || 'artist'}`);
 
-    triggerNotification?.("🔗 Signal link copied to clipboard!");
+    triggerNotification?.("🔗 Post link copied to clipboard!");
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nexus_post_shared', {
@@ -1219,22 +1219,22 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       return ['ANNOUNCEMENT', 'BOOKING INQUIRY', 'SHOW SHOUTOUT', 'VENUE FEEDBACK', 'GENERAL'];
     }
     if (isEffYou) {
-      return ['TRANSMISSION', 'STUDIO UPDATE', 'TOUR / GIG ALERT', 'RELEASE SIGNAL', 'GENERAL'];
+      return ['UPDATE', 'STUDIO UPDATE', 'TOUR / GIG ALERT', 'RELEASE NEWS', 'GENERAL'];
     }
     const r = (selectedUserProfile?.role || portalRole || '').toLowerCase();
     if (r.includes('creative') || r.includes('design') || r.includes('photo')) {
-      return ['WALL TRANSMISSION', 'COMMISSION INQUIRY', 'PORTFOLIO REVIEW', 'COMMENDATION', 'COLLABORATION'];
+      return ['WALL POST', 'COMMISSION INQUIRY', 'PORTFOLIO REVIEW', 'COMMENDATION', 'COLLABORATION'];
     }
     if (r.includes('promoter') || r.includes('venue') || r.includes('booking')) {
       return ['ANNOUNCEMENT', 'BOOKING INQUIRY', 'SHOW SHOUTOUT', 'VENUE FEEDBACK', 'GENERAL'];
     }
     if (r.includes('label')) {
-      return ['WALL TRANSMISSION', 'DEMO SUBMISSION', 'ROSTER SHOUT', 'COLLABORATION', 'COMMENDATION'];
+      return ['WALL POST', 'DEMO SUBMISSION', 'ROSTER SHOUT', 'COLLABORATION', 'COMMENDATION'];
     }
     if (r.includes('band') || r.includes('artist')) {
-      return ['WALL TRANSMISSION', 'COMMENDATION / REVIEW', 'SHOW / TOUR SHOUT', 'COLLABORATION', 'TRACK REACTION'];
+      return ['WALL POST', 'COMMENDATION / REVIEW', 'SHOW / TOUR SHOUT', 'COLLABORATION', 'TRACK REACTION'];
     }
-    return ['WALL TRANSMISSION', 'COMMENDATION', 'SHOW SHOUTOUT', 'COLLAB INQUIRY', 'GREETING'];
+    return ['WALL POST', 'COMMENDATION', 'SHOW SHOUTOUT', 'COLLAB INQUIRY', 'GREETING'];
   }, [isEffYou, isPromoterTimeline, selectedUserProfile?.id, selectedUserProfile?.role, selectedUserProfile?.portalRole, selectedUserProfile?.workspace_type, portalRole]);
 
   const handleImageFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1312,7 +1312,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
 
       const defaultCategory = isPromoterTimeline
         ? 'ANNOUNCEMENT'
-        : (isDirectedPost ? 'WALL TRANSMISSION' : 'TRANSMISSION');
+        : (isDirectedPost ? 'WALL POST' : 'UPDATE');
       const tagToUse = selectedPostCategory || defaultCategory;
 
       const postDataPayload: any = {
@@ -1424,9 +1424,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
 
       triggerNotification?.(
         isDirectedPost
-          ? (isPromoterTimeline
-              ? `⚡ Post published to ${formatPossessive(resolvedTargetName)} timeline!`
-              : `⚡ Transmission posted directly to ${formatPossessive(resolvedTargetName)} timeline!`)
+          ? `⚡ Post published to ${formatPossessive(resolvedTargetName)} timeline!`
           : (isPromoterTimeline
               ? `⚡ Announcement published to your timeline!`
               : `⚡ Post published to your timeline!`)
@@ -1455,7 +1453,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('nexus_post_deleted', { detail: { id: postId } }));
       }
-      triggerNotification?.("🗑️ Transmission removed from timeline.");
+      triggerNotification?.("🗑️ Post removed from timeline.");
     } catch (err) {
       console.warn('Failed to delete post:', err);
     }
@@ -1994,7 +1992,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
           },
           workspace_type: resolvedWorkspaceType,
           type: postObj.type || (resolvedPollData ? 'poll' : postObj.eventData ? 'event' : postObj.merchData ? 'merch' : resolvedSongData ? 'song' : resolvedAlbumData ? 'album' : 'post'),
-          tag: postObj.tag || (resolvedPollData ? 'SLAM DISCUSSION' : postObj.eventData ? 'DIY EVENT' : postObj.merchData ? 'MERCH DROP' : resolvedSongData ? 'SONG SHARE' : resolvedAlbumData ? 'ALBUM RELEASE' : (currentViewedCategory === 'promoter' ? 'ANNOUNCEMENT' : 'TRANSMISSION')),
+          tag: postObj.tag || (resolvedPollData ? 'SLAM DISCUSSION' : postObj.eventData ? 'DIY EVENT' : postObj.merchData ? 'MERCH DROP' : resolvedSongData ? 'SONG SHARE' : resolvedAlbumData ? 'ALBUM RELEASE' : (currentViewedCategory === 'promoter' ? 'ANNOUNCEMENT' : 'UPDATE')),
           reactions_count: postObj.reactions?.length || 0,
           reactions: baseReactions,
           user_reactions: baseUserReactions,
@@ -2113,7 +2111,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                 },
                 workspace_type: fpWorkspace,
                 type: fp.type || (fp.pollData ? 'poll' : fpSongData ? 'song' : fpAlbumData ? 'album' : 'post'),
-                tag: fp.tag || (fp.pollData ? 'SLAM DISCUSSION' : fpSongData ? 'SONG SHARE' : fpAlbumData ? 'ALBUM RELEASE' : (currentViewedCategory === 'promoter' ? 'ANNOUNCEMENT' : 'TRANSMISSION')),
+                tag: fp.tag || (fp.pollData ? 'SLAM DISCUSSION' : fpSongData ? 'SONG SHARE' : fpAlbumData ? 'ALBUM RELEASE' : (currentViewedCategory === 'promoter' ? 'ANNOUNCEMENT' : 'UPDATE')),
                 reactions_count: fp.reactions?.length || 0,
                 reactions: feedReactions,
                 user_reactions: feedUserReactions,
@@ -2341,7 +2339,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   : 'Share an update or announcement directly to your personal timeline')
               : (isPromoterTimeline
                   ? `Leave a booking inquiry, show shoutout, or note for ${targetDisplayName}`
-                  : `Leave a message, transmission, or review for ${targetDisplayName}`)}
+                  : `Leave a message, post, or review for ${targetDisplayName}`)}
           </p>
 
           {/* Active persona avatar + selector centered cleanly */}
@@ -2395,8 +2393,8 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                       ? "Share a show announcement, tour update, or booking call..."
                       : `Write on ${formatPossessive(targetDisplayName)} timeline... (booking inquiry, show shoutout, or question)`)
                   : (isEffYou 
-                      ? "What's happening in your orbit? Share a timeline update..." 
-                      : `Write something on ${formatPossessive(targetDisplayName)} timeline... (shoutout, review, collab request, or transmission)`)
+                      ? "Share a band update, studio news, or show announcement..." 
+                      : `Write a post on ${formatPossessive(targetDisplayName)} timeline... (shoutout, review, or collab request)`)
               }
               className={`w-full border border-zinc-800/90 rounded-xl p-3 text-xs text-zinc-100 placeholder:text-zinc-600 font-sans focus:outline-none transition-all resize-none shadow-inner ${
                 isPromoterTimeline
@@ -2465,7 +2463,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   <Tag className="w-2.5 h-2.5" /> Tag:
                 </span>
                 {getSuggestedCategories().map(cat => {
-                  const defaultCat = isPromoterTimeline ? 'ANNOUNCEMENT' : (isEffYou ? 'TRANSMISSION' : 'WALL TRANSMISSION');
+                  const defaultCat = isPromoterTimeline ? 'ANNOUNCEMENT' : (isEffYou ? 'UPDATE' : 'WALL POST');
                   const isSelected = (selectedPostCategory || defaultCat) === cat;
                   return (
                     <button
@@ -2580,7 +2578,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         <div className="py-12 text-center bg-zinc-950/40 border border-zinc-900 rounded-xl">
           <div className={`inline-block animate-spin w-5 h-5 border-2 border-t-transparent rounded-full mb-2 ${isPromoterTimeline ? 'border-amber-400' : 'border-rose-500'}`} />
           <p className="text-xs text-zinc-500 font-mono uppercase tracking-wider">
-            {isPromoterTimeline ? 'LOADING TIMELINE ANNOUNCEMENTS...' : 'SYNCHRONIZING TIMELINE TRANSMISSIONS...'}
+            {isPromoterTimeline ? 'LOADING TIMELINE ANNOUNCEMENTS...' : 'LOADING TIMELINE POSTS...'}
           </p>
         </div>
       ) : posts.length > 0 ? (
@@ -2742,9 +2740,9 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                           <span className={`text-[8px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded whitespace-nowrap ${
                             isPromoterTimeline || postTheme.label === 'Promoter'
                               ? 'text-amber-300/90 bg-amber-950/40 border border-amber-500/35'
-                              : 'text-rose-400/90 bg-rose-950/40 border border-rose-900/40'
+                              : 'text-emerald-400/90 bg-emerald-950/40 border border-emerald-900/50'
                           }`}>
-                            {isPromoterTimeline || postTheme.label === 'Promoter' ? 'TIMELINE POST' : 'TIMELINE TRANSMISSION'}
+                            TIMELINE POST
                           </span>
                         )}
                       </div>
@@ -2756,9 +2754,13 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                       const isPromoterCard = isPromoterTimeline || postTheme.label === 'Promoter';
                       const rawTag = String(post.tag || post.type || '').trim();
                       const upperTag = rawTag.toUpperCase();
-                      const resolvedTag = isPromoterCard && (!upperTag || upperTag === 'TRANSMISSION' || upperTag === 'WALL TRANSMISSION' || upperTag === 'POST')
+                      const resolvedTag = isPromoterCard && (!upperTag || upperTag === 'TRANSMISSION' || upperTag === 'WALL TRANSMISSION' || upperTag === 'POST' || upperTag === 'UPDATE')
                         ? 'ANNOUNCEMENT'
-                        : rawTag;
+                        : upperTag === 'TRANSMISSION'
+                          ? 'UPDATE'
+                          : upperTag === 'WALL TRANSMISSION'
+                            ? 'WALL POST'
+                            : rawTag || 'POST';
                       return (
                         <span className={`text-[9px] px-2 py-0.5 rounded font-mono font-bold uppercase tracking-wider whitespace-nowrap ${
                           isPromoterCard
@@ -2793,7 +2795,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                           type="button"
                           onClick={() => setPendingDeletePostId(post.id)}
                           className="p-1 text-zinc-600 hover:text-rose-400 hover:bg-zinc-900/80 rounded transition-colors cursor-pointer"
-                          title={isPromoterTimeline || postTheme.label === 'Promoter' ? 'Delete post' : 'Delete transmission'}
+                          title="Delete post"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -2991,7 +2993,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   <div className="my-3 p-3 bg-zinc-900/90 rounded-xl border border-zinc-800/80 flex flex-col gap-2">
                     <div className="flex items-center gap-2 text-rose-400 text-[10px] font-mono font-bold tracking-wider uppercase">
                       <Volume2 className="w-3.5 h-3.5 animate-pulse" />
-                      <span>Audio Track / Transmission</span>
+                      <span>Audio Track</span>
                     </div>
                     <audio controls src={post.media_url} className="w-full h-9 rounded-lg accent-rose-500" />
                   </div>
@@ -3294,7 +3296,7 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                   <div className="mt-3 space-y-3 bg-zinc-950/70 p-3 rounded-2xl border border-zinc-800/80 animate-in fade-in slide-in-from-top-2 duration-200">
                     <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                       {postCommentsList.length === 0 ? (
-                        <p className="text-[11px] font-mono text-zinc-500 italic py-2">No comments yet. Start the transmission signal.</p>
+                        <p className="text-[11px] font-mono text-zinc-500 italic py-2">No comments yet. Be the first to reply.</p>
                       ) : (
                         postCommentsList
                           .filter(c => !c.parent_comment_id)
@@ -3713,12 +3715,12 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
         <div className="text-center py-12 px-4 bg-zinc-950/40 border border-zinc-900/60 rounded-xl w-full font-mono">
           <Sparkles className="w-6 h-6 text-zinc-700 mx-auto mb-2" />
           <p className="text-xs text-zinc-400 font-bold uppercase tracking-wider mb-1">
-            NO TIMELINE TRANSMISSIONS FOUND
+            NO TIMELINE POSTS FOUND
           </p>
           <p className="text-[10px] text-zinc-600">
             {isYou || selectedUserProfile?.isYou
-              ? "Use the broadcast box above to publish your first post to the network."
-              : "This account has not posted any signals to the underground nexus yet."}
+              ? "Use the composer above to publish your first update."
+              : "No timeline posts or updates have been published yet."}
           </p>
         </div>
       )}

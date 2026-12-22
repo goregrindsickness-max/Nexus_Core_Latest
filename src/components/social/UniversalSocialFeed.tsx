@@ -73,6 +73,7 @@ import { resolveActiveUserId, syncPostToSupabase, generateUUID } from './utils/p
 import { mergePostWithReactions } from './utils/reactionStore';
 import { useSocialProfileState } from './hooks/useSocialProfileState';
 import { FeedTopHeader } from './navigation/FeedTopHeader';
+import { FloatingCartBubble } from './FloatingCartBubble';
 import { formatTimeAgo, isPastShowDate, getShowTicketTiers } from '../../utils/socialFeedUtils';
 import {
   isShowEmbargoedOrDraft,
@@ -439,6 +440,9 @@ export function UniversalSocialFeed({
       show_date: payload.show_date || payload.date,
       ...(resolvedEndDate ? { end_date: resolvedEndDate, endDate: resolvedEndDate } : {}),
       status: payload.status || 'Active',
+      visibility: payload.visibility || 'announced',
+      is_published: payload.is_published ?? true,
+      publication_status: payload.publication_status || 'public_announced',
       guarantee_amount: payload.guarantee_amount || payload.revenue || 0,
       show_type: payload.show_type || 'headliner',
       venue_name: payload.venue_name || payload.venue || 'Live Venue',
@@ -765,6 +769,13 @@ export function UniversalSocialFeed({
     setSongShareCoverUrl,
     cartItems,
     setCartItems,
+    savedForLaterItems,
+    saveCartItemForLater,
+    moveSavedItemToCart,
+    removeSavedItem,
+    isFloatingCartDismissed,
+    dismissFloatingCart,
+    restoreFloatingCart,
     fulfillmentMap,
     setFulfillmentMap,
     isCartOpen,
@@ -781,6 +792,7 @@ export function UniversalSocialFeed({
     checkoutSuccess,
     setCheckoutSuccess
   } = useSocialMarketplaceState({
+    userId: userProfile?.id || null,
     triggerNotification
   });
 
@@ -1174,17 +1186,17 @@ export function UniversalSocialFeed({
         try {
           const allRawShows: any[] = [];
 
-          // 1. Fetch from Supabase shows table via shared 60s cached query
+          // 1. Fetch from Supabase shows table via shared 60s cached query (all eligible community + promoter shows)
           const showsData = await fetchCachedShowsList(supabaseClient, { limit: 500, ascending: true });
 
           if (showsData && Array.isArray(showsData) && showsData.length > 0) {
             allRawShows.push(...showsData);
-          } else {
-            // Fallback only if no shows in Supabase table
-            const currentPropShows = propShowsRef.current;
-            if (currentPropShows && Array.isArray(currentPropShows) && currentPropShows.length > 0) {
-              allRawShows.push(...currentPropShows);
-            }
+          }
+
+          // Always merge in-memory / prop shows (e.g. freshly confirmed Promoter Workspace shows) alongside Supabase rows
+          const currentPropShows = propShowsRef.current;
+          if (currentPropShows && Array.isArray(currentPropShows) && currentPropShows.length > 0) {
+            allRawShows.push(...currentPropShows);
           }
 
           // Reconcile any locally-created community shows (e.g. stranded on APK) up to Supabase
@@ -1332,7 +1344,9 @@ export function UniversalSocialFeed({
 
             compiledGigs = [...compiledGigs, ...showsGigs];
           }
-        } catch (e) {}
+        } catch (e) {
+          console.error('[UniversalSocialFeed] Failed loading shows from Supabase:', e);
+        }
 
         // Clean up any stale duplicate keys from extendedMap that now exist in compiledGigs
         if (Object.keys(extendedMap).length > 0) {
@@ -1541,11 +1555,22 @@ export function UniversalSocialFeed({
     const client = getSupabase();
     const sub = client?.auth?.onAuthStateChange?.((event) => {
       if (event === 'SIGNED_IN') {
+        invalidateSupabaseQueryCache('shows:');
         fetchEventsAndSetlists();
       }
     });
+    const handleLiveShowsChanged = () => {
+      invalidateSupabaseQueryCache('shows:');
+      fetchEventsAndSetlists();
+    };
+    window.addEventListener('nexus_promoter_shows_changed', handleLiveShowsChanged);
+    window.addEventListener('COMMUNITY_SHOWS_UPDATED', handleLiveShowsChanged);
+    window.addEventListener('nexus_shows_updated', handleLiveShowsChanged);
     return () => {
       sub?.data?.subscription?.unsubscribe?.();
+      window.removeEventListener('nexus_promoter_shows_changed', handleLiveShowsChanged);
+      window.removeEventListener('COMMUNITY_SHOWS_UPDATED', handleLiveShowsChanged);
+      window.removeEventListener('nexus_shows_updated', handleLiveShowsChanged);
     };
   }, [fetchEventsAndSetlists]);
 
@@ -4872,8 +4897,16 @@ const getProfileForUser = (userParam: any) => {
       isBand: true,
       isRealBand: true,
       isYou: false,
-      badges: (bandObj as any)?.badges || ['🎸 Artist', '⚡ Official Band'],
-      customBadges: (bandObj as any)?.badges || ['🎸 Artist', '⚡ Official Band'],
+      badges: (bandObj as any)?.badges || (
+        (bandObj?.verification_status === 'verified_official' || bandObj?.verification_status === 'verified' || (bandObj as any)?.is_verified === true)
+          ? ['🎸 Artist', '⚡ Official Band']
+          : []
+      ),
+      customBadges: (bandObj as any)?.badges || (
+        (bandObj?.verification_status === 'verified_official' || bandObj?.verification_status === 'verified' || (bandObj as any)?.is_verified === true)
+          ? ['🎸 Artist', '⚡ Official Band']
+          : []
+      ),
       bio: bandBio,
       genres: Array.isArray(bandGenres) ? bandGenres : [bandGenres],
       genre: Array.isArray(bandGenres) ? bandGenres[0] : (bandGenres || 'Metal'),
@@ -7031,6 +7064,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         adminPINRef={adminPINRef}
         setIsCartOpen={setIsCartOpen}
         cartItems={cartItems}
+        savedForLaterCount={savedForLaterItems.reduce((acc, item) => acc + Math.max(1, Number(item?.quantity) || 1), 0)}
         profileFullLegalName={profileFullLegalName}
         profileAvatarUrl={profileAvatarUrl}
         profileCoverUrl={profileCoverUrl}
@@ -7620,6 +7654,12 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         setIsCartOpen={setIsCartOpen}
         cartItems={cartItems}
         setCartItems={setCartItems}
+        savedForLaterItems={savedForLaterItems}
+        onSaveForLater={saveCartItemForLater}
+        onMoveSavedToCart={moveSavedItemToCart}
+        onRemoveSavedItem={removeSavedItem}
+        isFloatingCartDismissed={isFloatingCartDismissed}
+        onRestoreFloatingCart={restoreFloatingCart}
         fulfillmentMap={fulfillmentMap}
         setFulfillmentMap={setFulfillmentMap}
         shopItems={shopItems}
@@ -7922,6 +7962,8 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
             onSubmit={handleCommunityShowSubmit}
             editingShow={editingCommunityShow}
             triggerNotification={triggerNotification}
+            portalRole={portalRole}
+            userProfile={userProfile}
           />
         </Suspense>
       )}
@@ -7958,21 +8000,16 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
           />
         </Suspense>
       )}
-      {/* Conditional Floating Shopping Cart Button (Only shown when cart has items) */}
-      {cartItems.length > 0 && (
-        <button
-          type="button"
-          onClick={() => setIsCartOpen(true)}
-          aria-label="Open shopping cart"
-          title="View Cart & Checkout"
-          className="fixed bottom-5 right-5 z-40 w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[#0d0b14]/95 backdrop-blur-md border border-purple-500/65 hover:border-teal-400 text-white shadow-[0_0_24px_rgba(157,78,223,0.45),0_0_14px_rgba(20,184,166,0.3)] flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer"
-        >
-          <ShoppingCart className="w-5 h-5 sm:w-6 sm:h-6 text-teal-300" />
-          <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 border border-zinc-950 flex items-center justify-center text-[10px] font-mono font-black text-white shadow-lg">
-            {cartItems.reduce((acc, item) => acc + (item.quantity || 1), 0)}
-          </span>
-        </button>
-      )}
+      {/* Draggable, Dismissible Floating Shopping Cart Bubble (z-[10010] above Scene Radio Player) */}
+      <FloatingCartBubble
+        itemCount={cartItems.reduce((acc, item) => acc + Math.max(1, Number(item?.quantity) || 1), 0)}
+        savedCount={savedForLaterItems.reduce((acc, item) => acc + Math.max(1, Number(item?.quantity) || 1), 0)}
+        isCartOpen={isCartOpen}
+        isDismissed={isFloatingCartDismissed}
+        userId={userProfile?.id || null}
+        onOpenCart={() => setIsCartOpen(true)}
+        onDismiss={dismissFloatingCart}
+      />
       </SocialThemeShell>
     </SocialRoleProvider>
   );

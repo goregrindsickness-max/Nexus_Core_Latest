@@ -4,6 +4,13 @@ import { markChatAsRead, handleMarkAllAsRead } from '../lib/chat';
 import { pushManager } from '../lib/pushNotifications';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
+import {
+  InboxWorkspaceType,
+  InboxThreadType,
+  GROUP_PREFIX,
+  RICH_PREFIX,
+  encodeRichMessagePayload,
+} from '../utils/groupMessagingUtils';
 
 
 /**
@@ -91,7 +98,19 @@ export const sendDirectMessage = async (
     senderAvatar?: string;
     recipientEmail?: string;
     bandId?: string | null;
-    workspaceType?: 'band' | 'personal' | 'industry_pro';
+    promoterId?: string | null;
+    threadType?: InboxThreadType;
+    workspaceType?: InboxWorkspaceType;
+    senderWorkspaceType?: InboxWorkspaceType;
+    senderEntityId?: string | null;
+    senderBandId?: string | null;
+    senderPromoterId?: string | null;
+    recipientWorkspaceType?: InboxWorkspaceType;
+    recipientEntityId?: string | null;
+    recipientBandId?: string | null;
+    recipientPromoterId?: string | null;
+    recipientName?: string;
+    recipientAvatar?: string;
   }
 ) => {
   const supabase = getSupabase();
@@ -124,12 +143,33 @@ export const sendDirectMessage = async (
   }
 
   const recipientEmail = options?.recipientEmail || (recipientId.includes('@') ? recipientId : undefined);
+  const workspaceType = options?.senderWorkspaceType || options?.workspaceType;
+  const bandId = options?.senderBandId ?? options?.bandId ?? null;
+  const promoterId = options?.senderPromoterId ?? options?.promoterId ?? null;
+  const threadType = options?.threadType;
+  const senderEntityId =
+    options?.senderEntityId ?? (workspaceType === 'band' ? bandId : workspaceType === 'promoter' ? promoterId || senderId : senderId);
+  const recipientWorkspaceType = options?.recipientWorkspaceType;
+  const recipientEntityId =
+    options?.recipientEntityId ??
+    (recipientWorkspaceType === 'band'
+      ? options?.recipientBandId ?? null
+      : recipientWorkspaceType === 'promoter'
+        ? options?.recipientPromoterId ?? recipientId
+        : null);
+  const hasRecipientScope = Boolean(
+    recipientWorkspaceType ||
+      recipientEntityId ||
+      options?.recipientBandId ||
+      options?.recipientPromoterId
+  );
+  const isSameUser = senderId.toLowerCase() === recipientId.toLowerCase();
 
   // Prefer server-side DM endpoint when authenticated so FCM + Web Push fires reliably
-  // regardless of recipient socket/app state or client RBAC restrictions.
+  // and cross-workspace envelopes are validated & stored consistently.
   try {
     const accessToken = await getSupabaseAccessToken();
-    if (accessToken && senderId !== recipientId) {
+    if (accessToken && (!isSameUser || hasRecipientScope)) {
       const apiRes = await authFetch('/api/social/dm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -139,6 +179,21 @@ export const sendDirectMessage = async (
           message: trimmed,
           senderId,
           senderName: senderName || undefined,
+          senderAvatar: options?.senderAvatar || undefined,
+          workspaceType: workspaceType || undefined,
+          bandId,
+          promoterId,
+          threadType: threadType || undefined,
+          senderWorkspaceType: workspaceType || undefined,
+          senderEntityId,
+          senderBandId: bandId,
+          senderPromoterId: promoterId,
+          recipientWorkspaceType: recipientWorkspaceType || undefined,
+          recipientEntityId,
+          recipientBandId: options?.recipientBandId ?? null,
+          recipientPromoterId: options?.recipientPromoterId ?? null,
+          recipientName: options?.recipientName || undefined,
+          recipientAvatar: options?.recipientAvatar || undefined,
         }),
       });
       if (apiRes.ok) {
@@ -159,14 +214,48 @@ export const sendDirectMessage = async (
   }
 
   // Raw, direct insert to Supabase fallback (offline/guest mode)
+  const shouldEncodeScope =
+    !trimmed.startsWith(RICH_PREFIX) &&
+    !trimmed.startsWith(GROUP_PREFIX) &&
+    Boolean(
+      bandId ||
+        promoterId ||
+        threadType ||
+        hasRecipientScope ||
+        (workspaceType && workspaceType !== 'personal')
+    );
+
+  const dbPayload = shouldEncodeScope
+    ? encodeRichMessagePayload({
+        v: 1,
+        text: trimmed,
+        workspaceType: workspaceType || undefined,
+        bandId,
+        promoterId,
+        threadType,
+        senderName: senderName || undefined,
+        senderAvatar: options?.senderAvatar || undefined,
+        senderWorkspaceType: workspaceType || undefined,
+        senderEntityId,
+        senderBandId: bandId,
+        senderPromoterId: promoterId,
+        recipientWorkspaceType: recipientWorkspaceType || undefined,
+        recipientEntityId,
+        recipientBandId: options?.recipientBandId ?? null,
+        recipientPromoterId: options?.recipientPromoterId ?? null,
+        recipientName: options?.recipientName || undefined,
+        recipientAvatar: options?.recipientAvatar || undefined,
+      })
+    : trimmed;
+
   const { data: chatData, error: chatError } = await supabase
     .from('nexus_chats')
     .insert([{
       sender_id: senderId,
       receiver_id: recipientId,
       recipient_id: recipientId,
-      message: trimmed,
-      content: trimmed,
+      message: dbPayload,
+      content: dbPayload,
       is_read: false
     }])
     .select()
@@ -178,27 +267,29 @@ export const sendDirectMessage = async (
     console.log('[Direct Chat] Message written to DB successfully:', chatData);
   }
 
-  // Direct insert to notifications
-  try {
-    const { error: notifError } = await supabase
-      .from('nexus_notifications')
-      .insert([{
-        user_id: recipientId,
-        actor_id: senderId,
-        type: 'direct_message',
-        title: 'New Direct Signal',
-        content: trimmed,
-        is_read: false
-      }]);
+  // Direct insert to notifications (skip for same-user cross-workspace handoffs to prevent self-echo notifications)
+  if (!isSameUser) {
+    try {
+      const { error: notifError } = await supabase
+        .from('nexus_notifications')
+        .insert([{
+          user_id: recipientId,
+          actor_id: senderId,
+          type: 'direct_message',
+          title: 'New Direct Signal',
+          content: trimmed,
+          is_read: false
+        }]);
 
-    if (notifError) {
-      console.warn('[Direct Chat] Notification write warning:', notifError.message);
+      if (notifError) {
+        console.warn('[Direct Chat] Notification write warning:', notifError.message);
+      }
+    } catch (notifErr: any) {
+      console.warn('[Direct Chat] Notification write exception:', notifErr?.message || notifErr);
     }
-  } catch (notifErr: any) {
-    console.warn('[Direct Chat] Notification write exception:', notifErr?.message || notifErr);
   }
 
-  if (!options?.skipPush && senderId !== recipientId) {
+  if (!options?.skipPush && !isSameUser) {
     let senderEmail = '';
     if (typeof localStorage !== 'undefined') {
       try {
@@ -287,7 +378,14 @@ export const openFloatingChat = async (targetProfileId: string, profileData?: an
   console.warn('2. App Store Profile ID:', activeProfile?.id || 'NO_STORE_PROFILE');
   console.warn('3. Target Profile ID:', targetProfileId);
 
-  if (activeProfile?.id === targetProfileId) {
+  const hasCrossWorkspaceTarget = Boolean(
+    profileData?.recipientWorkspaceType ||
+      profileData?.targetWorkspaceType ||
+      profileData?.isInternalWorkspace ||
+      String(targetProfileId || '').startsWith('ws::')
+  );
+
+  if (activeProfile?.id === targetProfileId && !hasCrossWorkspaceTarget) {
     console.warn('❌ BLOCKED: App thinks current user ID matches target ID (messaging self)');
   }
 
@@ -302,9 +400,6 @@ export const openFloatingChat = async (targetProfileId: string, profileData?: an
     };
     window.dispatchEvent(
       new CustomEvent('nexus_open_chat_thread', { detail: detailPayload })
-    );
-    window.dispatchEvent(
-      new CustomEvent('nexus_open_chat', { detail: detailPayload })
     );
   }
 };
@@ -373,38 +468,60 @@ export const useChatStore = () => {
     getValidUserId(supabase).then((currentUserId) => {
       if (!currentUserId || isCancelled) return;
 
-      unsubChats = subscribeToUserNexusChats(currentUserId, async (payload: any) => {
-        const newMsg = payload?.new;
-        if (!newMsg) return;
+      unsubChats = subscribeToUserNexusChats(
+        currentUserId,
+        async (payload: any) => {
+          if (payload?.eventType && payload.eventType !== 'INSERT') return;
+          const newMsg = payload?.new;
+          if (!newMsg) return;
 
-        const isForCurrentUser =
-          newMsg.receiver_id === currentUserId ||
-          newMsg.recipient_id === currentUserId;
+          const senderIdStr = String(newMsg.sender_id || '').trim();
+          const receiverIdStr = String(newMsg.receiver_id || newMsg.recipient_id || '').trim();
+          const isForCurrentUser =
+            receiverIdStr === currentUserId || senderIdStr === currentUserId;
 
-        if (!isForCurrentUser) return;
+          if (!isForCurrentUser) return;
 
-        const { data: senderProfile } = await supabase
-          .from('profiles')
-          .select('id, full_name, console_handle, avatar_url')
-          .eq('id', newMsg.sender_id)
-          .maybeSingle();
+          if (typeof window !== 'undefined') {
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+            }, 0);
+          }
 
-        const hydratedMessage = {
-          ...newMsg,
-          sender: senderProfile || { full_name: 'Unknown User' }
-        };
+          // Strictly guard open thread state against cross-thread / group / reaction-envelope contamination
+          if (!activeRecipientId) return;
+          const rawBody = String(newMsg.message || newMsg.content || '');
+          if (
+            rawBody.startsWith(GROUP_PREFIX) ||
+            (rawBody.startsWith(RICH_PREFIX) && rawBody.includes('"reactionUpdate"'))
+          ) {
+            return;
+          }
 
-        setMessages((prev) => {
-          if ((prev || []).some((m) => m.id === newMsg.id)) return prev;
-          return [...prev, hydratedMessage];
-        });
+          const belongsToActiveThread =
+            (senderIdStr === activeRecipientId && receiverIdStr === currentUserId) ||
+            (senderIdStr === currentUserId && receiverIdStr === activeRecipientId);
 
-        if (typeof window !== 'undefined') {
-          setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
-          }, 0);
-        }
-      });
+          if (!belongsToActiveThread) return;
+
+          const { data: senderProfile } = await supabase
+            .from('profiles')
+            .select('id, full_name, console_handle, avatar_url')
+            .eq('id', newMsg.sender_id)
+            .maybeSingle();
+
+          const hydratedMessage = {
+            ...newMsg,
+            sender: senderProfile || { full_name: 'Unknown User' }
+          };
+
+          setMessages((prev) => {
+            if ((prev || []).some((m) => m.id === newMsg.id)) return prev;
+            return [...prev, hydratedMessage];
+          });
+        },
+        'INSERT'
+      );
     });
 
     return () => {

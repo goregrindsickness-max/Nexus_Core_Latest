@@ -59,6 +59,7 @@ interface InboxThreadDetailsModalProps {
   onRenameGroup?: (newName: string) => void;
   onAddGroupMembers?: (newMembers: GroupMember[]) => void;
   onLeaveGroup?: () => void;
+  accentVariant?: 'default' | 'promoter';
 }
 
 export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = ({
@@ -89,7 +90,9 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
   onRenameGroup,
   onAddGroupMembers,
   onLeaveGroup,
+  accentVariant = 'default',
 }) => {
+  const isPromoterAccent = accentVariant === 'promoter';
   const activeTheme = getThreadTheme(themeId);
   const [groupTitleDraft, setGroupTitleDraft] = useState('');
   const [isAddingMembers, setIsAddingMembers] = useState(false);
@@ -176,9 +179,9 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
         <div className="px-4 py-3.5 border-b border-white/[0.08] bg-[#0c0e16] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             {isGroup ? (
-              <Users className="w-4 h-4 text-[#00ffcc]" />
+              <Users className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
             ) : (
-              <Info className="w-4 h-4 text-[#00ffcc]" />
+              <Info className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
             )}
             <h3 className="text-sm font-bold tracking-tight text-white">
               {isGroup ? 'Group Details & Members' : 'Thread Details'}
@@ -263,7 +266,7 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 onClick={() => onViewProfile(conversation.contactId)}
                 className="mt-3.5 w-full min-h-[44px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-[#00ffcc]" />
+                <ExternalLink className={`w-3.5 h-3.5 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
                 <span>View Full Profile</span>
               </button>
             )}
@@ -280,13 +283,19 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                     placeholder={conversation.groupName || conversation.profileName}
                     value={groupTitleDraft}
                     onChange={(e) => setGroupTitleDraft(e.target.value.slice(0, 64))}
-                    className="flex-1 bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/60"
+                    className={`flex-1 bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${
+                      isPromoterAccent ? 'focus:border-amber-400/60' : 'focus:border-[#00ffcc]/60'
+                    }`}
                   />
                   <button
                     type="button"
                     disabled={!groupTitleDraft.trim() || activeGroupName === conversation.groupName}
                     onClick={handleSaveGroupName}
-                    className="px-4 min-h-[40px] rounded-xl bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 disabled:bg-white/[0.05] disabled:bg-none disabled:text-zinc-500 text-xs font-semibold text-white transition-colors cursor-pointer"
+                    className={`px-4 min-h-[40px] rounded-xl disabled:bg-white/[0.05] disabled:bg-none disabled:text-zinc-500 text-xs font-semibold transition-colors cursor-pointer ${
+                      isPromoterAccent
+                        ? 'bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-[#090a0f]'
+                        : 'bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white'
+                    }`}
                   >
                     Save
                   </button>
@@ -303,7 +312,11 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                     <button
                       type="button"
                       onClick={() => setIsAddingMembers((v) => !v)}
-                      className="text-xs font-semibold text-[#00ffcc] hover:text-emerald-300 flex items-center gap-1 cursor-pointer py-1 px-2 rounded-lg hover:bg-emerald-500/10 transition-colors"
+                      className={`text-xs font-semibold flex items-center gap-1 cursor-pointer py-1 px-2 rounded-lg transition-colors ${
+                        isPromoterAccent
+                          ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-500/10'
+                          : 'text-[#00ffcc] hover:text-emerald-300 hover:bg-emerald-500/10'
+                      }`}
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>{isAddingMembers ? 'Done' : 'Add People'}</span>
@@ -320,7 +333,9 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                         value={addSearch}
                         onChange={(e) => setAddSearch(e.target.value)}
                         placeholder="Search people to add..."
-                        className="w-full bg-[#121520] border border-white/[0.08] rounded-lg pl-8 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#00ffcc]/60"
+                        className={`w-full bg-[#121520] border border-white/[0.08] rounded-lg pl-8 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${
+                          isPromoterAccent ? 'focus:border-amber-400/60' : 'focus:border-[#00ffcc]/60'
+                        }`}
                       />
                     </div>
                     <div className="max-h-40 overflow-y-auto space-y-1 no-scrollbar">
@@ -363,7 +378,9 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                               <div
                                 className={`w-5 h-5 rounded-full border flex items-center justify-center ${
                                   checked
-                                    ? 'bg-emerald-500 border-[#00ffcc] text-[#090a0f]'
+                                    ? isPromoterAccent
+                                      ? 'bg-amber-400 border-amber-300 text-[#090a0f]'
+                                      : 'bg-emerald-500 border-[#00ffcc] text-[#090a0f]'
                                     : 'border-zinc-700 text-transparent'
                                 }`}
                               >
@@ -378,7 +395,11 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                       <button
                         type="button"
                         onClick={handleConfirmAddMembers}
-                        className="w-full min-h-[40px] rounded-xl bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        className={`w-full min-h-[40px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                          isPromoterAccent
+                            ? 'bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-[#090a0f]'
+                            : 'bg-gradient-to-r from-emerald-500 to-violet-600 hover:from-emerald-400 hover:to-violet-500 text-white'
+                        }`}
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add {pendingNewIds.length} to Group</span>
@@ -443,7 +464,9 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 placeholder="Set custom nickname..."
                 value={nickname}
                 onChange={(e) => onNicknameChange(e.target.value)}
-                className="w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#00ffcc]/60"
+                className={`w-full bg-[#121520] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none ${
+                  isPromoterAccent ? 'focus:border-amber-400/60' : 'focus:border-[#00ffcc]/60'
+                }`}
               />
             </div>
           )}
@@ -600,7 +623,11 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 <VolumeX className="w-4 h-4 text-zinc-400" />
                 <span>Mute Notifications</span>
               </span>
-              <span className={`text-[11px] font-semibold ${isMuted ? 'text-[#00ffcc]' : 'text-zinc-500'}`}>
+              <span
+                className={`text-[11px] font-semibold ${
+                  isMuted ? (isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]') : 'text-zinc-500'
+                }`}
+              >
                 {isMuted ? 'Muted' : 'Off'}
               </span>
             </button>
@@ -614,7 +641,11 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 <Pin className="w-4 h-4 text-zinc-400" />
                 <span>Pin Conversation</span>
               </span>
-              <span className={`text-[11px] font-semibold ${isPinned ? 'text-[#00ffcc]' : 'text-zinc-500'}`}>
+              <span
+                className={`text-[11px] font-semibold ${
+                  isPinned ? (isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]') : 'text-zinc-500'
+                }`}
+              >
                 {isPinned ? 'Pinned' : 'Off'}
               </span>
             </button>
@@ -626,10 +657,14 @@ export const InboxThreadDetailsModal: React.FC<InboxThreadDetailsModalProps> = (
                 className="w-full min-h-[44px] px-3.5 bg-[#11141e] hover:bg-white/[0.05] border border-white/[0.06] rounded-xl flex items-center justify-between text-xs text-zinc-200 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
-                  <Archive className="w-4 h-4 text-violet-400" />
+                  <Archive className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-violet-400'}`} />
                   <span>{isArchived ? 'Unarchive Thread' : 'Archive Thread'}</span>
                 </span>
-                <span className={`text-[11px] font-semibold ${isArchived ? 'text-violet-400' : 'text-zinc-500'}`}>
+                <span
+                  className={`text-[11px] font-semibold ${
+                    isArchived ? (isPromoterAccent ? 'text-amber-400' : 'text-violet-400') : 'text-zinc-500'
+                  }`}
+                >
                   {isArchived ? 'Archived' : 'Archive'}
                 </span>
               </button>

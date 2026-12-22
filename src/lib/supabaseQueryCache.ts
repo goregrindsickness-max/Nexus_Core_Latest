@@ -422,7 +422,10 @@ export async function fetchCachedShowsList(
   client: any,
   options: { limit?: number; ascending?: boolean } = {}
 ): Promise<any[]> {
-  if (!client) return [];
+  if (!client) {
+    console.warn('[fetchCachedShowsList] Supabase client unavailable; returning empty shows list.');
+    return [];
+  }
   const limit = Math.min(500, Math.max(1, options.limit ?? 500));
   const ascending = options.ascending ?? true;
   const cacheKey = `shows:list:${ascending ? 'asc' : 'desc'}:${limit}`;
@@ -437,12 +440,8 @@ export async function fetchCachedShowsList(
         .order('date', { ascending })
         .limit(limit);
 
-      if (
-        error &&
-        (error.code === '42703' ||
-          error.code === 'PGRST204' ||
-          String(error.message || '').toLowerCase().includes('does not exist'))
-      ) {
+      if (error && isMissingColumnQueryError(error)) {
+        console.warn('[fetchCachedShowsList] Column projection mismatch on shows, retrying with select(*):', error.message || error.code);
         const fallback = await client
           .from('shows')
           .select('*')
@@ -452,7 +451,32 @@ export async function fetchCachedShowsList(
         error = fallback.error;
       }
 
+      if (error) {
+        console.warn('[fetchCachedShowsList] Primary shows query failed, retrying fallback order by created_at:', error.message || error.code, error);
+        const orderFallback = await client
+          .from('shows')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(limit);
+        if (!orderFallback.error && Array.isArray(orderFallback.data)) {
+          data = orderFallback.data;
+          error = null;
+        } else {
+          const bareFallback = await client
+            .from('shows')
+            .select('*')
+            .limit(limit);
+          if (!bareFallback.error && Array.isArray(bareFallback.data)) {
+            data = bareFallback.data;
+            error = null;
+          } else {
+            error = bareFallback.error || orderFallback.error || error;
+          }
+        }
+      }
+
       if (error || !Array.isArray(data)) {
+        console.error('[fetchCachedShowsList] Failed to load shows from Supabase:', error);
         querySucceeded = false;
         return [];
       }

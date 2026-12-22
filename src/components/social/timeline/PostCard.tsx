@@ -1800,50 +1800,74 @@ export const PostCard: React.FC<PostCardProps> = ({
               </button>
             </div>
           </div>
-        ) : (
-          <div>
-            <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed font-sans whitespace-pre-wrap break-words">
-              {renderPostMessage(post.message, onOpenProfile)}
-            </p>
+        ) : (() => {
+          const hasEventEmbed = Boolean(post.eventData);
+          const rawMessage = String(post.message || '');
 
-            {/* RICH EMBED 0: AUTO LINK PREVIEW CARD */}
-            <LinkPreviewCard message={post.message} />
+          // For event-embed posts, hide legacy auto-generated raw announcement dumps
+          // (🔥 SHOW ANNOUNCEMENT..., 📅..., 🎸 Lineup..., 🚪 Doors..., https://localhost/?event=...)
+          // while preserving any genuine custom promoter caption written above the card.
+          const displayMessage = hasEventEmbed
+            ? rawMessage
+                .split('\n')
+                .map((line) => line.trim())
+                .filter((line) => {
+                  if (!line) return false;
+                  if (/^🔥\s*SHOW ANNOUNCEMENT:/i.test(line)) return false;
+                  if (/^📅\s*/.test(line) && line.includes('🏟️')) return false;
+                  if (/^🎸\s*Lineup:/i.test(line)) return false;
+                  if (/^🚪\s*Doors\b/i.test(line) && (/🎟️|Tickets:/i.test(line) || /localhost|\?event=/i.test(line))) return false;
+                  if (/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?\/\?event=/i.test(line)) return false;
+                  return true;
+                })
+                .join('\n')
+                .trim()
+            : rawMessage;
 
-            {/* GOOGLE MAPS GROUNDED VENUE BADGE (skip on connected multi-stop tour posts) */}
-            {(() => {
-              const hasConnectedTour = Boolean(
-                (post as any).tourData &&
-                  Array.isArray((post as any).tourData.dates) &&
-                  (post as any).tourData.dates.length > 0
-              );
-              if (hasConnectedTour) return null;
+          return (
+            <div>
+              {displayMessage && (
+                <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed font-sans whitespace-pre-wrap break-words">
+                  {renderPostMessage(displayMessage, onOpenProfile)}
+                </p>
+              )}
 
-              const explicitTaggedVenue = String(
-                (post as any).taggedVenue ||
-                (post as any).tagged_venue ||
-                (post as any).venue ||
-                (post as any).eventData?.venue ||
-                (post as any).eventData?.locationName ||
-                (post as any).event_data?.venue ||
-                (post as any).event_data?.locationName ||
-                (post as any).festivalData?.venueName ||
-                (post as any).festival_data?.venueName ||
-                (post as any).ticketData?.venue ||
-                ''
-              ).trim();
+              {/* RICH EMBED 0: AUTO LINK PREVIEW CARD (skip on event-embed posts) */}
+              {!hasEventEmbed && <LinkPreviewCard message={post.message} />}
 
-              if (!explicitTaggedVenue) return null;
+              {/* GOOGLE MAPS GROUNDED VENUE BADGE (skip on connected multi-stop tour posts and unified event cards) */}
+              {(() => {
+                if (hasEventEmbed) return null;
+                const hasConnectedTour = Boolean(
+                  (post as any).tourData &&
+                    Array.isArray((post as any).tourData.dates) &&
+                    (post as any).tourData.dates.length > 0
+                );
+                if (hasConnectedTour) return null;
 
-              return (
-                <GroundedVenueBadge
-                  postText={post.message}
-                  taggedVenue={explicitTaggedVenue}
-                  initialVenueData={(post as any).groundedVenue || (post as any).grounded_venue}
-                />
-              );
-            })()}
-          </div>
-        )}
+                const explicitTaggedVenue = String(
+                  (post as any).taggedVenue ||
+                  (post as any).tagged_venue ||
+                  (post as any).venue ||
+                  (post as any).festivalData?.venueName ||
+                  (post as any).festival_data?.venueName ||
+                  (post as any).ticketData?.venue ||
+                  ''
+                ).trim();
+
+                if (!explicitTaggedVenue) return null;
+
+                return (
+                  <GroundedVenueBadge
+                    postText={post.message}
+                    taggedVenue={explicitTaggedVenue}
+                    initialVenueData={(post as any).groundedVenue || (post as any).grounded_venue}
+                  />
+                );
+              })()}
+            </div>
+          );
+        })()}
       </div>
 
       {/* SMART GIG & TOUR PROXIMITY PILL (rendered below post caption, only if dates/tickets exist) */}
@@ -1911,8 +1935,22 @@ export const PostCard: React.FC<PostCardProps> = ({
         <BandcampEmbedCard post={post} variant="feed" compact={false} />
       )}
 
-      {/* Media Attachment Image(s) / Video */}
-      {!isEditing && !resolvedTapeData && !resolvedSongData && !resolvedAlbumData && !post.merchData && !post.youtubeId && !post.bandcampUrl && !post.bandcamp_url && !post.bandcampData && !post.bandcamp_data && !(post.mediaUrl && post.mediaUrl.includes('bandcamp.com')) && !(post.media_url && post.media_url.includes('bandcamp.com')) && !(post.image_url && post.image_url.includes('bandcamp.com')) && !(post.image && post.image.includes('bandcamp.com')) && (
+      {/* Media Attachment Image(s) / Video (avoid duplicating flyer already rendered inside EventEmbedCard) */}
+      {!isEditing &&
+        !resolvedTapeData &&
+        !resolvedSongData &&
+        !resolvedAlbumData &&
+        !post.merchData &&
+        !post.youtubeId &&
+        !(post.eventData && (post.eventData as any).flyerUrl) &&
+        !post.bandcampUrl &&
+        !post.bandcamp_url &&
+        !post.bandcampData &&
+        !post.bandcamp_data &&
+        !(post.mediaUrl && post.mediaUrl.includes('bandcamp.com')) &&
+        !(post.media_url && post.media_url.includes('bandcamp.com')) &&
+        !(post.image_url && post.image_url.includes('bandcamp.com')) &&
+        !(post.image && post.image.includes('bandcamp.com')) && (
         <MediaGalleryGrid
           images={post.images}
           imageUrl={post.image_url}
@@ -1937,13 +1975,21 @@ export const PostCard: React.FC<PostCardProps> = ({
         />
       )}
 
-      {/* In-Feed DIY & Community Event Embed */}
+      {/* Unified Promoter & Community Event Card */}
       {post.eventData && (
         <EventEmbedCard
           post={post}
           isRsvped={isRsvped}
           rsvpCount={rsvpCount}
           onToggleRsvp={onToggleRsvp}
+          onViewEvent={(showPayload) => {
+            if (onSelectTicketShow) {
+              onSelectTicketShow(showPayload);
+            }
+            if (onOpenTicketModal) {
+              onOpenTicketModal(showPayload);
+            }
+          }}
         />
       )}
 

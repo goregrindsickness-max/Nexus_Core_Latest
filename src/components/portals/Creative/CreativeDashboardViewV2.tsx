@@ -5,6 +5,7 @@ import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, S
 import MarqueeText from '../../MarqueeText';
 import CloudSyncBadge from '../../CloudSyncBadge';
 import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
+import { InboxTerminal } from '../../messaging/InboxTerminal';
 import {
   getSupabase,
   uploadBase64ToStorage,
@@ -5724,7 +5725,7 @@ export default function CreativeDashboardViewV2({
       {/* CREATIVE / CLIENT INBOX DRAWER */}
       <AnimatePresence>
         {isInboxOpen && (
-          <div className="fixed inset-0 z-[110] flex justify-end">
+          <div className="fixed inset-0 z-[10040] flex justify-end">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -5737,20 +5738,21 @@ export default function CreativeDashboardViewV2({
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-              className="relative z-10 w-full max-w-2xl bg-[#090b0e] border-l border-fuchsia-500/30 h-full flex flex-col font-mono shadow-2xl"
+              className="relative z-10 w-full max-w-4xl bg-[#090b0e] border-l border-fuchsia-500/30 h-[100dvh] max-h-[100dvh] flex flex-col font-mono shadow-2xl"
             >
               {/* Drawer Header */}
-              <div className="px-5 py-4 bg-black border-b border-zinc-900 flex items-center justify-between gap-3">
+              <div className="px-5 py-4 pt-[max(1rem,env(safe-area-inset-top))] bg-black border-b border-zinc-900 flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2.5">
                   <MessageSquare className="w-4 h-4 text-fuchsia-400" />
                   <div>
                     <h3 className="text-xs font-black uppercase tracking-widest text-white">Creative / Client Inbox</h3>
-                    <p className="text-[9px] text-zinc-500 uppercase">Direct client discussions & booking enquiries</p>
+                    <p className="text-[9px] text-zinc-500 uppercase">Direct client discussions &amp; booking enquiries</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsInboxOpen(false)}
+                  aria-label="Close Creative Inbox"
                   className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -5758,7 +5760,7 @@ export default function CreativeDashboardViewV2({
               </div>
 
               {/* Sub-Tab Toggle */}
-              <div className="px-5 py-2.5 bg-zinc-950 border-b border-zinc-900 flex items-center gap-2">
+              <div className="px-5 py-2.5 bg-zinc-950 border-b border-zinc-900 flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setInboxSubTab('conversations')}
@@ -5768,7 +5770,7 @@ export default function CreativeDashboardViewV2({
                       : 'bg-black border-zinc-800 text-zinc-500 hover:text-zinc-300'
                   }`}
                 >
-                  Direct Chats ({inboxThreads.length})
+                  Direct Chats
                 </button>
                 <button
                   type="button"
@@ -5785,7 +5787,7 @@ export default function CreativeDashboardViewV2({
 
               {/* Drawer Body */}
               {inboxSubTab === 'inquiries' ? (
-                <div className="flex-1 overflow-y-auto p-5 space-y-3">
+                <div className="flex-1 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3">
                   {proposals.length === 0 ? (
                     <div className="p-10 text-center bg-black/50 border border-dashed border-zinc-800 rounded-xl space-y-1.5">
                       <p className="text-xs font-bold text-zinc-400 uppercase">No Booking Enquiries</p>
@@ -5835,118 +5837,14 @@ export default function CreativeDashboardViewV2({
                   )}
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col sm:flex-row min-h-0">
-                  {/* Thread List */}
-                  <div className="w-full sm:w-56 border-b sm:border-b-0 sm:border-r border-zinc-900 bg-black/60 overflow-y-auto p-3 space-y-2 max-h-48 sm:max-h-none">
-                    {isLoadingInbox ? (
-                      <p className="text-[10px] text-zinc-500 uppercase text-center py-6">Syncing inbox...</p>
-                    ) : inboxThreads.length === 0 ? (
-                      <p className="text-[10px] text-zinc-500 uppercase text-center py-6">No active conversations yet.</p>
-                    ) : (
-                      inboxThreads.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setSelectedInboxThread(t)}
-                          className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
-                            selectedInboxThread?.id === t.id
-                              ? 'bg-fuchsia-950/35 border-fuchsia-500/50 text-white'
-                              : 'bg-zinc-950/60 border-zinc-900 text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          <p className="text-[10.5px] font-black uppercase truncate">{t.name}</p>
-                          <p className="text-[9.5px] text-zinc-500 font-sans truncate mt-0.5">{t.lastMessage}</p>
-                        </button>
-                      ))
-                    )}
-                  </div>
-
-                  {/* Active Thread Pane */}
-                  <div className="flex-1 flex flex-col min-h-0">
-                    {selectedInboxThread ? (
-                      <>
-                        {/* Thread Action Header with One-Tap Send Custom Quote */}
-                        <div className="px-4 py-2.5 bg-zinc-950/90 border-b border-zinc-900 flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] font-black uppercase text-white truncate">
-                            {selectedInboxThread.name}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setQuoteModalTarget({
-                                mode: 'inbox',
-                                clientName: selectedInboxThread.name,
-                                peerId: selectedInboxThread.peerId,
-                              })
-                            }
-                            className="px-2.5 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1 shrink-0"
-                          >
-                            <DollarSign className="w-3 h-3" />
-                            Send Custom Quote
-                          </button>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-                          {(selectedInboxThread.messages || []).map((m: any) => {
-                            const isMe = m.sender_id === userProfile?.id;
-                            const parsedQuote = parseQuoteMessage(m.message);
-                            return (
-                              <div key={m.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                                {parsedQuote ? (
-                                  <QuoteMessageCard
-                                    quote={parsedQuote}
-                                    onAcceptAndFund={handleAcceptAndFundQuote}
-                                  />
-                                ) : (
-                                  <div className={`max-w-[85%] px-3 py-2 rounded-xl text-xs font-sans ${
-                                    isMe
-                                      ? 'bg-fuchsia-600/25 border border-fuchsia-500/40 text-white'
-                                      : 'bg-zinc-900 border border-zinc-800 text-zinc-200'
-                                  }`}>
-                                    <p>{m.message}</p>
-                                  </div>
-                                )}
-                                <span className="text-[8.5px] text-zinc-600 mt-0.5">
-                                  {m.created_at ? formatTimeWithPreference(m.created_at, localePrefs.timeFormat) : ''}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            handleSendInboxReply();
-                          }}
-                          className="p-3 bg-black border-t border-zinc-900 flex gap-2"
-                        >
-                          <input
-                            type="text"
-                            value={inboxReplyText}
-                            onChange={(e) => setInboxReplyText(e.target.value)}
-                            placeholder="Write a reply..."
-                            className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-fuchsia-500 font-sans"
-                          />
-                          <button
-                            type="submit"
-                            disabled={!inboxReplyText.trim() || isSendingInboxReply}
-                            className="px-4 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-40 text-white text-[10px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            Send
-                          </button>
-                        </form>
-                      </>
-                    ) : (
-                      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2">
-                        <MessageSquare className="w-7 h-7 text-zinc-700" />
-                        <p className="text-xs font-bold uppercase text-zinc-400">Your Creative Inbox is ready</p>
-                        <p className="text-[11px] text-zinc-600 font-sans max-w-xs">
-                          Direct client messages from Nexus Social and booking enquiries will appear here.
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                <div className="flex-1 min-h-0 overflow-hidden flex flex-col bg-[#090b0e]">
+                  <InboxTerminal
+                    embedded
+                    scope="creative"
+                    portalRole="creative"
+                    userProfile={userProfile}
+                    triggerNotification={safeTriggerNotification}
+                  />
                 </div>
               )}
             </motion.div>

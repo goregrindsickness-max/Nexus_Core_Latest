@@ -35,6 +35,17 @@ export interface PushStructuredData {
   workspace?: string;
   senderId?: string;
   senderName?: string;
+  senderAvatar?: string;
+  threadId?: string;
+  groupId?: string;
+  groupName?: string;
+  workspaceType?: string;
+  bandId?: string;
+  promoterId?: string;
+  recipientWorkspaceType?: string;
+  recipientEntityId?: string;
+  previewText?: string;
+  messageId?: string;
   [key: string]: any;
 }
 
@@ -66,6 +77,7 @@ export interface DispatchPushResult {
 }
 
 const ANDROID_ALERT_CHANNEL_ID = 'nexus_alerts';
+const ANDROID_BUBBLES_CHANNEL_ID = 'nexus_messages_bubbles';
 
 let fcmCredentialWarningLogged = false;
 let fcmUnavailableForRuntime = false;
@@ -653,12 +665,28 @@ export async function dispatchPushToUsers(
     workspace: structuredData.workspace || 'both',
     senderId: structuredData.senderId,
     senderName: structuredData.senderName,
+    senderAvatar: structuredData.senderAvatar,
+    threadId: structuredData.threadId,
+    groupId: structuredData.groupId,
+    groupName: structuredData.groupName,
+    workspaceType: structuredData.workspaceType,
+    bandId: structuredData.bandId,
+    promoterId: structuredData.promoterId,
+    recipientWorkspaceType: structuredData.recipientWorkspaceType,
+    recipientEntityId: structuredData.recipientEntityId,
+    previewText: structuredData.previewText || cleanBody,
     data: {
       ...structuredData,
+      previewText: structuredData.previewText || cleanBody,
       url: structuredData.route,
     },
     timestamp: Date.now(),
   });
+
+  const isDmOrGroupPush =
+    structuredData.type === 'dm' ||
+    structuredData.category === 'direct_messages' ||
+    Boolean(structuredData.groupId);
 
   const fcmAvailable = initFirebaseAdmin();
   if (!fcmAvailable && dedupedRows.some((r) => r.platform === 'android' || r.platform === 'ios')) {
@@ -673,35 +701,58 @@ export async function dispatchPushToUsers(
           return;
         }
 
-        const fcmMessage: TokenMessage = {
-          token: row.fcm_token,
-          notification: {
-            title: cleanTitle,
-            body: cleanBody,
-          },
-          data: stringifyFcmData(structuredData),
-          android: {
-            priority: 'high',
-            notification: {
-              channelId: ANDROID_ALERT_CHANNEL_ID,
-              sound: 'default',
-              ...(options.tag ? { tag: options.tag } : {}),
-            },
-          },
-          ...(row.platform === 'ios'
+        const fcmDataPayload = stringifyFcmData({
+          ...structuredData,
+          title: cleanTitle,
+          body: cleanBody,
+          previewText: structuredData.previewText || cleanBody,
+          ...(options.tag ? { tag: options.tag } : {}),
+          ...(row.platform === 'android' && isDmOrGroupPush
+            ? { channelId: ANDROID_BUBBLES_CHANNEL_ID, bubbleEligible: 'true' }
+            : { channelId: ANDROID_ALERT_CHANNEL_ID }),
+        });
+
+        // For Android DM/Group messages, send a high-priority DATA-ONLY FCM payload (no top-level
+        // or android.notification block) so Android ALWAYS wakes NexusFirebaseMessagingService.onMessageReceived()
+        // even when backgrounded or killed, allowing MessagingStyle + BubbleMetadata + RemoteInput Direct Reply.
+        const fcmMessage: TokenMessage =
+          row.platform === 'android' && isDmOrGroupPush
             ? {
-                apns: {
-                  headers: { 'apns-priority': '10' },
-                  payload: {
-                    aps: {
-                      sound: 'default',
-                      badge: 1,
-                    },
-                  },
+                token: row.fcm_token,
+                data: fcmDataPayload,
+                android: {
+                  priority: 'high',
                 },
               }
-            : {}),
-        };
+            : {
+                token: row.fcm_token,
+                notification: {
+                  title: cleanTitle,
+                  body: cleanBody,
+                },
+                data: fcmDataPayload,
+                android: {
+                  priority: 'high',
+                  notification: {
+                    channelId: ANDROID_ALERT_CHANNEL_ID,
+                    sound: 'default',
+                    ...(options.tag ? { tag: options.tag } : {}),
+                  },
+                },
+                ...(row.platform === 'ios'
+                  ? {
+                      apns: {
+                        headers: { 'apns-priority': '10' },
+                        payload: {
+                          aps: {
+                            sound: 'default',
+                            badge: 1,
+                          },
+                        },
+                      },
+                    }
+                  : {}),
+              };
 
         try {
           await getMessaging().send(fcmMessage);

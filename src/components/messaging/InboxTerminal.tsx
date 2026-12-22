@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { supabase } from '../../lib/supabase';
 import { markChatAsRead, handleMarkAllAsRead } from '../../lib/chat';
 import { subscribeToUserNexusChats } from '../../lib/nexusChatsRealtime';
@@ -94,6 +95,14 @@ import {
   createClientMsgId,
   createGroupId,
   buildInboxScopeKey,
+  buildWorkspaceContactId,
+  parseWorkspaceContactId,
+  extractDirectUserId,
+  getScopeEntityId,
+  normalizeCanonicalWorkspaceType,
+  formatWorkspaceRoleBadge,
+  doesRowMatchInboxScope,
+  isMessageOutboundForScope,
   encodeGroupMessagePayload,
   encodeMediaMessagePayload,
   encodeRichMessagePayload,
@@ -110,9 +119,23 @@ import {
   writeCachedConversations,
   deriveAudioPeaks,
   resolveInboxDisplayName,
+  sanitizeSafeExternalUrl,
+  InboxWorkspaceType,
 } from '../../utils/groupMessagingUtils';
+import { hasRegisteredWorkspace } from '../../types';
 
 export type { InboxConversation };
+
+function openExternalSafeUrl(rawUrl: string): boolean {
+  const safe = sanitizeSafeExternalUrl(rawUrl);
+  if (!safe || typeof window === 'undefined') return false;
+  if (Capacitor.isNativePlatform()) {
+    window.open(safe, '_system');
+  } else {
+    window.open(safe, '_blank', 'noopener,noreferrer');
+  }
+  return true;
+}
 
 interface ScopedInboxControls {
   threadNicknames: Record<string, string>;
@@ -355,7 +378,7 @@ const InboxConversationRow: React.FC<{
               initials
             )}
           </div>
-          {showPresence && (
+          {showPresence && !chat.isInternalWorkspace && (
             <span
               className={`w-3 h-3 rounded-full border-2 border-[#0c0e13] absolute bottom-0 right-0 transition-colors ${
                 isBlocked ? 'bg-rose-500' : formatted.dotClass
@@ -377,6 +400,17 @@ const InboxConversationRow: React.FC<{
             >
               {displayName}
             </span>
+            {chat.isInternalWorkspace && (
+              <span
+                className={`text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md border shrink-0 ${
+                  resolvedTheme.id === 'amber'
+                    ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                    : 'bg-emerald-500/10 border-[#00ffcc]/30 text-[#00ffcc]'
+                }`}
+              >
+                Internal
+              </span>
+            )}
             {isPinned && <Pin className={`w-3 h-3 shrink-0 ${resolvedTheme.accentIconClass}`} />}
             {isMuted && <VolumeX className="w-3 h-3 text-zinc-500 shrink-0" />}
             {isArchived && <Archive className="w-3 h-3 text-violet-400 shrink-0" />}
@@ -415,15 +449,17 @@ const InboxConversationRow: React.FC<{
         </div>
 
         {/* Clean unboxed secondary metadata line */}
-        {(chat.isGroup || chat.roleBadge || chat.handle || isOnline) && (
+        {(chat.isGroup || chat.roleBadge || chat.handle || isOnline || chat.isInternalWorkspace) && (
           <p className="text-[10px] text-zinc-500 mt-0.5 truncate tracking-wider font-medium">
             {chat.isGroup
               ? `GROUP · ${Math.max(2, chat.members?.length || 2)} members`
-              : `${
-                  chat.handle && chat.handle.toLowerCase() !== displayName.toLowerCase()
-                    ? `${chat.handle} · `
-                    : ''
-                }${(chat.roleBadge || 'Member').toUpperCase()}${isOnline ? ' · Active now' : ''}`}
+              : chat.isInternalWorkspace
+                ? `${(chat.roleBadge || 'WORKSPACE').toUpperCase()} · Your Workspace`
+                : `${
+                    chat.handle && chat.handle.toLowerCase() !== displayName.toLowerCase()
+                      ? `${chat.handle} · `
+                      : ''
+                  }${(chat.roleBadge || 'Member').toUpperCase()}${isOnline ? ' · Active now' : ''}`}
           </p>
         )}
       </div>
@@ -436,7 +472,7 @@ interface InboxTerminalProps {
   userProfile?: any;
   activeBand?: any;
   portalRole?: string;
-  scope?: 'personal' | 'promoter';
+  scope?: InboxWorkspaceType;
   promoterId?: string | null;
   allProfiles?: any[];
   discoverProfiles?: any[];
@@ -454,7 +490,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   userProfile: initialUserProfile,
   activeBand,
   portalRole,
-  scope = 'personal',
+  scope,
   promoterId,
   allProfiles = [],
   discoverProfiles = [],
@@ -496,21 +532,62 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     ]
   );
 
-  // Strict Band vs. Promoter Booking vs. Personal / Industry Pro Workspace Scope
+  // Strict Band vs. Promoter Booking vs. Creative/Label/Venue vs. Personal / Industry Pro Workspace Scope
   const workspaceScope: InboxWorkspaceScope = useMemo(
     () =>
       buildInboxScopeKey(
         portalRole,
         activeBand?.id,
         currentUserId || initialUserProfile?.id,
-        isPromoterScope ? 'promoter' : 'personal',
+        scope || null,
         resolvedPromoterId
       ),
-    [portalRole, activeBand?.id, currentUserId, initialUserProfile?.id, isPromoterScope, resolvedPromoterId]
+    [portalRole, activeBand?.id, currentUserId, initialUserProfile?.id, scope, resolvedPromoterId]
   );
   const workspaceScopeRef = useRef<InboxWorkspaceScope>(workspaceScope);
   workspaceScopeRef.current = workspaceScope;
   const isBandWorkspace = workspaceScope.workspaceType === 'band' && Boolean(workspaceScope.bandId);
+
+  const [myOwnedBands, setMyOwnedBands] = useState<any[]>(() => (activeBand?.id ? [activeBand] : []));
+  const myOwnedBandsRef = useRef<any[]>(myOwnedBands);
+  myOwnedBandsRef.current = myOwnedBands;
+
+  useEffect(() => {
+    const uid = currentUserId || initialUserProfile?.id;
+    if (!uid || !isValidUuid(uid)) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('bands')
+          .select('id, band_name, logo_url, avatar_url, custom_slug, creator_id, owner_id')
+          .or(`creator_id.eq.${uid},owner_id.eq.${uid}`)
+          .limit(30);
+        if (cancelled) return;
+        const rows: any[] = Array.isArray(data) ? [...data] : [];
+        if (
+          activeBand?.id &&
+          !rows.some((b) => String(b.id).toLowerCase() === String(activeBand.id).toLowerCase())
+        ) {
+          rows.unshift(activeBand);
+        }
+        setMyOwnedBands(rows);
+      } catch {
+        if (!cancelled && activeBand?.id) {
+          setMyOwnedBands((prev) =>
+            prev.some((b) => String(b.id).toLowerCase() === String(activeBand.id).toLowerCase())
+              ? prev
+              : [activeBand, ...prev]
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, initialUserProfile?.id, activeBand?.id]);
 
   const [conversations, setConversations] = useState<InboxConversation[]>(() => {
     const bootIds = [initialUserProfile?.id, initialUserProfile?.email].filter(Boolean) as string[];
@@ -518,7 +595,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       portalRole,
       activeBand?.id,
       initialUserProfile?.id,
-      isPromoterScope ? 'promoter' : 'personal',
+      scope || null,
       isPromoterScope
         ? promoterId ||
           initialUserProfile?.promoter_id ||
@@ -713,6 +790,61 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     whoCanReachMe,
   ]);
 
+  // Hydrate persisted moderation state (blocks, restricted_profiles, hidden_conversations) from Supabase
+  useEffect(() => {
+    if (!currentUserId || !isValidUuid(currentUserId)) return;
+    let cancelled = false;
+
+    const hydrateModerationState = async () => {
+      try {
+        const [blocksRes, restrictedRes, hiddenRes] = await Promise.all([
+          supabase.from('blocks').select('blocked_id').eq('blocker_id', currentUserId),
+          supabase.from('restricted_profiles').select('restricted_id').eq('restricting_id', currentUserId),
+          supabase.from('hidden_conversations').select('conversation_id').eq('user_id', currentUserId),
+        ]);
+
+        if (cancelled) return;
+
+        if (!blocksRes.error && Array.isArray(blocksRes.data)) {
+          setBlockedContacts((prev) => {
+            const next = { ...prev };
+            blocksRes.data!.forEach((row: any) => {
+              if (row?.blocked_id) next[String(row.blocked_id)] = true;
+            });
+            return next;
+          });
+        }
+
+        if (!restrictedRes.error && Array.isArray(restrictedRes.data)) {
+          setRestrictedContacts((prev) => {
+            const next = { ...prev };
+            restrictedRes.data!.forEach((row: any) => {
+              if (row?.restricted_id) next[String(row.restricted_id)] = true;
+            });
+            return next;
+          });
+        }
+
+        if (!hiddenRes.error && Array.isArray(hiddenRes.data)) {
+          setArchivedThreads((prev) => {
+            const next = { ...prev };
+            hiddenRes.data!.forEach((row: any) => {
+              if (row?.conversation_id) next[String(row.conversation_id)] = true;
+            });
+            return next;
+          });
+        }
+      } catch (err) {
+        console.warn('[InboxTerminal] Moderation state hydration fallback:', err);
+      }
+    };
+
+    hydrateModerationState();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId]);
+
   const defaultThemeId = isPromoterAccent ? 'venom' : undefined;
   const activeThreadTheme = useMemo(
     () => getThreadTheme((selectedContact ? threadThemes[selectedContact.contactId] : undefined) || defaultThemeId),
@@ -800,15 +932,19 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Active sender identity respects activeBand when posting in band workspace, or promoter brand in promoter portal
-  const myThreadDisplayName = isBandWorkspace
-    ? activeBand?.name ||
-      activeBand?.band_name ||
-      userProfile?.full_name ||
-      userProfile?.name ||
-      'Band'
-    : portalRole === 'promoter'
-      ? userProfile?.promoter_metadata?.brand_name ||
+  // Active sender identity respects exact active workspace (Band, Promoter, Creative, Label, Venue, or Personal)
+  // without leaking the user's personal photo onto a separate workspace entity.
+  const myThreadDisplayName = (() => {
+    if (isBandWorkspace) {
+      return (
+        activeBand?.band_name ||
+        activeBand?.name ||
+        'Band Workspace'
+      );
+    }
+    if (workspaceScope.workspaceType === 'promoter') {
+      return (
+        userProfile?.promoter_metadata?.brand_name ||
         userProfile?.promoter_metadata?.agency_name ||
         userProfile?.promoter_metadata?.business_name ||
         userProfile?.promoter_agency ||
@@ -817,24 +953,85 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         userProfile?.name ||
         userProfile?.console_handle ||
         'Promoter'
-      : userProfile?.display_name ||
+      );
+    }
+    if (workspaceScope.workspaceType === 'creative') {
+      return (
+        userProfile?.creative_name ||
+        userProfile?.creative_metadata?.brand_name ||
+        userProfile?.creative_metadata?.studio_name ||
+        userProfile?.display_name ||
         userProfile?.full_name ||
-        userProfile?.name ||
-        userProfile?.console_handle ||
-        'You';
+        'Creative Workspace'
+      );
+    }
+    if (workspaceScope.workspaceType === 'label') {
+      return (
+        userProfile?.label_company_name ||
+        userProfile?.label_name ||
+        userProfile?.label_metadata?.label_company_name ||
+        userProfile?.label_metadata?.label_name ||
+        userProfile?.label_metadata?.brand_name ||
+        'Record Label'
+      );
+    }
+    if (workspaceScope.workspaceType === 'venue') {
+      return (
+        userProfile?.venue_name ||
+        userProfile?.venue_metadata?.name ||
+        userProfile?.venue_metadata?.brand_name ||
+        'Venue Workspace'
+      );
+    }
+    return (
+      userProfile?.display_name ||
+      userProfile?.full_name ||
+      userProfile?.name ||
+      userProfile?.console_handle ||
+      'You'
+    );
+  })();
 
-  const myThreadAvatar = isBandWorkspace
-    ? activeBand?.logo_url ||
-      activeBand?.avatar_url ||
-      activeBand?.logo ||
-      userProfile?.avatar_url ||
-      userProfile?.avatar ||
-      undefined
-    : userProfile?.promoter_logo ||
+  const myThreadAvatar = (() => {
+    if (isBandWorkspace) {
+      return (
+        activeBand?.logo_url ||
+        activeBand?.avatar_url ||
+        activeBand?.logo ||
+        undefined
+      );
+    }
+    if (workspaceScope.workspaceType === 'promoter') {
+      return (
+        userProfile?.promoter_metadata?.logo_url ||
+        userProfile?.promoter_logo ||
+        undefined
+      );
+    }
+    if (workspaceScope.workspaceType === 'creative') {
+      return (
+        userProfile?.creative_metadata?.logo_url ||
+        userProfile?.creative_logo ||
+        undefined
+      );
+    }
+    if (workspaceScope.workspaceType === 'label') {
+      return (
+        userProfile?.label_metadata?.logo_url ||
+        userProfile?.label_logo ||
+        undefined
+      );
+    }
+    if (workspaceScope.workspaceType === 'venue') {
+      return userProfile?.venue_metadata?.logo_url || undefined;
+    }
+    return (
       userProfile?.avatar_url ||
       userProfile?.avatar ||
       initialUserProfile?.avatar_url ||
-      undefined;
+      undefined
+    );
+  })();
 
   const threadPresenceKey = useMemo(
     () =>
@@ -1152,7 +1349,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     );
 
     conversations.forEach((c) => {
-      if (c.contactId && !c.isGroup) {
+      if (c.contactId && !c.isGroup && !c.isInternalWorkspace) {
         addOrMergeRecipient({
           id: c.contactId,
           name: c.profileName,
@@ -1165,7 +1362,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }
     });
 
-    return recipientsList.sort((a, b) => {
+    const sortedExternal = recipientsList.sort((a, b) => {
       const aHasAvatar = Boolean(a.avatar && a.avatar.trim() !== '');
       const bHasAvatar = Boolean(b.avatar && b.avatar.trim() !== '');
       if (aHasAvatar && !bHasAvatar) return -1;
@@ -1176,7 +1373,212 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       if (!aHasHandle && bHasHandle) return 1;
       return a.name.localeCompare(b.name);
     });
-  }, [realStories, allProfiles, discoverProfiles, conversations, currentUserId, myValidUuids, initialUserProfile?.id, userProfile]);
+
+    // Build "Your Workspaces" picker entries excluding ONLY the exact active (workspaceType, entityId)
+    const ownWorkspaces: ComposerContact[] = [];
+    const effectiveUid =
+      (currentUserId && isValidUuid(currentUserId) ? currentUserId : '') ||
+      (initialUserProfile?.id && isValidUuid(initialUserProfile.id) ? initialUserProfile.id : '') ||
+      (userProfile?.id && isValidUuid(userProfile.id) ? userProfile.id : '') ||
+      myValidUuids.find((u) => isValidUuid(u)) ||
+      '';
+
+    if (effectiveUid) {
+      const prof = userProfile || initialUserProfile || {};
+      const activeCanonicalType = normalizeCanonicalWorkspaceType(workspaceScope.workspaceType);
+      const activeEntityLower = String(getScopeEntityId(workspaceScope) || effectiveUid)
+        .trim()
+        .toLowerCase();
+      const activeCanonicalKey = `${activeCanonicalType}:${activeEntityLower}`;
+      const seenOwnKeys = new Set<string>();
+
+      const pushOwnWorkspace = (entry: {
+        workspaceType: InboxWorkspaceType;
+        entityId?: string | null;
+        name: string;
+        avatar?: string;
+        subtext?: string;
+        bandId?: string | null;
+        promoterId?: string | null;
+      }) => {
+        const normType = normalizeCanonicalWorkspaceType(entry.workspaceType);
+        const resolvedEnt = String(entry.entityId || effectiveUid).trim();
+        if (normType === 'band' && !entry.entityId) return;
+        const candidateKey = `${normType}:${resolvedEnt.toLowerCase()}`;
+        if (candidateKey === activeCanonicalKey || seenOwnKeys.has(candidateKey)) return;
+        seenOwnKeys.add(candidateKey);
+
+        ownWorkspaces.push({
+          id: effectiveUid,
+          selectionKey: buildWorkspaceContactId(normType, resolvedEnt, effectiveUid),
+          name: entry.name.trim() || formatWorkspaceRoleBadge(normType),
+          email: prof?.email,
+          avatar: entry.avatar || undefined,
+          role: formatWorkspaceRoleBadge(normType),
+          subtext: entry.subtext,
+          isOwnWorkspace: true,
+          workspaceType: normType,
+          entityId: resolvedEnt,
+          bandId: normType === 'band' ? resolvedEnt : entry.bandId ?? null,
+          promoterId: normType === 'promoter' ? resolvedEnt : entry.promoterId ?? null,
+        });
+      };
+
+      // 1. Personal / Industry Pro workspace
+      const personalName =
+        prof?.display_name ||
+        prof?.full_name ||
+        prof?.name ||
+        prof?.console_handle ||
+        'Personal Inbox';
+      const personalHandle = prof?.console_handle
+        ? prof.console_handle.startsWith('@')
+          ? prof.console_handle
+          : `@${prof.console_handle}`
+        : undefined;
+      pushOwnWorkspace({
+        workspaceType: 'personal',
+        entityId: effectiveUid,
+        name: personalName,
+        avatar: prof?.avatar_url || prof?.avatar || undefined,
+        subtext: personalHandle || 'Personal Inbox',
+      });
+
+      // 2. Promoter workspace
+      const hasPromoter =
+        hasRegisteredWorkspace(prof, 'promoter') ||
+        Boolean(
+          prof?.promoter_agency ||
+            prof?.promoter_logo ||
+            prof?.promoter_metadata?.brand_name ||
+            prof?.promoter_metadata?.agency_name ||
+            prof?.promoter_metadata?.business_name ||
+            isPromoterScope
+        );
+      if (hasPromoter) {
+        const promEntId =
+          prof?.promoter_id ||
+          prof?.registered_promoter_id ||
+          prof?.promoter_metadata?.id ||
+          effectiveUid;
+        const promName =
+          prof?.promoter_metadata?.brand_name ||
+          prof?.promoter_metadata?.agency_name ||
+          prof?.promoter_metadata?.business_name ||
+          prof?.promoter_agency ||
+          'Promoter Workspace';
+        const promAvatar = prof?.promoter_metadata?.logo_url || prof?.promoter_logo || undefined;
+        pushOwnWorkspace({
+          workspaceType: 'promoter',
+          entityId: promEntId,
+          promoterId: promEntId,
+          name: promName,
+          avatar: promAvatar,
+          subtext: 'Booking & Offers Inbox',
+        });
+      }
+
+      // 3. Owned Band workspaces (all bands owned by user except currently active band)
+      const bandCandidates: any[] = [...(myOwnedBands || [])];
+      if (
+        activeBand?.id &&
+        !bandCandidates.some((b) => String(b.id).toLowerCase() === String(activeBand.id).toLowerCase())
+      ) {
+        bandCandidates.push(activeBand);
+      }
+      bandCandidates.forEach((b) => {
+        if (!b?.id) return;
+        pushOwnWorkspace({
+          workspaceType: 'band',
+          entityId: String(b.id),
+          bandId: String(b.id),
+          name: b.band_name || b.name || 'Band Workspace',
+          avatar: b.logo_url || b.avatar_url || b.logo || undefined,
+          subtext: 'Band Workspace',
+        });
+      });
+
+      // 4. Creative workspace
+      const hasCreative =
+        hasRegisteredWorkspace(prof, 'creative') ||
+        Boolean(
+          prof?.creative_name ||
+            prof?.creative_logo ||
+            prof?.creative_metadata?.brand_name ||
+            prof?.creative_metadata?.studio_name ||
+            workspaceScope.workspaceType === 'creative'
+        );
+      if (hasCreative) {
+        pushOwnWorkspace({
+          workspaceType: 'creative',
+          entityId: effectiveUid,
+          name:
+            prof?.creative_name ||
+            prof?.creative_metadata?.brand_name ||
+            prof?.creative_metadata?.studio_name ||
+            'Creative Studio',
+          avatar: prof?.creative_metadata?.logo_url || prof?.creative_logo || undefined,
+          subtext: 'Creative Workspace',
+        });
+      }
+
+      // 5. Record Label workspace
+      const hasLabel =
+        hasRegisteredWorkspace(prof, 'label') || workspaceScope.workspaceType === 'label';
+      if (hasLabel) {
+        pushOwnWorkspace({
+          workspaceType: 'label',
+          entityId: effectiveUid,
+          name:
+            prof?.label_company_name ||
+            prof?.label_name ||
+            prof?.label_metadata?.label_company_name ||
+            prof?.label_metadata?.label_name ||
+            prof?.label_metadata?.brand_name ||
+            'Record Label',
+          avatar: prof?.label_metadata?.logo_url || prof?.label_logo || undefined,
+          subtext: 'Label Workspace',
+        });
+      }
+
+      // 6. Venue workspace
+      const hasVenue =
+        hasRegisteredWorkspace(prof, 'venue') ||
+        Boolean(
+          prof?.venue_name ||
+            prof?.venue_metadata?.name ||
+            workspaceScope.workspaceType === 'venue'
+        );
+      if (hasVenue) {
+        pushOwnWorkspace({
+          workspaceType: 'venue',
+          entityId: effectiveUid,
+          name:
+            prof?.venue_name ||
+            prof?.venue_metadata?.name ||
+            prof?.venue_metadata?.brand_name ||
+            'Venue Workspace',
+          avatar: prof?.venue_metadata?.logo_url || undefined,
+          subtext: 'Venue Workspace',
+        });
+      }
+    }
+
+    return [...ownWorkspaces, ...sortedExternal];
+  }, [
+    realStories,
+    allProfiles,
+    discoverProfiles,
+    conversations,
+    currentUserId,
+    myValidUuids,
+    initialUserProfile,
+    userProfile,
+    workspaceScope,
+    myOwnedBands,
+    activeBand,
+    isPromoterScope,
+  ]);
 
   const orderedSceneNotes = useMemo(() => {
     const storyMap = new Map<string, any>();
@@ -1188,6 +1590,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
     const mergedList: any[] = [...realStories];
     availableRecipientProfiles.forEach((p) => {
+      if (p.isOwnWorkspace) return;
       const key = (p.name || p.handle || '').toLowerCase();
       if (key && !storyMap.has(key)) {
         mergedList.push({
@@ -1403,11 +1806,102 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         (allProfilesRef.current || []).forEach(registerProfile);
         (discoverProfilesRef.current || []).forEach(registerProfile);
 
+        // Register current user's own workspace metadata & owned bands so cross-workspace
+        // conversations resolve exact brand names and logos without personal-avatar bleed.
+        const selfProf = userProfileRef.current || initialUserProfileRef.current;
+        if (selfProf) {
+          registerProfile(selfProf);
+          const selfUid = String(uid || selfProf.id || '').trim();
+          if (selfUid) {
+            const selfUidLower = selfUid.toLowerCase();
+            profileMap.set(`personal:${selfUidLower}`, selfProf);
+            const promEntId = String(
+              selfProf?.promoter_id ||
+                selfProf?.registered_promoter_id ||
+                selfProf?.promoter_metadata?.id ||
+                selfUid
+            ).trim();
+            const promMeta = {
+              id: promEntId,
+              display_name:
+                selfProf?.promoter_metadata?.brand_name ||
+                selfProf?.promoter_metadata?.agency_name ||
+                selfProf?.promoter_metadata?.business_name ||
+                selfProf?.promoter_agency ||
+                'Promoter Workspace',
+              logo_url: selfProf?.promoter_metadata?.logo_url || selfProf?.promoter_logo || undefined,
+              promoter_metadata: selfProf?.promoter_metadata,
+            };
+            profileMap.set(`promoter:${selfUidLower}`, promMeta);
+            profileMap.set(`promoter:${promEntId.toLowerCase()}`, promMeta);
+
+            profileMap.set(`creative:${selfUidLower}`, {
+              id: selfUid,
+              display_name:
+                selfProf?.creative_name ||
+                selfProf?.creative_metadata?.brand_name ||
+                selfProf?.creative_metadata?.studio_name ||
+                'Creative Studio',
+              logo_url: selfProf?.creative_metadata?.logo_url || selfProf?.creative_logo || undefined,
+              creative_metadata: selfProf?.creative_metadata,
+            });
+
+            profileMap.set(`label:${selfUidLower}`, {
+              id: selfUid,
+              display_name:
+                selfProf?.label_company_name ||
+                selfProf?.label_name ||
+                selfProf?.label_metadata?.label_company_name ||
+                selfProf?.label_metadata?.label_name ||
+                selfProf?.label_metadata?.brand_name ||
+                'Record Label',
+              logo_url: selfProf?.label_metadata?.logo_url || selfProf?.label_logo || undefined,
+              label_metadata: selfProf?.label_metadata,
+            });
+
+            profileMap.set(`venue:${selfUidLower}`, {
+              id: selfUid,
+              display_name:
+                selfProf?.venue_name ||
+                selfProf?.venue_metadata?.name ||
+                selfProf?.venue_metadata?.brand_name ||
+                'Venue Workspace',
+              logo_url: selfProf?.venue_metadata?.logo_url || undefined,
+              venue_metadata: selfProf?.venue_metadata,
+            });
+          }
+        }
+        (myOwnedBandsRef.current || []).forEach((b: any) => {
+          if (!b?.id) return;
+          const bIdLower = String(b.id).toLowerCase();
+          const bandMeta = {
+            id: b.id,
+            band_name: b.band_name || b.name,
+            name: b.band_name || b.name,
+            logo_url: b.logo_url || b.avatar_url || b.logo || undefined,
+            avatar_url: b.logo_url || b.avatar_url || b.logo || undefined,
+            account_type: 'BAND',
+          };
+          profileMap.set(`band:${bIdLower}`, bandMeta);
+          if (!profileMap.has(bIdLower)) {
+            profileMap.set(bIdLower, bandMeta);
+          }
+        });
+
         const missingIds = new Set<string>();
+        const missingBandScopeIds = new Set<string>();
         const myLowerSet = new Set(allIdentifiers.map((id) => id.toLowerCase()));
 
         messages.forEach((msg: any) => {
           const parsed = parseChatMessagePayload(msg);
+          [parsed.senderBandId, parsed.recipientBandId, parsed.bandId].forEach((bId) => {
+            if (bId && isValidUuid(String(bId))) {
+              const lower = String(bId).toLowerCase();
+              if (!profileMap.has(`band:${lower}`)) {
+                missingBandScopeIds.add(String(bId));
+              }
+            }
+          });
           if (parsed.group) {
             (parsed.group.members || []).forEach((m) => {
               if (m?.id && !profileMap.has(String(m.id).toLowerCase())) {
@@ -1435,28 +1929,35 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           (extraProfiles || []).forEach(registerProfile);
 
           // Fallback to bands table when a DM partner ID corresponds to a band record
-          const unresolvedBandIds = missingUuidArr.filter(
-            (id) => !profileMap.has(id) && !profileMap.has(id.toLowerCase())
-          );
-          if (unresolvedBandIds.length > 0) {
-            try {
-              const { data: bandRows } = await supabase
-                .from('bands')
-                .select('id, creator_id, band_name, logo_url, avatar_url, custom_slug')
-                .in('id', unresolvedBandIds.slice(0, 40));
-              (bandRows || []).forEach((b: any) => {
-                if (!b?.id) return;
-                registerProfile({
-                  id: b.id,
-                  band_name: b.band_name,
-                  full_name: b.band_name,
-                  console_handle: b.custom_slug || undefined,
-                  avatar_url: b.logo_url || b.avatar_url || undefined,
-                  account_type: 'BAND',
-                });
-              });
-            } catch (_) {}
-          }
+          missingUuidArr.forEach((id) => {
+            if (!profileMap.has(id) && !profileMap.has(id.toLowerCase())) {
+              missingBandScopeIds.add(id);
+            }
+          });
+        }
+
+        const unresolvedBandIds = Array.from(missingBandScopeIds).slice(0, 40);
+        if (unresolvedBandIds.length > 0) {
+          try {
+            const { data: bandRows } = await supabase
+              .from('bands')
+              .select('id, creator_id, band_name, logo_url, avatar_url, custom_slug')
+              .in('id', unresolvedBandIds);
+            (bandRows || []).forEach((b: any) => {
+              if (!b?.id) return;
+              const bMeta = {
+                id: b.id,
+                band_name: b.band_name,
+                full_name: b.band_name,
+                console_handle: b.custom_slug || undefined,
+                logo_url: b.logo_url || b.avatar_url || undefined,
+                avatar_url: b.logo_url || b.avatar_url || undefined,
+                account_type: 'BAND',
+              };
+              profileMap.set(`band:${String(b.id).toLowerCase()}`, bMeta);
+              registerProfile(bMeta);
+            });
+          } catch (_) {}
         }
 
         const aggregated = aggregateInboxConversations(
@@ -1638,17 +2139,18 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             }
           }
         } else {
-          const cid = targetConv.contactId;
+          const threadContactId = targetConv.contactId;
+          const queryCid = extractDirectUserId(targetConv);
           const queryPairs: string[] = [];
           activeUuids.forEach((myId) => {
-            if (isValidUuid(myId) && isValidUuid(cid)) {
-              queryPairs.push(`and(sender_id.eq.${myId},receiver_id.eq.${cid})`);
-              queryPairs.push(`and(sender_id.eq.${cid},receiver_id.eq.${myId})`);
-              queryPairs.push(`and(sender_id.eq.${myId},recipient_id.eq.${cid})`);
-              queryPairs.push(`and(sender_id.eq.${cid},recipient_id.eq.${myId})`);
-            } else {
-              queryPairs.push(`and(sender_id.eq.${myId},receiver_id.eq.${cid})`);
-              queryPairs.push(`and(sender_id.eq.${cid},receiver_id.eq.${myId})`);
+            if (isValidUuid(myId) && isValidUuid(queryCid)) {
+              queryPairs.push(`and(sender_id.eq.${myId},receiver_id.eq.${queryCid})`);
+              queryPairs.push(`and(sender_id.eq.${queryCid},receiver_id.eq.${myId})`);
+              queryPairs.push(`and(sender_id.eq.${myId},recipient_id.eq.${queryCid})`);
+              queryPairs.push(`and(sender_id.eq.${queryCid},recipient_id.eq.${myId})`);
+            } else if (queryCid) {
+              queryPairs.push(`and(sender_id.eq.${myId},receiver_id.eq.${queryCid})`);
+              queryPairs.push(`and(sender_id.eq.${queryCid},receiver_id.eq.${myId})`);
             }
           });
 
@@ -1669,7 +2171,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 `receiver_id.eq.${myId}`,
                 `recipient_id.eq.${myId}`,
               ])
-              .concat([`sender_id.eq.${cid}`, `receiver_id.eq.${cid}`, `recipient_id.eq.${cid}`])
+              .concat(
+                queryCid
+                  ? [`sender_id.eq.${queryCid}`, `receiver_id.eq.${queryCid}`, `recipient_id.eq.${queryCid}`]
+                  : []
+              )
               .join(',');
             const { data: fallbackData } = await supabase
               .from('nexus_chats')
@@ -1682,7 +2188,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           }
 
           const timeline = buildThreadTimeline(rawRows, {
-            contactId: cid,
+            contactId: threadContactId,
             myIds: allIdentifiers,
             scope: activeScope,
           });
@@ -1692,12 +2198,36 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           });
 
           const persistedReactions = extractPersistedReactions(rawRows, {
-            contactId: cid,
+            contactId: threadContactId,
             myIds: allIdentifiers,
             scope: activeScope,
           });
           if (Object.keys(persistedReactions).length > 0) {
             setMessageReactions((prev) => ({ ...prev, ...persistedReactions }));
+          }
+
+          // Mark only inbound unread rows for this specific cross-workspace thread as read
+          if (
+            globalReadReceiptsRef.current &&
+            (targetConv.isInternalWorkspace || threadContactId.startsWith('ws::'))
+          ) {
+            const myLower = new Set(allIdentifiers.map((id) => id.toLowerCase()));
+            const unreadWsIds = timeline
+              .filter(
+                (m) =>
+                  !isMessageOutboundForScope(m.raw || m, m, myLower, activeScope) &&
+                  m.raw?.id &&
+                  (m.raw.is_read === false || m.raw.is_read === null)
+              )
+              .map((m) => String(m.raw.id));
+            if (unreadWsIds.length > 0) {
+              await markChatAsRead(threadContactId, uid || currentUserId || undefined, {
+                scopeKey: activeScope.scopeKey,
+                userEmail: userProfileRef.current?.email,
+                messageIds: unreadWsIds,
+              });
+              invalidateSupabaseQueryCache('nexus_chats:user:');
+            }
           }
         }
 
@@ -1943,14 +2473,19 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             fetchThreadMessages(currentOpen);
           }
         } else if (!parsed.group) {
-          const activePartnerId = currentOpen.contactId;
+          if (!doesRowMatchInboxScope(incomingMessage, workspaceScopeRef.current)) return;
+          const activePartnerUserId = extractDirectUserId(currentOpen);
           if (
-            activePartnerId &&
-            (incomingMessage.sender_id === activePartnerId ||
-              incomingMessage.receiver_id === activePartnerId ||
-              incomingMessage.recipient_id === activePartnerId)
+            activePartnerUserId &&
+            (incomingMessage.sender_id === activePartnerUserId ||
+              incomingMessage.receiver_id === activePartnerUserId ||
+              incomingMessage.recipient_id === activePartnerUserId)
           ) {
-            if (incomingMessage.sender_id === activePartnerId && globalReadReceiptsRef.current) {
+            if (
+              !currentOpen.isInternalWorkspace &&
+              incomingMessage.sender_id === activePartnerUserId &&
+              globalReadReceiptsRef.current
+            ) {
               markChatAsRead(incomingMessage.sender_id, currentUserIdRef.current || undefined, {
                 scopeKey: workspaceScopeRef.current.scopeKey,
                 userEmail: userProfileRef.current?.email,
@@ -2000,7 +2535,12 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         new CustomEvent('nexus_chat_read', { detail: { chatId: chat.contactId } })
       );
 
-      if (!chat.isGroup && globalReadReceiptsRef.current) {
+      if (
+        !chat.isGroup &&
+        !chat.isInternalWorkspace &&
+        !chat.contactId.startsWith('ws::') &&
+        globalReadReceiptsRef.current
+      ) {
         await markChatAsRead(chat.contactId, currentUserId || undefined, {
           scopeKey: workspaceScopeRef.current.scopeKey,
           userEmail: userProfileRef.current?.email,
@@ -2040,11 +2580,23 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     };
   }, [selectedContact?.contactId, onActiveThreadChange]);
 
+  const lastOpenThreadEventRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+
   const openThreadByDetail = useCallback(
     (detail: any) => {
       const rawContactId = detail?.groupId || detail?.profile_id || detail?.senderId || detail?.id;
       if (!rawContactId) return;
       const contactId = String(rawContactId).trim();
+      const dedupeKey = `${contactId.toLowerCase()}::${String(detail?.recipientWorkspaceType || detail?.targetWorkspaceType || detail?.workspaceType || '').toLowerCase()}`;
+      const now = Date.now();
+      if (
+        lastOpenThreadEventRef.current.key === dedupeKey &&
+        now - lastOpenThreadEventRef.current.ts < 150
+      ) {
+        return;
+      }
+      lastOpenThreadEventRef.current = { key: dedupeKey, ts: now };
+
       const rawName = String(detail.name || detail.username || detail.senderName || 'Contact')
         .replace(/^💬\s*Direct Message from\s+/i, '')
         .replace(/^💬\s*New Direct Message/i, '')
@@ -2060,8 +2612,14 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       if (matched) {
         handleSelectContact(matched);
       } else {
+        const wsParsed = parseWorkspaceContactId(contactId);
+        const targetWorkspaceType =
+          detail.recipientWorkspaceType || detail.targetWorkspaceType || wsParsed?.workspaceType;
+        const targetEntityId =
+          detail.recipientEntityId ?? detail.targetEntityId ?? wsParsed?.entityId ?? null;
         const newContact: InboxConversation = {
           contactId,
+          recipientUserId: detail.recipientUserId || wsParsed?.userId || (isGroupThread ? undefined : contactId),
           profileName,
           avatarUrl,
           lastMessage: '',
@@ -2071,7 +2629,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           isGroup: isGroupThread,
           groupId: isGroupThread ? contactId : undefined,
           groupName: isGroupThread ? profileName : undefined,
-          roleBadge: (detail.role || detail.role_badge || (isGroupThread ? 'GROUP' : 'USER')).toUpperCase(),
+          members: Array.isArray(detail.members) ? detail.members : undefined,
+          workspaceType: detail.workspaceType || detail.senderWorkspaceType || undefined,
+          bandId: detail.bandId ?? detail.senderBandId ?? null,
+          promoterId: detail.promoterId ?? detail.senderPromoterId ?? null,
+          targetWorkspaceType,
+          targetEntityId,
+          targetBandId: detail.recipientBandId ?? detail.targetBandId ?? (targetWorkspaceType === 'band' ? targetEntityId : null),
+          targetPromoterId: detail.recipientPromoterId ?? detail.targetPromoterId ?? (targetWorkspaceType === 'promoter' ? targetEntityId : null),
+          isInternalWorkspace: Boolean(detail.isInternalWorkspace || wsParsed),
+          roleBadge: (detail.role || detail.role_badge || (isGroupThread ? 'GROUP' : targetWorkspaceType || 'USER')).toUpperCase(),
         };
         setConversations((prev) => {
           if (
@@ -2317,6 +2884,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               senderName: senderDisplayName,
               senderAvatar,
               bandId: activeScope.bandId,
+              promoterId: activeScope.promoterId,
               workspaceType: activeScope.workspaceType,
             }),
           });
@@ -2404,13 +2972,54 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     [currentUserId, resolveCurrentUser, userProfile, isBandWorkspace, activeBand]
   );
 
-  // Composer Handlers (1-on-1 & Group)
+  // Composer Handlers (1-on-1, Cross-Workspace & Group)
   const handleStartNewMessageWithContact = (contact: ComposerContact) => {
+    if (contact.isOwnWorkspace && contact.workspaceType) {
+      const wsContactId = buildWorkspaceContactId(
+        contact.workspaceType,
+        contact.entityId,
+        contact.id
+      );
+      const existingWs = conversations.find(
+        (c) => !c.isGroup && c.contactId.toLowerCase() === wsContactId.toLowerCase()
+      );
+      if (existingWs) {
+        handleSelectContact(existingWs);
+      } else {
+        const newWsConv: InboxConversation = {
+          contactId: wsContactId,
+          recipientUserId: contact.id,
+          email: contact.email,
+          profileName: contact.name,
+          avatarUrl: contact.avatar,
+          lastMessage: '',
+          timestamp: new Date().toISOString(),
+          isRead: true,
+          unreadCount: 0,
+          roleBadge: contact.role || formatWorkspaceRoleBadge(contact.workspaceType),
+          isGroup: false,
+          workspaceType: workspaceScope.workspaceType,
+          bandId: workspaceScope.bandId ?? null,
+          promoterId: workspaceScope.promoterId ?? null,
+          targetWorkspaceType: contact.workspaceType,
+          targetEntityId: contact.entityId ?? contact.id,
+          targetBandId: contact.bandId ?? (contact.workspaceType === 'band' ? contact.entityId ?? null : null),
+          targetPromoterId:
+            contact.promoterId ?? (contact.workspaceType === 'promoter' ? contact.entityId ?? contact.id : null),
+          isInternalWorkspace: true,
+        };
+        setConversations((prev) => [newWsConv, ...prev]);
+        handleSelectContact(newWsConv);
+      }
+      setIsNewMessageModalOpen(false);
+      return;
+    }
+
     const contactNormId = String(contact.id || '').replace(/^real-p-/, '').toLowerCase().trim();
     const contactNormName = String(contact.name || '').toLowerCase().trim();
 
     const existing = conversations.find((c) => {
-      if (c.isGroup) return false;
+      if (c.isGroup || c.isInternalWorkspace) return false;
       const cNormId = String(c.contactId || '').replace(/^real-p-/, '').toLowerCase().trim();
       const cNormName = String(c.profileName || '').toLowerCase().trim();
       return (
@@ -2424,6 +3033,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     } else {
       const newConv: InboxConversation = {
         contactId: contact.id,
+        recipientUserId: contact.id,
         email: contact.email,
         profileName: contact.name,
         avatarUrl: contact.avatar,
@@ -2566,14 +3176,39 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       const nowIso = new Date().toISOString();
       const senderDisplayName = myThreadDisplayName;
       const senderAvatar = myThreadAvatar;
+      const actualRecipientId = extractDirectUserId(contact);
+      const parsedWsContact = parseWorkspaceContactId(contact.contactId);
+      const senderWorkspaceType = activeScope.workspaceType;
+      const senderEntityId = getScopeEntityId(activeScope) || myUid;
+      const targetWorkspaceType = contact.targetWorkspaceType || parsedWsContact?.workspaceType;
+      const targetEntityId =
+        contact.targetEntityId ??
+        parsedWsContact?.entityId ??
+        (targetWorkspaceType ? actualRecipientId : null);
+      const targetBandId =
+        contact.targetBandId ?? (targetWorkspaceType === 'band' ? targetEntityId : null);
+      const targetPromoterId =
+        contact.targetPromoterId ?? (targetWorkspaceType === 'promoter' ? targetEntityId : null);
+      const isSameUserTarget =
+        Boolean(actualRecipientId && myUid) &&
+        actualRecipientId.toLowerCase() === myUid.toLowerCase();
+      const hasDualScope = Boolean(
+        contact.isInternalWorkspace ||
+          parsedWsContact ||
+          targetWorkspaceType ||
+          targetEntityId ||
+          targetBandId ||
+          targetPromoterId
+      );
+
       const isRichPayload = Boolean(
         replyRef ||
           opts.audioCard ||
           opts.offerCard ||
           sentAttachment ||
           opts.reactionUpdate ||
-          activeScope.workspaceType === 'band' ||
-          activeScope.workspaceType === 'promoter'
+          hasDualScope ||
+          activeScope.workspaceType !== 'personal'
       );
 
       const previewSummary =
@@ -2594,8 +3229,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         const optimisticMsg: HydratedThreadMessage = {
           id: tempId,
           sender_id: myUid,
-          receiver_id: contact.contactId,
-          recipient_id: contact.contactId,
+          receiver_id: actualRecipientId,
+          recipient_id: actualRecipientId,
           created_at: nowIso,
           is_read: false,
           textContent: trimmed,
@@ -2606,6 +3241,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           offerCard: opts.offerCard,
           bandId: activeScope.bandId,
           workspaceType: activeScope.workspaceType,
+          senderWorkspaceType,
+          senderEntityId,
+          senderBandId: activeScope.bandId ?? null,
+          senderPromoterId: activeScope.promoterId ?? null,
+          recipientWorkspaceType: targetWorkspaceType,
+          recipientEntityId: targetEntityId,
+          recipientBandId: targetBandId,
+          recipientPromoterId: targetPromoterId,
+          recipientName: contact.profileName,
+          recipientAvatar: contact.avatarUrl,
           senderName: senderDisplayName,
           senderAvatar,
           deliveryStatus: 'sending',
@@ -2618,7 +3263,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             offerCard: opts.offerCard,
           },
           isSystemEvent: false,
-          raw: { id: tempId, sender_id: myUid, created_at: nowIso },
+          raw: {
+            id: tempId,
+            sender_id: myUid,
+            receiver_id: actualRecipientId,
+            recipient_id: actualRecipientId,
+            created_at: nowIso,
+          },
         };
 
         setThreadMessages((prev) =>
@@ -2643,7 +3294,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }
 
       const recipientEmail =
-        contact.email || (contact.contactId.includes('@') ? contact.contactId : undefined);
+        contact.email || (actualRecipientId.includes('@') ? actualRecipientId : undefined);
 
       const encodedRich = isRichPayload
         ? encodeRichMessagePayload({
@@ -2659,7 +3310,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             bandId: activeScope.bandId,
             promoterId: activeScope.promoterId,
             threadType:
-              activeScope.workspaceType === 'promoter'
+              activeScope.workspaceType === 'promoter' || targetWorkspaceType === 'promoter'
                 ? opts.offerCard
                   ? 'offer'
                   : 'booking'
@@ -2667,12 +3318,26 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             workspaceType: activeScope.workspaceType,
             senderName: senderDisplayName,
             senderAvatar,
+            senderWorkspaceType,
+            senderEntityId,
+            senderBandId: activeScope.bandId ?? null,
+            senderPromoterId: activeScope.promoterId ?? null,
+            ...(hasDualScope
+              ? {
+                  recipientWorkspaceType: targetWorkspaceType,
+                  recipientEntityId: targetEntityId,
+                  recipientBandId: targetBandId,
+                  recipientPromoterId: targetPromoterId,
+                  recipientName: contact.profileName,
+                  recipientAvatar: contact.avatarUrl,
+                }
+              : {}),
           })
         : null;
 
       let serverDispatched = false;
       let dispatchErrorMsg = '';
-      if (contact.contactId && contact.contactId !== myUid) {
+      if (actualRecipientId && (!isSameUserTarget || hasDualScope)) {
         try {
           const accessToken = await getSupabaseAccessToken();
           if (accessToken) {
@@ -2680,7 +3345,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                recipientId: contact.contactId,
+                recipientId: actualRecipientId,
                 recipientEmail,
                 message: encodedRich || trimmed || 'Sent an attachment',
                 mediaUrl: isRichPayload ? undefined : sentMediaUrl,
@@ -2691,12 +3356,26 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 bandId: activeScope.bandId,
                 promoterId: activeScope.promoterId,
                 threadType:
-                  activeScope.workspaceType === 'promoter'
+                  activeScope.workspaceType === 'promoter' || targetWorkspaceType === 'promoter'
                     ? opts.offerCard
                       ? 'offer'
                       : 'booking'
                     : undefined,
                 workspaceType: activeScope.workspaceType,
+                senderWorkspaceType,
+                senderEntityId,
+                senderBandId: activeScope.bandId ?? null,
+                senderPromoterId: activeScope.promoterId ?? null,
+                ...(hasDualScope
+                  ? {
+                      recipientWorkspaceType: targetWorkspaceType,
+                      recipientEntityId: targetEntityId,
+                      recipientBandId: targetBandId,
+                      recipientPromoterId: targetPromoterId,
+                      recipientName: contact.profileName,
+                      recipientAvatar: contact.avatarUrl,
+                    }
+                  : {}),
               }),
             });
             if (apiRes.ok) {
@@ -2737,8 +3416,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           .insert([
             {
               sender_id: myUid,
-              receiver_id: contact.contactId,
-              recipient_id: contact.contactId,
+              receiver_id: actualRecipientId,
+              recipient_id: actualRecipientId,
               message: dbMessageBody,
               content: dbMessageBody,
               is_read: false,
@@ -2765,9 +3444,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             }
           }
 
-          if (!isSilentReaction && contact.contactId && contact.contactId !== myUid) {
+          if (!isSilentReaction && actualRecipientId && !isSameUserTarget) {
             const previewBody = previewSummary.substring(0, 120);
-            if (isValidUuid(contact.contactId)) {
+            if (isValidUuid(actualRecipientId)) {
               try {
                 const newNotifId =
                   typeof crypto !== 'undefined' && crypto.randomUUID
@@ -2776,7 +3455,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 await supabase.from('nexus_notifications').insert([
                   {
                     id: newNotifId,
-                    user_id: contact.contactId,
+                    user_id: actualRecipientId,
                     actor_id: isValidUuid(myUid) ? myUid : null,
                     title: '💬 NEW MESSAGE',
                     message: `New message from ${senderDisplayName}: "${previewBody.substring(0, 60)}"`,
@@ -2791,7 +3470,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
             pushManager
               .sendPushToServer({
-                userId: contact.contactId,
+                userId: actualRecipientId,
                 userEmail: recipientEmail,
                 excludeUserId: myUid,
                 excludeUserEmail: userProfile?.email,
@@ -3027,6 +3706,128 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     );
   };
 
+  const persistBlockToggle = async (contactId: string, contactName: string, nextBlocked: boolean) => {
+    setBlockedContacts((prev) => ({ ...prev, [contactId]: nextBlocked }));
+    if (currentUserId && isValidUuid(currentUserId) && isValidUuid(contactId)) {
+      try {
+        if (nextBlocked) {
+          const { error } = await supabase
+            .from('blocks')
+            .upsert({ blocker_id: currentUserId, blocked_id: contactId }, { onConflict: 'blocker_id,blocked_id' });
+          if (error) {
+            const { error: insertErr } = await supabase
+              .from('blocks')
+              .insert({ blocker_id: currentUserId, blocked_id: contactId });
+            if (insertErr && !String(insertErr.message || '').toLowerCase().includes('duplicate')) {
+              console.warn('[InboxTerminal] Block persist notice:', insertErr.message);
+            }
+          }
+        } else {
+          const { error } = await supabase
+            .from('blocks')
+            .delete()
+            .eq('blocker_id', currentUserId)
+            .eq('blocked_id', contactId);
+          if (error) console.warn('[InboxTerminal] Unblock persist notice:', error.message);
+        }
+      } catch (err) {
+        console.warn('[InboxTerminal] Block persistence fallback to scopedStorage:', err);
+      }
+    }
+    setToastMessage(nextBlocked ? `Blocked ${contactName}` : `Unblocked ${contactName}`);
+  };
+
+  const persistRestrictToggle = async (contactId: string, contactName: string, nextRestricted: boolean) => {
+    setRestrictedContacts((prev) => ({ ...prev, [contactId]: nextRestricted }));
+    if (currentUserId && isValidUuid(currentUserId) && isValidUuid(contactId)) {
+      try {
+        if (nextRestricted) {
+          const { error } = await supabase
+            .from('restricted_profiles')
+            .upsert({ restricting_id: currentUserId, restricted_id: contactId }, { onConflict: 'restricting_id,restricted_id' });
+          if (error) {
+            const { error: insertErr } = await supabase
+              .from('restricted_profiles')
+              .insert({ restricting_id: currentUserId, restricted_id: contactId });
+            if (insertErr && !String(insertErr.message || '').toLowerCase().includes('duplicate')) {
+              console.warn('[InboxTerminal] Restrict persist notice:', insertErr.message);
+            }
+          }
+        } else {
+          const { error } = await supabase
+            .from('restricted_profiles')
+            .delete()
+            .eq('restricting_id', currentUserId)
+            .eq('restricted_id', contactId);
+          if (error) console.warn('[InboxTerminal] Unrestrict persist notice:', error.message);
+        }
+      } catch (err) {
+        console.warn('[InboxTerminal] Restrict persistence fallback to scopedStorage:', err);
+      }
+    }
+    setToastMessage(
+      nextRestricted ? `Restricted ${contactName}` : `Removed restriction for ${contactName}`
+    );
+  };
+
+  const persistArchiveToggle = async (contactId: string, contactName: string, nextArchived: boolean) => {
+    setArchivedThreads((prev) => ({ ...prev, [contactId]: nextArchived }));
+    if (currentUserId && isValidUuid(currentUserId) && contactId) {
+      try {
+        if (nextArchived) {
+          const { error } = await supabase
+            .from('hidden_conversations')
+            .upsert(
+              { user_id: currentUserId, conversation_id: contactId },
+              { onConflict: 'user_id,conversation_id' }
+            );
+          if (error) {
+            const { error: insertErr } = await supabase
+              .from('hidden_conversations')
+              .insert({ user_id: currentUserId, conversation_id: contactId });
+            if (insertErr && !String(insertErr.message || '').toLowerCase().includes('duplicate')) {
+              console.warn('[InboxTerminal] Archive persist notice:', insertErr.message);
+            }
+          }
+        } else {
+          const { error } = await supabase
+            .from('hidden_conversations')
+            .delete()
+            .eq('user_id', currentUserId)
+            .eq('conversation_id', contactId);
+          if (error) console.warn('[InboxTerminal] Unarchive persist notice:', error.message);
+        }
+      } catch (err) {
+        console.warn('[InboxTerminal] Archive persistence fallback to scopedStorage:', err);
+      }
+    }
+    setToastMessage(
+      nextArchived
+        ? `Archived conversation with ${contactName}`
+        : `Moved ${contactName} back to Inbox`
+    );
+    if (nextArchived) {
+      setSelectedContact(null);
+      setShowThreadSettings(false);
+    }
+  };
+
+  const persistMuteToggle = async (contactId: string, contactName: string, nextMuted: boolean) => {
+    setMutedThreads((prev) => ({ ...prev, [contactId]: nextMuted }));
+    if (currentUserId && isValidUuid(currentUserId) && contactId) {
+      try {
+        await supabase
+          .from('conversation_participants')
+          .update({ is_muted: nextMuted })
+          .eq('user_id', currentUserId)
+          .eq('conversation_id', contactId);
+      } catch (_) {
+        // scopedStorage persistence already handles mute state fallback
+      }
+    }
+    setToastMessage(nextMuted ? `Muted ${contactName}` : `Unmuted ${contactName}`);
+  };
+
   const handleReportThread = async (reason: string, details: string) => {
     if (!selectedContact) return;
     try {
@@ -3038,22 +3839,31 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           details
         );
       } else {
-        window.dispatchEvent(
-          new CustomEvent('nexus_report_submitted', {
-            detail: {
-              targetId: selectedContact.contactId,
-              reason,
-              type: selectedContact.isGroup ? 'group_thread' : 'user',
-              details,
-            },
-          })
-        );
+        if (!currentUserId || !isValidUuid(currentUserId)) {
+          throw new Error('Sign in required to submit a report.');
+        }
+        const { error } = await supabase.from('message_reports').insert({
+          reporter_id: currentUserId,
+          reported_user_id: !selectedContact.isGroup && isValidUuid(selectedContact.contactId)
+            ? selectedContact.contactId
+            : null,
+          conversation_id: selectedContact.contactId,
+          reason,
+          details: details || null,
+          status: 'open',
+        });
+        if (error) {
+          throw error;
+        }
       }
       const msg = `Report submitted for ${selectedContact.profileName}. Our moderation team will review it.`;
       setToastMessage(msg);
       triggerNotification?.(msg);
-    } catch {
-      setToastMessage('Report submitted for moderation review.');
+    } catch (err: any) {
+      console.error('[InboxTerminal] Failed to submit thread report:', err);
+      const errMsg = 'Could not submit report right now. Please try again.';
+      setToastMessage(errMsg);
+      triggerNotification?.(errMsg);
     }
   };
 
@@ -3061,12 +3871,31 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     try {
       if (handleReportSubmit) {
         await handleReportSubmit(msg.id, reason, 'message', msg.textContent?.slice(0, 200));
+      } else {
+        if (!currentUserId || !isValidUuid(currentUserId)) {
+          throw new Error('Sign in required to submit a report.');
+        }
+        const { error } = await supabase.from('message_reports').insert({
+          reporter_id: currentUserId,
+          reported_user_id: isValidUuid(msg.sender_id) ? msg.sender_id : null,
+          conversation_id: selectedContact?.contactId || null,
+          message_id: msg.id,
+          reason,
+          details: msg.textContent?.slice(0, 200) || null,
+          status: 'open',
+        });
+        if (error) {
+          throw error;
+        }
       }
       const notice = 'Message reported to moderation.';
       setToastMessage(notice);
       triggerNotification?.(notice);
-    } catch {
-      setToastMessage('Message reported to moderation.');
+    } catch (err: any) {
+      console.error('[InboxTerminal] Failed to submit message report:', err);
+      const errMsg = 'Could not submit message report. Please try again.';
+      setToastMessage(errMsg);
+      triggerNotification?.(errMsg);
     } finally {
       setReportingMsg(null);
     }
@@ -3908,7 +4737,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                         selectedContact.profileName.substring(0, 2).toUpperCase()
                       )}
                     </div>
-                    {globalActiveStatus && (
+                    {globalActiveStatus && !selectedContact.isInternalWorkspace && (
                       <span
                         className={`w-2.5 h-2.5 rounded-full border-2 border-[#090b0f] absolute bottom-0 right-0 ${
                           blockedContacts[selectedContact.contactId]
@@ -3925,6 +4754,17 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     <h3 className="text-sm font-bold text-white tracking-tight truncate">
                       {threadNicknames[selectedContact.contactId] || selectedContact.profileName}
                     </h3>
+                    {selectedContact.isInternalWorkspace && (
+                      <span
+                        className={`text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md border shrink-0 ${
+                          isPromoterAccent
+                            ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                            : 'bg-emerald-500/10 border-[#00ffcc]/30 text-[#00ffcc]'
+                        }`}
+                      >
+                        Your Workspace
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-zinc-400 truncate mt-0.5">
                     {selectedContact.isGroup ? (
@@ -3937,6 +4777,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                         {(selectedContact.members?.length || 0) > 4
                           ? ` +${(selectedContact.members?.length || 0) - 4}`
                           : ''}
+                      </span>
+                    ) : selectedContact.isInternalWorkspace ? (
+                      <span>
+                        {(selectedContact.roleBadge || 'WORKSPACE').toUpperCase()} · Internal workspace handoff
                       </span>
                     ) : (
                       <>
@@ -4200,28 +5044,36 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     {sharedThreadLinks.length === 0 ? (
                       <p className="text-xs text-zinc-500 py-2">No links shared in this thread yet.</p>
                     ) : (
-                      sharedThreadLinks.map((lnk, lIdx) => (
-                        <div
-                          key={`${lnk.msgId}-${lIdx}`}
-                          className="flex items-center justify-between gap-2 bg-[#141720] border border-white/[0.07] rounded-xl px-3 py-2"
-                        >
-                          <a
-                            href={lnk.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`text-xs hover:underline truncate flex-1 ${activeThreadTheme.accentIconClass}`}
+                      sharedThreadLinks.map((lnk, lIdx) => {
+                        const safeLinkUrl = sanitizeSafeExternalUrl(lnk.url);
+                        if (!safeLinkUrl) return null;
+                        return (
+                          <div
+                            key={`${lnk.msgId}-${lIdx}`}
+                            className="flex items-center justify-between gap-2 bg-[#141720] border border-white/[0.07] rounded-xl px-3 py-2"
                           >
-                            {lnk.url}
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => scrollToMessage(lnk.msgId)}
-                            className="text-[11px] font-medium text-zinc-300 hover:text-white px-2 py-1 rounded-lg bg-white/[0.05] cursor-pointer shrink-0"
-                          >
-                            Jump
-                          </button>
-                        </div>
-                      ))
+                            <a
+                              href={safeLinkUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                openExternalSafeUrl(safeLinkUrl);
+                              }}
+                              className={`text-xs hover:underline truncate flex-1 ${activeThreadTheme.accentIconClass}`}
+                            >
+                              {safeLinkUrl}
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => scrollToMessage(lnk.msgId)}
+                              className="text-[11px] font-medium text-zinc-300 hover:text-white px-2 py-1 rounded-lg bg-white/[0.05] cursor-pointer shrink-0"
+                            >
+                              Jump
+                            </button>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -4283,12 +5135,27 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     );
                   }
 
-                  const isSentByMe = myIdentitySet.has(String(msg.sender_id || '').toLowerCase());
+                  const isSentByMe = isMessageOutboundForScope(
+                    msg.raw || msg,
+                    msg,
+                    myIdentitySet,
+                    workspaceScope
+                  );
                   const prevMsg = idx > 0 ? threadMessages[idx - 1] : null;
+                  const prevIsSentByMe = prevMsg
+                    ? isMessageOutboundForScope(
+                        prevMsg.raw || prevMsg,
+                        prevMsg,
+                        myIdentitySet,
+                        workspaceScope
+                      )
+                    : null;
                   const sameSenderAsPrev =
                     prevMsg &&
                     !prevMsg.isSystemEvent &&
-                    String(prevMsg.sender_id).toLowerCase() === String(msg.sender_id).toLowerCase();
+                    (selectedContact.isInternalWorkspace
+                      ? prevIsSentByMe === isSentByMe
+                      : String(prevMsg.sender_id).toLowerCase() === String(msg.sender_id).toLowerCase());
 
                   const timeStr = new Date(msg.created_at).toLocaleTimeString([], {
                     hour: 'numeric',
@@ -4512,27 +5379,61 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                             )}
 
                             {/* Document / Contract / Stage Plot Attachment Card */}
-                            {msg.attachment && (
-                              <a
-                                href={msg.attachment.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="mb-1.5 flex items-center gap-2.5 p-2.5 rounded-xl bg-black/35 border border-white/[0.12] hover:border-[#00ffcc]/40 transition-colors"
-                              >
-                                <div className="w-9 h-9 rounded-lg bg-[#00ffcc]/15 border border-[#00ffcc]/30 flex items-center justify-center shrink-0">
-                                  <FileText className="w-4 h-4 text-[#00ffcc]" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-xs font-semibold text-white truncate">
-                                    {msg.attachment.name}
-                                  </p>
-                                  <p className="text-[10px] text-zinc-400 truncate">
-                                    {formatAttachmentBytes(msg.attachment.sizeBytes) || 'Document'} · Tap to open
-                                  </p>
-                                </div>
-                                <Download className="w-4 h-4 text-zinc-400 shrink-0" />
-                              </a>
-                            )}
+                            {msg.attachment && (() => {
+                              const safeAttachmentUrl = sanitizeSafeExternalUrl(msg.attachment.url);
+                              if (!safeAttachmentUrl) {
+                                return (
+                                  <div className="mb-1.5 flex items-center gap-2.5 p-2.5 rounded-xl bg-black/35 border border-rose-500/30 text-zinc-400">
+                                    <div className="w-9 h-9 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                                      <AlertCircle className="w-4 h-4 text-rose-400" />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-semibold text-zinc-300 truncate">
+                                        {msg.attachment.name}
+                                      </p>
+                                      <p className="text-[10px] text-rose-400/90 truncate">
+                                        Blocked unsafe attachment URL
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <a
+                                  href={safeAttachmentUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    openExternalSafeUrl(safeAttachmentUrl);
+                                  }}
+                                  className={`mb-1.5 flex items-center gap-2.5 p-2.5 rounded-xl bg-black/35 border border-white/[0.12] transition-colors ${
+                                    isPromoterAccent ? 'hover:border-amber-400/50' : 'hover:border-[#00ffcc]/40'
+                                  }`}
+                                >
+                                  <div
+                                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
+                                      isPromoterAccent
+                                        ? 'bg-amber-500/15 border-amber-500/35'
+                                        : 'bg-[#00ffcc]/15 border-[#00ffcc]/30'
+                                    }`}
+                                  >
+                                    <FileText
+                                      className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`}
+                                    />
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-semibold text-white truncate">
+                                      {msg.attachment.name}
+                                    </p>
+                                    <p className="text-[10px] text-zinc-400 truncate">
+                                      {formatAttachmentBytes(msg.attachment.sizeBytes) || 'Document'} · Tap to open
+                                    </p>
+                                  </div>
+                                  <Download className="w-4 h-4 text-zinc-400 shrink-0" />
+                                </a>
+                              );
+                            })()}
 
                             {!msg.audioCard && !msg.offerCard && isSetTime ? (
                               <div
@@ -4963,7 +5864,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 keyboardOffsetPx > 0
                   ? 'pb-2.5'
                   : embedded
-                    ? 'pb-3'
+                    ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))]'
                     : 'pb-[max(5.5rem,env(safe-area-inset-bottom))] lg:pb-3'
               }`}
               style={keyboardOffsetPx > 0 ? { marginBottom: `${keyboardOffsetPx}px` } : undefined}
@@ -4989,7 +5890,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 aria-label="Attach image, document, or audio file"
               >
                 {isUploadingAttachment ? (
-                  <RefreshCw className="w-4 h-4 animate-spin text-[#00ffcc]" />
+                  <RefreshCw className={`w-4 h-4 animate-spin ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
                 ) : (
                   <Paperclip className="w-4 h-4" />
                 )}
@@ -5096,9 +5997,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         onToggleMute={() => {
           if (!selectedContact) return;
           const cid = selectedContact.contactId;
-          const next = !mutedThreads[cid];
-          setMutedThreads((prev) => ({ ...prev, [cid]: next }));
-          setToastMessage(next ? `Muted ${selectedContact.profileName}` : `Unmuted ${selectedContact.profileName}`);
+          persistMuteToggle(cid, selectedContact.profileName, !mutedThreads[cid]);
         }}
         onTogglePin={() => {
           if (!selectedContact) return;
@@ -5110,37 +6009,17 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         onToggleArchive={() => {
           if (!selectedContact) return;
           const cid = selectedContact.contactId;
-          const next = !archivedThreads[cid];
-          setArchivedThreads((prev) => ({ ...prev, [cid]: next }));
-          setToastMessage(
-            next
-              ? `Archived conversation with ${selectedContact.profileName}`
-              : `Moved ${selectedContact.profileName} back to Inbox`
-          );
-          if (next) {
-            setSelectedContact(null);
-            setShowThreadSettings(false);
-          }
+          persistArchiveToggle(cid, selectedContact.profileName, !archivedThreads[cid]);
         }}
         onToggleRestrict={() => {
           if (!selectedContact) return;
           const cid = selectedContact.contactId;
-          const next = !restrictedContacts[cid];
-          setRestrictedContacts((prev) => ({ ...prev, [cid]: next }));
-          setToastMessage(
-            next
-              ? `Restricted ${selectedContact.profileName}`
-              : `Removed restriction for ${selectedContact.profileName}`
-          );
+          persistRestrictToggle(cid, selectedContact.profileName, !restrictedContacts[cid]);
         }}
         onToggleBlock={() => {
           if (!selectedContact) return;
           const cid = selectedContact.contactId;
-          const next = !blockedContacts[cid];
-          setBlockedContacts((prev) => ({ ...prev, [cid]: next }));
-          setToastMessage(
-            next ? `Blocked ${selectedContact.profileName}` : `Unblocked ${selectedContact.profileName}`
-          );
+          persistBlockToggle(cid, selectedContact.profileName, !blockedContacts[cid]);
         }}
         onDeleteThread={() => {
           if (!selectedContact) return;
@@ -5166,6 +6045,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         onRenameGroup={handleRenameGroup}
         onAddGroupMembers={handleAddGroupMembers}
         onLeaveGroup={handleLeaveGroup}
+        accentVariant={isPromoterAccent ? 'promoter' : 'default'}
       />
 
       {/* Global Inbox Settings Modal (z-[10060] above SceneRadioPlayer) */}
@@ -5180,7 +6060,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           >
             <div className="flex items-center justify-between pb-4 border-b border-white/[0.07] mb-4">
               <div className="flex items-center gap-2.5">
-                <SlidersHorizontal className="w-5 h-5 text-[#00ffcc]" />
+                <SlidersHorizontal className={`w-5 h-5 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
                 <div>
                   <h3 className="text-sm font-bold text-white">Inbox Preferences</h3>
                   <p className="text-xs text-zinc-400">
@@ -5270,6 +6150,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 whoCanReachMe={whoCanReachMe}
                 setWhoCanReachMe={setWhoCanReachMe}
                 triggerNotification={(msg) => setToastMessage(msg)}
+                accentVariant={isPromoterAccent ? 'promoter' : 'default'}
               />
             </div>
           </div>
@@ -5676,6 +6557,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         contacts={availableRecipientProfiles}
         onStartDirectMessage={handleStartNewMessageWithContact}
         onCreateGroupChat={handleCreateGroupChat}
+        accentVariant={isPromoterAccent ? 'promoter' : 'default'}
       />
 
       {/* Rich Signal Composer Sheet (Demo Waveform, Voice Note, Tour Offer, Show Card) */}
@@ -5703,7 +6585,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       {/* Full-Size DM Image Lightbox with Pinch-to-Zoom & Pan Controls */}
       {activeLightboxImage && (
         <div
-          className="fixed inset-0 z-[999999] bg-black/95 backdrop-blur-2xl flex flex-col justify-between select-none animate-fade-in"
+          className="fixed inset-0 z-[10085] bg-black/95 backdrop-blur-2xl flex flex-col justify-between select-none animate-fade-in"
           onClick={() => setActiveLightboxImage(null)}
         >
           {/* Top Bar */}
