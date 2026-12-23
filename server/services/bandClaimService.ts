@@ -449,7 +449,7 @@ export async function submitBandClaimRequest(params: {
   }
 
   const resolvedClaimType: 'band_ownership' | 'lineup_member' =
-    claimType === 'lineup_member' || isBandAlreadyVerified ? 'lineup_member' : 'band_ownership';
+    claimType === 'lineup_member' ? 'lineup_member' : 'band_ownership';
 
   // Never reject based on display-name mismatch; only prevent duplicate ownership claims
   if (resolvedClaimType === 'band_ownership') {
