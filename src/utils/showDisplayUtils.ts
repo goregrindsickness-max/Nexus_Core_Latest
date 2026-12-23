@@ -94,6 +94,10 @@ export function isShowEmbargoedOrDraft(show: any, tours?: TourLike[]): boolean {
     .toLowerCase()
     .trim();
 
+  if (pubStatus === 'embargoed_private' || pubStatus === 'embargoed' || pubStatus === 'draft') {
+    return true;
+  }
+
   const isExplicitlyPublished =
     visibility === 'announced' ||
     visibility === 'public' ||
@@ -105,8 +109,8 @@ export function isShowEmbargoedOrDraft(show: any, tours?: TourLike[]): boolean {
     pubStatus === 'published' ||
     Boolean(show.announced_post_id || extra.announced_post_id);
 
-  // Community-seeded shows and confirmed/active shows must NOT be wiped out by
-  // schema-migration default values (visibility='private', is_published=false, publication_status='embargoed_private')
+  // Community-seeded and confirmed/active shows may use migration-default
+  // visibility and is_published values; explicit embargo publication statuses above still apply.
   const isCommunitySource = Boolean(
     show.is_community_submitted ||
       extra.is_community_submitted ||
@@ -126,10 +130,6 @@ export function isShowEmbargoedOrDraft(show: any, tours?: TourLike[]): boolean {
     rawStatus === 'live';
 
   if (!isExplicitlyPublished && !isCommunitySource && !isConfirmedOrActiveStatus) {
-    if (pubStatus === 'embargoed_private' || pubStatus === 'embargoed' || pubStatus === 'draft') {
-      return true;
-    }
-
     if (
       show.is_published === false ||
       show.isPublished === false ||
