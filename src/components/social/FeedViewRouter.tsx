@@ -1287,7 +1287,11 @@ export const FeedViewRouter: React.FC<any> = (props) => {
                     onChange={(e) => setFeedSearchQuery(e.target.value)}
                     placeholder="Search posts, bands, venues, gear..."
                     className={`w-full min-h-[40px] pl-8 pr-8 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none transition-colors ${
-                      portalRole === 'label' ? 'focus:border-orange-500/70' : 'focus:border-purple-500/70'
+                      portalRole === 'label'
+                        ? 'focus:border-orange-500/70'
+                        : portalRole === 'creative'
+                        ? 'focus:border-pink-500/70'
+                        : 'focus:border-purple-500/70'
                     }`}
                   />
                   {feedSearchQuery && (
@@ -1362,7 +1366,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
                             : portalRole === 'label'
                             ? 'bg-orange-500/20 text-orange-300 border border-orange-400/80 shadow-[0_0_12px_rgba(249,115,22,0.4)]'
                             : portalRole === 'creative'
-                            ? 'bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/80 shadow-[0_0_12px_rgba(217,70,239,0.4)]'
+                            ? 'bg-pink-500/20 text-pink-300 border border-pink-400/80 shadow-[0_0_12px_rgba(236,72,153,0.42)]'
                             : 'bg-[#6601BB]/30 text-[#e9d5ff] border border-[#a855f7]/70 shadow-[0_0_12px_rgba(168,85,247,0.35)]'
                           : 'bg-zinc-900/90 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80 border border-zinc-800/80'
                       }`}

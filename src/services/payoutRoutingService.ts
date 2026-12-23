@@ -378,9 +378,12 @@ function buildFallbackRouteFromWallets(
 export interface ResolvePayoutContext {
   bandId?: string;
   bandName?: string;
+  creativeId?: string;
+  creativeName?: string;
   sellerId?: string;
   sellerName?: string;
   bands?: any[];
+  creatives?: any[];
   allProfiles?: any[];
   userProfile?: any;
 }
@@ -391,9 +394,12 @@ export function resolvePayoutRouteForSeller(
   const routesMap = getPayoutRoutesMap();
 
   const cleanBandName = String(ctx.bandName || '').trim();
+  const cleanCreativeName = String(ctx.creativeName || '').trim();
   const cleanSellerName = String(ctx.sellerName || '').trim();
   const normBandName = normalizeEntityToken(cleanBandName);
   const normBandId = normalizeEntityToken(ctx.bandId);
+  const normCreativeName = normalizeEntityToken(cleanCreativeName);
+  const normCreativeId = normalizeEntityToken(ctx.creativeId);
   const normSellerName = normalizeEntityToken(cleanSellerName);
   const normSellerId = normalizeEntityToken(ctx.sellerId);
 
@@ -404,11 +410,14 @@ export function resolvePayoutRouteForSeller(
     'community seller',
     'artist',
     'band',
+    'creative',
     'unknown',
   ]);
 
   const hasSpecificBand =
     Boolean(normBandId) || (Boolean(normBandName) && !genericNames.has(normBandName));
+  const hasSpecificCreative =
+    Boolean(normCreativeId) || (Boolean(normCreativeName) && !genericNames.has(normCreativeName));
 
   // 1. Check explicit stored routes for the band first
   if (hasSpecificBand) {
@@ -422,18 +431,34 @@ export function resolvePayoutRouteForSeller(
     if (byBandId) return byBandId;
   }
 
-  // 2. Check explicit stored routes for the seller profile
+  // 2. Check explicit stored routes for the creative entity
+  const byCreativeName = (normCreativeName || (!hasSpecificBand ? normSellerName : ''))
+    ? routesMap[buildEntityKey('creative', normCreativeName || normSellerName)]
+    : undefined;
+  const byCreativeId = (normCreativeId || (!hasSpecificBand ? normSellerId : ''))
+    ? routesMap[buildEntityKey('creative', normCreativeId || normSellerId)]
+    : undefined;
+  if (hasSpecificCreative && (byCreativeName || byCreativeId)) {
+    return (byCreativeName || byCreativeId)!;
+  }
+
+  // 3. Check explicit stored routes for the seller profile (and fallback creative route by seller token)
   const bySellerName = normSellerName
     ? routesMap[buildEntityKey('profile', normSellerName)]
     : undefined;
   const bySellerId = normSellerId
     ? routesMap[buildEntityKey('profile', normSellerId)]
     : undefined;
-  if (!hasSpecificBand && (bySellerName || bySellerId)) {
-    return (bySellerName || bySellerId)!;
+  if (!hasSpecificBand && !hasSpecificCreative) {
+    if (bySellerName || bySellerId) {
+      return (bySellerName || bySellerId)!;
+    }
+    if (byCreativeName || byCreativeId) {
+      return (byCreativeName || byCreativeId)!;
+    }
   }
 
-  // 3. Look up band record from provided bands list
+  // 4. Look up band record from provided bands list
   let matchedBand: any = null;
   const candidateBands: any[] = Array.isArray(ctx.bands) ? [...ctx.bands] : [];
 
@@ -452,7 +477,32 @@ export function resolvePayoutRouteForSeller(
     return matchedBand.payout_route as SellerPayoutRoute;
   }
 
-  // 4. Look up seller profile strictly from allProfiles (never inject the buyer's ctx.userProfile)
+  // 5. Look up creative record from provided creatives list
+  let matchedCreative: any = null;
+  const candidateCreatives: any[] = Array.isArray(ctx.creatives) ? [...ctx.creatives] : [];
+  if (candidateCreatives.length > 0) {
+    matchedCreative = candidateCreatives.find((c: any) => {
+      const cId = normalizeEntityToken(c?.id);
+      const cUserId = normalizeEntityToken(c?.user_id || c?.creator_id);
+      const cName = normalizeEntityToken(c?.business_name || c?.creative_name || c?.name);
+      return (
+        (normCreativeId && (cId === normCreativeId || cUserId === normCreativeId)) ||
+        (normCreativeName && cName === normCreativeName) ||
+        (!hasSpecificBand && normSellerId && (cId === normSellerId || cUserId === normSellerId)) ||
+        (!hasSpecificBand && normSellerName && cName === normSellerName)
+      );
+    });
+  }
+
+  if (
+    (hasSpecificCreative || !hasSpecificBand) &&
+    matchedCreative?.payout_route &&
+    typeof matchedCreative.payout_route === 'object'
+  ) {
+    return matchedCreative.payout_route as SellerPayoutRoute;
+  }
+
+  // 6. Look up seller profile strictly from allProfiles (never inject the buyer's ctx.userProfile)
   let matchedProfile: any = null;
   const candidateProfiles: any[] = Array.isArray(ctx.allProfiles)
     ? [...ctx.allProfiles]
@@ -460,15 +510,33 @@ export function resolvePayoutRouteForSeller(
   if (candidateProfiles.length > 0) {
     matchedProfile = candidateProfiles.find((p: any) => {
       const pId = normalizeEntityToken(p?.id);
+      const pCreativeId = normalizeEntityToken(p?.creative_id || p?.registered_creative_id);
       const pName = normalizeEntityToken(
         p?.name || p?.username || p?.handle || p?.displayName
       );
+      const pCreativeName = normalizeEntityToken(
+        p?.creative_name || p?.creative_metadata?.business_name
+      );
       return (
         (normSellerId && pId === normSellerId) ||
+        (normCreativeId && (pCreativeId === normCreativeId || pId === normCreativeId)) ||
         (normSellerName && pName === normSellerName) ||
+        (normCreativeName && (pCreativeName === normCreativeName || pName === normCreativeName)) ||
         (normBandName && pName === normBandName)
       );
     });
+  }
+
+  // Check if creative route exists when resolving a creative context that didn't match earlier
+  if (hasSpecificCreative && (bySellerName || bySellerId)) {
+    const sellerRoute = (bySellerName || bySellerId)!;
+    return {
+      ...sellerRoute,
+      entityType: 'creative',
+      entityKey: buildEntityKey('creative', cleanCreativeName || ctx.creativeId || sellerRoute.entityName),
+      entityName: cleanCreativeName || sellerRoute.entityName,
+      entityId: ctx.creativeId || matchedCreative?.id || sellerRoute.entityId,
+    };
   }
 
   // Also check if seller profile has a configured route when band wasn't explicitly configured
@@ -485,40 +553,67 @@ export function resolvePayoutRouteForSeller(
     return sellerRoute;
   }
 
-  const resolvedStripeAccountId =
-    matchedBand?.stripe_account_id ||
-    matchedBand?.stripeAccountId ||
-    matchedProfile?.stripe_account_id ||
-    matchedProfile?.stripeAccountId ||
-    matchedProfile?.creative_metadata?.stripe_account_id ||
-    matchedProfile?.promoter_metadata?.stripe_account_id ||
-    undefined;
+  const isCreativeTarget = !hasSpecificBand && (hasSpecificCreative || Boolean(matchedCreative));
 
-  const preferredMethodHint: PayoutMethodType | undefined =
-    matchedBand?.payout_method ||
-    matchedProfile?.payout_method ||
-    matchedProfile?.creative_metadata?.payout_method ||
-    matchedProfile?.promoter_metadata?.payout_method ||
-    undefined;
+  const resolvedStripeAccountId = isCreativeTarget
+    ? matchedCreative?.stripe_account_id ||
+      matchedCreative?.stripeAccountId ||
+      matchedProfile?.creative_metadata?.stripe_account_id ||
+      matchedProfile?.stripe_account_id ||
+      matchedProfile?.stripeAccountId ||
+      undefined
+    : matchedBand?.stripe_account_id ||
+      matchedBand?.stripeAccountId ||
+      matchedProfile?.stripe_account_id ||
+      matchedProfile?.stripeAccountId ||
+      matchedProfile?.creative_metadata?.stripe_account_id ||
+      matchedProfile?.promoter_metadata?.stripe_account_id ||
+      undefined;
 
-  const recipientType: 'band' | 'profile' = hasSpecificBand ? 'band' : 'profile';
+  const preferredMethodHint: PayoutMethodType | undefined = isCreativeTarget
+    ? matchedCreative?.payout_method ||
+      matchedProfile?.creative_metadata?.payout_method ||
+      matchedProfile?.payout_method ||
+      undefined
+    : matchedBand?.payout_method ||
+      matchedProfile?.payout_method ||
+      matchedProfile?.creative_metadata?.payout_method ||
+      matchedProfile?.promoter_metadata?.payout_method ||
+      undefined;
+
+  const recipientType: 'band' | 'creative' | 'profile' = hasSpecificBand
+    ? 'band'
+    : isCreativeTarget
+      ? 'creative'
+      : 'profile';
   const recipientName =
-    (hasSpecificBand ? cleanBandName : cleanSellerName) ||
+    (hasSpecificBand
+      ? cleanBandName
+      : isCreativeTarget
+        ? cleanCreativeName || matchedCreative?.business_name || matchedCreative?.name || cleanSellerName
+        : cleanSellerName) ||
     matchedBand?.name ||
+    matchedCreative?.business_name ||
+    matchedCreative?.name ||
+    matchedProfile?.creative_name ||
     matchedProfile?.name ||
     matchedProfile?.username ||
     'Independent Artist';
   const recipientId = hasSpecificBand
     ? ctx.bandId || matchedBand?.id
-    : ctx.sellerId || matchedProfile?.id;
+    : isCreativeTarget
+      ? ctx.creativeId || matchedCreative?.id || ctx.sellerId || matchedProfile?.id
+      : ctx.sellerId || matchedProfile?.id;
 
   // Only consult stored personal wallets when the seller explicitly matched IS the currently
-  // authenticated user viewing their own personal profile payout settings and has an explicit wallet hint.
+  // authenticated user viewing their own personal/creative payout settings and has an explicit wallet hint.
+  const selfMatchId = isCreativeTarget ? normCreativeId || normSellerId : normSellerId;
   const isSelfPersonalProfilePayout =
     !hasSpecificBand &&
-    Boolean(normSellerId) &&
+    Boolean(selfMatchId) &&
     Boolean(ctx.userProfile?.id) &&
-    normSellerId === normalizeEntityToken(ctx.userProfile.id) &&
+    (selfMatchId === normalizeEntityToken(ctx.userProfile.id) ||
+      selfMatchId === normalizeEntityToken(ctx.userProfile?.creative_id)) &&
     (preferredMethodHint === 'paypal' ||
       preferredMethodHint === 'google_wallet' ||
       preferredMethodHint === 'apple_wallet');

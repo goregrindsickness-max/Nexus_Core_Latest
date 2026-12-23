@@ -1015,14 +1015,26 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
         }
 
         // 7. Assemble deduplicated clean folders list
-        let deletedFolders: string[] = [];
-        try {
-          const deletedKey = `nexus_deleted_folders_${primaryId || userId || profileId || 'guest'}`;
-          const parsedDeleted = JSON.parse(localStorage.getItem(deletedKey) || '[]');
-          if (Array.isArray(parsedDeleted)) {
-            deletedFolders = parsedDeleted.map((d: string) => d.toLowerCase());
-          }
-        } catch (_) {}
+        const deletedFolderSet = new Set<string>();
+        const deletedLookupKeys = [
+          `nexus_deleted_folders_${primaryId || userId || profileId || 'guest'}`,
+          ...(userId ? [`nexus_deleted_folders_personal_${userId}`, `nexus_deleted_folders_${userId}`] : []),
+          ...(primaryId && isBandWorkspace ? [`nexus_deleted_folders_band_${primaryId}`] : []),
+          ...(primaryId && isCreativeWorkspace ? [`nexus_deleted_folders_creative_${primaryId}`] : []),
+          ...(userId && isCreativeWorkspace ? [`nexus_deleted_folders_creative_${userId}`] : []),
+        ];
+        deletedLookupKeys.forEach((dk) => {
+          try {
+            const parsedDeleted = JSON.parse(localStorage.getItem(dk) || '[]');
+            if (Array.isArray(parsedDeleted)) {
+              parsedDeleted.forEach((d: string) => {
+                const norm = normalizeFolderName(String(d || '')).toLowerCase();
+                if (norm) deletedFolderSet.add(norm);
+              });
+            }
+          } catch (_) {}
+        });
+        const deletedFolders = Array.from(deletedFolderSet);
 
         const rawFolderList = [
           ...DEFAULT_FOLDERS,

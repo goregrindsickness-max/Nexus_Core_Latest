@@ -4426,12 +4426,25 @@ const getProfileForUser = (userParam: any) => {
     }
 
     if (activeRole === 'creative' || isExplicitCreative) {
+      const cMeta = (userProfile as any)?.creative_metadata || {};
+      const resolvedCreativeId =
+        (typeof userParam === 'object' ? (userParam as any)?.creative_id : null) ||
+        (userProfile as any)?.creative_id ||
+        (userProfile as any)?.registered_creative_id ||
+        cMeta?.id ||
+        cMeta?.creative_id ||
+        null;
       const cBizName = resolveCreativeName(userProfile);
       const cHandle = resolveCreativeHandle(userProfile);
       const cAvatar = resolveCreativeLogo(userProfile, typeof userParam === 'object' ? userParam.avatar || userParam.avatar_url : null);
       const cCover = resolveCreativeCover(userProfile);
+      const explicitCreativeBio =
+        (typeof cMeta?.bio === 'string' && cMeta.bio.trim()) ||
+        (typeof (userProfile as any)?.creative_bio === 'string' && (userProfile as any).creative_bio.trim()) ||
+        '';
       return {
-        id: (userParam as any)?.creative_id || userProfile?.id || 'c-vortex',
+        id: resolvedCreativeId || userProfile?.id || 'c-creative',
+        creative_id: resolvedCreativeId,
         user_id: userProfile?.id || null,
         name: cBizName,
         business_name: cBizName,
@@ -4448,7 +4461,7 @@ const getProfileForUser = (userParam: any) => {
         banner_url: cCover,
         cover_url: cCover,
         creative_banner: cCover,
-        location: resolveCreativeLocation(userProfile) || userProfile?.location || 'Denison, Texas',
+        location: resolveCreativeLocation(userProfile) || userProfile?.location || '',
         role: 'Creative',
         account_type: 'creative',
         type: 'creative',
@@ -4459,11 +4472,12 @@ const getProfileForUser = (userParam: any) => {
         isYou: true,
         badges: ['🛠️ Creative Pro', '🎨 Designer'],
         customBadges: ['🛠️ Creative Pro', '🎨 Designer'],
-        bio: resolveCreativeBio(userProfile),
+        bio: explicitCreativeBio,
+        creative_bio: explicitCreativeBio,
         handle: cHandle,
         console_handle: cHandle,
-        followersCount: currentUserStats?.followers ?? 0,
-        followingCount: currentUserStats?.following ?? 0,
+        followersCount: 0,
+        followingCount: 0,
         hasProAccess: true,
         creative_metadata: userProfile?.creative_metadata
       };

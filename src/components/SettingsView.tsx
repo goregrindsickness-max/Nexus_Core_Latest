@@ -132,6 +132,29 @@ interface PendingInvite {
   sentAt: string;
 }
 
+export function computeSettingsSectionNumbers(options: {
+  hideSectionProcessors?: boolean;
+  hideSectionTools?: boolean;
+}): {
+  processors: number | null;
+  notifications: number;
+  preferences: number;
+  security: number;
+  tools: number | null;
+  advanced: number;
+  dangerZone: number;
+} {
+  let cursor = 1;
+  const processors = options.hideSectionProcessors ? null : cursor++;
+  const notifications = cursor++;
+  const preferences = cursor++;
+  const security = cursor++;
+  const tools = options.hideSectionTools ? null : cursor++;
+  const advanced = cursor++;
+  const dangerZone = cursor++;
+  return { processors, notifications, preferences, security, tools, advanced, dangerZone };
+}
+
 export default function SettingsView({
   userProfile,
   setUserProfile,
@@ -202,13 +225,22 @@ export default function SettingsView({
   const [base64MigrationProgress, setBase64MigrationProgress] = useState<Base64MigrationProgress | null>(null);
   const [showClaimsCuratorModal, setShowClaimsCuratorModal] = useState(false);
   
+  const sectionNumbers = useMemo(
+    () => computeSettingsSectionNumbers({ hideSectionProcessors, hideSectionTools }),
+    [hideSectionProcessors, hideSectionTools]
+  );
+
   React.useEffect(() => {
+    if (portalType === 'creative') {
+      setShowVariantsDbWarning(false);
+      return;
+    }
     try {
       if (localStorage.getItem('NEXUS_CORE_MISSING_COLUMN_VARIANTS') === 'true') {
         setShowVariantsDbWarning(true);
       }
     } catch (_) {}
-  }, []);
+  }, [portalType]);
 
   // State for collapsible panels -> set false by default for flat full width settings layout
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
@@ -2276,7 +2308,7 @@ Powered by NEXUS CORE
 
 
       <AnimatePresence>
-        {showVariantsDbWarning && (
+        {showVariantsDbWarning && portalType !== 'creative' && (
            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="px-5 pt-5 pb-1">
              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 flex flex-col gap-2">
                <div className="flex items-center gap-2 text-red-500">
@@ -2387,7 +2419,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <Coins className="w-5 h-5 text-purple-400" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">1. STRIPE CONNECT & VENDOR PAYOUTS</h3>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">{sectionNumbers.processors}. STRIPE CONNECT &amp; VENDOR PAYOUTS</h3>
                 <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Establish verified merchant payout channels and receive direct settlements.</p>
               </div>
             </div>
@@ -2431,7 +2463,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <Bell className="w-5 h-5 text-blue-400" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">2. NOTIFICATIONS & PUSH SERVICES</h3>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">{sectionNumbers.notifications}. NOTIFICATIONS &amp; PUSH SERVICES</h3>
                 <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Toggle critical alerts, register mobile push tokens, and test telemetry.</p>
               </div>
             </div>
@@ -2657,7 +2689,9 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <Sliders className="w-5 h-5 text-emerald-400" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">3. GLOBAL &amp; TOUR PREFERENCES</h3>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">
+                  {sectionNumbers.preferences}. {portalType === 'creative' ? 'GLOBAL & WORKSPACE PREFERENCES' : 'GLOBAL & TOUR PREFERENCES'}
+                </h3>
                 <p className="text-[11px] text-zinc-400 font-sans mt-0.5">
                   Configure persisted currency, distance units, clock format, and IANA timezone.
                 </p>
@@ -2788,7 +2822,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <Key className="w-5 h-5 text-violet-400" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">4. ACCOUNT SECURITY</h3>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">{sectionNumbers.security}. ACCOUNT SECURITY</h3>
                 <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Manage credentials and password visibility.</p>
               </div>
             </div>
@@ -2881,7 +2915,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <Smartphone className="w-5 h-5 text-cyan-400" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">5. HARDWARE & POINT OF SALE</h3>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">{sectionNumbers.tools}. HARDWARE &amp; POINT OF SALE</h3>
                 <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Calibrate bluetooth card readers, NFC Tap-to-Pay, and ESC/POS thermal printers.</p>
               </div>
             </div>
@@ -3055,7 +3089,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <Database className="w-5 h-5 text-red-400" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">6. DATABASE & CACHE UTILITIES</h3>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">{sectionNumbers.advanced}. DATABASE &amp; CACHE UTILITIES</h3>
                 <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Run diagnostic wipes, export reports, and backup JSON database schemas.</p>
               </div>
             </div>
@@ -3199,7 +3233,7 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 <AlertTriangle className="w-5 h-5 text-red-500" />
               </div>
               <div>
-                <h3 className="text-xs font-mono font-bold tracking-widest text-red-400 uppercase">7. DANGER ZONE</h3>
+                <h3 className="text-xs font-mono font-bold tracking-widest text-red-400 uppercase">{sectionNumbers.dangerZone}. DANGER ZONE</h3>
                 <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Deactivate or permanently delete this workspace and all related data.</p>
               </div>
             </div>

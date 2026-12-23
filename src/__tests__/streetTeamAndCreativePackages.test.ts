@@ -655,4 +655,50 @@ describe('Street Team Flyer Runs & Productized Creative Service Packages', () =>
       })
     );
   });
+
+  it('persists maxActiveOrders + portfolio sampleItems and blocks new checkout when max_active_orders cap is reached', async () => {
+    const app = createTestApp();
+
+    const createRes = await request(app)
+      .post('/api/creative-packages')
+      .set('x-test-user-id', 'creative-user-1')
+      .send({
+        title: 'Limited Event Flyer Slot',
+        category: 'Flyer Layout',
+        price: 120,
+        turnaroundDays: 3,
+        revisionsIncluded: 2,
+        maxActiveOrders: 1,
+        sampleItems: [
+          {
+            id: 'port-1',
+            title: 'Summer Tour Poster',
+            imageUrl: 'https://cdn.nexuscore.test/portfolio/tour-poster.jpg',
+          },
+        ],
+      });
+    expect(createRes.status).toBe(200);
+    const pkg = createRes.body.package;
+    expect(pkg.max_active_orders).toBe(1);
+    expect(pkg.sample_items).toHaveLength(1);
+    expect(pkg.sample_items[0].title).toBe('Summer Tour Poster');
+
+    // Seed 1 active funded order against this package
+    mockDb.creative_package_orders.push({
+      id: 'cpk_order_active_1',
+      package_id: pkg.id,
+      creative_id: pkg.creative_id,
+      creative_user_id: 'creative-user-1',
+      buyer_user_id: 'band-buyer-1',
+      status: 'funded',
+    });
+
+    // Second buyer attempting checkout while cap is full receives 409
+    const blockedRes = await request(app)
+      .post(`/api/creative-packages/${pkg.id}/order`)
+      .set('x-test-user-id', 'band-buyer-2')
+      .send({ projectBrief: 'Need flyer for next weekend.' });
+    expect(blockedRes.status).toBe(409);
+    expect(blockedRes.body.error).toMatch(/max active order cap/i);
+  });
 });

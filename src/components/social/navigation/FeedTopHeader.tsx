@@ -626,7 +626,11 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
   };
 
   return (
-    <div className={`relative z-30 bg-[#030303]/95 backdrop-blur-md border-b border-zinc-900/85 flex flex-col shadow-md ${isEmbedded ? '' : 'pt-[env(safe-area-inset-top)]'}`}>
+    <div className={`relative z-30 backdrop-blur-md border-b flex flex-col shadow-md ${
+      portalRole === 'creative'
+        ? 'bg-[#090a0f]/95 border-pink-500/20'
+        : 'bg-[#030303]/95 border-zinc-900/85'
+    } ${isEmbedded ? '' : 'pt-[env(safe-area-inset-top)]'}`}>
       {/* Top Navbar */}
       <div className={`px-4 py-1.5 min-h-[66px] items-center justify-between relative z-40 ${isEmbedded ? 'hidden' : 'flex'}`}>
         <div className="flex items-center gap-3">
@@ -688,7 +692,9 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
               title="Switch Workspace / Profile"
               aria-expanded={roleMenuOpen}
               aria-haspopup="menu"
-              className={`group px-3.5 py-1.5 rounded-full bg-zinc-900/75 hover:bg-zinc-900 border transition-all duration-200 cursor-pointer text-right active:scale-[0.98] focus:outline-none ${
+              className={`group px-3.5 py-1.5 rounded-full hover:bg-zinc-900 border transition-all duration-200 cursor-pointer text-right active:scale-[0.98] focus:outline-none ${
+                portalRole === 'creative' ? 'bg-[#090a0f]/90' : 'bg-zinc-900/75'
+              } ${
                 portalRole === 'fan_only'
                   ? 'border-cyan-400/35 hover:border-cyan-400/75 shadow-[0_0_12px_rgba(34,211,238,0.12)]'
                   : portalRole === 'promoter'
@@ -698,7 +704,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   : portalRole === 'label'
                   ? 'border-orange-500/40 hover:border-orange-400/80 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
                   : portalRole === 'creative'
-                  ? 'border-fuchsia-500/40 hover:border-fuchsia-400/80 shadow-[0_0_12px_rgba(217,70,239,0.14)]'
+                  ? 'border-pink-500/55 hover:border-pink-400/85 shadow-[0_0_14px_rgba(236,72,153,0.24)]'
                   : 'border-[#9d4edf]/40 hover:border-[#9d4edf]/80 shadow-[0_0_12px_rgba(157,78,223,0.18)]'
               }`}
             >
@@ -713,7 +719,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                     : portalRole === 'label'
                     ? 'text-orange-400'
                     : portalRole === 'creative'
-                    ? 'text-fuchsia-400'
+                    ? 'text-pink-400'
                     : 'text-[#b57cff]'
                 }`}>
                   {portalRole === 'fan_only'
@@ -742,7 +748,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       : portalRole === 'label'
                       ? 'text-orange-400/80'
                       : portalRole === 'creative'
-                      ? 'text-fuchsia-400/80'
+                      ? 'text-pink-400/85'
                       : 'text-[#b57cff]/85'
                   }`}
                 >
@@ -817,6 +823,8 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                             <div className={`w-8 h-8 rounded-full p-0.5 shrink-0 flex items-center justify-center overflow-hidden bg-zinc-900 ${
                               activeKey === 'label'
                                 ? 'border-2 border-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.55)]'
+                                : activeKey === 'creative'
+                                ? 'border-2 border-pink-500 shadow-[0_0_10px_rgba(236,72,153,0.6)]'
                                 : 'border-2 border-[#6601BB] shadow-[0_0_10px_rgba(102,1,187,0.5)]'
                             }`}>
                               <HeaderAvatarImage 
@@ -972,7 +980,11 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       </button>
                       <button 
                         onClick={handleLogout} 
-                        className="flex items-center gap-2 text-xs font-bold text-[#a268ff] hover:text-[#b78aff] transition-colors w-full px-2 py-1.5 rounded-lg hover:bg-[#6601BB]/10 cursor-pointer"
+                        className={`flex items-center gap-2 text-xs font-bold transition-colors w-full px-2 py-1.5 rounded-lg cursor-pointer ${
+                          portalRole === 'creative'
+                            ? 'text-pink-400 hover:text-pink-300 hover:bg-pink-500/10'
+                            : 'text-[#a268ff] hover:text-[#b78aff] hover:bg-[#6601BB]/10'
+                        }`}
                       >
                         <X className="w-3.5 h-3.5" />
                         Log Out
@@ -1054,7 +1066,11 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
 
       {/* Primary Global Navigation Bar / Sub-Navigation Bar & Universal Search (Hidden in Clips tab for immersive fullscreen video, and in Messages/Inbox tab) */}
       {activeTab !== 'reels' && activeTab !== 'messages' && (
-        <div className="flex flex-col border-t border-zinc-900/80 bg-[#0c0e12]">
+        <div className={`flex flex-col border-t ${
+          portalRole === 'creative'
+            ? 'border-pink-500/15 bg-[#090a0f]'
+            : 'border-zinc-900/80 bg-[#0c0e12]'
+        }`}>
           <div className="flex items-center justify-around px-1 py-[3px] relative w-full overflow-x-auto no-scrollbar">
             {[
               { id: 'feed', label: 'Feed', icon: Home },
@@ -1074,7 +1090,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   {/* Icon */}
                   <div className={`relative flex items-center justify-center transition-colors ${
                     isActive 
-                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-yellow-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#00ffcc]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-fuchsia-400' : 'text-[#9d4edf]' 
+                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-yellow-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#00ffcc]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-pink-400' : 'text-[#9d4edf]' 
                       : 'text-zinc-500 group-hover:text-zinc-300'
                   }`}>
                     <item.icon className="w-[22px] h-[22px]" strokeWidth={1.5} />
@@ -1082,7 +1098,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   {/* Label */}
                   <span className={`text-[9px] font-black uppercase tracking-[0.1em] transition-colors whitespace-nowrap ${
                     isActive 
-                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-yellow-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#00ffcc]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-fuchsia-400' : 'text-[#9d4edf]'
+                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-yellow-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#00ffcc]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-pink-400' : 'text-[#9d4edf]'
                       : 'text-zinc-500 group-hover:text-zinc-300'
                   }`}>
                     {item.label}
@@ -1101,7 +1117,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                           : portalRole === 'label'
                           ? 'bg-orange-500 shadow-[0_-2px_8px_rgba(249,115,22,0.8)]'
                           : portalRole === 'creative'
-                          ? 'bg-fuchsia-500 shadow-[0_-2px_8px_rgba(217,70,239,0.8)]'
+                          ? 'bg-gradient-to-r from-pink-500 via-fuchsia-500 to-pink-500 shadow-[0_-2px_10px_rgba(236,72,153,0.85)]'
                           : 'bg-[#6601BB] shadow-[0_-2px_8px_rgba(102,1,187,0.8)]'
                       }`}
                     />
@@ -1113,7 +1129,11 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
 
           {/* Universal Live Search Bar (Hidden in Photo Pit and Shop to keep UI focused) */}
           {activeTab !== 'photopit' && activeTab !== 'gallery' && activeTab !== 'shop' && (
-            <div ref={searchContainerRef} className="w-full p-2 pb-2.5 border-t border-zinc-900 bg-[#060607] relative">
+            <div ref={searchContainerRef} className={`w-full p-2 pb-2.5 border-t relative ${
+              portalRole === 'creative'
+                ? 'border-pink-500/15 bg-[#090a0f]'
+                : 'border-zinc-900 bg-[#060607]'
+            }`}>
               <div className="relative flex items-center">
                 <Search className="w-4 h-4 text-zinc-500 absolute left-3 pointer-events-none" />
                 <input
@@ -1132,7 +1152,11 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   }}
                   placeholder="Bands, Venues, Creatives, Labels and People"
                   className={`w-full bg-zinc-900/60 border border-transparent rounded-full pl-9 pr-8 py-2 text-[12px] text-white placeholder-zinc-500 focus:outline-none focus:bg-zinc-900 transition-all font-sans truncate ${
-                    portalRole === 'label' ? 'focus:border-orange-500/60' : 'focus:border-zinc-700'
+                    portalRole === 'label'
+                      ? 'focus:border-orange-500/60'
+                      : portalRole === 'creative'
+                      ? 'focus:border-pink-500/65'
+                      : 'focus:border-zinc-700'
                   }`}
                 />
                 {globalSearchQuery && (
@@ -1152,7 +1176,13 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   {/* Panel Header */}
                   <div className="px-3.5 py-2.5 border-b border-zinc-900 flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Sparkles className={`w-3.5 h-3.5 animate-pulse shrink-0 ${portalRole === 'label' ? 'text-orange-400' : 'text-teal-400'}`} />
+                      <Sparkles className={`w-3.5 h-3.5 animate-pulse shrink-0 ${
+                        portalRole === 'label'
+                          ? 'text-orange-400'
+                          : portalRole === 'creative'
+                          ? 'text-pink-400'
+                          : 'text-teal-400'
+                      }`} />
                       <span className="text-[11px] font-black uppercase tracking-wider text-white truncate">
                         Discover the Scene
                       </span>
@@ -1189,6 +1219,8 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                             active
                               ? portalRole === 'label'
                                 ? 'bg-orange-500/20 text-amber-300 border-orange-400/65 shadow-[0_0_10px_rgba(249,115,22,0.25)]'
+                                : portalRole === 'creative'
+                                ? 'bg-pink-500/20 text-pink-300 border-pink-400/65 shadow-[0_0_10px_rgba(236,72,153,0.28)]'
                                 : 'bg-teal-500/20 text-teal-300 border-teal-400/60 shadow-[0_0_10px_rgba(20,184,166,0.2)]'
                               : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'
                           }`}

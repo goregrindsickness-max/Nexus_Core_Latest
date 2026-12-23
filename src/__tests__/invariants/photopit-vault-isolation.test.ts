@@ -1,11 +1,21 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   resolvePhotoPitScope,
   isPostInPhotoPitVault,
   getDeletedFoldersStorageKey,
+  readDeletedPhotoPitFolders,
+  recordDeletedPhotoPitFolder,
+  unrecordDeletedPhotoPitFolder,
+  persistPhotoPitFolders,
 } from '@/src/components/social/utils/photoPitAlbums';
 
 describe('Invariant 9: Photo Pit Vault Scope & Cross-Workspace Isolation', () => {
+  beforeEach(() => {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.clear();
+    }
+  });
+
   const userProfile = {
     id: 'user-1',
     name: 'Miguel',
@@ -143,5 +153,73 @@ describe('Invariant 9: Photo Pit Vault Scope & Cross-Workspace Isolation', () =>
     expect(isPostInPhotoPitVault(logosAlbumPost, industryOpts)).toBe(true);
     expect(isPostInPhotoPitVault(vortexCreativePost, industryOpts)).toBe(false);
     expect(isPostInPhotoPitVault(promoterBannerArchive, industryOpts)).toBe(false);
+  });
+
+  it('tracks deleted empty folder tombstones across scoped + legacy keys and clears them on recreate', () => {
+    const scopeKey = 'personal_user-1';
+    recordDeletedPhotoPitFolder(scopeKey, "Logo's I've Created/ Revamped", 'user-1');
+
+    const deletedList = readDeletedPhotoPitFolders(scopeKey, 'user-1');
+    expect(deletedList.includes("logo's i've created/ revamped")).toBe(true);
+
+    unrecordDeletedPhotoPitFolder(scopeKey, "Logo's I've Created/ Revamped", 'user-1');
+    const afterRecreate = readDeletedPhotoPitFolders(scopeKey, 'user-1');
+    expect(afterRecreate.includes("logo's i've created/ revamped")).toBe(false);
+  });
+
+  it('persists personal photo_folders to profiles without invalid updated_at column and reports DB errors', async () => {
+    const supabaseModule = await import('@/src/supabase');
+    const updatePayloads: any[] = [];
+    const eqMock = vi.fn().mockResolvedValue({ error: null });
+    const updateMock = vi.fn((payload: any) => {
+      updatePayloads.push(payload);
+      return { eq: eqMock };
+    });
+    const supabaseMock: any = {
+      from: vi.fn(() => ({ update: updateMock })),
+    };
+
+    const getSupabaseSpy = vi.spyOn(supabaseModule, 'getSupabase').mockReturnValue(supabaseMock);
+    try {
+      const onSyncError = vi.fn();
+      await persistPhotoPitFolders(
+        ['All Photos', "Logo's I've Designed/ Revamped"],
+        userProfile,
+        'industry_pro',
+        undefined,
+        activeBand,
+        onSyncError
+      );
+
+      expect(supabaseMock.from).toHaveBeenCalledWith('profiles');
+      expect(updatePayloads).toHaveLength(1);
+      expect(updatePayloads[0]).toEqual({
+        photo_folders: ['All Photos', "Logo's I've Designed/ Revamped"],
+      });
+      expect(updatePayloads[0]).not.toHaveProperty('updated_at');
+      expect(onSyncError).not.toHaveBeenCalled();
+
+      // Ensure DB errors surface via onSyncError rather than failing silently
+      const failingSupabase: any = {
+        from: vi.fn(() => ({
+          update: vi.fn(() => ({
+            eq: vi.fn().mockResolvedValue({ error: { message: 'permission denied for table profiles' } }),
+          })),
+        })),
+      };
+      getSupabaseSpy.mockReturnValue(failingSupabase);
+      const onFail = vi.fn();
+      await persistPhotoPitFolders(
+        ['All Photos'],
+        userProfile,
+        'industry_pro',
+        undefined,
+        activeBand,
+        onFail
+      );
+      expect(onFail).toHaveBeenCalledTimes(1);
+    } finally {
+      getSupabaseSpy.mockRestore();
+    }
   });
 });

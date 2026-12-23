@@ -184,6 +184,7 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
   const isLabel = effectiveRole === 'label';
   const isBand = effectiveRole === 'band';
   const isPromoter = effectiveRole === 'promoter';
+  const isCreative = effectiveRole === 'creative';
 
   const effectiveName = portalRole === 'band'
     ? resolveBandName(activeBand, userProfile)
@@ -377,10 +378,20 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
     }
 
     if (portalRole === 'creative') {
+      const cMeta = (userProfile as any)?.creative_metadata || {};
+      const resolvedCreativeId =
+        (userProfile as any)?.creative_id ||
+        (userProfile as any)?.registered_creative_id ||
+        cMeta?.id ||
+        cMeta?.creative_id ||
+        null;
       const creativeName = resolveCreativeName(userProfile);
       const creativeAvatar = resolveCreativeLogo(userProfile);
       const creativeBanner = resolveCreativeCover(userProfile);
-      const creativeBio = resolveCreativeBio(userProfile);
+      const explicitCreativeBio =
+        (typeof cMeta?.bio === 'string' && cMeta.bio.trim()) ||
+        (typeof (userProfile as any)?.creative_bio === 'string' && (userProfile as any).creative_bio.trim()) ||
+        '';
       const creativeHandle = resolveCreativeHandle(userProfile);
       const normalizedHandle = creativeHandle.startsWith('@') ? creativeHandle : `@${creativeHandle}`;
       const creativeLoc = resolveCreativeLocation(userProfile);
@@ -388,7 +399,9 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
       window.dispatchEvent(
         new CustomEvent('openPublicProfile', {
           detail: {
-            id: (userProfile as any)?.creative_id || userProfile?.id || 'creative:vortex',
+            id: resolvedCreativeId || userProfile?.id || 'creative:profile',
+            creative_id: resolvedCreativeId,
+            user_id: userProfile?.id || null,
             name: creativeName,
             legalName: userProfile?.full_name || userProfile?.name,
             business_name: creativeName,
@@ -400,7 +413,7 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
             banner: creativeBanner,
             banner_url: creativeBanner,
             cover_url: creativeBanner,
-            location: creativeLoc || userProfile?.location || 'Denison, Texas',
+            location: creativeLoc || userProfile?.location || '',
             role: 'Creative',
             account_type: 'creative',
             type: 'creative',
@@ -410,8 +423,11 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
             isYou: true,
             badges: ['🛠️ Creative Pro', '🎨 Designer'],
             customBadges: ['🛠️ Creative Pro', '🎨 Designer'],
-            bio: creativeBio,
-            creative_metadata: (userProfile as any)?.creative_metadata || {},
+            bio: explicitCreativeBio,
+            creative_bio: explicitCreativeBio,
+            followersCount: 0,
+            followingCount: 0,
+            creative_metadata: cMeta,
           },
         })
       );
@@ -653,8 +669,10 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
             ? 'border-amber-500/55 hover:border-yellow-400/85 shadow-[0_0_22px_rgba(245,158,11,0.26),0_0_14px_rgba(234,179,8,0.16)]'
             : isBand
             ? 'border-[#39ff14]/70 hover:border-[#39ff14] shadow-[0_0_24px_rgba(57,255,20,0.3),0_0_14px_rgba(16,185,129,0.2)]'
+            : isCreative
+            ? 'border-pink-500/60 hover:border-fuchsia-400/85 shadow-[0_0_24px_rgba(236,72,153,0.3),0_0_16px_rgba(217,70,239,0.2)]'
             : 'border-violet-500/45 hover:border-teal-400/75 shadow-[0_0_24px_rgba(109,40,217,0.32),0_0_16px_rgba(20,184,166,0.18)]'
-        } rounded-2xl overflow-hidden ${isBand || isPromoter ? '' : currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
+        } rounded-2xl overflow-hidden ${isBand || isPromoter || isCreative ? '' : currentTheme?.hoverBorderClass || ''} relative group cursor-pointer transition-all duration-300`}
       >
         {/* Subtle darkened banner background texture */}
         <div className="absolute inset-0 w-full h-full z-0 overflow-hidden pointer-events-none">
@@ -673,6 +691,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
                 ? 'from-amber-950/45 via-[#090a0f] to-yellow-950/35'
                 : isBand
                 ? 'from-[#39ff14]/15 via-[#060b07] to-emerald-950/45'
+                : isCreative
+                ? 'from-pink-950/55 via-[#090a0f] to-fuchsia-950/45'
                 : 'from-violet-950/55 via-[#090812] to-teal-950/45'
             }`} />
           )}
@@ -683,6 +703,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
               ? 'from-[#090a0f]/92 via-[#0b0a08]/76 to-[#090a0f]/92'
               : isBand
               ? 'from-[#040905]/92 via-[#060c07]/75 to-[#040b06]/92'
+              : isCreative
+              ? 'from-[#090a0f]/92 via-[#120810]/76 to-[#090a0f]/92'
               : 'from-[#05050a]/92 via-[#070710]/75 to-[#050b10]/92'
           }`} />
           <div className={`absolute inset-0 ${
@@ -692,6 +714,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
               ? 'bg-[radial-gradient(ellipse_at_left,rgba(245,158,11,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(234,179,8,0.14),transparent_55%)]'
               : isBand
               ? 'bg-[radial-gradient(ellipse_at_left,rgba(57,255,20,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(16,185,129,0.14),transparent_55%)]'
+              : isCreative
+              ? 'bg-[radial-gradient(ellipse_at_left,rgba(236,72,153,0.22),transparent_55%),radial-gradient(ellipse_at_right,rgba(217,70,239,0.16),transparent_55%)]'
               : 'bg-[radial-gradient(ellipse_at_left,rgba(139,92,246,0.18),transparent_55%),radial-gradient(ellipse_at_right,rgba(20,184,166,0.16),transparent_55%)]'
           }`} />
         </div>
@@ -747,6 +771,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                     isPromoter
                       ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.75)]'
+                      : isCreative
+                      ? 'bg-pink-400 shadow-[0_0_6px_rgba(236,72,153,0.85)]'
                       : isProRole && currentTheme?.textClass
                       ? currentTheme.textClass.replace('text-', 'bg-')
                       : 'bg-teal-400'
@@ -781,6 +807,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
                 ? 'hover:bg-amber-950/85 border border-amber-500/60 hover:border-yellow-400 text-amber-100 shadow-[0_0_14px_rgba(245,158,11,0.28),0_0_10px_rgba(234,179,8,0.18)]'
                 : isBand
                 ? 'hover:bg-emerald-950/85 border border-[#39ff14]/70 hover:border-[#39ff14] shadow-[0_0_14px_rgba(57,255,20,0.28),0_0_10px_rgba(16,185,129,0.18)]'
+                : isCreative
+                ? 'hover:bg-pink-950/85 border border-pink-500/65 hover:border-fuchsia-400 text-pink-50 shadow-[0_0_14px_rgba(236,72,153,0.3),0_0_12px_rgba(217,70,239,0.22)]'
                 : 'hover:bg-violet-950/90 border border-teal-400/55 hover:border-teal-300 shadow-[0_0_14px_rgba(20,184,166,0.22),0_0_14px_rgba(139,92,246,0.25)]'
             } transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap`}
           >
@@ -795,6 +823,8 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
               ? 'from-[#39ff14]/90 via-emerald-400/85 to-[#39ff14]/90'
               : isPromoter
               ? 'from-amber-500/90 via-yellow-400/90 to-amber-500/90'
+              : isCreative
+              ? 'from-pink-500/95 via-fuchsia-500/90 to-pink-500/95'
               : currentTheme?.stripClass && portalRole && !['industry_pro', ''].includes(portalRole)
               ? currentTheme.stripClass
               : 'from-violet-600/85 via-teal-400/80 to-purple-600/85'

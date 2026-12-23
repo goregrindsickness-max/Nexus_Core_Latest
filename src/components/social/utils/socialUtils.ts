@@ -22,7 +22,7 @@ export const getAvatarBorderColorClass = (role: string = ''): string => {
     return 'border-2 border-[#ff6c00] shadow-[0_0_8px_rgba(255,108,0,0.6)]'; // Neon Orange
   }
   if (r.includes('creative')) {
-    return 'border-2 border-[#ff00ff] shadow-[0_0_8px_rgba(255,0,255,0.6)]'; // Magenta
+    return 'border-2 border-[#ec4899] shadow-[0_0_8px_rgba(236,72,153,0.65)]'; // Hot Pink / Magenta
   }
   if (r.includes('fan')) {
     return 'border-2 border-[#00d2ff] shadow-[0_0_8px_rgba(0,210,255,0.5)]'; // Electric Blue
@@ -48,7 +48,7 @@ export const getRoleBorderAndGlowClass = (role: string = '', userProfile?: any):
     return 'border-2 border-[#ff6c00] shadow-[0_0_15px_rgba(255,108,0,0.8)]';
   }
   if (r === 'creative' || r.includes('creative') || ws === 'creative') {
-    return 'border-2 border-[#ff00ff] shadow-[0_0_15px_rgba(255,0,255,0.8)]';
+    return 'border-2 border-[#ec4899] shadow-[0_0_15px_rgba(236,72,153,0.75)]';
   }
   if (r === 'fan_only' || r.includes('fan')) {
     return 'border-2 border-[#00d2ff] shadow-[0_0_15px_rgba(0,210,255,0.8)]';

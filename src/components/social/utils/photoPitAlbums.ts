@@ -1,5 +1,6 @@
 import { getSupabase } from '../../../supabase';
 import { profileStore } from '../../../utils/indexedDB';
+import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 
 export const normalizeFolderName = (f?: string): string => {
   if (!f) return '';
@@ -71,7 +72,7 @@ export const resolvePhotoPitScope = (
     ? role === 'band' || role.includes('band') || role.includes('artist')
     : Boolean(activeBand?.id);
 
-  // Industry Pro is a personal profile (distinct from Creative Studio workspaces like Vortex Graphics)
+  // Industry Pro is a personal profile (distinct from Creative Studio workspaces)
   const isCreativeWorkspace =
     !isBandWorkspace &&
     (role === 'creative' || role.includes('creative') || role.includes('designer'));
@@ -120,6 +121,75 @@ export const resolvePhotoPitScope = (
 
 export const getDeletedFoldersStorageKey = (scopeKey: string): string =>
   `nexus_deleted_folders_${scopeKey || 'guest'}`;
+
+export const readDeletedPhotoPitFolders = (scopeKey: string, userId?: string): string[] => {
+  const keys = new Set<string>([getDeletedFoldersStorageKey(scopeKey)]);
+  if (userId && scopeKey === `personal_${userId}`) {
+    keys.add(`nexus_deleted_folders_${userId}`);
+  }
+  const out = new Set<string>();
+  keys.forEach((k) => {
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((entry) => {
+          const norm = normalizeFolderName(String(entry || '')).toLowerCase();
+          if (norm) out.add(norm);
+        });
+      }
+    } catch (_) {}
+  });
+  return Array.from(out);
+};
+
+export const recordDeletedPhotoPitFolder = (
+  scopeKey: string,
+  folderName: string,
+  userId?: string
+): void => {
+  const normalized = normalizeFolderName(folderName);
+  if (!normalized) return;
+  const lower = normalized.toLowerCase();
+  const keys = [getDeletedFoldersStorageKey(scopeKey)];
+  if (userId && scopeKey === `personal_${userId}`) {
+    keys.push(`nexus_deleted_folders_${userId}`);
+  }
+  keys.forEach((k) => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(k) || '[]');
+      const list: string[] = Array.isArray(parsed) ? parsed : [];
+      if (!list.some((f) => normalizeFolderName(String(f || '')).toLowerCase() === lower)) {
+        list.push(normalized);
+        localStorage.setItem(k, JSON.stringify(list));
+      }
+    } catch (_) {}
+  });
+};
+
+export const unrecordDeletedPhotoPitFolder = (
+  scopeKey: string,
+  folderName: string,
+  userId?: string
+): void => {
+  const lower = normalizeFolderName(folderName).toLowerCase();
+  if (!lower) return;
+  const keys = [getDeletedFoldersStorageKey(scopeKey)];
+  if (userId && scopeKey === `personal_${userId}`) {
+    keys.push(`nexus_deleted_folders_${userId}`);
+  }
+  keys.forEach((k) => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(k) || '[]');
+      if (!Array.isArray(parsed)) return;
+      const filtered = parsed.filter(
+        (f: any) => normalizeFolderName(String(f || '')).toLowerCase() !== lower
+      );
+      localStorage.setItem(k, JSON.stringify(filtered));
+    } catch (_) {}
+  });
+};
 
 export const isPostInPhotoPitVault = (
   post: any,
@@ -259,14 +329,7 @@ export const loadSavedPhotoPitFolders = (
   const scope = resolvePhotoPitScope(userProfile, portalRole, activeBand);
   let baseFolders: string[] = [];
 
-  let deletedFolders: string[] = [];
-  try {
-    const scopedDeletedRaw = localStorage.getItem(getDeletedFoldersStorageKey(scope.scopeKey));
-    const parsedDeleted = JSON.parse(scopedDeletedRaw || '[]');
-    if (Array.isArray(parsedDeleted)) {
-      deletedFolders = parsedDeleted.map((d: string) => String(d).toLowerCase());
-    }
-  } catch (_) {}
+  const deletedFolders = readDeletedPhotoPitFolders(scope.scopeKey, scope.userId);
 
   const readJsonArray = (key: string): string[] => {
     try {
@@ -299,8 +362,20 @@ export const loadSavedPhotoPitFolders = (
         ? userProfile.creative_metadata.photo_folders
         : []),
     ];
-  } else if (scope.isPromoterWorkspace || scope.isLabelWorkspace) {
-    baseFolders = readJsonArray(`nexus_photo_folders_${scope.scopeKey}`);
+  } else if (scope.isPromoterWorkspace) {
+    baseFolders = [
+      ...readJsonArray(`nexus_photo_folders_${scope.scopeKey}`),
+      ...(Array.isArray(userProfile?.promoter_metadata?.photo_folders)
+        ? userProfile.promoter_metadata.photo_folders
+        : []),
+    ];
+  } else if (scope.isLabelWorkspace) {
+    baseFolders = [
+      ...readJsonArray(`nexus_photo_folders_${scope.scopeKey}`),
+      ...(Array.isArray(userProfile?.label_metadata?.photo_folders)
+        ? userProfile.label_metadata.photo_folders
+        : []),
+    ];
   } else {
     baseFolders = [
       ...readJsonArray(`nexus_photo_folders_${scope.scopeKey}`),
@@ -349,7 +424,8 @@ export const getExistingPhotoPitAlbums = (
 };
 
 /**
- * Persist modified Photo Pit folders across scoped localStorage, IndexedDB, and Supabase
+ * Persist modified Photo Pit folders across scoped localStorage, IndexedDB, and Supabase.
+ * Surfaces real DB/RLS sync errors via `onSyncError` instead of silently swallowing them.
  */
 export const persistPhotoPitFolders = async (
   updatedList: string[],
@@ -376,11 +452,18 @@ export const persistPhotoPitFolders = async (
   const filteredUnique = unique.filter((f) => f.toLowerCase() !== 'all photos');
   const finalFolders = ['All Photos', ...filteredUnique];
 
+  // Update ALL scoped & legacy localStorage keys read by loadSavedPhotoPitFolders so stale copies never resurrect
   try {
     localStorage.setItem(`nexus_photo_folders_${scope.scopeKey}`, JSON.stringify(finalFolders));
-    if (scope.isCreativeWorkspace) {
+    if (scope.isBandWorkspace) {
+      if (!scope.activeBandId) {
+        localStorage.setItem(`nexus_photo_folders_band_${scope.userId}`, JSON.stringify(finalFolders));
+        localStorage.setItem(`nexus_band_photo_folders_${scope.userId}`, JSON.stringify(finalFolders));
+      }
+    } else if (scope.isCreativeWorkspace) {
       localStorage.setItem(`nexus_photo_folders_${scope.userId}_creative`, JSON.stringify(finalFolders));
-    } else if (!scope.isBandWorkspace && !scope.isPromoterWorkspace && !scope.isLabelWorkspace) {
+      localStorage.setItem(`nexus_photo_folders_creative_${scope.userId}`, JSON.stringify(finalFolders));
+    } else if (!scope.isPromoterWorkspace && !scope.isLabelWorkspace) {
       localStorage.setItem(`nexus_photo_folders_${scope.userId}`, JSON.stringify(finalFolders));
     }
   } catch (e) {
@@ -388,13 +471,41 @@ export const persistPhotoPitFolders = async (
     onSyncError?.('Could not save folder list locally (storage quota exceeded).');
   }
 
-  // Only update userProfile.photo_folders for personal workspace so band/creative vaults never overwrite personal folders
-  if (!scope.isBandWorkspace && !scope.isCreativeWorkspace && !scope.isPromoterWorkspace && !scope.isLabelWorkspace) {
-    if (userProfile && setUserProfile) {
-      const updatedProf = {
+  // Update React userProfile + cached nexus_core_user_profile strictly for the active workspace's field
+  if (userProfile && setUserProfile) {
+    let updatedProf: any = null;
+    if (scope.isCreativeWorkspace) {
+      updatedProf = {
+        ...userProfile,
+        creative_metadata: {
+          ...(userProfile.creative_metadata || {}),
+          photo_folders: finalFolders,
+        },
+      };
+    } else if (scope.isPromoterWorkspace) {
+      updatedProf = {
+        ...userProfile,
+        promoter_metadata: {
+          ...(userProfile.promoter_metadata || {}),
+          photo_folders: finalFolders,
+        },
+      };
+    } else if (scope.isLabelWorkspace) {
+      updatedProf = {
+        ...userProfile,
+        label_metadata: {
+          ...(userProfile.label_metadata || {}),
+          photo_folders: finalFolders,
+        },
+      };
+    } else if (!scope.isBandWorkspace) {
+      updatedProf = {
         ...userProfile,
         photo_folders: finalFolders,
       };
+    }
+
+    if (updatedProf) {
       setUserProfile(updatedProf);
       try {
         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProf));
@@ -406,68 +517,131 @@ export const persistPhotoPitFolders = async (
   try {
     const activeKey = `active_${scope.workspaceType}_${scope.userId}`;
     const v1Key = `nexus_${scope.workspaceType}_profile_v1_${scope.userId}`;
+    const applyToStoredProf = (prof: any) => {
+      if (!prof || typeof prof !== 'object') return prof;
+      if (scope.isCreativeWorkspace) {
+        return {
+          ...prof,
+          creative_metadata: {
+            ...(prof.creative_metadata || {}),
+            photo_folders: finalFolders,
+          },
+        };
+      }
+      if (scope.isPromoterWorkspace) {
+        return {
+          ...prof,
+          promoter_metadata: {
+            ...(prof.promoter_metadata || {}),
+            photo_folders: finalFolders,
+          },
+        };
+      }
+      if (scope.isLabelWorkspace) {
+        return {
+          ...prof,
+          label_metadata: {
+            ...(prof.label_metadata || {}),
+            photo_folders: finalFolders,
+          },
+        };
+      }
+      return {
+        ...prof,
+        photo_folders: finalFolders,
+      };
+    };
+
     const activeProf = await profileStore.getItem<any>(activeKey);
     if (activeProf) {
-      activeProf.photo_folders = finalFolders;
-      await profileStore.setItem(activeKey, activeProf);
+      await profileStore.setItem(activeKey, applyToStoredProf(activeProf));
     }
     const v1Prof = await profileStore.getItem<any>(v1Key);
     if (v1Prof) {
-      v1Prof.photo_folders = finalFolders;
-      await profileStore.setItem(v1Key, v1Prof);
+      await profileStore.setItem(v1Key, applyToStoredProf(v1Prof));
     }
   } catch (_) {}
 
-  // Persist to Supabase entity table strictly matching the active vault
+  // Persist to Supabase entity table strictly matching the active vault (never send nonexistent updated_at on profiles)
   const supabase = getSupabase();
   if (supabase && scope.userId && scope.userId !== 'guest') {
     try {
-      const updatePayload = {
-        photo_folders: finalFolders,
-        updated_at: new Date().toISOString(),
-      };
       if (scope.isBandWorkspace) {
         if (scope.activeBandId) {
           const { error: bandErr } = await supabase
             .from('bands')
-            .update(updatePayload)
+            .update({ photo_folders: finalFolders })
             .eq('id', scope.activeBandId);
           if (bandErr) {
-            const msg = String(bandErr.message || '').toLowerCase();
-            if (!msg.includes('column') && !msg.includes('schema cache')) {
-              onSyncError?.(`Failed syncing band folders: ${bandErr.message}`);
-            }
+            console.warn('[persistPhotoPitFolders] Band folder sync error:', bandErr);
+            onSyncError?.(`Failed syncing band folders to cloud: ${bandErr.message}`);
+          } else {
+            invalidateSupabaseQueryCache('bands:');
           }
         }
       } else if (scope.isCreativeWorkspace) {
-        const creativeId = userProfile?.creative_id || userProfile?.registered_creative_id;
-        if (creativeId) {
-          const { error: creativeErr } = await supabase
-            .from('creatives')
-            .update(updatePayload)
-            .eq('id', creativeId);
-          if (creativeErr) {
-            const msg = String(creativeErr.message || '').toLowerCase();
-            if (!msg.includes('column') && !msg.includes('schema cache')) {
-              onSyncError?.(`Failed syncing creative folders: ${creativeErr.message}`);
-            }
-          }
+        const nextCreativeMeta = {
+          ...(userProfile?.creative_metadata || {}),
+          photo_folders: finalFolders,
+        };
+        const { error: metaErr } = await supabase
+          .from('profiles')
+          .update({ creative_metadata: nextCreativeMeta })
+          .eq('id', scope.userId);
+        if (metaErr) {
+          console.warn('[persistPhotoPitFolders] Creative folder sync error:', metaErr);
+          onSyncError?.(`Failed syncing creative folders to cloud: ${metaErr.message}`);
+        } else {
+          invalidateSupabaseQueryCache('profile:detail:');
+          invalidateSupabaseQueryCache('creatives:');
         }
-      } else if (!scope.isPromoterWorkspace && !scope.isLabelWorkspace) {
+      } else if (scope.isPromoterWorkspace) {
+        const nextPromoterMeta = {
+          ...(userProfile?.promoter_metadata || {}),
+          photo_folders: finalFolders,
+        };
+        const { error: metaErr } = await supabase
+          .from('profiles')
+          .update({ promoter_metadata: nextPromoterMeta })
+          .eq('id', scope.userId);
+        if (metaErr) {
+          console.warn('[persistPhotoPitFolders] Promoter folder sync error:', metaErr);
+          onSyncError?.(`Failed syncing promoter folders to cloud: ${metaErr.message}`);
+        } else {
+          invalidateSupabaseQueryCache('profile:detail:');
+        }
+      } else if (scope.isLabelWorkspace) {
+        const nextLabelMeta = {
+          ...(userProfile?.label_metadata || {}),
+          photo_folders: finalFolders,
+        };
+        const { error: metaErr } = await supabase
+          .from('profiles')
+          .update({ label_metadata: nextLabelMeta })
+          .eq('id', scope.userId);
+        if (metaErr) {
+          console.warn('[persistPhotoPitFolders] Label folder sync error:', metaErr);
+          onSyncError?.(`Failed syncing label folders to cloud: ${metaErr.message}`);
+        } else {
+          invalidateSupabaseQueryCache('profile:detail:');
+        }
+      } else {
+        // Personal / Industry Pro workspace: profiles table has `photo_folders` (no `updated_at` column)
         const { error: profErr } = await supabase
           .from('profiles')
-          .update(updatePayload)
+          .update({ photo_folders: finalFolders })
           .eq('id', scope.userId);
         if (profErr) {
-          const msg = String(profErr.message || '').toLowerCase();
-          if (!msg.includes('column') && !msg.includes('schema cache')) {
-            onSyncError?.(`Failed syncing profile folders: ${profErr.message}`);
-          }
+          console.warn('[persistPhotoPitFolders] Profile folder sync error:', profErr);
+          onSyncError?.(`Failed syncing Photo Pit folders to cloud: ${profErr.message}`);
+        } else {
+          invalidateSupabaseQueryCache('profile:detail:');
         }
       }
+      invalidateSupabaseQueryCache('photopit:');
     } catch (e: any) {
       console.warn('Could not sync photo_folders to Supabase:', e);
-      onSyncError?.(`Folder sync deferred: ${e?.message || 'network unavailable'}`);
+      onSyncError?.(`Folder sync failed: ${e?.message || 'network unavailable'}`);
     }
   }
 

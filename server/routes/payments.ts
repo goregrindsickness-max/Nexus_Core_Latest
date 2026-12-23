@@ -6662,6 +6662,22 @@ paymentsRouter.post(
       const turnaroundDays = Math.round(Number(req.body?.turnaroundDays ?? req.body?.turnaround_days ?? 5));
       const revisionsIncluded = Math.round(Number(req.body?.revisionsIncluded ?? req.body?.revisions_included ?? 2));
       const coverImageUrl = req.body?.coverImageUrl || req.body?.cover_image_url || null;
+      const rawMaxActive = req.body?.maxActiveOrders ?? req.body?.max_active_orders;
+      const maxActiveOrders =
+        rawMaxActive !== undefined && rawMaxActive !== null && String(rawMaxActive).trim() !== ''
+          ? Math.round(Number(rawMaxActive))
+          : null;
+      const rawSamples = Array.isArray(req.body?.sampleItems ?? req.body?.sample_items)
+        ? (req.body?.sampleItems ?? req.body?.sample_items)
+        : [];
+      const sanitizedSamples = rawSamples
+        .slice(0, 6)
+        .map((item: any, idx: number) => ({
+          id: String(item?.id || `sample-${idx}`).slice(0, 80),
+          title: String(item?.title || 'Portfolio Sample').trim().slice(0, 100),
+          imageUrl: String(item?.imageUrl || item?.image_url || '').trim(),
+        }))
+        .filter((item: { imageUrl: string }) => item.imageUrl && isSafeProofMediaUrl(item.imageUrl));
 
       const pkgCreateCurrency = normalizeStripeCurrency(req.body?.currency, 'usd');
       const pkgCurrencyUpper = pkgCreateCurrency.toUpperCase();
@@ -6687,6 +6703,9 @@ paymentsRouter.post(
       }
       if (!Number.isFinite(revisionsIncluded) || revisionsIncluded < 0 || revisionsIncluded > 20) {
         return res.status(400).json({ error: 'Revisions included must be between 0 and 20.' });
+      }
+      if (maxActiveOrders !== null && (!Number.isFinite(maxActiveOrders) || maxActiveOrders < 1 || maxActiveOrders > 50)) {
+        return res.status(400).json({ error: 'Max active orders cap must be between 1 and 50.' });
       }
       if (coverImageUrl && !isSafeProofMediaUrl(coverImageUrl)) {
         return res.status(400).json({ error: 'Invalid cover image URL.' });
@@ -6715,20 +6734,37 @@ paymentsRouter.post(
         is_active: true,
       };
 
+      const extendedInsertPayload: Record<string, any> = {
+        ...basePkgRow,
+        currency: pkgCurrencyUpper,
+        ...(maxActiveOrders !== null ? { max_active_orders: maxActiveOrders } : {}),
+        ...(sanitizedSamples.length > 0 ? { sample_items: sanitizedSamples } : {}),
+      };
+
       let { data: created, error } = await supabase
         .from('creative_service_packages')
-        .insert({ ...basePkgRow, currency: pkgCurrencyUpper })
+        .insert(extendedInsertPayload)
         .select('*')
         .single();
 
       if (error && /column|schema cache/i.test(error.message || '')) {
-        const retry = await supabase
+        const retryCurrencyOnly = await supabase
           .from('creative_service_packages')
-          .insert(basePkgRow)
+          .insert({ ...basePkgRow, currency: pkgCurrencyUpper })
           .select('*')
           .single();
-        created = retry.data;
-        error = retry.error;
+        created = retryCurrencyOnly.data;
+        error = retryCurrencyOnly.error;
+
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          const retryBase = await supabase
+            .from('creative_service_packages')
+            .insert(basePkgRow)
+            .select('*')
+            .single();
+          created = retryBase.data;
+          error = retryBase.error;
+        }
       }
 
       if (error || !created) {
@@ -6737,7 +6773,12 @@ paymentsRouter.post(
 
       return res.json({
         success: true,
-        package: { ...created, currency: created.currency || pkgCurrencyUpper },
+        package: {
+          ...created,
+          currency: created.currency || pkgCurrencyUpper,
+          max_active_orders: created.max_active_orders ?? maxActiveOrders,
+          sample_items: Array.isArray(created.sample_items) ? created.sample_items : sanitizedSamples,
+        },
       });
     } catch (err: any) {
       console.error('[CREATIVE PACKAGE CREATE ERROR]', err);
@@ -6807,6 +6848,29 @@ paymentsRouter.patch(
       if (typeof req.body?.isActive === 'boolean') {
         patch.is_active = req.body.isActive;
       }
+      if (req.body?.maxActiveOrders !== undefined || req.body?.max_active_orders !== undefined) {
+        const rawCap = req.body?.maxActiveOrders ?? req.body?.max_active_orders;
+        if (rawCap === null || String(rawCap).trim() === '') {
+          patch.max_active_orders = null;
+        } else {
+          const parsedCap = Math.round(Number(rawCap));
+          if (!Number.isFinite(parsedCap) || parsedCap < 1 || parsedCap > 50) {
+            return res.status(400).json({ error: 'Max active orders cap must be between 1 and 50.' });
+          }
+          patch.max_active_orders = parsedCap;
+        }
+      }
+      if (Array.isArray(req.body?.sampleItems ?? req.body?.sample_items)) {
+        const rawSamples = req.body?.sampleItems ?? req.body?.sample_items;
+        patch.sample_items = rawSamples
+          .slice(0, 6)
+          .map((item: any, idx: number) => ({
+            id: String(item?.id || `sample-${idx}`).slice(0, 80),
+            title: String(item?.title || 'Portfolio Sample').trim().slice(0, 100),
+            imageUrl: String(item?.imageUrl || item?.image_url || '').trim(),
+          }))
+          .filter((item: { imageUrl: string }) => item.imageUrl && isSafeProofMediaUrl(item.imageUrl));
+      }
 
       let { data: updated, error } = await supabase
         .from('creative_service_packages')
@@ -6816,8 +6880,13 @@ paymentsRouter.patch(
         .select('*')
         .single();
 
-      if (error && /column|schema cache/i.test(error.message || '') && 'currency' in patch) {
-        const { currency: _dropCurr, ...fallbackPatch } = patch;
+      if (error && /column|schema cache/i.test(error.message || '')) {
+        const {
+          currency: _dropCurr,
+          max_active_orders: _dropCap,
+          sample_items: _dropSamples,
+          ...fallbackPatch
+        } = patch;
         const retry = await supabase
           .from('creative_service_packages')
           .update(fallbackPatch)
@@ -6900,6 +6969,20 @@ paymentsRouter.post(
       }
       if (String(pkg.owner_user_id) === buyerId) {
         return res.status(400).json({ error: 'You cannot order your own service package.' });
+      }
+
+      const maxActiveOrdersCap = Number(pkg.max_active_orders || 0);
+      if (Number.isFinite(maxActiveOrdersCap) && maxActiveOrdersCap > 0) {
+        const { data: activeOrders } = await supabase
+          .from('creative_package_orders')
+          .select('id, status')
+          .eq('package_id', pkg.id)
+          .in('status', ['funded', 'delivered']);
+        if (Array.isArray(activeOrders) && activeOrders.length >= maxActiveOrdersCap) {
+          return res.status(409).json({
+            error: `This package has reached its max active order cap (${maxActiveOrdersCap}). Check back soon or request a custom quote.`,
+          });
+        }
       }
 
       // Always trust the package's stored currency so callers cannot tamper with checkout currency

@@ -112,6 +112,13 @@ export interface ContractProofEntry {
   reviewedAt?: string;
 }
 
+export type ActiveJobPipelineStage =
+  | 'awaiting_deposit'
+  | 'in_progress'
+  | 'proof_sent'
+  | 'revisions'
+  | 'final_delivered';
+
 export interface ContractWorkflowState {
   currentRound: ProofRoundLabel;
   proofs: ContractProofEntry[];
@@ -120,6 +127,11 @@ export interface ContractWorkflowState {
   approvedAt?: string;
   techPresets: TechSpecPresetKey[];
   techCheckedItems: Record<string, boolean>;
+  pipelineStage?: ActiveJobPipelineStage;
+  dueDate?: string;
+  quickProofUrl?: string;
+  revisionCount?: number;
+  deliveredAt?: string;
 }
 
 export const DEFAULT_CONTRACT_WORKFLOW: ContractWorkflowState = {
@@ -212,6 +224,9 @@ interface ContractProofingPanelProps {
   userId: string;
   workflow: ContractWorkflowState;
   isEscrowReleased: boolean;
+  isEscrowFunded?: boolean;
+  viewerRole?: 'creative' | 'client';
+  canReleaseEscrow?: boolean;
   onUpdateWorkflow: (next: ContractWorkflowState) => void;
   onTriggerEscrowRelease?: () => void;
   onPublishToPortfolio?: (prefill: { title: string; client: string; mediaUrl: string; orderId: string }) => void;
@@ -225,11 +240,15 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
   userId,
   workflow,
   isEscrowReleased,
+  isEscrowFunded = false,
+  viewerRole = 'creative',
+  canReleaseEscrow = false,
   onUpdateWorkflow,
   onTriggerEscrowRelease,
   onPublishToPortfolio,
   triggerNotification,
 }) => {
+  const canReviewProofs = viewerRole === 'client';
   const [selectedRound, setSelectedRound] = useState<ProofRoundLabel>(workflow.currentRound || 'Round 1');
   const [proofUrlInput, setProofUrlInput] = useState('');
   const [proofNotes, setProofNotes] = useState('');
@@ -293,6 +312,10 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
   };
 
   const handleRequestRevision = (proofId: string) => {
+    if (!canReviewProofs) {
+      triggerNotification('⚠️ Only the hiring client can request revisions on submitted proofs.');
+      return;
+    }
     const feedback = revisionFeedbackText.trim();
     if (!feedback) {
       triggerNotification('⚠️ Add revision notes before requesting a new round.');
@@ -323,6 +346,10 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
   };
 
   const handleApproveFinalMaster = (proof: ContractProofEntry) => {
+    if (!canReviewProofs) {
+      triggerNotification('⚠️ Only the hiring client can approve the Final Master proof.');
+      return;
+    }
     const nextProofs = (workflow.proofs || []).map((p) =>
       p.id === proof.id
         ? { ...p, status: 'approved' as const, reviewedAt: new Date().toISOString() }
@@ -504,47 +531,54 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
                 )}
 
                 {proof.status === 'in_review' && !workflow.finalApproved && !isEscrowReleased && (
-                  <div className="pt-1 space-y-2">
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleApproveFinalMaster(proof)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Approve Final Master
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRevisionNoteForId(revisionNoteForId === proof.id ? null : proof.id)
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-amber-950/40 hover:bg-amber-900/50 border border-amber-500/40 text-amber-300 text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        Request Revision
-                      </button>
-                    </div>
-
-                    {revisionNoteForId === proof.id && (
-                      <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                        <input
-                          type="text"
-                          value={revisionFeedbackText}
-                          onChange={(e) => setRevisionFeedbackText(e.target.value)}
-                          placeholder="Enter client revision notes..."
-                          className="flex-1 bg-black border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-[11px] text-white font-sans focus:outline-none"
-                        />
+                  canReviewProofs ? (
+                    <div className="pt-1 space-y-2">
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() => handleRequestRevision(proof.id)}
-                          className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-[9.5px] font-black uppercase cursor-pointer"
+                          onClick={() => handleApproveFinalMaster(proof)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
                         >
-                          Save Feedback &amp; Next Round
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Approve Final Master
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevisionNoteForId(revisionNoteForId === proof.id ? null : proof.id)
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-amber-950/40 hover:bg-amber-900/50 border border-amber-500/40 text-amber-300 text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Request Revision
                         </button>
                       </div>
-                    )}
-                  </div>
+
+                      {revisionNoteForId === proof.id && (
+                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={revisionFeedbackText}
+                            onChange={(e) => setRevisionFeedbackText(e.target.value)}
+                            placeholder="Enter client revision notes..."
+                            className="flex-1 bg-black border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-[11px] text-white font-sans focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRequestRevision(proof.id)}
+                            className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-[9.5px] font-black uppercase cursor-pointer"
+                          >
+                            Save Feedback &amp; Next Round
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="pt-1 flex items-center gap-1.5 text-[10px] text-sky-300/90 font-sans">
+                      <AlertCircle className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>Submitted to {clientName} — awaiting client review &amp; Final Master approval.</span>
+                    </div>
+                  )
                 )}
               </div>
             );
@@ -558,10 +592,14 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
           <>
             <div className="flex items-center gap-2 text-[10px] text-emerald-300">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Final Master unlocked — verified for escrow release.</span>
+              <span>
+                {isEscrowFunded
+                  ? 'Final Master approved by client — funded escrow eligible for release.'
+                  : 'Final Master approved — awaiting client Stripe funding before payout release.'}
+              </span>
             </div>
             <div className="flex flex-wrap gap-2">
-              {!isEscrowReleased && onTriggerEscrowRelease && (
+              {!isEscrowReleased && isEscrowFunded && canReleaseEscrow && onTriggerEscrowRelease && (
                 <button
                   type="button"
                   onClick={onTriggerEscrowRelease}
@@ -593,7 +631,11 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
         ) : (
           <div className="flex items-center gap-2 text-[10px] text-zinc-500">
             <AlertCircle className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
-            <span>Approve a Final Master proof above to unlock final asset &amp; escrow payout release.</span>
+            <span>
+              {canReviewProofs
+                ? 'Approve a Final Master proof above to unlock final asset & escrow payout release.'
+                : 'Awaiting hiring client Final Master approval before escrow payout can be authorized.'}
+            </span>
           </div>
         )}
       </div>
@@ -832,7 +874,7 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[130] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/85 backdrop-blur-sm" onClick={onClose} />
       <div className="relative z-10 w-full max-w-lg bg-[#090b0e] border border-fuchsia-500/40 rounded-2xl overflow-hidden shadow-2xl font-mono">
         <div className="px-5 py-4 bg-black border-b border-zinc-900 flex items-center justify-between">
@@ -992,17 +1034,22 @@ export const CustomQuoteModal: React.FC<CustomQuoteModalProps> = ({
 interface QuoteMessageCardProps {
   quote: CreativeQuotePayload;
   isAccepted?: boolean;
+  isFunded?: boolean;
+  viewerRole?: 'creative' | 'client';
   onAcceptAndFund?: (quote: CreativeQuotePayload) => void;
 }
 
 export const QuoteMessageCard: React.FC<QuoteMessageCardProps> = ({
   quote,
   isAccepted,
+  isFunded = false,
+  viewerRole = 'creative',
   onAcceptAndFund,
 }) => {
   const localePrefs = useLocalePreferences();
   const quoteCurrency = normalizeCurrencyCode(quote.currency || localePrefs.currency);
-  const accepted = isAccepted || quote.status === 'accepted_funded';
+  const funded = Boolean(isFunded);
+  const accepted = Boolean(isAccepted || funded);
   return (
     <div className="w-full max-w-sm bg-[#0b0d12] border border-fuchsia-500/45 rounded-xl p-3.5 space-y-2.5 font-mono shadow-lg text-left">
       <div className="flex items-center justify-between gap-2 border-b border-zinc-900 pb-2">
@@ -1012,12 +1059,14 @@ export const QuoteMessageCard: React.FC<QuoteMessageCardProps> = ({
         </span>
         <span
           className={`px-2 py-0.5 rounded text-[8.5px] font-black uppercase border ${
-            accepted
+            funded
               ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+              : accepted
+              ? 'bg-sky-950/50 border-sky-500/35 text-sky-300'
               : 'bg-amber-950/50 border-amber-500/35 text-amber-300'
           }`}
         >
-          {accepted ? 'ACCEPTED & FUNDED' : 'AWAITING ACCEPTANCE'}
+          {funded ? 'STRIPE FUNDED' : accepted ? 'ACCEPTED • UNFUNDED' : 'AWAITING CLIENT FUNDING'}
         </span>
       </div>
 
@@ -1043,15 +1092,20 @@ export const QuoteMessageCard: React.FC<QuoteMessageCardProps> = ({
         </div>
       </div>
 
-      {!accepted && onAcceptAndFund && (
+      {!funded && viewerRole === 'client' && onAcceptAndFund && (
         <button
           type="button"
           onClick={() => onAcceptAndFund(quote)}
           className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[10px] font-black uppercase tracking-wider cursor-pointer flex items-center justify-center gap-1.5 transition-all"
         >
           <ShieldCheck className="w-3.5 h-3.5" />
-          Accept &amp; Fund Deposit ({formatCurrency(quote.depositAmount, quoteCurrency)})
+          Checkout &amp; Fund Deposit ({formatCurrency(quote.depositAmount, quoteCurrency)})
         </button>
+      )}
+      {!funded && viewerRole === 'creative' && (
+        <div className="w-full py-1.5 px-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 text-[9.5px] font-sans text-center">
+          Quote sent — client must complete Stripe checkout before deposit is funded.
+        </div>
       )}
     </div>
   );
@@ -1151,7 +1205,7 @@ export const EmbargoPortfolioModal: React.FC<EmbargoPortfolioModalProps> = ({
   const isFutureEmbargo = Boolean(embargoUntil && embargoUntil > getTodayIsoDate());
 
   return (
-    <div className="fixed inset-0 z-[135] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/85 backdrop-blur-sm" onClick={onClose} />
       <div className="relative z-10 w-full max-w-md bg-[#090b0e] border border-fuchsia-500/40 rounded-2xl overflow-hidden shadow-2xl font-mono">
         <div className="px-5 py-4 bg-black border-b border-zinc-900 flex items-center justify-between">

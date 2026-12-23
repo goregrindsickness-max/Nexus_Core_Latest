@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, hasRegisteredWorkspace } from '../../../types';
-import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Briefcase, Star, Mail, ExternalLink, ChevronUp, Camera, Zap, Edit3, ChevronLeft, ChevronRight, Music, Maximize } from 'lucide-react';
+import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Briefcase, Star, Mail, ExternalLink, ChevronUp, Camera, Zap, Edit3, ChevronLeft, ChevronRight, Music, Maximize, Copy, Folder } from 'lucide-react';
 import MarqueeText from '../../MarqueeText';
 import CloudSyncBadge from '../../CloudSyncBadge';
 import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
@@ -21,12 +21,20 @@ import {
   generateUUID,
 } from '../../../supabase';
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
+import { compressImageViaCanvas } from '../../../lib/uploadGuard';
 import CreativeSettingsTab from './CreativeSettingsTab';
-import CreativeAlliancesView from './CreativeAlliancesView';
+import CreativeAlliancesView, { parseBudgetAmount } from './CreativeAlliancesView';
 import CreativeWorkspaceProtocols from './CreativeWorkspaceProtocols';
 import PayoutReleaseReceipt from './PayoutReleaseReceipt';
+import CreativeServicePackagesView from '../../creatives/CreativeServicePackagesView';
 import { authFetch, getApiEndpoint } from '../../../utils/apiConfig';
-import { fetchPayoutLedgerFromServer } from '../../../services/payoutRoutingService';
+import { fetchPayoutLedgerFromServer, PayoutLedgerEntry } from '../../../services/payoutRoutingService';
+import { sendDirectMessage } from '../../../store/useChatStore';
+import { readScopedStorageItem, writeScopedStorageItem } from '../../../utils/scopedStorage';
+import {
+  getCreativesContractsKey,
+  fromCreativeContractDbRow,
+} from '../../../utils/creativesHubHelpers';
 import { ProfileCard } from './ProfileCard';
 import {
   ContractProofingPanel,
@@ -40,9 +48,26 @@ import {
   SavedCreativePackageOption,
   PublishPortfolioSubmission,
   encodeQuoteMessage,
-  parseQuoteMessage,
   isItemEmbargoed,
 } from './CreativeWorkflowPanels';
+import PhotoPitPortfolioImportModal, { ImportedPortfolioSlide } from './PhotoPitPortfolioImportModal';
+import {
+  ActiveWorkQueuePanel,
+  SentPitchesPanel,
+  CustomJobModal,
+  JobsSubView,
+  CustomCreativeJob,
+  SentPitchRecord,
+  PitchStatus,
+  ACTIVE_JOB_PIPELINE_STAGES,
+  mapDbPitchStatus,
+  getDeadlineUrgency,
+  deriveContractPipelineStage,
+  computeDefaultDueDate,
+  normalizeDueDateInput,
+  expandDateRangeIso,
+} from './CreativeJobsWorkflow';
+import { normalizeImageUrl } from '../../../utils/photoPitSyncUtils';
 import { 
   resolveCreativeName, 
   resolveCreativeHandle, 
@@ -61,6 +86,99 @@ import {
   normalizeCurrencyCode,
   fromStripeMinorUnits,
 } from '../../../utils/localePreferences';
+
+const BAND_SCOPED_CONTRACT_PREFIX = 'nexus_core_creative_contracts_v1_';
+
+function readAllBandScopedContracts(): any[] {
+  if (typeof window === 'undefined') return [];
+  const byId = new Map<string, any>();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(BAND_SCOPED_CONTRACT_PREFIX)) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((row) => {
+          if (row?.id) byId.set(row.id, fromCreativeContractDbRow(row));
+        });
+      }
+    }
+    // Read-only migration fallback for any legacy unscoped entries not yet in a band-scoped key
+    const legacyRaw = localStorage.getItem('nexus_core_creative_contracts_v1');
+    if (legacyRaw) {
+      const legacyParsed = JSON.parse(legacyRaw);
+      if (Array.isArray(legacyParsed)) {
+        legacyParsed.forEach((row) => {
+          if (row?.id && !byId.has(row.id)) {
+            byId.set(row.id, fromCreativeContractDbRow(row));
+          }
+        });
+      }
+    }
+  } catch (_) {}
+  return Array.from(byId.values());
+}
+
+function updateBandScopedContract(
+  contractId: string,
+  updater: (contract: any) => any,
+  fallbackBandId?: string | null
+): any | null {
+  if (typeof window === 'undefined' || !contractId) return null;
+  let updatedRecord: any | null = null;
+  try {
+    const keysToScan: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(BAND_SCOPED_CONTRACT_PREFIX)) {
+        keysToScan.push(key);
+      }
+    }
+    const explicitKey = fallbackBandId ? getCreativesContractsKey(fallbackBandId) : null;
+    if (explicitKey && !keysToScan.includes(explicitKey)) {
+      keysToScan.push(explicitKey);
+    }
+
+    for (const key of keysToScan) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      let changed = false;
+      const next = parsed.map((c: any) => {
+        if (c?.id === contractId) {
+          changed = true;
+          updatedRecord = updater(c);
+          return updatedRecord;
+        }
+        return c;
+      });
+      if (changed) {
+        localStorage.setItem(key, JSON.stringify(next));
+      }
+    }
+  } catch (_) {}
+  return updatedRecord;
+}
+
+function normalizeCreativeReviewEntry(raw: any): any {
+  const numericRating = Number(raw?.rating ?? raw?.score ?? 5);
+  const clampedRating = Number.isFinite(numericRating)
+    ? Math.max(1, Math.min(5, Math.round(numericRating)))
+    : 5;
+  const resolvedAuthor = String(raw?.author || raw?.name || 'Verified Client').trim() || 'Verified Client';
+  return {
+    ...raw,
+    rating: clampedRating,
+    score: clampedRating,
+    author: resolvedAuthor,
+    name: resolvedAuthor,
+    group: raw?.group || '',
+    text: raw?.text || raw?.comment || '',
+  };
+}
 
 interface CreativeDashboardViewV2Props {
   userProfile: UserProfile;
@@ -167,45 +285,12 @@ const CREATIVE_CATEGORY_OPTIONS = [
   { id: 'SESSION_MUSICIAN_TECHS', label: 'Session / Tech' }
 ];
 
-// Helper to compress uploaded images to avoid LocalStorage quota overflow
-function compressImage(base64Str: string, maxWidth = 1920, maxHeight = 1080, quality = 0.9): Promise<string> {
-  return new Promise((resolve) => {
-    const img = window.Image ? new window.Image() : null;
-    if (!img) {
-      resolve(base64Str);
-      return;
-    }
-    img.src = base64Str;
-    img.onload = () => {
-      let width = img.width;
-      let height = img.height;
-
-      if (width > maxWidth || height > maxHeight) {
-        if (width > height) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        } else {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
-      }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/webp', quality));
-      } else {
-        resolve(base64Str);
-      }
-    };
-    img.onerror = () => {
-      resolve(base64Str);
-    };
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ''));
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
   });
 }
 
@@ -221,10 +306,10 @@ export default function CreativeDashboardViewV2({
    onUpgradeToPro,
    setActiveTab: setPortalActiveTab
 }: CreativeDashboardViewV2Props) {
-  const [activeTab, setActiveTab] = useState<'JOBS'|'BOOKINGS'|'PORTFOLIO'|'TEAMS'|'SOCIAL'|'SETTINGS'>(() => {
+  const [activeTab, setActiveTab] = useState<'JOBS'|'BOOKINGS'|'PACKAGES'|'PORTFOLIO'|'TEAMS'|'SOCIAL'|'SETTINGS'>(() => {
     try {
-      const saved = localStorage.getItem('creative_active_tab');
-      if (saved && ['JOBS', 'BOOKINGS', 'PORTFOLIO', 'TEAMS', 'SETTINGS'].includes(saved)) {
+      const saved = readScopedStorageItem('creative_active_tab', userProfile?.id);
+      if (saved && ['JOBS', 'BOOKINGS', 'PACKAGES', 'PORTFOLIO', 'TEAMS', 'SETTINGS'].includes(saved)) {
         return saved as any;
       }
     } catch (_) {}
@@ -240,7 +325,7 @@ export default function CreativeDashboardViewV2({
     const profileMode = (userProfile as any)?.creative_view_mode;
     if (profileMode === 'simple' || profileMode === 'full') return profileMode;
     try {
-      const saved = localStorage.getItem('nexus_creative_view_mode');
+      const saved = readScopedStorageItem('nexus_creative_view_mode', userProfile?.id);
       if (saved === 'simple' || saved === 'full') return saved;
     } catch (_) {}
     return 'simple';
@@ -248,43 +333,50 @@ export default function CreativeDashboardViewV2({
 
   const [isChecklistOpen, setIsChecklistOpen] = useState<boolean>(true);
   const [isAddPortfolioLinkOpen, setIsAddPortfolioLinkOpen] = useState<boolean>(false);
+  const [isPublishAssetOpen, setIsPublishAssetOpen] = useState<boolean>(false);
   const [isUploadingGallery, setIsUploadingGallery] = useState<boolean>(false);
 
   // Live Gig Leads from Supabase (no hardcoded samples)
   const [gigLeads, setGigLeads] = useState<CreativeGigLead[]>([]);
-  // Live Client Reviews scoped to user (no hardcoded Vera Collins / 4.8 fake stats)
+  // Live Client Reviews scoped to user (normalized rating/author shape)
   const [clientReviews, setClientReviews] = useState<any[]>(() => {
     try {
-      const key = userProfile?.id ? `nexus_core_user_reviews_${userProfile.id}` : 'nexus_core_user_reviews';
-      const saved = localStorage.getItem(key);
+      const saved = readScopedStorageItem('nexus_core_user_reviews', userProfile?.id);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return parsed.map(normalizeCreativeReviewEntry);
       }
     } catch (_) {}
     return [];
   });
 
-  // Inbox Drawer state
-  const [inboxThreads, setInboxThreads] = useState<any[]>([]);
-  const [selectedInboxThread, setSelectedInboxThread] = useState<any | null>(null);
-  const [inboxReplyText, setInboxReplyText] = useState('');
-  const [isLoadingInbox, setIsLoadingInbox] = useState(false);
-  const [isSendingInboxReply, setIsSendingInboxReply] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = readScopedStorageItem('nexus_core_user_reviews', userProfile?.id);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setClientReviews(parsed.map(normalizeCreativeReviewEntry));
+          return;
+        }
+      }
+    } catch (_) {}
+    setClientReviews([]);
+  }, [userProfile?.id]);
 
   // Persist activeTab & listen for Social -> Creative sub-tab navigation events
   useEffect(() => {
     try {
       if (activeTab !== 'SOCIAL') {
-        localStorage.setItem('creative_active_tab', activeTab);
+        writeScopedStorageItem('creative_active_tab', userProfile?.id, activeTab);
       }
     } catch (_) {}
-  }, [activeTab]);
+  }, [activeTab, userProfile?.id]);
 
   useEffect(() => {
     const handleCreativeNav = (e: Event) => {
       const target = (e as CustomEvent).detail;
-      if (typeof target === 'string' && ['JOBS', 'BOOKINGS', 'PORTFOLIO', 'TEAMS', 'SETTINGS'].includes(target)) {
+      if (typeof target === 'string' && ['JOBS', 'BOOKINGS', 'PACKAGES', 'PORTFOLIO', 'TEAMS', 'SETTINGS'].includes(target)) {
         setActiveTab(target as any);
         setSubTab('');
       }
@@ -296,7 +388,7 @@ export default function CreativeDashboardViewV2({
   const handleToggleCreativeViewMode = async (nextMode: 'simple' | 'full') => {
     setCreativeViewMode(nextMode);
     try {
-      localStorage.setItem('nexus_creative_view_mode', nextMode);
+      writeScopedStorageItem('nexus_creative_view_mode', userProfile?.id, nextMode);
     } catch (_) {}
 
     const updatedProfile = {
@@ -329,12 +421,14 @@ export default function CreativeDashboardViewV2({
 
   // --- MIGRATED V1 STATE HOOKS ---
   const [clearedBalance, setClearedBalance] = useState<number>(0);
+  const [serverPayoutLedger, setServerPayoutLedger] = useState<PayoutLedgerEntry[]>([]);
 
   useEffect(() => {
     if (!userProfile?.id) return;
     fetchPayoutLedgerFromServer()
       .then((res) => {
         setClearedBalance(Number(((res?.summary?.paidToDateCents || 0) / 100).toFixed(2)));
+        setServerPayoutLedger(Array.isArray(res?.entries) ? res.entries : []);
       })
       .catch(() => {});
   }, [userProfile?.id]);
@@ -357,7 +451,7 @@ export default function CreativeDashboardViewV2({
     const fromMeta = (userProfile.creative_metadata as any)?.contract_workflows;
     if (fromMeta && typeof fromMeta === 'object') return fromMeta;
     try {
-      const saved = localStorage.getItem(`nexus_creative_workflows_${userProfile?.id || 'default'}`);
+      const saved = readScopedStorageItem('nexus_creative_workflows', userProfile?.id);
       if (saved) return JSON.parse(saved);
     } catch (_) {}
     return {};
@@ -370,6 +464,8 @@ export default function CreativeDashboardViewV2({
     mode: 'inbox' | 'proposal';
     clientName: string;
     peerId?: string;
+    recipientWorkspaceType?: 'personal' | 'band' | 'promoter' | 'label' | 'creative';
+    recipientEntityId?: string;
     proposalId?: string;
     initialScope?: string;
     initialDeliverables?: string;
@@ -379,20 +475,49 @@ export default function CreativeDashboardViewV2({
     const fromMeta = (userProfile.creative_metadata as any)?.proposal_quotes;
     if (fromMeta && typeof fromMeta === 'object') return fromMeta;
     try {
-      const saved = localStorage.getItem(`nexus_creative_quotes_${userProfile?.id || 'default'}`);
+      const saved = readScopedStorageItem('nexus_creative_quotes', userProfile?.id);
       if (saved) return JSON.parse(saved);
     } catch (_) {}
     return {};
   });
 
-  // Embargo-aware "Publish to Verified Portfolio" modal & JOBS active commission proofing drawer
+  // Embargo-aware "Publish to Verified Portfolio" modal & JOBS workflow sub-views
   const [embargoModalTarget, setEmbargoModalTarget] = useState<{
     title: string;
     client: string;
     mediaUrl: string;
     orderId?: string;
   } | null>(null);
-  const [activeJobsContractId, setActiveJobsContractId] = useState<string | null>(null);
+  const [jobsSubView, setJobsSubView] = useState<JobsSubView>('open');
+  const [isCustomJobModalOpen, setIsCustomJobModalOpen] = useState(false);
+
+  // Off-platform / DM Custom Jobs (persisted authoritatively in Supabase profiles.creative_metadata.custom_jobs)
+  const [customJobs, setCustomJobs] = useState<CustomCreativeJob[]>(() => {
+    const fromMeta = (userProfile.creative_metadata as any)?.custom_jobs;
+    if (Array.isArray(fromMeta)) return fromMeta;
+    try {
+      const saved = readScopedStorageItem('nexus_creative_custom_jobs', userProfile?.id);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  });
+
+  // Sent Pitches Tracker (hydrated from Supabase gig_applications + creative_metadata.sent_pitches)
+  const [sentPitches, setSentPitches] = useState<SentPitchRecord[]>(() => {
+    const fromMeta = (userProfile.creative_metadata as any)?.sent_pitches;
+    if (Array.isArray(fromMeta)) return fromMeta;
+    try {
+      const saved = readScopedStorageItem('nexus_creative_sent_pitches', userProfile?.id);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  });
 
   const [quickBroadcast, setQuickBroadcast] = useState<string>(() => {
     return (
@@ -557,10 +682,25 @@ export default function CreativeDashboardViewV2({
       userProfile?.console_handle ||
       userProfile?.screen_name ||
       'creative';
+    const upAny = (userProfile as any) || {};
+    const existingMeta = upAny.creative_metadata && typeof upAny.creative_metadata === 'object' ? upAny.creative_metadata : {};
+    const resolvedCreativeId =
+      upAny.creative_id ||
+      upAny.registered_creative_id ||
+      existingMeta.id ||
+      existingMeta.creative_id ||
+      null;
+    const cleanBioVal = (bio || existingMeta.bio || upAny.creative_bio || '').trim();
+    const effectiveBio =
+      cleanBioVal.toLowerCase() === 'independent creative specialist on the nexus network.'
+        ? ''
+        : cleanBioVal;
     const profilePayload = {
-      id: userProfile?.id,
+      id: resolvedCreativeId || userProfile?.id,
+      creative_id: resolvedCreativeId,
+      user_id: userProfile?.id || null,
       name: resolvedName,
-      creative_name: displayName || (userProfile as any)?.creative_name || resolvedName,
+      creative_name: displayName || upAny.creative_name || resolvedName,
       business_name: resolvedName,
       legalName: userProfile?.full_name || userProfile?.name,
       avatar: userProfile?.creative_avatar || avatarUrl || null,
@@ -577,10 +717,15 @@ export default function CreativeDashboardViewV2({
       isYou: true,
       badges: ['Creative Pro', formatCreativeCategoryLabel(primaryCategory)],
       customBadges: ['Creative Pro', formatCreativeCategoryLabel(primaryCategory)],
-      bio: bio || (userProfile as any)?.creative_metadata?.bio || '',
+      bio: effectiveBio,
+      creative_bio: effectiveBio,
       handle: resolvedHandle,
       console_handle: resolvedHandle,
+      followersCount: 0,
+      followingCount: 0,
       creative_metadata: {
+        ...existingMeta,
+        ...(effectiveBio ? { bio: effectiveBio } : {}),
         business_name: resolvedName,
         booking_email: bookingEmail,
         day_rate: dayRate,
@@ -593,7 +738,13 @@ export default function CreativeDashboardViewV2({
         gear_tags: gearTags,
         max_active_slots: maxActiveSlots,
         turnaround_estimate: turnaroundEstimate,
-        active_accepted_count: proposals.filter((p) => p.status === 'accepted' && !releasedEscrowProjIds.includes(p.id)).length,
+        active_accepted_count:
+          proposals.filter(
+            (p) =>
+              p.status === 'accepted' &&
+              !releasedEscrowProjIds.includes(p.id) &&
+              contractWorkflows[p.id]?.pipelineStage !== 'final_delivered'
+          ).length + customJobs.filter((j) => j.stage !== 'final_delivered').length,
         gallery_items: galleryItems,
         portfolio_items: portfolioItems,
       }
@@ -672,10 +823,10 @@ export default function CreativeDashboardViewV2({
       : '';
   });
 
-  // Gigs matching & feed persistence
+  // Gigs matching & feed persistence (hydrated from gig_applications + scopedStorage)
   const [appliedGigIds, setAppliedGigIds] = useState<string[]>(() => {
     try {
-      const stored = localStorage.getItem(`nexus_core_creative_gigs_applied_${userProfile?.id || 'default'}`);
+      const stored = readScopedStorageItem('nexus_core_creative_gigs_applied', userProfile?.id);
       return stored ? JSON.parse(stored) : [];
     } catch (_) {
       return [];
@@ -690,7 +841,7 @@ export default function CreativeDashboardViewV2({
       return userProfile.creative_metadata.pitch_templates;
     }
     try {
-      const stored = localStorage.getItem(`nexus_core_creative_pitch_templates_${userProfile?.id || 'default'}`);
+      const stored = readScopedStorageItem('nexus_core_creative_pitch_templates', userProfile?.id);
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) return parsed;
@@ -715,7 +866,7 @@ export default function CreativeDashboardViewV2({
       return userProfile.creative_metadata.portfolio_items;
     }
     try {
-      const saved = localStorage.getItem(`nexus_core_creative_portfolio_${userProfile?.id || 'default'}`);
+      const saved = readScopedStorageItem('nexus_core_creative_portfolio', userProfile?.id);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -737,12 +888,12 @@ export default function CreativeDashboardViewV2({
   const [newPortYear, setNewPortYear] = useState(String(new Date().getFullYear()));
 
   // Showcase Gallery State & Handlers
-  const [galleryItems, setGalleryItems] = useState<{ id: string; title: string; subtitle: string; imageUrl: string; fileFrame: string; mediaType?: string; externalUrl?: string; year?: string; genre?: string; microGenre?: string }[]>(() => {
+  const [galleryItems, setGalleryItems] = useState<{ id: string; title: string; subtitle: string; imageUrl: string; fileFrame: string; mediaType?: string; externalUrl?: string; year?: string; genre?: string; microGenre?: string; embargo_until?: string; source_photo_pit_post_id?: string; source_photo_pit_folder?: string; source_photo_pit_workspace?: string }[]>(() => {
     if (Array.isArray(userProfile.creative_metadata?.gallery_items)) {
       return userProfile.creative_metadata.gallery_items;
     }
     try {
-      const saved = localStorage.getItem(`nexus_core_creative_gallery_${userProfile?.id || 'default'}`);
+      const saved = readScopedStorageItem('nexus_core_creative_gallery', userProfile?.id);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -761,8 +912,9 @@ export default function CreativeDashboardViewV2({
   const [newGalYear, setNewGalYear] = useState(String(new Date().getFullYear()));
   const [activeLookbookItemIds, setActiveLookbookItemIds] = useState<string[]>(() => {
     try {
+      const myId = userProfile?.id;
+      if (!myId) return [];
       const saved = JSON.parse(localStorage.getItem('nexus_core_lookbook_feed') || '[]');
-      const myId = userProfile?.id || 'default';
       return saved.filter((l: any) => l.talentId === myId).map((l: any) => l.id);
     } catch (_) {
       return [];
@@ -773,13 +925,46 @@ export default function CreativeDashboardViewV2({
   const [galUploadMethod, setGalUploadMethod] = useState<'file' | 'external'>('file');
   const [externalEmbedUrl, setExternalEmbedUrl] = useState('');
   const [fullscreenSlide, setFullscreenSlide] = useState<any | null>(null);
-  
+  const [showPhotoPitImportModal, setShowPhotoPitImportModal] = useState(false);
+  const [editingSlideId, setEditingSlideId] = useState<string | null>(null);
+  const [editSlideDraft, setEditSlideDraft] = useState<{
+    title: string;
+    subtitle: string;
+    year: string;
+    genre: string;
+    microGenre: string;
+  }>({
+    title: '',
+    subtitle: '',
+    year: '',
+    genre: '',
+    microGenre: '',
+  });
+  const [isSavingSlideEdit, setIsSavingSlideEdit] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Direct Incoming Band Bookings (empty by default—hydrated from Supabase)
-  const [proposals, setProposals] = useState<{ id: string; bandName: string; projectType: string; deadline: string; description: string; proposedFee: string; status: 'pending' | 'accepted' | 'declined'; source?: string }[]>(() => {
+  // Direct Incoming Band Bookings & Contracts (hydrated from Supabase + band-scoped ledger)
+  const [proposals, setProposals] = useState<Array<{
+    id: string;
+    bandName: string;
+    bandId?: string | null;
+    clientId?: string | null;
+    payerId?: string | null;
+    creativeId?: string | null;
+    projectType: string;
+    deadline: string;
+    description: string;
+    proposedFee: string;
+    status: 'pending' | 'accepted' | 'declined';
+    source?: string;
+    paymentIntentId?: string | null;
+    payoutFundedAmount?: number;
+    useMilestones?: boolean;
+    milestones?: Array<{ id?: string; title?: string; name?: string; amount?: number; fee?: number; status?: string; funded?: boolean; paid?: boolean }> | null;
+  }>>(() => {
     try {
-      const saved = localStorage.getItem(`nexus_core_creative_proposals_${userProfile?.id || 'default'}`);
+      const saved = readScopedStorageItem('nexus_core_creative_proposals', userProfile?.id);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -800,12 +985,13 @@ export default function CreativeDashboardViewV2({
   const [isDateProfileExpanded, setIsDateProfileExpanded] = useState<boolean>(true);
   const [newBlockoutLabel, setNewBlockoutLabel] = useState('');
   const [newBlockoutReason, setNewBlockoutReason] = useState('');
+  const [newBlockoutEndDate, setNewBlockoutEndDate] = useState('');
   const [manualBlockedDates, setManualBlockedDates] = useState<{ dateStr: string; reason: string; label: string }[]>(() => {
     if (Array.isArray(userProfile.creative_metadata?.blocked_dates)) {
       return userProfile.creative_metadata.blocked_dates;
     }
     try {
-      const saved = localStorage.getItem(`nexus_core_creative_blocked_dates_${userProfile?.id || 'default'}`);
+      const saved = readScopedStorageItem('nexus_core_creative_blocked_dates', userProfile?.id);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -819,9 +1005,24 @@ export default function CreativeDashboardViewV2({
   // Persist manual blocked dates
   useEffect(() => {
     try {
-      localStorage.setItem(`nexus_core_creative_blocked_dates_${userProfile?.id || 'default'}`, JSON.stringify(manualBlockedDates));
+      writeScopedStorageItem('nexus_core_creative_blocked_dates', userProfile?.id, JSON.stringify(manualBlockedDates));
     } catch (_) {}
   }, [manualBlockedDates, userProfile?.id]);
+
+  const formatLocalDateIso = (date: Date): string =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+  const handleCopyBookingLink = async () => {
+    const bookingUrl = `https://nexus-core.app/${resolvedStudioHandle}`;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(bookingUrl);
+      }
+      safeTriggerNotification(`✓ Booking link copied: ${bookingUrl}`);
+    } catch {
+      safeTriggerNotification(`Booking link: ${bookingUrl}`);
+    }
+  };
 
   const calDaysInMonth = (date: Date) => {
     return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
@@ -855,41 +1056,127 @@ export default function CreativeDashboardViewV2({
     return null;
   };
 
+  const resolveProposalDueIso = (prop: { id: string; deadline?: string }): string => {
+    const wfDue = normalizeDueDateInput(contractWorkflows[prop.id]?.dueDate);
+    if (wfDue) return wfDue;
+    const directDue = normalizeDueDateInput(prop.deadline);
+    if (directDue) return directDue;
+    const parsed = prop.deadline ? parseProposalDate(prop.deadline) : null;
+    return parsed ? formatLocalDateIso(parsed) : '';
+  };
+
   const getDayEvents = (date: Date) => {
-    const events: { id: string; type: 'proposal' | 'blocked'; status?: string; name: string; description: string; fee?: string; original: any }[] = [];
-    
-    // Match proposals
-    proposals.forEach(p => {
-      const pDate = parseProposalDate(p.deadline);
-      if (pDate && pDate.getFullYear() === date.getFullYear() && pDate.getMonth() === date.getMonth() && pDate.getDate() === date.getDate()) {
+    type CalendarDayEvent = {
+      id: string;
+      type: 'active_work' | 'proposal' | 'blocked';
+      status?: string;
+      stage?: string;
+      stageLabel?: string;
+      source?: 'proposal' | 'custom';
+      clientName?: string;
+      projectTitle?: string;
+      isDelivered?: boolean;
+      isDueSoon?: boolean;
+      isOverdue?: boolean;
+      urgencyLabel?: string;
+      name: string;
+      description: string;
+      fee?: string;
+      original: any;
+    };
+    const events: CalendarDayEvent[] = [];
+    const targetIso = formatLocalDateIso(date);
+    const stageLabelMap = new Map(ACTIVE_JOB_PIPELINE_STAGES.map((s) => [s.key, s.label]));
+
+    // 1. JOBS Active Work due dates — accepted platform contracts
+    proposals
+      .filter((p) => p.status === 'accepted')
+      .forEach((p) => {
+        const dueIso = resolveProposalDueIso(p);
+        if (dueIso !== targetIso) return;
+        const wf = contractWorkflows[p.id];
+        const isReleased = releasedEscrowProjIds.includes(p.id);
+        const stage = deriveContractPipelineStage(wf, isProposalEscrowFunded(p), isReleased);
+        const isDelivered = stage === 'final_delivered';
+        const urgency = getDeadlineUrgency(dueIso, isDelivered);
         events.push({
           id: p.id,
-          type: 'proposal',
+          type: 'active_work',
+          source: 'proposal',
           status: p.status,
+          stage,
+          stageLabel: stageLabelMap.get(stage) || 'In Progress',
+          clientName: p.bandName,
+          projectTitle: p.projectType,
+          isDelivered,
+          isDueSoon: urgency.isDueSoon,
+          isOverdue: urgency.isOverdue,
+          urgencyLabel: urgency.label,
           name: `${p.projectType} (${p.bandName})`,
           description: p.description,
           fee: p.proposedFee,
-          original: p
+          original: p,
         });
-      }
+      });
+
+    // 2. JOBS Active Work due dates — off-platform / custom jobs
+    customJobs.forEach((job) => {
+      const dueIso = normalizeDueDateInput(job.dueDate);
+      if (dueIso !== targetIso) return;
+      const isDelivered = job.stage === 'final_delivered';
+      const urgency = getDeadlineUrgency(dueIso, isDelivered);
+      events.push({
+        id: job.id,
+        type: 'active_work',
+        source: 'custom',
+        stage: job.stage,
+        stageLabel: stageLabelMap.get(job.stage) || 'In Progress',
+        clientName: job.clientName,
+        projectTitle: job.projectTitle,
+        isDelivered,
+        isDueSoon: urgency.isDueSoon,
+        isOverdue: urgency.isOverdue,
+        urgencyLabel: urgency.label,
+        name: `${job.projectTitle} (${job.clientName})`,
+        description: job.notes || 'Off-platform / direct project',
+        fee: formatCurrency(job.fee, job.currency || creativeCurrency),
+        original: job,
+      });
     });
 
-    // Match manual blocked dates
-    manualBlockedDates.forEach(b => {
-      const parts = b.dateStr.split('-');
-      if (parts.length === 3) {
-        const y = parseInt(parts[0]);
-        const m = parseInt(parts[1]) - 1;
-        const d = parseInt(parts[2]);
-        if (y === date.getFullYear() && m === date.getMonth() && d === date.getDate()) {
+    // 3. Pending / declined incoming booking enquiries (accepted ones are surfaced above as active_work)
+    proposals
+      .filter((p) => p.status !== 'accepted')
+      .forEach((p) => {
+        const pDate = parseProposalDate(p.deadline);
+        if (
+          pDate &&
+          pDate.getFullYear() === date.getFullYear() &&
+          pDate.getMonth() === date.getMonth() &&
+          pDate.getDate() === date.getDate()
+        ) {
           events.push({
-            id: `blocked-${b.dateStr}`,
-            type: 'blocked',
-            name: b.label || 'Offline Blockout',
-            description: b.reason,
-            original: b
+            id: p.id,
+            type: 'proposal',
+            status: p.status,
+            name: `${p.projectType} (${p.bandName})`,
+            description: p.description,
+            fee: p.proposedFee,
+            original: p,
           });
         }
+      });
+
+    // 4. Manual availability lockouts
+    manualBlockedDates.forEach((b) => {
+      if (b.dateStr === targetIso) {
+        events.push({
+          id: `blocked-${b.dateStr}`,
+          type: 'blocked',
+          name: b.label || 'Offline Blockout',
+          description: b.reason,
+          original: b,
+        });
       }
     });
 
@@ -911,17 +1198,66 @@ export default function CreativeDashboardViewV2({
     'media-2': true
   });
   const [releasedEscrowProjIds, setReleasedEscrowProjIds] = useState<string[]>([]);
-  const [isSecurityMatrixExpanded, setIsSecurityMatrixExpanded] = useState(false);
   const [activeReceiptProposal, setActiveReceiptProposal] = useState<any | null>(null);
   const [isReleasingEscrow, setIsReleasingEscrow] = useState<boolean>(false);
 
-  // Live Slot Capacity Estimator metrics
+  const isProposalEscrowFunded = (prop: {
+    id: string;
+    paymentIntentId?: string | null;
+    payoutFundedAmount?: number;
+  }): boolean => {
+    if (prop.paymentIntentId || Number(prop.payoutFundedAmount || 0) > 0) return true;
+    const ledgerMatch = serverPayoutLedger.find(
+      (entry) => entry.contract_id === prop.id || entry.order_id === prop.id
+    );
+    return Boolean(
+      ledgerMatch &&
+        ['pending_confirmation', 'clearing', 'ready_for_payout', 'paid'].includes(
+          ledgerMatch.payout_status
+        )
+    );
+  };
+
+  const canCurrentUserReleaseProposal = (prop: {
+    clientId?: string | null;
+    payerId?: string | null;
+    creativeId?: string | null;
+  }): boolean => {
+    if (!userProfile?.id) return false;
+    const isPayer = prop.payerId === userProfile.id || prop.clientId === userProfile.id;
+    const isCreativeVendor =
+      prop.creativeId === userProfile.id ||
+      (upAny?.creative_id && prop.creativeId === upAny.creative_id);
+    return Boolean(isPayer && !isCreativeVendor);
+  };
+
+  // Live Slot Capacity Estimator metrics (platform accepted contracts + off-platform custom jobs)
   const activeAcceptedProjects = proposals.filter(
-    (p) => p.status === 'accepted' && !releasedEscrowProjIds.includes(p.id)
+    (p) =>
+      p.status === 'accepted' &&
+      !releasedEscrowProjIds.includes(p.id) &&
+      contractWorkflows[p.id]?.pipelineStage !== 'final_delivered'
   );
-  const activeAcceptedCount = activeAcceptedProjects.length;
+  const activeCustomJobs = customJobs.filter((j) => j.stage !== 'final_delivered');
+  const completedCustomJobs = customJobs.filter((j) => j.stage === 'final_delivered');
+  const activeAcceptedCount = activeAcceptedProjects.length + activeCustomJobs.length;
+  const totalCompletedCount = releasedEscrowProjIds.length + completedCustomJobs.length;
   const openSlotsCount = Math.max(0, maxActiveSlots - activeAcceptedCount);
   const isWaitlistFull = openSlotsCount <= 0;
+  const urgentActiveWorkCount = (() => {
+    const fallbackDue = computeDefaultDueDate(turnaroundEstimate);
+    let urgent = 0;
+    activeAcceptedProjects.forEach((prop) => {
+      const wf = contractWorkflows[prop.id];
+      const stage = deriveContractPipelineStage(wf, isProposalEscrowFunded(prop), false);
+      const due = wf?.dueDate || normalizeDueDateInput(prop.deadline) || fallbackDue;
+      if (getDeadlineUrgency(due, stage === 'final_delivered').isDueSoon) urgent += 1;
+    });
+    activeCustomJobs.forEach((job) => {
+      if (getDeadlineUrgency(job.dueDate || fallbackDue, false).isDueSoon) urgent += 1;
+    });
+    return urgent;
+  })();
 
   // Listen for completed package orders published from CreativeServicePackagesView
   useEffect(() => {
@@ -961,57 +1297,143 @@ export default function CreativeDashboardViewV2({
     const updatedMap = { ...contractWorkflows, [contractId]: nextState };
     setContractWorkflows(updatedMap);
     try {
-      localStorage.setItem(`nexus_creative_workflows_${userProfile?.id || 'default'}`, JSON.stringify(updatedMap));
+      writeScopedStorageItem('nexus_creative_workflows', userProfile?.id, JSON.stringify(updatedMap));
     } catch (_) {}
     await handleSaveProfile({ contract_workflows: updatedMap });
   };
 
-  // Send Custom Quote into Inbox thread or pending BOOKINGS enquiry
+  // Authoritative Supabase CRUD for off-platform / DM Custom Jobs
+  const handleCreateCustomJob = async (newJob: CustomCreativeJob) => {
+    const nextJobs = [newJob, ...customJobs];
+    setCustomJobs(nextJobs);
+    setJobsSubView('active');
+    try {
+      writeScopedStorageItem('nexus_creative_custom_jobs', userProfile?.id, JSON.stringify(nextJobs));
+    } catch (_) {}
+    await handleSaveProfile({ custom_jobs: nextJobs });
+    safeTriggerNotification(`✓ Custom job "${newJob.projectTitle}" logged to Active Work.`);
+    safeAddLog(`Logged custom commission "${newJob.projectTitle}" for ${newJob.clientName}.`);
+  };
+
+  const handleUpdateCustomJob = async (jobId: string, patch: Partial<CustomCreativeJob>) => {
+    const nowIso = new Date().toISOString();
+    const nextJobs = customJobs.map((j) =>
+      j.id === jobId ? { ...j, ...patch, updatedAt: nowIso } : j
+    );
+    setCustomJobs(nextJobs);
+    try {
+      writeScopedStorageItem('nexus_creative_custom_jobs', userProfile?.id, JSON.stringify(nextJobs));
+    } catch (_) {}
+    await handleSaveProfile({ custom_jobs: nextJobs });
+  };
+
+  const handleDeleteCustomJob = async (jobId: string) => {
+    const target = customJobs.find((j) => j.id === jobId);
+    const nextJobs = customJobs.filter((j) => j.id !== jobId);
+    setCustomJobs(nextJobs);
+    try {
+      writeScopedStorageItem('nexus_creative_custom_jobs', userProfile?.id, JSON.stringify(nextJobs));
+    } catch (_) {}
+    await handleSaveProfile({ custom_jobs: nextJobs });
+    safeTriggerNotification(`Removed custom job "${target?.projectTitle || 'Commission'}".`);
+  };
+
+  // Authoritative Supabase status & follow-up bump for Sent Pitches
+  const handleUpdatePitchStatus = async (pitchId: string, nextStatus: PitchStatus) => {
+    const nextPitches = sentPitches.map((p) =>
+      p.id === pitchId ? { ...p, status: nextStatus } : p
+    );
+    setSentPitches(nextPitches);
+    try {
+      writeScopedStorageItem('nexus_creative_sent_pitches', userProfile?.id, JSON.stringify(nextPitches));
+    } catch (_) {}
+    await handleSaveProfile({ sent_pitches: nextPitches });
+
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        await executeWithSchemaResilience(
+          async (payload) => supabase.from('gig_applications').update(payload).eq('id', pitchId),
+          { status: nextStatus }
+        );
+        if (userProfile?.id) {
+          invalidateSupabaseQueryCache(`creative_applied_gigs:${userProfile.id}`);
+        }
+      } catch (_) {}
+    }
+    safeTriggerNotification(`✓ Pitch status updated to ${nextStatus.toUpperCase()}.`);
+  };
+
+  const handleFollowUpPitch = async (pitch: SentPitchRecord) => {
+    const nowIso = new Date().toISOString();
+    const nextCount = (pitch.followUpCount || 0) + 1;
+    const nextPitches = sentPitches.map((p) =>
+      p.id === pitch.id
+        ? { ...p, followUpCount: nextCount, lastFollowUpAt: nowIso }
+        : p
+    );
+    setSentPitches(nextPitches);
+    try {
+      writeScopedStorageItem('nexus_creative_sent_pitches', userProfile?.id, JSON.stringify(nextPitches));
+    } catch (_) {}
+    await handleSaveProfile({ sent_pitches: nextPitches });
+
+    const supabase = getSupabase();
+    if (supabase && userProfile?.id) {
+      try {
+        if (pitch.clientCreatorId && pitch.clientCreatorId !== userProfile.id) {
+          await executeWithSchemaResilience(
+            async (payload) => supabase.from('notifications').insert(payload),
+            {
+              user_id: pitch.clientCreatorId,
+              type: 'gig_application_followup',
+              title: `Follow-up on "${pitch.gigTitle}"`,
+              message: `${businessName || displayName || userProfile.name || 'A creative'} sent a friendly follow-up bump on their pitch for "${pitch.gigTitle}".`,
+              is_read: false,
+            }
+          );
+        }
+      } catch (_) {}
+    }
+
+    safeTriggerNotification(`✓ Follow-up bump sent for "${pitch.gigTitle}" (${nextCount}x).`);
+    safeAddLog(`Sent follow-up bump for pitched gig "${pitch.gigTitle}".`);
+  };
+
+  // Send Custom Quote into Inbox thread (via useChatStore cross-workspace DM) or pending BOOKINGS enquiry
   const handleSendCustomQuote = async (quote: CreativeQuotePayload) => {
     if (!quoteModalTarget || !userProfile?.id) return;
     setIsSendingQuote(true);
     try {
       const supabase = getSupabase();
       const encodedMsg = encodeQuoteMessage(quote);
+      const myCreativeEntityId = upAny?.creative_id || upAny?.registered_creative_id || userProfile.id;
+      const quoteCurrency = normalizeCurrencyCode(quote.currency || creativeCurrency);
+      const formattedQuoteRate = formatCurrency(quote.flatRate, quoteCurrency);
 
-      if (quoteModalTarget.mode === 'inbox' && selectedInboxThread) {
-        const newMsg = {
-          id: generateUUID(),
-          sender_id: userProfile.id,
-          receiver_id: quoteModalTarget.peerId || selectedInboxThread.peerId,
-          sender_name: businessName || displayName || userProfile.name || 'Creative',
-          message: encodedMsg,
-          created_at: new Date().toISOString(),
-        };
-        if (supabase) {
-          await executeWithSchemaResilience(
-            async (p) => supabase.from('nexus_chats').insert(p),
-            newMsg
-          );
+      if (quoteModalTarget.mode === 'inbox' && quoteModalTarget.peerId) {
+        const sendRes = await sendDirectMessage(userProfile.id, quoteModalTarget.peerId, encodedMsg, {
+          senderName: businessName || displayName || userProfile.name || 'Creative',
+          senderAvatar: avatarUrl || userProfile.creative_avatar || undefined,
+          workspaceType: 'creative',
+          senderWorkspaceType: 'creative',
+          senderEntityId: myCreativeEntityId,
+          recipientWorkspaceType: quoteModalTarget.recipientWorkspaceType || 'band',
+          recipientEntityId: quoteModalTarget.recipientEntityId || quoteModalTarget.peerId,
+          recipientName: quoteModalTarget.clientName,
+        });
+        if (!sendRes?.success) {
+          const errMsg = typeof sendRes?.error === 'string' ? sendRes.error : sendRes?.error?.message;
+          throw new Error(errMsg || 'Could not deliver quote message.');
         }
-        const quoteCurrency = normalizeCurrencyCode(quote.currency || creativeCurrency);
-        const formattedQuoteRate = formatCurrency(quote.flatRate, quoteCurrency);
-        setInboxThreads((prev) =>
-          prev.map((t) =>
-            t.id === selectedInboxThread.id
-              ? { ...t, lastMessage: `📋 Custom Quote: ${quote.scopeTitle} (${formattedQuoteRate})`, messages: [...(t.messages || []), newMsg] }
-              : t
-          )
-        );
-        setSelectedInboxThread((prev: any) =>
-          prev
-            ? { ...prev, lastMessage: `📋 Custom Quote: ${quote.scopeTitle} (${formattedQuoteRate})`, messages: [...(prev.messages || []), newMsg] }
-            : prev
-        );
-        triggerNotification(`📋 Custom Quote "${quote.scopeTitle}" (${formattedQuoteRate}) inserted into chat!`);
+        triggerNotification(`📋 Custom Quote "${quote.scopeTitle}" (${formattedQuoteRate}) sent via Inbox!`);
       } else if (quoteModalTarget.mode === 'proposal' && quoteModalTarget.proposalId) {
         const propId = quoteModalTarget.proposalId;
-        const quoteCurrency = normalizeCurrencyCode(quote.currency || creativeCurrency);
         const quoteWithProp: CreativeQuotePayload = { ...quote, currency: quoteCurrency, proposalId: propId };
         const nextQuotes = { ...proposalQuotes, [propId]: quoteWithProp };
         setProposalQuotes(nextQuotes);
         try {
-          localStorage.setItem(`nexus_creative_quotes_${userProfile?.id || 'default'}`, JSON.stringify(nextQuotes));
+          writeScopedStorageItem('nexus_creative_quotes', userProfile?.id, JSON.stringify(nextQuotes));
         } catch (_) {}
 
         setProposals((prev) =>
@@ -1039,78 +1461,31 @@ export default function CreativeDashboardViewV2({
             }
           );
         }
+
+        // Also deliver quote to client's inbox with cross-workspace scope when peerId is known
+        if (quoteModalTarget.peerId && quoteModalTarget.peerId !== userProfile.id) {
+          await sendDirectMessage(userProfile.id, quoteModalTarget.peerId, encodedMsg, {
+            senderName: businessName || displayName || userProfile.name || 'Creative',
+            senderAvatar: avatarUrl || userProfile.creative_avatar || undefined,
+            workspaceType: 'creative',
+            senderWorkspaceType: 'creative',
+            senderEntityId: myCreativeEntityId,
+            recipientWorkspaceType: quoteModalTarget.recipientWorkspaceType || 'band',
+            recipientEntityId: quoteModalTarget.recipientEntityId || quoteModalTarget.peerId,
+            recipientName: quoteModalTarget.clientName,
+          }).catch(() => {});
+        }
+
         await handleSaveProfile({ proposal_quotes: nextQuotes });
         triggerNotification(`📋 Custom Quote attached to ${quoteModalTarget.clientName}'s enquiry!`);
       }
 
       setQuoteModalTarget(null);
+    } catch (err: any) {
+      triggerNotification(`⚠️ Could not send quote: ${err?.message || 'Please try again.'}`);
     } finally {
       setIsSendingQuote(false);
     }
-  };
-
-  // Accept & Fund Deposit directly from an actionable Quote Card
-  const handleAcceptAndFundQuote = async (quote: CreativeQuotePayload) => {
-    const acceptedQuote: CreativeQuotePayload = { ...quote, status: 'accepted_funded' };
-    const targetProposalId = quote.proposalId || quote.id;
-
-    // Update quote maps & inbox messages locally
-    const nextQuotes = { ...proposalQuotes, [targetProposalId]: acceptedQuote };
-    setProposalQuotes(nextQuotes);
-    try {
-      localStorage.setItem(`nexus_creative_quotes_${userProfile?.id || 'default'}`, JSON.stringify(nextQuotes));
-    } catch (_) {}
-
-    // If quote exists in a chat message, mark it accepted in thread UI
-    const updateThreadMsgs = (msgs: any[]) =>
-      (msgs || []).map((m: any) => {
-        const parsed = parseQuoteMessage(m.message);
-        if (parsed && parsed.id === quote.id) {
-          return { ...m, message: encodeQuoteMessage(acceptedQuote) };
-        }
-        return m;
-      });
-    setInboxThreads((prev) => prev.map((t) => ({ ...t, messages: updateThreadMsgs(t.messages) })));
-    setSelectedInboxThread((prev: any) => (prev ? { ...prev, messages: updateThreadMsgs(prev.messages) } : prev));
-
-    const quoteCurrency = normalizeCurrencyCode(quote.currency || creativeCurrency);
-    // Accept existing proposal or create a live accepted commission
-    const existingProp = proposals.find((p) => p.id === targetProposalId);
-    if (existingProp) {
-      await handleProposalStatus(existingProp.id, 'accepted');
-    } else {
-      const newProp = {
-        id: targetProposalId,
-        bandName: quote.clientName || selectedInboxThread?.name || 'Verified Client',
-        projectType: quote.scopeTitle,
-        deadline: quote.dueDate || 'Flexible',
-        description: quote.deliverables,
-        proposedFee: `${formatCurrency(quote.flatRate, quoteCurrency)} ${quoteCurrency}`,
-        status: 'accepted' as const,
-        source: 'custom_quote',
-      };
-      setProposals((prev) => [newProp, ...prev]);
-      const supabase = getSupabase();
-      if (supabase && userProfile?.id) {
-        await executeWithSchemaResilience(
-          async (p) => supabase.from('booking_offers').insert(p),
-          {
-            id: targetProposalId,
-            recipient_id: userProfile.id,
-            creative_id: (userProfile as any).creative_id || userProfile.id,
-            band_name: newProp.bandName,
-            project_type: newProp.projectType,
-            offer_amount: quote.flatRate,
-            deadline: quote.dueDate || null,
-            notes: quote.deliverables,
-            status: 'accepted',
-          }
-        );
-      }
-    }
-
-    await handleSaveProfile({ proposal_quotes: nextQuotes });
-    triggerNotification(`⚡ Quote accepted & ${formatCurrency(quote.depositAmount, quoteCurrency)} deposit funded! Active contract unlocked.`);
   };
 
   // Publish completed commission to Verified Portfolio (with optional embargo_until date)
@@ -1152,36 +1527,24 @@ export default function CreativeDashboardViewV2({
     triggerNotification('🔓 Release embargo lifted — piece is now visible on your public Profile Card!');
   };
 
-  // Track dynamic custom protocols from shared contract ledger
+  // Track dynamic custom protocols from band-scoped contract ledgers (creativesHubHelpers contract key alignment)
   const [proposalVerifiedProtocols, setProposalVerifiedProtocols] = useState<Record<string, Record<string, boolean>>>(() => {
     const initial: Record<string, Record<string, boolean>> = {};
-    try {
-      const saved = localStorage.getItem('nexus_core_creative_contracts_v1');
-      if (saved) {
-        const contracts = JSON.parse(saved);
-        contracts.forEach((c: any) => {
-          initial[c.id] = c.verified_protocols || {};
-        });
-      }
-    } catch (_) {}
+    readAllBandScopedContracts().forEach((c: any) => {
+      initial[c.id] = c.verified_protocols || {};
+    });
     return initial;
   });
 
   const [proposalEnforcedProtocols, setProposalEnforcedProtocols] = useState<Record<string, Record<string, boolean>>>(() => {
     const initial: Record<string, Record<string, boolean>> = {};
-    try {
-      const saved = localStorage.getItem('nexus_core_creative_contracts_v1');
-      if (saved) {
-        const contracts = JSON.parse(saved);
-        contracts.forEach((c: any) => {
-          initial[c.id] = c.enforced_protocols || {};
-        });
-      }
-    } catch (_) {}
+    readAllBandScopedContracts().forEach((c: any) => {
+      initial[c.id] = c.enforced_protocols || {};
+    });
     return initial;
   });
 
-  // Checklist completion handler that updates the shared contract list bidirectionally
+  // Checklist completion handler that updates the band-scoped contract ledger & Supabase bidirectionally
   const handleContractChecklistChange = (proposalId: string, completedMap: Record<string, boolean>) => {
     setProposalVerifiedProtocols(prev => ({
       ...prev,
@@ -1189,81 +1552,98 @@ export default function CreativeDashboardViewV2({
     }));
 
     try {
-      const savedContractsStr = localStorage.getItem('nexus_core_creative_contracts_v1');
-      if (savedContractsStr) {
-        const savedContracts = JSON.parse(savedContractsStr);
-        const updatedContracts = savedContracts.map((c: any) => {
-          if (c.id === proposalId) {
-            // Check if all enforced protocols are verified
-            const isAllDone = Object.keys(c.enforced_protocols)
-              .filter(key => c.enforced_protocols[key] === true)
-              .every(key => completedMap[key] === true);
+      const targetProp = proposals.find((p) => p.id === proposalId);
+      const updatedContract = updateBandScopedContract(
+        proposalId,
+        (c: any) => {
+          const enforced = c.enforced_protocols || {};
+          const isAllDone = Object.keys(enforced)
+            .filter(key => enforced[key] === true)
+            .every(key => completedMap[key] === true);
+          return {
+            ...c,
+            verified_protocols: completedMap,
+            status: isAllDone ? 'verified' : 'production',
+          };
+        },
+        targetProp?.bandId
+      );
 
-            return {
-              ...c,
-              verified_protocols: completedMap,
-              status: isAllDone ? 'verified' : 'production'
-            };
-          }
-          return c;
-        });
-
-        localStorage.setItem('nexus_core_creative_contracts_v1', JSON.stringify(updatedContracts));
-
-        // Sync to Supabase
-        const supabase = getSupabase();
-        if (supabase) {
-          supabase.from('creative_contracts_v1')
-            .upsert(updatedContracts)
-            .then(({ error }) => {
-              if (error) console.warn('Supabase contract checklist sync error:', error);
-            });
-        }
+      // Sync to Supabase creative_contracts_v1
+      const supabase = getSupabase();
+      if (supabase) {
+        const enforced = updatedContract?.enforced_protocols || proposalEnforcedProtocols[proposalId] || {};
+        const isAllDone = Object.keys(enforced)
+          .filter(key => enforced[key] === true)
+          .every(key => completedMap[key] === true);
+        supabase
+          .from('creative_contracts_v1')
+          .update({
+            verified_protocols: completedMap,
+            status: isAllDone ? 'verified' : 'production',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', proposalId)
+          .then(({ error }) => {
+            if (error) console.warn('Supabase contract checklist sync error:', error);
+          });
       }
     } catch (err) {
       console.warn('Error saving checklist completion to contract ledger:', err);
     }
   };
 
-  // Synchronize real contracts & incoming booking offers from Supabase + local ledger
+  // Synchronize real contracts & incoming booking offers from Supabase + band-scoped local ledgers
   useEffect(() => {
     const syncSharedContracts = async () => {
       const myUserId = userProfile?.id || '';
       const myCreativeId = upAny?.creative_id || upAny?.registered_creative_id || myUserId;
 
+      const mapContractToProposal = (rawContract: any) => {
+        const c = fromCreativeContractDbRow(rawContract);
+        return {
+          id: c.id,
+          bandName: c.band_name || 'Hiring Band',
+          bandId: c.band_id || null,
+          clientId: c.client_id || c.created_by || null,
+          payerId: c.payer_id || c.client_id || null,
+          creativeId: c.creative_id || null,
+          projectType:
+            c.creative_category === 'visual'
+              ? 'Logo & Custom Merch Artwork'
+              : c.creative_category === 'audio'
+              ? 'Audio / Mix Engineering'
+              : 'Photo / Video Production',
+          deadline: `${c.timeline_days || 5} Days`,
+          description: c.project_title || 'Direct hired creative contract.',
+          proposedFee: `${formatCurrency(Number(c.fee || 0), c.currency || creativeCurrency)} ${normalizeCurrencyCode(c.currency || creativeCurrency)}`,
+          status: (c.status === 'declined' ? 'declined' : c.status === 'pending' ? 'pending' : 'accepted') as 'pending' | 'accepted' | 'declined',
+          source: 'creative_contracts_v1',
+          paymentIntentId: c.payment_intent_id || null,
+          payoutFundedAmount: Number(c.payout_funded_amount || 0),
+          useMilestones: Boolean(c.useMilestones),
+          milestones: Array.isArray(c.milestones) ? c.milestones : null,
+        };
+      };
+
       try {
-        // 1. Local shared contracts strictly scoped to this creative
-        const savedContractsStr = localStorage.getItem('nexus_core_creative_contracts_v1');
-        if (savedContractsStr && myUserId) {
-          const savedContracts = JSON.parse(savedContractsStr);
-          const matchingContracts = (Array.isArray(savedContracts) ? savedContracts : []).filter((c: any) => {
+        // 1. Band-scoped local contracts matching this creative
+        if (myUserId) {
+          const allLocalContracts = readAllBandScopedContracts();
+          const matchingContracts = allLocalContracts.filter((c: any) => {
             return (
               (myCreativeId && c.creative_id === myCreativeId) ||
-              (myUserId && (c.creative_user_id === myUserId || c.recipient_id === myUserId)) ||
+              (myUserId && (c.creative_user_id === myUserId || c.recipient_id === myUserId || c.creative_id === myUserId)) ||
               (displayName && c.creative_name && c.creative_name === displayName)
             );
           });
 
           if (matchingContracts.length > 0) {
-            const contractProposals = matchingContracts.map((c: any) => ({
-              id: c.id,
-              bandName: c.band_name || 'Hiring Band',
-              projectType:
-                c.creative_category === 'visual'
-                  ? 'Logo & Custom Merch Artwork'
-                  : c.creative_category === 'audio'
-                  ? 'Audio / Mix Engineering'
-                  : 'Photo / Video Production',
-              deadline: `${c.timeline_days || 5} Days`,
-              description: c.project_title || 'Direct hired creative contract.',
-              proposedFee: `${formatCurrency(Number(c.fee || 0), c.currency || creativeCurrency)} ${normalizeCurrencyCode(c.currency || creativeCurrency)}`,
-              status: (c.status === 'declined' ? 'declined' : c.status === 'pending' ? 'pending' : 'accepted') as 'pending' | 'accepted' | 'declined',
-              source: 'creative_contracts_v1',
-            }));
+            const contractProposals = matchingContracts.map(mapContractToProposal);
 
             matchingContracts.forEach((c: any) => {
-              if (c.status === 'released' && !releasedEscrowProjIds.includes(c.id)) {
-                setReleasedEscrowProjIds(prev => [...prev, c.id]);
+              if (c.status === 'released') {
+                setReleasedEscrowProjIds(prev => (prev.includes(c.id) ? prev : [...prev, c.id]));
               }
             });
 
@@ -1285,15 +1665,55 @@ export default function CreativeDashboardViewV2({
           }
         }
 
-        // 2. Load real incoming booking_offers from Supabase (bounded & cached)
+        // 2. Load real creative_contracts_v1 rows & incoming booking_offers from Supabase
         const supabase = getSupabase();
         if (supabase && myUserId) {
+          const sbContracts = await cachedSupabaseQuery<any[]>(
+            `creative_contracts:${myCreativeId}:${myUserId}`,
+            async () => {
+              const orClause =
+                myCreativeId && myCreativeId !== myUserId
+                  ? `creative_id.eq.${myCreativeId},creative_id.eq.${myUserId}`
+                  : `creative_id.eq.${myUserId}`;
+              const { data, error } = await supabase
+                .from('creative_contracts_v1')
+                .select('id, created_at, project_title, creative_id, creative_name, creative_category, band_name, band_id, client_id, payer_id, created_by, fee, timeline_days, enforced_protocols, verified_protocols, status, payment_intent_id, payout_funded_amount, use_milestones, milestones')
+                .or(orClause)
+                .order('created_at', { ascending: false })
+                .limit(30);
+              if (error || !Array.isArray(data)) return [];
+              return data.map(fromCreativeContractDbRow);
+            },
+            45000
+          );
+
+          if (sbContracts.length > 0) {
+            const dbContractProposals = sbContracts.map(mapContractToProposal);
+            const enforcedMap: Record<string, Record<string, boolean>> = {};
+            const verifiedMap: Record<string, Record<string, boolean>> = {};
+            sbContracts.forEach((c: any) => {
+              enforcedMap[c.id] = c.enforced_protocols || {};
+              verifiedMap[c.id] = c.verified_protocols || {};
+              if (c.status === 'released') {
+                setReleasedEscrowProjIds(prev => (prev.includes(c.id) ? prev : [...prev, c.id]));
+              }
+            });
+            setProposalEnforcedProtocols(prev => ({ ...prev, ...enforcedMap }));
+            setProposalVerifiedProtocols(prev => ({ ...prev, ...verifiedMap }));
+            setProposals(prev => {
+              const byId = new Map<string, any>();
+              prev.forEach(p => byId.set(p.id, p));
+              dbContractProposals.forEach((cp: any) => byId.set(cp.id, cp));
+              return Array.from(byId.values());
+            });
+          }
+
           const sbOffers = await cachedSupabaseQuery<any[]>(
             `creative_incoming_offers:${myUserId}`,
             async () => {
               const { data, error } = await supabase
                 .from('booking_offers')
-                .select('id, sender_name, band_name, project_type, title, deadline, event_date, description, notes, offer_amount, status, created_at')
+                .select('id, sender_id, sender_name, band_id, band_name, project_type, title, deadline, event_date, description, notes, offer_amount, status, created_at')
                 .or(`recipient_id.eq.${myUserId},creative_id.eq.${myCreativeId}`)
                 .order('created_at', { ascending: false })
                 .limit(30);
@@ -1307,6 +1727,10 @@ export default function CreativeDashboardViewV2({
             const mappedOffers = sbOffers.map((o: any) => ({
               id: o.id,
               bandName: o.band_name || o.sender_name || 'Client Enquiry',
+              bandId: o.band_id || null,
+              clientId: o.sender_id || null,
+              payerId: o.sender_id || null,
+              creativeId: myCreativeId,
               projectType: o.project_type || o.title || 'Creative Commission',
               deadline: o.deadline || o.event_date || 'Flexible',
               description: o.description || o.notes || '',
@@ -1342,167 +1766,146 @@ export default function CreativeDashboardViewV2({
     };
   }, [userProfile?.id, upAny?.creative_id, displayName]);
 
-  // Fetch real open gig leads from Supabase (bounded & cached)
+  // Fetch real open gig leads & hydrate applied gig IDs from gig_applications
   useEffect(() => {
     if (!userProfile?.id) return;
     let mounted = true;
+    const myCreativeId = upAny?.creative_id || upAny?.registered_creative_id || userProfile.id;
+
     const loadOpenGigLeads = async () => {
       const supabase = getSupabase();
       if (!supabase) return;
       try {
-        const rows = await cachedSupabaseQuery<CreativeGigLead[]>(
-          `creative_open_gigs:v1`,
-          async () => {
-            const { data, error } = await supabase
-              .from('gig_postings')
-              .select('id, category, title, client_name, creator_id, budget, timeline, tags, description, region, difficulty, status')
-              .eq('status', 'open')
-              .order('created_at', { ascending: false })
-              .limit(40);
-            if (error || !Array.isArray(data)) return [];
-            return data.map((g: any) => ({
-              id: g.id,
-              category: normalizeCreativeCategoryEnum(g.category),
-              title: g.title || 'Open Creative Gig',
-              client: g.client_name || 'Nexus Client',
-              creator_id: g.creator_id || null,
-              budget: g.budget || 'Negotiable',
-              timeline: g.timeline || 'Open',
-              tags: Array.isArray(g.tags) ? g.tags : [],
-              description: g.description || '',
-              region: g.region || 'Remote / Global',
-              difficulty: g.difficulty || 'Open',
-            }));
-          },
-          60000
-        );
-        if (mounted) setGigLeads(rows);
+        const [rows, serverApplications] = await Promise.all([
+          cachedSupabaseQuery<CreativeGigLead[]>(
+            `creative_open_gigs:v1`,
+            async () => {
+              const { data, error } = await supabase
+                .from('gig_postings')
+                .select('id, category, title, client_name, creator_id, budget, timeline, tags, description, region, difficulty, status')
+                .eq('status', 'open')
+                .order('created_at', { ascending: false })
+                .limit(40);
+              if (error || !Array.isArray(data)) return [];
+              return data.map((g: any) => ({
+                id: g.id,
+                category: normalizeCreativeCategoryEnum(g.category),
+                title: g.title || 'Open Creative Gig',
+                client: g.client_name || 'Nexus Client',
+                creator_id: g.creator_id || null,
+                budget: g.budget || 'Negotiable',
+                timeline: g.timeline || 'Open',
+                tags: Array.isArray(g.tags) ? g.tags : [],
+                description: g.description || '',
+                region: g.region || 'Remote / Global',
+                difficulty: g.difficulty || 'Open',
+              }));
+            },
+            60000
+          ),
+          cachedSupabaseQuery<any[]>(
+            `creative_applied_gigs:${userProfile.id}`,
+            async () => {
+              const orFilter =
+                myCreativeId && myCreativeId !== userProfile.id
+                  ? `applicant_id.eq.${userProfile.id},creative_id.eq.${myCreativeId}`
+                  : `applicant_id.eq.${userProfile.id}`;
+              const { data, error } = await supabase
+                .from('gig_applications')
+                .select('id, gig_id, pitch_letter, status, created_at')
+                .or(orFilter)
+                .order('created_at', { ascending: false })
+                .limit(100);
+              if (error || !Array.isArray(data)) return [];
+              return data;
+            },
+            45000
+          ),
+        ]);
+        if (mounted) {
+          setGigLeads(rows);
+          const serverAppliedIds = serverApplications
+            .map((r: any) => String(r?.gig_id || ''))
+            .filter(Boolean);
+          if (serverAppliedIds.length > 0) {
+            setAppliedGigIds((prev) => Array.from(new Set([...prev, ...serverAppliedIds])));
+          }
+
+          if (serverApplications.length > 0) {
+            const gigById = new Map(rows.map((g) => [g.id, g]));
+            setSentPitches((prev) => {
+              const prevByGigId = new Map(prev.map((p) => [p.gigId, p]));
+              const mergedByGigId = new Map<string, SentPitchRecord>();
+
+              serverApplications.forEach((app: any) => {
+                const gigId = String(app?.gig_id || '');
+                if (!gigId) return;
+                const gig = gigById.get(gigId);
+                const existing = prevByGigId.get(gigId);
+                mergedByGigId.set(gigId, {
+                  id: String(app.id || existing?.id || generateUUID()),
+                  gigId,
+                  gigTitle: gig?.title || existing?.gigTitle || 'Open Creative Gig',
+                  clientName: gig?.client || existing?.clientName || 'Nexus Client',
+                  clientCreatorId: gig?.creator_id || existing?.clientCreatorId || null,
+                  budget: gig?.budget || existing?.budget || 'Negotiable',
+                  category: gig?.category || existing?.category || primaryCategory,
+                  pitchLetter: String(app.pitch_letter || existing?.pitchLetter || ''),
+                  status: mapDbPitchStatus(app.status || existing?.status),
+                  submittedAt: String(app.created_at || existing?.submittedAt || new Date().toISOString()),
+                  lastFollowUpAt: existing?.lastFollowUpAt || null,
+                  followUpCount: Number(existing?.followUpCount || 0),
+                });
+              });
+
+              prev.forEach((p) => {
+                if (!mergedByGigId.has(p.gigId)) {
+                  mergedByGigId.set(p.gigId, p);
+                }
+              });
+
+              return Array.from(mergedByGigId.values()).sort((a, b) =>
+                String(b.submittedAt || '').localeCompare(String(a.submittedAt || ''))
+              );
+            });
+          }
+        }
       } catch (_) {}
     };
     loadOpenGigLeads();
     return () => {
       mounted = false;
     };
-  }, [userProfile?.id]);
+  }, [userProfile?.id, upAny?.creative_id]);
 
-  // Load real Inbox threads when Creative / Client Inbox drawer opens
-  useEffect(() => {
-    if (!isInboxOpen || !userProfile?.id) return;
-    let mounted = true;
-    const loadInbox = async () => {
-      setIsLoadingInbox(true);
-      try {
-        const supabase = getSupabase();
-        const threads: any[] = [];
-        if (supabase) {
-          const { data } = await supabase
-            .from('nexus_chats')
-            .select('id, sender_id, receiver_id, sender_name, message, created_at')
-            .or(`sender_id.eq.${userProfile.id},receiver_id.eq.${userProfile.id}`)
-            .order('created_at', { ascending: false })
-            .limit(50);
-
-          if (Array.isArray(data) && data.length > 0) {
-            const grouped = new Map<string, any>();
-            data.forEach((m: any) => {
-              const peerId = m.sender_id === userProfile.id ? m.receiver_id : m.sender_id;
-              if (!peerId) return;
-              if (!grouped.has(peerId)) {
-                grouped.set(peerId, {
-                  id: peerId,
-                  peerId,
-                  name: m.sender_id === userProfile.id ? `Client (${String(peerId).slice(0, 6)})` : (m.sender_name || `Client (${String(peerId).slice(0, 6)})`),
-                  messages: [],
-                  lastMessage: m.message,
-                  updatedAt: m.created_at,
-                });
-              }
-              grouped.get(peerId).messages.unshift(m);
-            });
-            grouped.forEach((t) => threads.push(t));
-          }
-        }
-        if (mounted) {
-          setInboxThreads(threads);
-          if (threads.length > 0 && !selectedInboxThread) {
-            setSelectedInboxThread(threads[0]);
-          }
-        }
-      } catch (_) {
-      } finally {
-        if (mounted) setIsLoadingInbox(false);
-      }
-    };
-    loadInbox();
-    return () => {
-      mounted = false;
-    };
-  }, [isInboxOpen, userProfile?.id]);
-
-  const handleSendInboxReply = async () => {
-    const trimmed = inboxReplyText.trim();
-    if (!trimmed || !selectedInboxThread || !userProfile?.id || isSendingInboxReply) return;
-    setIsSendingInboxReply(true);
-    try {
-      const supabase = getSupabase();
-      const newMsg = {
-        id: generateUUID(),
-        sender_id: userProfile.id,
-        receiver_id: selectedInboxThread.peerId,
-        sender_name: businessName || displayName || userProfile.name || 'Creative',
-        message: trimmed,
-        created_at: new Date().toISOString(),
-      };
-      if (supabase) {
-        await executeWithSchemaResilience(
-          async (p) => supabase.from('nexus_chats').insert(p),
-          newMsg
-        );
-      }
-      setInboxThreads((prev) =>
-        prev.map((t) =>
-          t.id === selectedInboxThread.id
-            ? { ...t, lastMessage: trimmed, messages: [...(t.messages || []), newMsg] }
-            : t
-        )
-      );
-      setSelectedInboxThread((prev: any) =>
-        prev ? { ...prev, lastMessage: trimmed, messages: [...(prev.messages || []), newMsg] } : prev
-      );
-      setInboxReplyText('');
-    } finally {
-      setIsSendingInboxReply(false);
-    }
-  };
-
-  // Sync state changes with localStorage
+  // Sync state changes with user-scoped storage
   useEffect(() => {
     try {
-      localStorage.setItem(`nexus_core_creative_gigs_applied_${userProfile?.id || 'default'}`, JSON.stringify(appliedGigIds));
+      writeScopedStorageItem('nexus_core_creative_gigs_applied', userProfile?.id, JSON.stringify(appliedGigIds));
     } catch (_) {}
   }, [appliedGigIds, userProfile?.id]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`nexus_core_creative_pitch_templates_${userProfile?.id || 'default'}`, JSON.stringify(pitchTemplates));
+      writeScopedStorageItem('nexus_core_creative_pitch_templates', userProfile?.id, JSON.stringify(pitchTemplates));
     } catch (_) {}
   }, [pitchTemplates, userProfile?.id]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`nexus_core_creative_portfolio_${userProfile?.id || 'default'}`, JSON.stringify(portfolioItems));
+      writeScopedStorageItem('nexus_core_creative_portfolio', userProfile?.id, JSON.stringify(portfolioItems));
     } catch (_) {}
   }, [portfolioItems, userProfile?.id]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`nexus_core_creative_gallery_${userProfile?.id || 'default'}`, JSON.stringify(galleryItems));
+      writeScopedStorageItem('nexus_core_creative_gallery', userProfile?.id, JSON.stringify(galleryItems));
     } catch (_) {}
   }, [galleryItems, userProfile?.id]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`nexus_core_creative_proposals_${userProfile?.id || 'default'}`, JSON.stringify(proposals));
+      writeScopedStorageItem('nexus_core_creative_proposals', userProfile?.id, JSON.stringify(proposals));
     } catch (_) {}
   }, [proposals, userProfile?.id]);
 
@@ -1566,6 +1969,48 @@ export default function CreativeDashboardViewV2({
           if (Array.isArray(creativeRow.pitch_templates) && creativeRow.pitch_templates.length > 0) setPitchTemplates(creativeRow.pitch_templates);
           if (creativeRow.avatar_url) setAvatarUrl(creativeRow.avatar_url);
         }
+
+        // Authoritative hydration of Active Work custom_jobs, sent_pitches, and contract_workflows from profiles.creative_metadata
+        const supabase = getSupabase();
+        if (supabase && userProfile?.id) {
+          const { data: profileMetaRow } = await supabase
+            .from('profiles')
+            .select('creative_metadata')
+            .eq('id', userProfile.id)
+            .maybeSingle();
+          const meta = (profileMetaRow as any)?.creative_metadata;
+          if (meta && typeof meta === 'object') {
+            if (Array.isArray(meta.custom_jobs)) {
+              setCustomJobs(meta.custom_jobs);
+              try {
+                writeScopedStorageItem('nexus_creative_custom_jobs', userProfile.id, JSON.stringify(meta.custom_jobs));
+              } catch (_) {}
+            }
+            if (Array.isArray(meta.sent_pitches) && meta.sent_pitches.length > 0) {
+              setSentPitches((prev) => {
+                const byGig = new Map<string, SentPitchRecord>();
+                meta.sent_pitches.forEach((p: SentPitchRecord) => {
+                  if (p?.gigId) byGig.set(p.gigId, p);
+                });
+                prev.forEach((p) => {
+                  if (p?.gigId && !byGig.has(p.gigId)) byGig.set(p.gigId, p);
+                });
+                return Array.from(byGig.values()).sort((a, b) =>
+                  String(b.submittedAt || '').localeCompare(String(a.submittedAt || ''))
+                );
+              });
+            }
+            if (meta.contract_workflows && typeof meta.contract_workflows === 'object') {
+              setContractWorkflows((prev) => ({ ...prev, ...meta.contract_workflows }));
+            }
+            if (typeof meta.max_active_slots === 'number' && meta.max_active_slots > 0) {
+              setMaxActiveSlots(Math.min(20, Math.round(meta.max_active_slots)));
+            }
+            if (typeof meta.turnaround_estimate === 'string' && meta.turnaround_estimate.trim()) {
+              setTurnaroundEstimate(meta.turnaround_estimate.trim());
+            }
+          }
+        }
       } catch (err) {
         console.warn('Creative ledger query bypass:', err);
       }
@@ -1576,95 +2021,83 @@ export default function CreativeDashboardViewV2({
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        safeTriggerNotification('Error: image file cannot exceed 5MB');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        if (event.target?.result) {
-          try {
-            const compressed = await compressImage(event.target.result as string, 800, 800, 0.92);
-            const publicUrl = await uploadBase64ToStorage(compressed, 'avatars', userProfile.id, 'creative-avatar');
-            if (publicUrl) {
-              setAvatarUrl(publicUrl);
-              setUserProfile((prev: any) => ({
-                ...prev,
-                creative_avatar: publicUrl
-              }));
-              const supabase = getSupabase();
-              if (supabase && userProfile?.id) {
-                const creativeIdToUse = upAny.creative_id || upAny.registered_creative_id || userProfile?.id;
-                const cleanCreative = formatCreativePayload({
-                  id: creativeIdToUse,
-                  avatar_url: publicUrl,
-                  creative_avatar: publicUrl,
-                  name: displayName || userProfile?.creative_name || userProfile?.name,
-                  business_name: businessName || (userProfile as any)?.creative_business_name || userProfile?.full_name,
-                  creator_id: userProfile.id,
-                  user_id: userProfile.id
-                }, creativeIdToUse, userProfile.id);
-                await executeWithSchemaResilience(
-                  async (p) => supabase.from('creatives').upsert(p, { onConflict: 'id' }),
-                  cleanCreative
-                );
-                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
-              }
-              safeTriggerNotification('✓ Creative logo updated and saved.');
-            }
-          } catch (err) {
-            console.error('Profile photo upload error:', err);
-          }
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      safeTriggerNotification('Error: image file cannot exceed 5MB');
+      return;
+    }
+    try {
+      const compressedBlob = await compressImageViaCanvas(file, { maxDimension: 800, quality: 0.92, bucketName: 'avatars', pathOrToken: 'creative-avatar' });
+      const compressed = await blobToDataUrl(compressedBlob);
+      const publicUrl = await uploadBase64ToStorage(compressed, 'avatars', userProfile.id, 'creative-avatar');
+      if (publicUrl) {
+        setAvatarUrl(publicUrl);
+        setUserProfile((prev: any) => ({
+          ...prev,
+          creative_avatar: publicUrl
+        }));
+        const supabase = getSupabase();
+        if (supabase && userProfile?.id) {
+          const creativeIdToUse = upAny.creative_id || upAny.registered_creative_id || userProfile?.id;
+          const cleanCreative = formatCreativePayload({
+            id: creativeIdToUse,
+            avatar_url: publicUrl,
+            creative_avatar: publicUrl,
+            name: displayName || userProfile?.creative_name || userProfile?.name,
+            business_name: businessName || (userProfile as any)?.creative_business_name || userProfile?.full_name,
+            creator_id: userProfile.id,
+            user_id: userProfile.id
+          }, creativeIdToUse, userProfile.id);
+          await executeWithSchemaResilience(
+            async (p) => supabase.from('creatives').upsert(p, { onConflict: 'id' }),
+            cleanCreative
+          );
+          invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
         }
-      };
-      reader.readAsDataURL(file);
+        safeTriggerNotification('✓ Creative logo updated and saved.');
+      }
+    } catch (err) {
+      console.error('Profile photo upload error:', err);
     }
   };
 
   const handleCoverImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        safeTriggerNotification('Error: image file cannot exceed 5MB');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        if (event.target?.result) {
-          try {
-            const compressed = await compressImage(event.target.result as string, 1920, 1080, 0.92);
-            const publicUrl = await uploadBase64ToStorage(compressed, 'bannersv2', userProfile.id, 'creative-banner');
-            if (publicUrl) {
-              setUserProfile((prev: any) => ({
-                ...prev,
-                creative_banner: publicUrl
-              }));
-              const supabase = getSupabase();
-              if (supabase && userProfile?.id) {
-                const creativeIdToUse = upAny.creative_id || upAny.registered_creative_id || userProfile?.id;
-                const cleanCreative = formatCreativePayload({
-                  id: creativeIdToUse,
-                  banner_url: publicUrl,
-                  creative_banner: publicUrl,
-                  cover_url: publicUrl,
-                  creator_id: userProfile.id,
-                  user_id: userProfile.id
-                }, creativeIdToUse, userProfile.id);
-                await executeWithSchemaResilience(
-                  async (p) => supabase.from('creatives').upsert(p, { onConflict: 'id' }),
-                  cleanCreative
-                );
-                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
-              }
-              safeTriggerNotification('✓ Creative cover banner updated.');
-            }
-          } catch (err) {
-            console.error('Banner upload error:', err);
-          }
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      safeTriggerNotification('Error: image file cannot exceed 5MB');
+      return;
+    }
+    try {
+      const compressedBlob = await compressImageViaCanvas(file, { maxDimension: 1920, quality: 0.92, bucketName: 'bannersv2', pathOrToken: 'creative-banner' });
+      const compressed = await blobToDataUrl(compressedBlob);
+      const publicUrl = await uploadBase64ToStorage(compressed, 'bannersv2', userProfile.id, 'creative-banner');
+      if (publicUrl) {
+        setUserProfile((prev: any) => ({
+          ...prev,
+          creative_banner: publicUrl
+        }));
+        const supabase = getSupabase();
+        if (supabase && userProfile?.id) {
+          const creativeIdToUse = upAny.creative_id || upAny.registered_creative_id || userProfile?.id;
+          const cleanCreative = formatCreativePayload({
+            id: creativeIdToUse,
+            banner_url: publicUrl,
+            creative_banner: publicUrl,
+            cover_url: publicUrl,
+            creator_id: userProfile.id,
+            user_id: userProfile.id
+          }, creativeIdToUse, userProfile.id);
+          await executeWithSchemaResilience(
+            async (p) => supabase.from('creatives').upsert(p, { onConflict: 'id' }),
+            cleanCreative
+          );
+          invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
         }
-      };
-      reader.readAsDataURL(file);
+        safeTriggerNotification('✓ Creative cover banner updated.');
+      }
+    } catch (err) {
+      console.error('Banner upload error:', err);
     }
   };
 
@@ -1684,6 +2117,8 @@ export default function CreativeDashboardViewV2({
     gallery_items: any[];
     contract_workflows: Record<string, ContractWorkflowState>;
     proposal_quotes: Record<string, CreativeQuotePayload>;
+    custom_jobs: CustomCreativeJob[];
+    sent_pitches: SentPitchRecord[];
   }>) => {
     const normalizedPrimary = normalizeCreativeCategoryEnum(primaryCategory);
     const normalizedSecondary = secondaryCategory ? normalizeCreativeCategoryEnum(secondaryCategory) : '';
@@ -1731,6 +2166,8 @@ export default function CreativeDashboardViewV2({
       gallery_items: overrides?.gallery_items !== undefined ? overrides.gallery_items : galleryItems,
       contract_workflows: overrides?.contract_workflows !== undefined ? overrides.contract_workflows : contractWorkflows,
       proposal_quotes: overrides?.proposal_quotes !== undefined ? overrides.proposal_quotes : proposalQuotes,
+      custom_jobs: overrides?.custom_jobs !== undefined ? overrides.custom_jobs : customJobs,
+      sent_pitches: overrides?.sent_pitches !== undefined ? overrides.sent_pitches : sentPitches,
     };
 
     const creativeIdToUse = upAny.creative_id || upAny.registered_creative_id || userProfile?.id;
@@ -1887,13 +2324,8 @@ export default function CreativeDashboardViewV2({
     const storagePath = `portfolio/${uid}/${Date.now()}_${safeName}`;
 
     if (mediaType === 'image') {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      const compressed = await compressImage(dataUrl, 1600, 1600, 0.85);
+      const compressedBlob = await compressImageViaCanvas(file, { maxDimension: 1600, quality: 0.85, bucketName: 'flyers', pathOrToken: 'slide' });
+      const compressed = await blobToDataUrl(compressedBlob);
       const uploadedUrl = await uploadBase64ToStorage(compressed, 'flyers', `portfolio/${uid}`, 'slide');
       if (uploadedUrl) return uploadedUrl;
     }
@@ -2021,6 +2453,9 @@ export default function CreativeDashboardViewV2({
   const handleDeleteGalleryItem = async (id: string) => {
     const updated = galleryItems.filter(item => item.id !== id);
     setGalleryItems(updated);
+    if (editingSlideId === id) {
+      setEditingSlideId(null);
+    }
     if (activeSlideIndex >= updated.length) {
       setActiveSlideIndex(Math.max(0, updated.length - 1));
     }
@@ -2038,6 +2473,103 @@ export default function CreativeDashboardViewV2({
         await supabase.from('creative_lookbook_feed').delete().eq('id', id);
       }
     } catch (_) {}
+  };
+
+  const handleImportFromPhotoPit = async (importedSlides: ImportedPortfolioSlide[]) => {
+    if (!importedSlides || importedSlides.length === 0) return;
+
+    const existingUrlSet = new Set<string>();
+    galleryItems.forEach((item) => {
+      const norm = normalizeImageUrl(item?.imageUrl || '');
+      if (norm) existingUrlSet.add(norm);
+    });
+
+    const remainingSlots = Math.max(0, 24 - galleryItems.length);
+    if (remainingSlots === 0) {
+      safeTriggerNotification('Portfolio gallery is at the 24-slide limit. Remove a slide before importing more.');
+      return;
+    }
+
+    const deduped: ImportedPortfolioSlide[] = [];
+    let skippedDupes = 0;
+    for (const slide of importedSlides) {
+      const norm = normalizeImageUrl(slide.imageUrl || '');
+      if (!norm || existingUrlSet.has(norm)) {
+        skippedDupes += 1;
+        continue;
+      }
+      existingUrlSet.add(norm);
+      deduped.push(slide);
+      if (deduped.length >= remainingSlots) break;
+    }
+
+    if (deduped.length === 0) {
+      safeTriggerNotification('All selected Photo Pit images are already in your Portfolio.');
+      return;
+    }
+
+    const firstImportedIdx = galleryItems.length;
+    const nextGallery = [...galleryItems, ...deduped];
+    setGalleryItems(nextGallery);
+    setActiveSlideIndex(firstImportedIdx);
+    setEditingSlideId(null);
+    await handleSaveProfile({ gallery_items: nextGallery });
+
+    const skippedNote = skippedDupes > 0 ? ` (${skippedDupes} duplicate${skippedDupes === 1 ? '' : 's'} skipped)` : '';
+    safeTriggerNotification(
+      `✓ Imported ${deduped.length} photo${deduped.length === 1 ? '' : 's'} from Photo Pit${skippedNote}. Use "Edit Details" to add description, year, or genre.`
+    );
+    safeAddLog(`Imported ${deduped.length} slide${deduped.length === 1 ? '' : 's'} from Photo Pit into Portfolio.`);
+  };
+
+  const handleStartEditSlide = (slide: any) => {
+    if (!slide?.id) return;
+    if (editingSlideId === slide.id) {
+      setEditingSlideId(null);
+      return;
+    }
+    setEditingSlideId(slide.id);
+    setEditSlideDraft({
+      title: String(slide.title || ''),
+      subtitle: String(slide.subtitle || ''),
+      year: String(slide.year || ''),
+      genre: String(slide.genre || ''),
+      microGenre: String(slide.microGenre || ''),
+    });
+  };
+
+  const handleSaveSlideDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSlideId || isSavingSlideEdit) return;
+    const trimmedTitle = editSlideDraft.title.trim();
+    if (!trimmedTitle) {
+      safeTriggerNotification('Slide title cannot be empty.');
+      return;
+    }
+    setIsSavingSlideEdit(true);
+    try {
+      const updated = galleryItems.map((item) => {
+        if (item.id !== editingSlideId) return item;
+        return {
+          ...item,
+          title: trimmedTitle,
+          subtitle: editSlideDraft.subtitle.trim(),
+          year: editSlideDraft.year.trim(),
+          genre: editSlideDraft.genre.trim(),
+          microGenre: editSlideDraft.genre.trim() ? editSlideDraft.microGenre.trim() : '',
+        };
+      });
+      setGalleryItems(updated);
+      if (fullscreenSlide?.id === editingSlideId) {
+        const refreshed = updated.find((g) => g.id === editingSlideId) || null;
+        setFullscreenSlide(refreshed);
+      }
+      await handleSaveProfile({ gallery_items: updated });
+      setEditingSlideId(null);
+      safeTriggerNotification('✓ Portfolio slide details saved to cloud.');
+    } finally {
+      setIsSavingSlideEdit(false);
+    }
   };
 
   const handleProposalStatus = async (id: string, status: 'accepted' | 'declined') => {
@@ -2083,18 +2615,40 @@ export default function CreativeDashboardViewV2({
     setAppliedGigIds(prev => [...prev, gigId]);
     setApplyingGig(null);
 
+    const newAppId = generateUUID();
+    const nowIso = new Date().toISOString();
+    const newPitchRecord: SentPitchRecord = {
+      id: newAppId,
+      gigId,
+      gigTitle: gigObj?.title || 'Open Creative Gig',
+      clientName: gigObj?.client || 'Nexus Client',
+      clientCreatorId: gigObj?.creator_id || null,
+      budget: gigObj?.budget || 'Negotiable',
+      category: gigObj?.category || primaryCategory,
+      pitchLetter: customText,
+      status: 'sent',
+      submittedAt: nowIso,
+      lastFollowUpAt: null,
+      followUpCount: 0,
+    };
+    const nextPitches = [newPitchRecord, ...sentPitches.filter((p) => p.gigId !== gigId)];
+    setSentPitches(nextPitches);
+    try {
+      writeScopedStorageItem('nexus_creative_sent_pitches', userProfile?.id, JSON.stringify(nextPitches));
+    } catch (_) {}
+
     const supabase = getSupabase();
     if (supabase && userProfile?.id) {
       try {
         await executeWithSchemaResilience(
           async (p) => supabase.from('gig_applications').insert(p),
           {
-            id: generateUUID(),
+            id: newAppId,
             gig_id: gigId,
             applicant_id: userProfile.id,
             creative_id: upAny.creative_id || userProfile.id,
             pitch_letter: customText,
-            status: 'submitted',
+            status: 'sent',
           }
         );
         if (gigObj?.creator_id && gigObj.creator_id !== userProfile.id) {
@@ -2109,10 +2663,14 @@ export default function CreativeDashboardViewV2({
             }
           );
         }
+        if (userProfile?.id) {
+          invalidateSupabaseQueryCache(`creative_applied_gigs:${userProfile.id}`);
+        }
       } catch (_) {}
     }
 
-    safeTriggerNotification('✓ Application pitch saved and transmitted.');
+    await handleSaveProfile({ sent_pitches: nextPitches });
+    safeTriggerNotification('✓ Application pitch saved and tracked in Sent Pitches.');
     safeAddLog(`Submitted placement pitch for "${gigObj?.title || gigId}".`);
   };
 
@@ -2161,10 +2719,10 @@ export default function CreativeDashboardViewV2({
         ? `Base rate: ${!Number.isNaN(Number(dayRate)) ? formatCurrency(Number(dayRate), creativeCurrency) : dayRate}`
         : 'Configure day rate or fixed-scope gigs',
       done: isRatesConfigured,
-      actionLabel: 'Set Rates',
+      actionLabel: 'Packages',
       onAction: () => {
-        setSubTab('packages');
-        setActiveTab('SETTINGS');
+        setSubTab('');
+        setActiveTab('PACKAGES');
       },
     },
     {
@@ -2211,50 +2769,45 @@ export default function CreativeDashboardViewV2({
     }
 
     const currentStyles = isMatching ? {
-      bg: 'bg-gradient-to-br from-[#1f1a0a] via-[#0d0a04] to-[#07080a] border-yellow-500/40 shadow-[0_4px_30px_rgba(234,179,8,0.15)]',
-      hover: 'hover:border-yellow-400/80 hover:shadow-[0_4px_45px_rgba(234,179,8,0.25)]',
-      color: 'text-yellow-400',
-      dot: 'bg-yellow-400',
-      isMetallic: true,
-      isSilver: false
+      bg: 'bg-[#090a0f] border-fuchsia-500/45 shadow-[0_4px_24px_rgba(217,70,239,0.12)]',
+      hover: 'hover:border-fuchsia-400/80 hover:shadow-[0_4px_32px_rgba(217,70,239,0.2)]',
+      color: 'text-fuchsia-400',
+      dot: 'bg-fuchsia-400',
+      isMatchingAccent: true,
     } : {
-      bg: `bg-gradient-to-br from-[#ebecef]/20 via-white/[0.05] to-[#0b0c0f] ${borderColor} ${shadowGlow}`,
+      bg: `bg-[#090a0f] ${borderColor} ${shadowGlow}`,
       hover: `${hoverBorderColor}`,
       color: textColor,
       dot: dotColor,
-      isMetallic: false,
-      isSilver: true
+      isMatchingAccent: false,
     };
 
     return (
       <div key={`gig-${listType}-${gig.id}-${idx}`} className={`${currentStyles.bg} ${currentStyles.hover} border rounded-2xl transition-all duration-300 relative overflow-hidden group`}>
-        <div className="bg-[linear-gradient(rgba(255,255,255,0.006)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.006)_1px,transparent_1px)] bg-[size:16px_16px] absolute inset-0 rounded-2xl pointer-events-none" />
-        <div className="absolute top-0 right-0 w-16 h-16 bg-white/[0.01] rounded-bl-full pointer-events-none" />
-        
         {/* Top Half - Clickable Header Box */}
         <div 
           onClick={() => setExpandedGigs(prev => ({ ...prev, [gig.id]: !prev[gig.id] }))}
-          className="p-5 cursor-pointer select-none relative z-10 flex justify-between items-start gap-4"
+          className="p-4 sm:p-5 cursor-pointer select-none relative z-10 flex justify-between items-start gap-4"
           title={isExpanded ? "Click to collapse job details" : "Click to expand job details"}
         >
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[9.5px] font-mono bg-zinc-950/70 border border-zinc-800 text-zinc-300 px-2.5 py-0.5 rounded flex items-center gap-1.5 font-bold shadow-sm">
-                <span className={`w-1.5 h-1.5 rounded-full ${currentStyles.dot} animate-pulse shrink-0`} />
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[9.5px] font-mono bg-zinc-950 border border-zinc-800 text-zinc-300 px-2.5 py-0.5 rounded flex items-center gap-1.5 font-bold">
+                <span className={`w-1.5 h-1.5 rounded-full ${currentStyles.dot} shrink-0`} />
                 {gig.difficulty}
               </span>
               <span className="text-[9.5px] font-mono text-zinc-400 uppercase">
                 📍 {gig.region}
               </span>
             </div>
-            <h3 className={`text-xs sm:text-sm font-black uppercase font-mono mt-2.5 tracking-wide leading-snug transition-colors ${currentStyles.isMetallic ? 'bg-gradient-to-r from-yellow-100 via-yellow-400 to-amber-500 text-transparent bg-clip-text drop-shadow-[0_0_8px_rgba(234,179,8,0.5)]' : currentStyles.isSilver ? 'bg-gradient-to-r from-white via-zinc-100 via-white to-zinc-350 text-transparent bg-clip-text drop-shadow-[0_0_15px_rgba(255,255,255,0.5)]' : 'text-white group-hover:text-fuchsia-400'}`}>{gig.title}</h3>
+            <h3 className={`text-xs sm:text-sm font-black uppercase font-mono mt-2 tracking-wide leading-snug transition-colors ${currentStyles.isMatchingAccent ? 'text-white group-hover:text-fuchsia-300' : 'text-zinc-100 group-hover:text-fuchsia-300'}`}>{gig.title}</h3>
             <p className="text-[11px] font-mono text-zinc-400">Client Hub: <strong className="text-fuchsia-300 font-medium">{gig.client}</strong></p>
           </div>
           
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-3 shrink-0">
             <div className="text-right">
-              <span className="text-xs sm:text-sm font-mono font-black text-emerald-400 block tracking-wide">{gig.budget}</span>
-              <span className="text-[9.5px] font-mono text-zinc-550 block font-bold mt-0.5">{gig.timeline}</span>
+              <span className="text-xs sm:text-sm font-mono font-black text-emerald-400 block tracking-wide tabular-nums">{gig.budget}</span>
+              <span className="text-[9.5px] font-mono text-zinc-500 block font-bold mt-0.5">{gig.timeline}</span>
             </div>
             <div className="text-zinc-500 group-hover:text-zinc-300 pt-0.5 transition-colors">
               {isExpanded ? (
@@ -2275,15 +2828,15 @@ export default function CreativeDashboardViewV2({
               exit={{ height: 0, opacity: 0 }}
               className="overflow-hidden"
             >
-              <div className="px-5 pb-5 pt-3.5 border-t border-zinc-900/60 space-y-3.5">
+              <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-3.5 border-t border-zinc-900 space-y-3.5">
                 <p className="text-xs text-zinc-400 leading-relaxed font-sans relative z-10">
                   {gig.description}
                 </p>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-900/60 pt-3 relative z-10 select-none">
-                  <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-900 pt-3 relative z-10 select-none">
+                  <div className="flex flex-wrap gap-1.5">
                     {gig.tags.map((t, tIdx) => (
-                      <span key={`${t}-${tIdx}`} className="bg-zinc-950 border border-zinc-850 text-[9px] text-zinc-400 hover:text-white px-2.5 py-0.5 rounded font-mono transition-colors shadow">
+                      <span key={`${t}-${tIdx}`} className="bg-zinc-950 border border-zinc-800 text-[9px] text-zinc-400 hover:text-white px-2.5 py-0.5 rounded font-mono transition-colors">
                         #{t}
                       </span>
                     ))}
@@ -2297,8 +2850,8 @@ export default function CreativeDashboardViewV2({
                     }}
                     className={`text-[10px] font-mono font-black uppercase tracking-wider px-4 py-2 rounded-lg transition-all cursor-pointer ${
                       hasApplied 
-                        ? 'bg-zinc-900/70 border border-zinc-850 text-zinc-650 cursor-not-allowed flex items-center gap-1.5' 
-                        : 'bg-fuchsia-900/20 hover:bg-fuchsia-900/40 border border-fuchsia-500/50 hover:border-fuchsia-400 text-white active:scale-95 flex items-center gap-1.5 shadow-md hover:shadow-fuchsia-950/40'
+                        ? 'bg-zinc-900/70 border border-zinc-800 text-zinc-500 cursor-not-allowed flex items-center gap-1.5' 
+                        : 'bg-fuchsia-600 hover:bg-fuchsia-500 border border-fuchsia-400/50 text-white active:scale-95 flex items-center gap-1.5 shadow-[0_0_16px_rgba(217,70,239,0.3)]'
                     }`}
                   >
                     {hasApplied ? (
@@ -2308,7 +2861,7 @@ export default function CreativeDashboardViewV2({
                       </>
                     ) : (
                       <>
-                        <Send className="w-3 h-3 text-fuchsia-400" />
+                        <Send className="w-3 h-3 text-white" />
                         SUBMIT ENROLL PITCH
                       </>
                     )}
@@ -2342,35 +2895,34 @@ export default function CreativeDashboardViewV2({
       {/* STICKY TOP HEADER ROW */}
       <div className="sticky top-0 z-20 bg-[#0c0e12]/95 backdrop-blur-md border-b border-zinc-900 w-full shadow-[0_10px_30px_rgba(0,0,0,0.9)] flex flex-col pt-[env(safe-area-inset-top)]">
         {/* Row 1: BRAND NAVIGATION HEADER */}
-        <div className="px-5 py-3 flex items-center justify-between border-b border-[#1b1e25] bg-black">
-          <div className="flex items-center gap-2">
+        <div className="px-4 sm:px-5 py-2.5 flex items-center justify-between border-b border-[#1b1e25] bg-black">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => {
                 setActiveTab('JOBS');
                 setSubTab('');
               }}
-              className="flex items-center select-none shrink-0 cursor-pointer hover:opacity-85 active:scale-98 transition-all focus:outline-none"
+              className="flex items-center select-none shrink-0 cursor-pointer hover:opacity-85 active:scale-95 transition-all focus:outline-none"
               title="Return to Home Dashboard"
             >
               <img 
                 src="https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Nexus%20Core%20Long%20Logo%20copy.png" 
                 alt="Nexus Core" 
-                className="object-contain"
-                style={{ width: '154.791px', height: '57.9957px' }}
+                className="h-10 sm:h-12 w-auto object-contain"
                 referrerPolicy="no-referrer"
               />
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => {
                 setActiveTab('SETTINGS');
                 setSubTab('team_subscription');
               }}
-              className="rounded-full px-2 py-0.5 flex items-center gap-1.5 transition text-[7.5px] sm:text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer shadow-sm active:scale-95 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-fuchsia-400 border border-fuchsia-500/30 shadow-fuchsia-500/5 shadow-[0_0_6px_rgba(217,70,239,0.1)]"
+              className="rounded-full px-2.5 py-1 flex items-center gap-1.5 transition text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer active:scale-95 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-fuchsia-400 border border-fuchsia-500/30 shadow-[0_0_8px_rgba(217,70,239,0.12)]"
             >
-              <span className="w-1 h-1 rounded-full animate-pulse bg-fuchsia-500 shadow-[0_0_4px_rgba(217,70,239,0.8)] shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500 shadow-[0_0_4px_rgba(217,70,239,0.8)] shrink-0" />
               <span className="hidden sm:inline">Owner</span>
               <span className="sm:hidden font-mono">OWNER</span>
               <span className="text-fuchsia-500/40 text-[7.5px]">•</span>
@@ -2380,7 +2932,7 @@ export default function CreativeDashboardViewV2({
         </div>
 
         {/* Row 2: V2 Header Row */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-900/60">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-zinc-900/60">
           {/* Active stats pill — toggles Creative Settings */}
           <button
             type="button"
@@ -2389,16 +2941,20 @@ export default function CreativeDashboardViewV2({
               setSubTab('');
             }}
             title={activeTab === 'SETTINGS' ? 'Return to Creative Jobs' : 'Open Creative Settings'}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-zinc-800 text-[8.5px] font-bold uppercase tracking-wider font-mono shrink-0 transition-all cursor-pointer bg-zinc-900 hover:bg-zinc-850 hover:border-fuchsia-500/40 text-zinc-300 shadow-md"
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-[8.5px] font-bold uppercase tracking-wider font-mono min-w-0 transition-all cursor-pointer shadow-md ${
+              activeTab === 'SETTINGS'
+                ? 'bg-fuchsia-950/50 border-fuchsia-500/60 text-fuchsia-200 shadow-[0_0_12px_rgba(217,70,239,0.25)]'
+                : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 hover:border-fuchsia-500/40 text-zinc-300'
+            }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500 animate-pulse shadow-[0_0_8px_#d946ef]" />
-            <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-widest leading-none mr-0.5">CREATIVE HQ:</span>
-            <span className="truncate max-w-[150px] text-fuchsia-400 font-black uppercase">
+            <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500 shadow-[0_0_8px_#d946ef] shrink-0" />
+            <span className="hidden sm:inline text-[8px] font-mono text-zinc-500 uppercase tracking-widest leading-none mr-0.5 shrink-0">CREATIVE HQ:</span>
+            <span className="truncate max-w-[120px] sm:max-w-[160px] text-fuchsia-400 font-black uppercase">
               {activeTab === 'SETTINGS' ? 'SETTINGS' : 'CREATIVE STUDIO'}
             </span>
           </button>
           
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {/* Notifications Button */}
             {onOpenNotifications && (
               <button
@@ -2409,12 +2965,31 @@ export default function CreativeDashboardViewV2({
                 <div className="relative">
                   <Bell className="w-3.5 h-3.5" />
                   {notifications && (notifications || []).some(n => !n.is_read) && (
-                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-fuchsia-500 rounded-full animate-pulse shadow-[0_0_8px_#d946ef]" />
+                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-fuchsia-500 rounded-full shadow-[0_0_8px_#d946ef]" />
                   )}
                 </div>
-                <span>NOTICES</span>
+                <span className="hidden xs:inline sm:inline">NOTICES</span>
               </button>
             )}
+
+            {/* Visible Settings Gear Trigger */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab(activeTab === 'SETTINGS' ? 'JOBS' : 'SETTINGS');
+                setSubTab('');
+              }}
+              aria-label="Creative Settings"
+              title={activeTab === 'SETTINGS' ? 'Close Creative Settings' : 'Open Creative Settings'}
+              className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border transition-all text-[8.5px] font-mono font-bold uppercase tracking-wider cursor-pointer ${
+                activeTab === 'SETTINGS'
+                  ? 'bg-fuchsia-600 border-fuchsia-400 text-white shadow-[0_0_14px_rgba(217,70,239,0.45)]'
+                  : 'bg-zinc-900/80 hover:bg-zinc-800 border-zinc-800 hover:border-fuchsia-500/40 text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">SETTINGS</span>
+            </button>
             
             {/* Interactive Profile Avatar Button */}
             <div className="relative">
@@ -2433,8 +3008,8 @@ export default function CreativeDashboardViewV2({
               <AnimatePresence>
                 {v2RoleMenuOpen && (
                   <>
-                    <div className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]" onClick={() => setV2RoleMenuOpen(false)} />
-                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
+                    <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]" onClick={() => setV2RoleMenuOpen(false)} />
+                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 max-w-[calc(100vw-2rem)] max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-50 text-left animate-in fade-in slide-in-from-top-3 duration-200">
                       <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-zinc-300 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
                       
                       <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
@@ -2473,7 +3048,7 @@ export default function CreativeDashboardViewV2({
                               setV2RoleMenuOpen(false);
                               handleOpenMyCreativeProfile();
                             }}
-                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-purple-600 hover:from-fuchsia-500 hover:to-purple-500 text-white font-black font-mono tracking-wider text-[10px] uppercase cursor-pointer shadow-[0_0_12px_rgba(217,70,239,0.4)] hover:shadow-[0_0_18px_rgba(217,70,239,0.6)] transition-all transform active:scale-95"
+                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-black font-mono tracking-wider text-[10px] uppercase cursor-pointer shadow-[0_0_14px_rgba(217,70,239,0.4)] hover:shadow-[0_0_20px_rgba(217,70,239,0.55)] transition-all active:scale-95"
                           >
                             🌐 VIEW MY PROFILE
                           </button>
@@ -2495,7 +3070,7 @@ export default function CreativeDashboardViewV2({
                       <div className="pt-3">
                         <button
                           onClick={onLogout}
-                          className="w-full py-2.5 rounded-xl border border-rose-500/20 bg-rose-950/10 hover:bg-rose-950/20 text-rose-400 font-bold hover:text-white text-center transition-all cursor-pointer active:scale-98"
+                          className="w-full py-2.5 rounded-xl border border-rose-500/20 bg-rose-950/10 hover:bg-rose-950/20 text-rose-400 font-bold hover:text-white text-center transition-all cursor-pointer active:scale-95"
                         >
                           LOGOUT CORE SESSION
                         </button>
@@ -2508,11 +3083,12 @@ export default function CreativeDashboardViewV2({
           </div>
         </div>
 
-        {/* Glowing Icon Navigation Bar (5 clean tabs — Settings accessible via CREATIVE HQ pill & clearance badge) */}
-        <div className="flex items-center justify-around px-2 py-1 relative w-full bg-[#0c0e12]">
+        {/* Glowing Icon Navigation Bar (6 top-level tabs including Packages) */}
+        <div className="flex items-center justify-around px-1 sm:px-2 py-1 relative w-full bg-[#0c0e12]">
           {[
             { id: 'JOBS', label: 'Jobs', icon: Briefcase },
             { id: 'BOOKINGS', label: 'Bookings', icon: Calendar },
+            { id: 'PACKAGES', label: 'Packages', icon: Package },
             { id: 'PORTFOLIO', label: 'Portfolio', icon: Palette },
             { id: 'TEAMS', label: 'Teams', icon: Users },
             { id: 'SOCIAL', label: 'Social', icon: Globe },
@@ -2533,23 +3109,23 @@ export default function CreativeDashboardViewV2({
                   setActiveTab(item.id as any);
                   setSubTab('');
                 }}
-                className="flex flex-col items-center justify-center w-full py-2 group relative transition-colors cursor-pointer"
+                className="flex flex-col items-center justify-center w-full py-2 px-1 group relative transition-colors cursor-pointer min-w-0"
               >
                 {isActive && (
-                  <div className="absolute inset-0 bg-fuchsia-500/10 blur-xl rounded-full w-10 h-10 mx-auto -z-10 animate-pulse" />
+                  <div className="absolute inset-0 bg-fuchsia-500/12 blur-xl rounded-full w-10 h-10 mx-auto -z-10" />
                 )}
-                <IconComponent className={`w-5 h-5 mb-1 transition-all ${
+                <IconComponent className={`w-4 h-4 sm:w-5 sm:h-5 mb-1 transition-all ${
                   isActive
-                    ? 'text-fuchsia-500 drop-shadow-[0_0_8px_rgba(217,70,239,0.8)] scale-110'
+                    ? 'text-fuchsia-500 drop-shadow-[0_0_8px_rgba(217,70,239,0.85)] scale-105'
                     : 'text-zinc-500 group-hover:text-zinc-300'
                 }`} />
-                <span className={`text-[8.5px] font-bold tracking-wider uppercase transition-colors ${
-                  isActive ? 'text-fuchsia-500 font-black' : 'text-zinc-500 group-hover:text-zinc-300'
+                <span className={`text-[8px] sm:text-[8.5px] font-bold tracking-wider uppercase transition-colors truncate max-w-full ${
+                  isActive ? 'text-fuchsia-400 font-black' : 'text-zinc-500 group-hover:text-zinc-300'
                 }`}>
                   {item.label}
                 </span>
                 {isActive && (
-                  <div className="w-8 h-[3px] bg-fuchsia-500 shadow-[0_0_12px_rgba(217,70,239,0.8)] rounded-t-full absolute bottom-0" />
+                  <div className="w-7 sm:w-8 h-[3px] bg-fuchsia-500 shadow-[0_0_12px_rgba(217,70,239,0.85)] rounded-t-full absolute bottom-0" />
                 )}
               </button>
             );
@@ -2613,341 +3189,189 @@ export default function CreativeDashboardViewV2({
       <section className="min-h-[500px] w-full">
 
           {activeTab === 'JOBS' && (
-            <div className="space-y-6">
-              {/* MOBILE ONLY PROFILE HEADER */}
-              <div className="block lg:hidden tab-chase-border-fuchsia pulse-glow-magenta w-full shadow-2xl mb-6">
-                <div className="backdrop-blur-md rounded-[calc(1rem-2px)] bg-[#090b0e]/95 flex flex-col items-center sm:items-stretch justify-between gap-5 relative overflow-hidden p-5 sm:p-6 w-full shadow-2xl border border-zinc-800/10" id="creative-profile-card-mobile-v2">
-                  {/* Optional Cover Image in Top Half with bottom fade-out */}
-                  {creativeBannerSrc && (
-                    <div className="absolute top-0 left-0 right-0 h-1/2 overflow-hidden pointer-events-none z-0">
-                      <img 
-                        src={creativeBannerSrc} 
-                        alt="Creative Studio Banner" 
-                        className="w-full h-full object-cover opacity-35" 
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#090b0e]/50 to-[#090b0e]" />
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-[radial-gradient(#d946ef07_1.5px,transparent_1.5px)] [background-size:12px_12px] opacity-75 pointer-events-none" />
-                  <div className="absolute top-0 right-1/4 w-[200px] h-[200px] rounded-full bg-[#d946ef]/5 blur-[70px] pointer-events-none" />
-
-                  {/* Upper Action Buttons - Studio Administration Tools */}
-                  <div className="absolute top-4 right-4 flex items-center gap-1.5 z-20">
-                    <button
-                      type="button"
-                      onClick={handleOpenMyCreativeProfile}
-                      className="bg-fuchsia-950/60 hover:bg-fuchsia-900/80 border border-fuchsia-500/40 hover:border-fuchsia-400 text-fuchsia-300 hover:text-white px-2.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shadow-md shadow-black text-[9px] font-mono font-bold uppercase tracking-wider"
-                      title="View Public Profile Card"
-                    >
-                      <Globe className="w-3.5 h-3.5 text-fuchsia-400" />
-                      <span>CARD</span>
-                    </button>
-                    <label className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#d946ef] text-[#d946ef]/90 hover:text-white p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black" title="Upload Creative Studio Banner">
-                      <Upload className="w-4 h-4" />
-                      <input type="file" accept="image/*" className="sr-only" onChange={handleCoverImageUpload} />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingProfile(true)}
-                      className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#d946ef] text-zinc-450 hover:text-white p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black group"
-                      title="Edit Creative Specs"
-                    >
-                      <Settings className="w-4 h-4 text-zinc-400 group-hover:rotate-90 transition-transform duration-300" />
-                    </button>
+            <div className="space-y-4 sm:space-y-5">
+              {/* UNIFIED RESPONSIVE OBSIDIAN HERO CARD */}
+              <div
+                id="creative-profile-card-v2"
+                className="w-full rounded-2xl bg-[#090a0f] border border-fuchsia-500/30 shadow-[0_8px_32px_rgba(217,70,239,0.08)] relative overflow-hidden"
+              >
+                {/* Optional Cover Image with high-legibility obsidian scrim */}
+                {creativeBannerSrc && (
+                  <div className="absolute top-0 left-0 right-0 h-32 sm:h-40 overflow-hidden pointer-events-none z-0">
+                    <img
+                      src={creativeBannerSrc}
+                      alt="Creative Studio Banner"
+                      className="w-full h-full object-cover opacity-25"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-b from-[#090a0f]/75 via-[#090a0f]/82 to-[#090a0f]" />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#090a0f]/80 via-[#090a0f]/35 to-transparent" />
                   </div>
+                )}
 
-                  {/* Profile Avatar & Primary Identification */}
-                  <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 text-center sm:text-left relative z-10 w-full mb-1 mt-6">
-                    {/* Profile Picture Upload Indicator */}
-                    <label className="relative group shrink-0 cursor-pointer mx-auto sm:mx-0">
-                      <div className="absolute -inset-0.5 bg-gradient-to-r from-[#d946ef] via-[#fdba74] to-[#ffedd5] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 fuchsia-pulse-glow" />
-                      <div className="relative w-32 h-32 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/80 flex items-center justify-center shadow-lg group-hover:border-[#d946ef] transition-colors fuchsia-pulse-glow">
-                        {creativeAvatarSrc ? (
-                          <img 
-                            src={creativeAvatarSrc} 
-                            alt="Creative Studio Logo" 
-                            className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300" 
-                            referrerPolicy="no-referrer" 
-                          />
-                        ) : (
-                          <Globe className="w-12 h-12 text-[#d946ef] group-hover:scale-110 transition-transform duration-300" />
-                        )}
-                        <input type="file" accept="image/*" className="sr-only" onChange={handleImageUpload} />
-                        <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <span className="text-[8px] font-mono font-bold text-white uppercase bg-black/80 px-1 py-0.5 rounded border border-[#d946ef]/30">Edit</span>
+                <div className="relative z-10 p-4 sm:p-5 space-y-4">
+                  {/* Top Bar: Studio Identity + Quick Actions */}
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="flex items-start gap-3.5 sm:gap-4 min-w-0 flex-1">
+                      {/* Compact Avatar Upload Trigger */}
+                      <label
+                        className="relative group shrink-0 cursor-pointer"
+                        title="Click to upload or change creative studio logo"
+                      >
+                        <div className="w-16 h-16 sm:w-20 sm:h-20 lg:w-24 lg:h-24 rounded-2xl bg-zinc-950 overflow-hidden border border-fuchsia-500/40 flex items-center justify-center shadow-[0_0_18px_rgba(217,70,239,0.18)] group-hover:border-fuchsia-400 transition-colors">
+                          {creativeAvatarSrc ? (
+                            <img
+                              src={creativeAvatarSrc}
+                              alt="Creative Studio Logo"
+                              className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <Globe className="w-8 h-8 sm:w-10 sm:h-10 text-fuchsia-500" />
+                          )}
+                          <input type="file" accept="image/*" className="sr-only" onChange={handleImageUpload} />
+                          <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                            <span className="text-[8px] font-mono font-bold text-white uppercase bg-black/80 px-1.5 py-0.5 rounded border border-fuchsia-500/40">
+                              Edit
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    </label>
+                      </label>
 
-                    {/* Studio Details Stack */}
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <h1 className="text-xl sm:text-2xl font-black font-mono uppercase tracking-tight text-white flex items-center justify-center sm:justify-start gap-2">
-                        <span>{resolvedStudioName}</span>
-                      </h1>
-                      
-                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[10px] sm:text-xs text-zinc-450 font-mono leading-relaxed">
-                        <span className="lowercase text-zinc-400 bg-zinc-950/60 px-2.5 py-1 rounded-xl border border-zinc-850 font-sans">
-                          nexus-core.app/{resolvedStudioHandle}
-                        </span>
-                        <span className="text-zinc-800">•</span>
-                        <span className="text-[#d946ef] uppercase tracking-wider font-extrabold flex items-center gap-1">
-                          🛡️ {formatCreativeCategoryLabel(primaryCategory)}
-                        </span>
-                        <span className="text-zinc-805">•</span>
-                        <span className="text-[#00ffcc] font-black flex items-center gap-1 uppercase tracking-wide">
-                          <span className="relative flex h-2 w-2">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ffcc] opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ffcc]"></span>
+                      {/* Studio Name, Handle, Discipline & Availability */}
+                      <div className="min-w-0 flex-1 space-y-2 text-left">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h1 className="text-lg sm:text-xl lg:text-2xl font-black font-mono uppercase tracking-tight text-white leading-tight break-words drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
+                            {resolvedStudioName}
+                          </h1>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[10px] sm:text-[11px] font-mono">
+                          <span className="lowercase text-zinc-200 bg-[#090a0f]/90 px-2.5 py-0.5 rounded-lg border border-zinc-700/80 font-sans shadow-sm">
+                            nexus-core.app/{resolvedStudioHandle}
                           </span>
-                          {availabilityStatus.toUpperCase()}
-                        </span>
-                      </div>
-
-                      {/* Live Slot Capacity & Turnaround Estimator (Mobile) */}
-                      <div className="pt-1 flex flex-wrap justify-center sm:justify-start gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono text-[9.5px] font-black uppercase tracking-wider ${
-                            isWaitlistFull
-                              ? 'bg-amber-950/50 border-amber-500/45 text-amber-300'
-                              : 'bg-emerald-950/35 border-emerald-500/35 text-emerald-300'
-                          }`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${isWaitlistFull ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'}`} />
-                          {isWaitlistFull
-                            ? `WAITLIST / FULL • EST. ${turnaroundEstimate}`
-                            : `${openSlotsCount} / ${maxActiveSlots} SLOTS OPEN • EST. ${turnaroundEstimate}`}
-                        </span>
-                      </div>
-
-                      {/* Active Operator info */}
-                      <div className="pt-1.5 flex justify-center sm:justify-start">
-                        <div className="inline-flex items-center gap-1.5 text-zinc-450 bg-black/40 border border-fuchsia-500/20 px-2.5 py-1 rounded-lg font-mono text-[9px] uppercase tracking-wider">
-                          <span className="text-zinc-550">Active Operator:</span>
-                          <span className="text-white font-bold">({userProfile?.name || 'Guest'})</span>
-                          <span className="text-[#d946ef] font-bold">/ {(!userProfile?.role || userProfile.role.toLowerCase().includes('fan')) ? 'Industry Pro' : userProfile.role}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Studio Stats & Tier metadata */}
-                  <div className="flex flex-wrap items-center justify-center gap-4 mt-2 w-full text-[10px] font-mono tracking-wider uppercase z-10">
-                    <div className="flex flex-col items-center">
-                      <span className="text-[#d946ef] font-bold">PRO CREATIVE</span>
-                      <span className="text-zinc-500 text-[8px]">WORKSPACE TIER</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{galleryItems.length + portfolioItems.length}</span>
-                      <span className="text-zinc-500 text-[8px]">PORTFOLIO ITEMS</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{proposals.filter(p => p.status === 'pending').length}</span>
-                      <span className="text-zinc-500 text-[8px]">OPEN INQUIRIES</span>
-                    </div>
-                  </div>
-
-                  {/* Creative / Client Inbox Card (Mobile) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsInboxOpen(true);
-                      setInboxSubTab('conversations');
-                    }}
-                    className="w-full mt-2 py-3 px-4 rounded-xl border border-fuchsia-500/25 hover:border-fuchsia-500/55 bg-fuchsia-950/20 hover:bg-fuchsia-950/40 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group focus:outline-none cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <MessageSquare className="w-4 h-4 text-[#d946ef] group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250" />
-                      <div>
-                        <span className="block font-bold text-white text-[10px] tracking-wider uppercase">Creative / Client Inbox</span>
-                        <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">💬 View and reply to direct client discussions</span>
-                      </div>
-                    </div>
-                    <span className="px-2.5 py-1 rounded text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-fuchsia-950/80 text-fuchsia-400 border border-fuchsia-500/40 whitespace-nowrap shrink-0">
-                      Open Inbox
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* DESKTOP ONLY PROFILE HEADER */}
-              <div className="hidden lg:block tab-chase-border-fuchsia pulse-glow-magenta w-full shadow-2xl relative mb-6">
-                <div className="backdrop-blur-md rounded-[calc(1.5rem-2.2px)] bg-[#090b0e]/95 flex flex-col items-center justify-between gap-6 relative overflow-hidden p-8 w-full animate-fade-in" id="creative-profile-card-desktop-v2">
-                  {/* Optional Cover Image in Top Half with bottom fade-out */}
-                  {creativeBannerSrc && (
-                    <div className="absolute top-0 left-0 right-0 h-1/2 overflow-hidden pointer-events-none z-0">
-                      <img 
-                        src={creativeBannerSrc} 
-                        alt="Creative Studio Banner" 
-                        className="w-full h-full object-cover opacity-35" 
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#090b0e]/50 to-[#090b0e]" />
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-[radial-gradient(#d946ef07_1.5px,transparent_1.5px)] [background-size:12px_12px] opacity-75 pointer-events-none" />
-                  <div className="absolute top-0 right-1/4 w-[300px] h-[300px] rounded-full bg-[#d946ef]/5 blur-[90px] pointer-events-none" />
-
-                  {/* Action buttons - Studio Administration Tools */}
-                  <div className="absolute top-4 right-4 flex items-center gap-2.5 z-20">
-                    <button
-                      type="button"
-                      onClick={handleOpenMyCreativeProfile}
-                      className="bg-fuchsia-950/60 hover:bg-fuchsia-900/80 border border-fuchsia-500/40 hover:border-fuchsia-400 text-fuchsia-300 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-wider uppercase"
-                      title="View Public Profile Card"
-                    >
-                      <Globe className="w-4 h-4 text-fuchsia-400" />
-                      <span>VIEW PUBLIC CARD</span>
-                    </button>
-
-                    <label className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#d946ef] text-[#d946ef]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-wider uppercase">
-                      <Upload className="w-4 h-4" />
-                      <span>CHANGE BANNER</span>
-                      <input type="file" accept="image/*" className="sr-only" onChange={handleCoverImageUpload} />
-                    </label>
-
-                    <button 
-                      type="button"
-                      onClick={() => setIsEditingProfile(true)}
-                      className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#d946ef] text-[#d946ef]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black group"
-                      title="Edit Creative Specs"
-                    >
-                      <Settings className="w-5 h-5 transition-transform duration-300 group-hover:rotate-90" />
-                    </button>
-                  </div>
-
-                  {/* Central Column Profile Avatar & Visual details */}
-                  <div className="flex max-w-7xl flex-col items-center gap-5 text-center relative z-10 w-full animate-fade-in mt-2">
-                    <label className="relative group shrink-0 cursor-pointer mx-auto" title="Click to upload or change creative studio logo">
-                      <div className="absolute -inset-0.5 bg-gradient-to-r from-[#d946ef] via-[#fdba74] to-[#ffedd5] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 fuchsia-pulse-glow" />
-                      <div className="relative w-48 h-48 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/85 flex items-center justify-center shadow-lg group-hover:border-[#d946ef] transition-colors fuchsia-pulse-glow">
-                        {creativeAvatarSrc ? (
-                          <img 
-                            src={creativeAvatarSrc} 
-                            alt="Creative Studio Logo" 
-                            className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-350" 
-                            referrerPolicy="no-referrer" 
-                          />
-                        ) : (
-                          <Globe className="w-16 h-16 text-[#d946ef] group-hover:scale-110 transition-transform duration-300" />
-                        )}
-                        <input type="file" accept="image/*" className="sr-only" onChange={handleImageUpload} />
-                        <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <span className="text-[8px] font-mono font-bold text-white uppercase bg-black/80 px-1.5 py-1 rounded border border-[#d946ef]/30">Upload</span>
-                        </div>
-                      </div>
-                    </label>
-
-                    {/* Studio Specifications Stack */}
-                    <div className="flex flex-col items-center text-center space-y-3 w-full">
-                      <h1 className="text-2xl sm:text-3xl font-black font-mono uppercase tracking-tight text-white flex items-center justify-center gap-2">
-                        <span>{resolvedStudioName}</span>
-                      </h1>
-
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs font-mono w-full">
-                        <div className="lowercase bg-zinc-950/60 px-3.5 py-1.5 rounded-xl border border-zinc-900/50 font-bold text-zinc-400 font-sans">
-                          nexus-core.app/{resolvedStudioHandle}
-                        </div>
-
-                        <span className="hidden sm:inline text-zinc-800 font-black">•</span>
-
-                        <div className="text-xs text-zinc-350 font-mono flex items-center justify-center gap-1.5 p-1.5 px-3 bg-[#101319]/80 border border-zinc-900/80 rounded-xl shrink-0">
-                          <span className="text-[#d946ef] uppercase tracking-wider font-extrabold flex items-center gap-1">
+                          <span className="text-fuchsia-300 uppercase tracking-wider font-extrabold flex items-center gap-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
                             🛡️ {formatCreativeCategoryLabel(primaryCategory)}
                           </span>
-                        </div>
-
-                        <span className="hidden sm:inline text-zinc-800 font-black">•</span>
-
-                        <div className="flex items-center gap-1.5 text-zinc-450 bg-zinc-950/40 px-3 py-1.5 rounded-xl border border-zinc-900/50">
-                          <span className="text-[#00ffcc] font-black flex items-center gap-1.5 uppercase tracking-wide">
-                            <span className="relative flex h-2 w-2">
-                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ffcc] opacity-75"></span>
-                              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ffcc]"></span>
-                            </span>
+                          <span className={`font-black flex items-center gap-1.5 uppercase tracking-wide drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${
+                            availabilityStatus === 'Available'
+                              ? 'text-emerald-400'
+                              : availabilityStatus === 'Busy'
+                                ? 'text-amber-400'
+                                : 'text-fuchsia-300'
+                          }`}>
+                            <span className={`inline-block rounded-full h-2 w-2 shrink-0 ${
+                              availabilityStatus === 'Available'
+                                ? 'bg-emerald-400'
+                                : availabilityStatus === 'Busy'
+                                  ? 'bg-amber-400'
+                                  : 'bg-fuchsia-400'
+                            }`} />
                             {availabilityStatus.toUpperCase()}
                           </span>
                         </div>
 
-                        <span className="hidden sm:inline text-zinc-800 font-black">•</span>
-
-                        {/* Active Operator info */}
-                        <div className="flex items-center gap-1.5 text-zinc-450 bg-black border border-[#d946ef]/25 px-3 py-1.5 rounded-xl font-mono text-[10px] uppercase shadow-[0_2px_10px_rgba(217,70,239,0.1)]">
-                          <span className="text-zinc-550">Active Operator:</span>
-                          <span className="text-white font-black">({userProfile?.name || 'Guest'})</span>
-                          <span className="text-[#d946ef] font-bold">/ {(!userProfile?.role || userProfile.role.toLowerCase().includes('fan')) ? 'Industry Pro' : userProfile.role}</span>
-                        </div>
-                      </div>
-
-                      {/* Live Slot Capacity & Turnaround Estimator (Desktop) */}
-                      <div className="flex justify-center pt-0.5">
-                        <div
-                          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border font-mono text-[10px] font-black uppercase tracking-wider shadow-md ${
-                            isWaitlistFull
-                              ? 'bg-amber-950/45 border-amber-500/45 text-amber-300'
-                              : 'bg-emerald-950/30 border-emerald-500/35 text-emerald-300'
-                          }`}
-                        >
-                          <span className={`w-2 h-2 rounded-full ${isWaitlistFull ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'}`} />
-                          <span>
-                            {isWaitlistFull
-                              ? `WAITLIST / FULL • EST. ${turnaroundEstimate}`
-                              : `${openSlotsCount} / ${maxActiveSlots} SLOTS OPEN • EST. ${turnaroundEstimate}`}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setIsEditingProfile(true)}
-                            className="ml-1 text-[9px] text-fuchsia-300 hover:text-white underline cursor-pointer"
+                        {/* Capacity + Active Operator Row (clean wrapping, zero truncation) */}
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono text-[9px] sm:text-[9.5px] font-black uppercase tracking-wider ${
+                              isWaitlistFull
+                                ? 'bg-amber-950/45 border-amber-500/40 text-amber-300'
+                                : 'bg-emerald-950/35 border-emerald-500/35 text-emerald-300'
+                            }`}
                           >
-                            Edit
-                          </button>
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isWaitlistFull ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                            <span>
+                              {isWaitlistFull
+                                ? `WAITLIST / FULL • EST. ${turnaroundEstimate}`
+                                : `${openSlotsCount} / ${maxActiveSlots} SLOTS OPEN • EST. ${turnaroundEstimate}`}
+                            </span>
+                          </span>
+
+                          <div className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-zinc-400 bg-black/60 border border-zinc-800 px-2.5 py-1 rounded-lg font-mono text-[9px] uppercase tracking-wider leading-snug">
+                            <span className="text-zinc-500">Active Operator:</span>
+                            <span className="text-white font-bold break-words">{userProfile?.name || 'Guest'}</span>
+                            <span className="text-fuchsia-400 font-bold">
+                              / {(!userProfile?.role || userProfile.role.toLowerCase().includes('fan')) ? 'Industry Pro' : userProfile.role}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
+
+                    {/* Studio Quick Actions */}
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleOpenMyCreativeProfile}
+                        className="bg-fuchsia-950/60 hover:bg-fuchsia-900/70 border border-fuchsia-500/40 hover:border-fuchsia-400 text-fuchsia-200 hover:text-white px-2.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 text-[9.5px] font-mono font-bold uppercase tracking-wider"
+                        title="View Public Profile Card"
+                      >
+                        <Globe className="w-3.5 h-3.5 text-fuchsia-400" />
+                        <span>Public Card</span>
+                      </button>
+                      <label
+                        className="bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 hover:border-fuchsia-500/50 text-zinc-300 hover:text-white px-2.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 text-[9.5px] font-mono font-bold uppercase tracking-wider"
+                        title="Upload Creative Studio Banner"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-fuchsia-400" />
+                        <span className="hidden sm:inline">Banner</span>
+                        <input type="file" accept="image/*" className="sr-only" onChange={handleCoverImageUpload} />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingProfile(true)}
+                        className="bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 hover:border-fuchsia-500/50 text-zinc-300 hover:text-white p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center group"
+                        title="Edit Creative Specs"
+                        aria-label="Edit Creative Specs"
+                      >
+                        <Settings className="w-4 h-4 text-zinc-400 group-hover:text-fuchsia-400 transition-colors" />
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Studio metadata summary */}
-                  <div className="flex flex-wrap items-center justify-center gap-6 mt-2 text-[11px] font-mono tracking-widest uppercase z-10 w-full">
-                    <div className="flex flex-col items-center">
-                      <span className="text-[#d946ef] font-extrabold">PRO CREATIVE</span>
-                      <span className="text-zinc-500 text-[9px] mt-0.5">WORKSPACE TIER</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{galleryItems.length + portfolioItems.length}</span>
-                      <span className="text-zinc-500 text-[9px] mt-0.5">PORTFOLIO ITEMS</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span className="text-zinc-300 font-bold">{proposals.filter(p => p.status === 'pending').length}</span>
-                      <span className="text-zinc-500 text-[9px] mt-0.5">OPEN INQUIRIES</span>
-                    </div>
-                  </div>
-
-                  {/* Creative / Client Inbox Card (Desktop) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsInboxOpen(true);
-                      setInboxSubTab('conversations');
-                    }}
-                    className="w-full max-w-2xl mx-auto mt-2 py-3.5 px-5 rounded-2xl border border-fuchsia-500/20 hover:border-fuchsia-500/55 bg-fuchsia-950/20 hover:bg-fuchsia-950/35 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group cursor-pointer focus:outline-none"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <MessageSquare className="w-5 h-5 text-fuchsia-400 group-hover:scale-110 group-hover:rotate-6 transition-transform duration-250" />
-                      <div>
-                        <span className="block font-bold text-white text-[11px] tracking-wider uppercase">Creative / Client Inbox</span>
-                        <span className="text-[9px] text-[#d946ef] block uppercase font-bold mt-0.5">💬 Access direct client discussions and booking inquiries</span>
+                  {/* Compact Footer Strip: Stats + Creative / Client Inbox Trigger */}
+                  <div className="pt-3 border-t border-zinc-900 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="grid grid-cols-3 items-stretch gap-2 sm:flex sm:items-center sm:gap-6 text-[10px] font-mono tracking-wider uppercase">
+                      <div className="bg-zinc-950/70 sm:bg-transparent border border-zinc-900 sm:border-0 rounded-lg px-2 py-2 sm:p-0 text-center sm:text-left flex flex-col justify-center min-h-[52px] sm:min-h-0">
+                        <span className="text-fuchsia-400 font-black block whitespace-nowrap text-[9.5px] sm:text-[10.5px] leading-tight">PRO CREATIVE</span>
+                        <span className="text-zinc-500 text-[8px] mt-0.5 whitespace-nowrap">WORKSPACE TIER</span>
+                      </div>
+                      <div className="bg-zinc-950/70 sm:bg-transparent border border-zinc-900 sm:border-0 rounded-lg px-2 py-2 sm:p-0 text-center sm:text-left flex flex-col justify-center min-h-[52px] sm:min-h-0">
+                        <span className="text-white font-black tabular-nums block text-xs sm:text-[11px] leading-tight">{galleryItems.length + portfolioItems.length}</span>
+                        <span className="text-zinc-500 text-[8px] mt-0.5 whitespace-nowrap">PORTFOLIO ITEMS</span>
+                      </div>
+                      <div className="bg-zinc-950/70 sm:bg-transparent border border-zinc-900 sm:border-0 rounded-lg px-2 py-2 sm:p-0 text-center sm:text-left flex flex-col justify-center min-h-[52px] sm:min-h-0">
+                        <span className="text-white font-black tabular-nums block text-xs sm:text-[11px] leading-tight">{proposals.filter(p => p.status === 'pending').length}</span>
+                        <span className="text-zinc-500 text-[8px] mt-0.5 whitespace-nowrap">OPEN INQUIRIES</span>
                       </div>
                     </div>
-                    <span className="px-3 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-fuchsia-950/80 text-fuchsia-400 border border-fuchsia-500/40 whitespace-nowrap shrink-0">
-                      Open Inbox
-                    </span>
-                  </button>
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsInboxOpen(true);
+                        setInboxSubTab('conversations');
+                      }}
+                      className="w-full md:w-auto py-2.5 px-4 rounded-xl border border-fuchsia-500/35 hover:border-fuchsia-400 bg-fuchsia-950/25 hover:bg-fuchsia-950/45 flex items-center justify-between md:justify-center gap-3 text-left font-mono text-xs text-zinc-200 active:scale-95 transition-all select-none group cursor-pointer focus:outline-none shadow-[0_0_16px_rgba(217,70,239,0.12)]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <MessageSquare className="w-4 h-4 text-fuchsia-400 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="block font-black text-white text-[10px] tracking-wider uppercase">Creative / Client Inbox</span>
+                          <span className="text-[8.5px] text-zinc-400 block font-sans truncate">Direct client discussions &amp; enquiries</span>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg text-[9.5px] uppercase font-black tracking-wider bg-fuchsia-600 text-white whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(217,70,239,0.35)]">
+                        Open Inbox
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
               {/* TWO COLUMN INTERACTIVE LAYOUT */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 
                 {/* LEFT COLUMN: STATUS, LAUNCH CHECKLIST (SIMPLE) OR FULL COMMAND SPECS & TELEMETRY */}
                 <div className="lg:col-span-4 space-y-6">
@@ -2959,7 +3383,7 @@ export default function CreativeDashboardViewV2({
                       <div className="space-y-0.5">
                         <span className="text-[9px] text-zinc-500 uppercase tracking-widest font-mono font-bold">Creative Status</span>
                         <h2 className="text-sm font-black font-mono text-white tracking-tight flex items-center gap-1.5 truncate">
-                          <span className="text-fuchsia-400 shrink-0">👋</span> <span className="text-zinc-350">Hello,</span> <span className="text-fuchsia-400 truncate block font-extrabold">{userProfile?.name || resolvedStudioName}</span>
+                          <span className="text-fuchsia-400 shrink-0">👋</span> <span className="text-zinc-300">Hello,</span> <span className="text-fuchsia-400 truncate block font-extrabold">{userProfile?.name || resolvedStudioName}</span>
                         </h2>
                       </div>
 
@@ -2968,8 +3392,8 @@ export default function CreativeDashboardViewV2({
                         <div className="flex items-center justify-between bg-zinc-900/40 p-2.5 rounded-xl border border-fuchsia-500/20">
                           <span className="text-[9px] text-zinc-400 uppercase tracking-widest font-mono font-bold">Vault Balance</span>
                           <div className="flex items-center gap-1.5 bg-fuchsia-950/40 border border-fuchsia-500/30 px-2.5 py-1 rounded-lg">
-                            <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400 animate-pulse shrink-0" />
-                            <span className="text-xs font-black text-fuchsia-300 font-mono">
+                            <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400 shrink-0" />
+                            <span className="text-xs font-black text-fuchsia-300 font-mono tabular-nums">
                               {formatCurrency(clearedBalance, creativeCurrency)} {creativeCurrency}
                             </span>
                           </div>
@@ -3095,7 +3519,7 @@ export default function CreativeDashboardViewV2({
                             {launchChecklistItems.map((step) => (
                               <div
                                 key={step.id}
-                                className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-all ${
+                                className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-all ${
                                   step.done
                                     ? 'bg-emerald-950/15 border-emerald-500/25'
                                     : 'bg-black/60 border-zinc-900 hover:border-fuchsia-500/35'
@@ -3109,11 +3533,11 @@ export default function CreativeDashboardViewV2({
                                   }`}>
                                     {step.done && <Check className="w-2.5 h-2.5" />}
                                   </div>
-                                  <div className="min-w-0">
-                                    <p className={`text-[10.5px] font-black uppercase tracking-wide truncate ${step.done ? 'text-emerald-300 line-through opacity-80' : 'text-white'}`}>
+                                  <div className="min-w-0 space-y-0.5">
+                                    <p className={`text-[10.5px] font-black uppercase tracking-wide leading-snug break-words ${step.done ? 'text-emerald-300 line-through opacity-80' : 'text-white'}`}>
                                       {step.title}
                                     </p>
-                                    <p className="text-[9.5px] text-zinc-500 font-sans truncate">
+                                    <p className="text-[10px] text-zinc-400 font-sans leading-snug break-words">
                                       {step.desc}
                                     </p>
                                   </div>
@@ -3121,7 +3545,7 @@ export default function CreativeDashboardViewV2({
                                 <button
                                   type="button"
                                   onClick={step.onAction}
-                                  className="px-2.5 py-1 rounded-lg bg-fuchsia-950/40 hover:bg-fuchsia-900/60 border border-fuchsia-500/30 text-fuchsia-300 hover:text-white text-[8.5px] font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0"
+                                  className="self-start sm:self-center ml-6 sm:ml-0 px-3 py-1.5 rounded-lg bg-fuchsia-950/50 hover:bg-fuchsia-600 border border-fuchsia-500/35 text-fuchsia-200 hover:text-white text-[9px] font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                                 >
                                   {step.done ? 'Review' : step.actionLabel}
                                 </button>
@@ -3136,15 +3560,13 @@ export default function CreativeDashboardViewV2({
                   {/* FULL COMMAND: MY ACTIVE MATCHING PROFILE SPECS */}
                   {creativeViewMode === 'full' && (
                     <div className="bg-zinc-950/40 border border-zinc-900/80 rounded-2xl p-5 relative overflow-hidden shadow-md group">
-                      <div className="bg-[radial-gradient(#d946ef02_1px,transparent_1px)] bg-[size:10px_10px] absolute inset-0 rounded-2xl pointer-events-none" />
-                      
                       <div 
                         onClick={() => setIsProfileCardExpanded(prev => !prev)}
                         className="flex justify-between items-center pb-1 relative z-10 cursor-pointer select-none"
                       >
                         <div className="space-y-0.5">
-                          <span className="text-[9px] font-mono font-bold text-fuchsia-400 uppercase tracking-widest block flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400 animate-pulse" />
+                          <span className="text-[9px] font-mono font-bold text-fuchsia-400 uppercase tracking-widest flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400" />
                             Matching Pro Specifications
                           </span>
                           <h3 className="text-xs font-black text-white uppercase font-mono tracking-wide">{resolvedStudioName}</h3>
@@ -3256,28 +3678,34 @@ export default function CreativeDashboardViewV2({
 
                   {/* FULL COMMAND: GIGS METRICS TILES */}
                   {creativeViewMode === 'full' && (
-                    <div className="bg-zinc-950/40 border border-zinc-900/80 rounded-2xl p-4.5 space-y-3 font-mono relative overflow-hidden shadow-md">
+                    <div className="bg-zinc-950/40 border border-zinc-900/80 rounded-2xl p-4 space-y-3 font-mono relative overflow-hidden shadow-md">
                       <span className="text-[9px] text-zinc-500 uppercase tracking-widest font-black block">Live Placement Statistics</span>
                       <div className="grid grid-cols-2 gap-3 text-center text-xs relative z-10">
-                        <div className="bg-zinc-950/85 p-3 rounded-xl border border-zinc-900/70 hover:border-fuchsia-500/30 transition-all">
-                          <span className="text-[9px] text-zinc-500 block uppercase tracking-wider mb-1">Gigs Applied</span>
-                          <span className="text-xl font-bold font-mono text-white">{appliedGigIds.length}</span>
+                        <div className="bg-zinc-950/85 p-3 rounded-xl border border-zinc-900/70 hover:border-pink-500/30 transition-all">
+                          <span className="text-[9px] text-zinc-500 block uppercase tracking-wider mb-1">Sent Pitches</span>
+                          <span className="text-xl font-bold font-mono text-white tabular-nums">{Math.max(appliedGigIds.length, sentPitches.length)}</span>
                         </div>
-                        <div className="bg-zinc-950/85 p-3 rounded-xl border border-zinc-900/70 hover:border-fuchsia-500/30 transition-all">
-                          <span className="text-[9px] text-zinc-500 block uppercase tracking-wider mb-1">Portfolio Items</span>
-                          <span className="text-xl font-bold font-mono text-white">{portfolioItems.length + galleryItems.length}</span>
+                        <div className={`p-3 rounded-xl border transition-all ${
+                          isWaitlistFull
+                            ? 'bg-amber-950/20 border-amber-500/35'
+                            : 'bg-zinc-950/85 border-emerald-500/25 hover:border-emerald-500/45'
+                        }`}>
+                          <span className="text-[9px] text-zinc-500 block uppercase tracking-wider mb-1">Open Slots</span>
+                          <span className={`text-xl font-bold font-mono tabular-nums ${isWaitlistFull ? 'text-amber-300' : 'text-emerald-400'}`}>
+                            {openSlotsCount} / {maxActiveSlots}
+                          </span>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 text-center text-xs relative z-10">
                         <div className="bg-fuchsia-950/20 p-3 rounded-xl border border-fuchsia-900/40 hover:border-fuchsia-500/40 transition-all">
-                          <span className="text-[9px] text-zinc-400 block uppercase tracking-wider mb-1">Gigs Accepted</span>
-                          <span className="text-xl font-bold font-mono text-fuchsia-400">{proposals.filter(p => p.status === 'accepted').length}</span>
+                          <span className="text-[9px] text-zinc-400 block uppercase tracking-wider mb-1">Active Work</span>
+                          <span className="text-xl font-bold font-mono text-fuchsia-400 tabular-nums">{activeAcceptedCount}</span>
                         </div>
                         <div className="bg-zinc-950/85 p-3 rounded-xl border border-zinc-900/70 hover:border-fuchsia-500/30 transition-all flex flex-col justify-between items-center">
                           <div>
                             <span className="text-[9px] text-zinc-500 block uppercase tracking-wider mb-1">Gigs Completed</span>
-                            <span className="text-xl font-bold font-mono text-fuchsia-400">{releasedEscrowProjIds.length}</span>
+                            <span className="text-xl font-bold font-mono text-fuchsia-400 tabular-nums">{totalCompletedCount}</span>
                           </div>
                           <span className="text-[8px] uppercase tracking-wider font-extrabold text-fuchsia-500 mt-1">Verified Deliveries</span>
                         </div>
@@ -3288,123 +3716,117 @@ export default function CreativeDashboardViewV2({
                 </div>
 
                 {/* RIGHT COLUMN: PREMIUM GIGS MATCHMAKER & (FULL COMMAND) PITCH TEMPLATES */}
-                <div className="lg:col-span-8 space-y-6">
+                <div className="lg:col-span-8 space-y-5">
                   
-                  {/* Opportunities Header card */}
-                  <div className="bg-gradient-to-r from-fuchsia-950/20 via-zinc-950 to-zinc-950 border border-fuchsia-500/20 rounded-2xl p-5 space-y-1 relative overflow-hidden shadow-md">
-                    <div className="absolute top-0 right-0 w-[120px] h-[120px] rounded-full bg-fuchsia-600/5 blur-2xl pointer-events-none" />
-                    <div className="flex justify-between items-center relative z-10 gap-2">
-                      <h2 className="text-sm font-black uppercase tracking-wider font-mono text-white flex items-center gap-2">
-                        <Zap className="text-fuchsia-400 w-4 h-4" />
-                        OPEN GIG PLACEMENTS
-                      </h2>
-                      <span className="text-[9px] bg-fuchsia-950/60 border border-fuchsia-500/30 px-2 py-0.5 rounded text-fuchsia-300 font-mono font-bold uppercase whitespace-nowrap shrink-0">
-                        {gigLeads.length} Live {gigLeads.length === 1 ? 'Lead' : 'Leads'}
-                      </span>
+                  {/* JOBS WORKFLOW HEADER: SUB-VIEW SWITCHER + CUSTOM JOB CTA */}
+                  <div className="bg-[#090a0f] border border-pink-500/30 rounded-2xl p-4 sm:p-5 space-y-4 relative overflow-hidden shadow-md">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <h2 className="text-sm font-black uppercase tracking-wider font-mono text-white flex items-center gap-2">
+                          <Zap className="text-pink-400 w-4 h-4 shrink-0" />
+                          JOBS &amp; FREELANCE PIPELINE
+                        </h2>
+                        <p className="text-[11.5px] text-zinc-400 leading-relaxed font-sans">
+                          Pitch matched leads, track follow-ups, and manage active commissions from deposit to final delivery.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsCustomJobModalOpen(true)}
+                        className="self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 shadow-[0_0_16px_rgba(236,72,153,0.32)] active:scale-95 transition-all"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        + Custom Job
+                      </button>
                     </div>
-                    <p className="text-[11.5px] text-zinc-400 relative z-10 leading-relaxed font-sans">
-                      Live project opportunities matched to your creative discipline. Expand any lead to pitch your rates and portfolio specifications directly.
-                    </p>
+
+                    {/* Shallow 3-Way Sub-View Toggle (Open Leads | Sent Pitches | Active Work) */}
+                    <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-950 border border-zinc-900 font-mono">
+                      <button
+                        type="button"
+                        onClick={() => setJobsSubView('open')}
+                        className={`px-2.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          jobsSubView === 'open'
+                            ? 'bg-gradient-to-r from-pink-600/90 to-fuchsia-600/90 text-white shadow-[0_0_12px_rgba(236,72,153,0.3)]'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <span>Open Leads</span>
+                        <span className="text-[9px] tabular-nums opacity-85">({gigLeads.length})</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setJobsSubView('pitches')}
+                        className={`px-2.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          jobsSubView === 'pitches'
+                            ? 'bg-gradient-to-r from-pink-600/90 to-fuchsia-600/90 text-white shadow-[0_0_12px_rgba(236,72,153,0.3)]'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <span>Sent Pitches</span>
+                        <span className="text-[9px] tabular-nums opacity-85">({sentPitches.length})</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setJobsSubView('active')}
+                        className={`px-2.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          jobsSubView === 'active'
+                            ? 'bg-gradient-to-r from-pink-600/90 to-fuchsia-600/90 text-white shadow-[0_0_12px_rgba(236,72,153,0.3)]'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <span>Active Work</span>
+                        <span className={`text-[9px] tabular-nums ${urgentActiveWorkCount > 0 && jobsSubView !== 'active' ? 'text-amber-400 font-black' : 'opacity-85'}`}>
+                          ({activeAcceptedCount})
+                        </span>
+                      </button>
+                    </div>
                   </div>
 
-                  {/* ACTIVE CONTRACTS: CLIENT PROOFING, REVISION ROUNDS & APPROVAL GATE */}
-                  {proposals.filter((p) => p.status === 'accepted').length > 0 && (
-                    <div className="bg-zinc-950/90 border border-fuchsia-500/30 rounded-2xl p-4.5 space-y-3.5 font-mono shadow-lg">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900 pb-2.5">
-                        <div>
-                          <span className="text-[10px] font-black uppercase tracking-widest text-fuchsia-400 flex items-center gap-1.5">
-                            <Shield className="w-3.5 h-3.5" />
-                            Active Commissions &amp; Proofing Gate
-                          </span>
-                          <p className="text-[10px] text-zinc-500 font-sans mt-0.5">
-                            Submit Round 1 / Round 2 / Final Master proofs, track client revision feedback, and unlock escrow release.
-                          </p>
-                        </div>
-                        <span className="text-[9px] px-2 py-0.5 rounded bg-fuchsia-950/50 border border-fuchsia-500/35 text-fuchsia-300 font-bold uppercase">
-                          {activeAcceptedCount} Active • {releasedEscrowProjIds.length} Completed
-                        </span>
-                      </div>
-
-                      <div className="space-y-2.5">
-                        {proposals
-                          .filter((p) => p.status === 'accepted')
-                          .map((prop) => {
-                            const isDrawerOpen = activeJobsContractId === prop.id;
-                            const isReleased = releasedEscrowProjIds.includes(prop.id);
-                            const wf = contractWorkflows[prop.id] || DEFAULT_CONTRACT_WORKFLOW;
-                            return (
-                              <div key={`jobs-contract-${prop.id}`} className="bg-black/75 border border-zinc-900 rounded-xl overflow-hidden">
-                                <div
-                                  onClick={() => setActiveJobsContractId(isDrawerOpen ? null : prop.id)}
-                                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
-                                >
-                                  <div className="min-w-0">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="text-xs font-black text-white uppercase">{prop.bandName}</span>
-                                      <span className="text-[9px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-fuchsia-300 uppercase">
-                                        {prop.projectType}
-                                      </span>
-                                      <span
-                                        className={`text-[8.5px] px-2 py-0.5 rounded border uppercase font-black ${
-                                          isReleased
-                                            ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
-                                            : wf.finalApproved
-                                            ? 'bg-emerald-950/30 border-emerald-500/35 text-emerald-300'
-                                            : 'bg-fuchsia-950/40 border-fuchsia-500/35 text-fuchsia-300'
-                                        }`}
-                                      >
-                                        {isReleased
-                                          ? 'COMPLETED'
-                                          : wf.finalApproved
-                                          ? 'FINAL APPROVED'
-                                          : wf.currentRound}
-                                      </span>
-                                    </div>
-                                    <span className="text-[10px] text-zinc-500 block mt-0.5">
-                                      Fee: <strong className="text-emerald-400">{prop.proposedFee}</strong> • Due: {prop.deadline}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-[9.5px] font-black uppercase text-fuchsia-300">
-                                      {isDrawerOpen ? 'Hide Proofing Drawer' : 'Open Proofing Drawer'}
-                                    </span>
-                                    {isDrawerOpen ? <ChevronUp className="w-4 h-4 text-fuchsia-400" /> : <ChevronDown className="w-4 h-4 text-zinc-400" />}
-                                  </div>
-                                </div>
-
-                                {isDrawerOpen && (
-                                  <div className="p-4 border-t border-zinc-900 space-y-4 bg-[#07080b]">
-                                    <ContractProofingPanel
-                                      contractId={prop.id}
-                                      clientName={prop.bandName}
-                                      projectTitle={prop.projectType}
-                                      userId={userProfile?.id || 'creative'}
-                                      workflow={wf}
-                                      isEscrowReleased={isReleased}
-                                      onUpdateWorkflow={(nextWf) => handleUpdateContractWorkflow(prop.id, nextWf)}
-                                      onTriggerEscrowRelease={() => setActiveReceiptProposal(prop)}
-                                      onPublishToPortfolio={(prefill) => setEmbargoModalTarget(prefill)}
-                                      triggerNotification={safeTriggerNotification}
-                                    />
-                                    {creativeViewMode === 'full' && (
-                                      <TechDeliverySpecPanel
-                                        workflow={wf}
-                                        onUpdateWorkflow={(nextWf) => handleUpdateContractWorkflow(prop.id, nextWf)}
-                                      />
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                      </div>
-                    </div>
+                  {/* SUB-VIEW: ACTIVE WORK QUEUE */}
+                  {jobsSubView === 'active' && (
+                    <ActiveWorkQueuePanel
+                      acceptedProposals={proposals.filter((p) => p.status === 'accepted')}
+                      customJobs={customJobs}
+                      contractWorkflows={contractWorkflows}
+                      releasedEscrowProjIds={releasedEscrowProjIds}
+                      turnaroundEstimate={turnaroundEstimate}
+                      creativeCurrency={creativeCurrency}
+                      creativeViewMode={creativeViewMode}
+                      userId={userProfile?.id || 'creative'}
+                      isProposalEscrowFunded={isProposalEscrowFunded}
+                      canCurrentUserReleaseProposal={canCurrentUserReleaseProposal}
+                      onUpdateContractWorkflow={handleUpdateContractWorkflow}
+                      onUpdateCustomJob={handleUpdateCustomJob}
+                      onDeleteCustomJob={handleDeleteCustomJob}
+                      onTriggerEscrowRelease={(prop) => setActiveReceiptProposal(prop)}
+                      onPublishToPortfolio={(prefill) => setEmbargoModalTarget(prefill)}
+                      onOpenCustomJobModal={() => setIsCustomJobModalOpen(true)}
+                      triggerNotification={safeTriggerNotification}
+                    />
                   )}
+
+                  {/* SUB-VIEW: SENT PITCHES TRACKER */}
+                  {jobsSubView === 'pitches' && (
+                    <SentPitchesPanel
+                      pitches={sentPitches}
+                      onFollowUpPitch={handleFollowUpPitch}
+                      onUpdatePitchStatus={handleUpdatePitchStatus}
+                      onSwitchToOpenLeads={() => setJobsSubView('open')}
+                    />
+                  )}
+
+                  {/* SUB-VIEW: OPEN LEADS & PITCH TEMPLATES */}
+                  {jobsSubView === 'open' && (
+                    <div className="space-y-5">
 
                   {/* PITCH TEMPLATE EDITOR CARD (Full Command only) */}
                   {creativeViewMode === 'full' && (
                     <div 
-                      className="bg-zinc-950/80 border rounded-2xl p-4.5 space-y-4 font-mono transition-all duration-300 border-fuchsia-500/20 hover:border-fuchsia-500/45"
+                      className="bg-zinc-950/80 border rounded-2xl p-4 space-y-4 font-mono transition-all duration-300 border-fuchsia-500/20 hover:border-fuchsia-500/45"
                     >
                       <div 
                         onClick={() => setIsPitchTemplatesExpanded(prev => !prev)}
@@ -3585,15 +4007,14 @@ export default function CreativeDashboardViewV2({
                             onClick={() => setLeadsSubFilter('secondary')}
                             className={`px-3 py-2 rounded-lg text-[10px] font-mono uppercase tracking-wider font-bold border transition-all flex items-center gap-1.5 cursor-pointer relative ${
                               leadsSubFilter === 'secondary'
-                                ? 'bg-purple-900/30 text-white border-purple-500 shadow-[0_0_15px_rgba(147,51,234,0.3)]'
+                                ? 'bg-fuchsia-900/30 text-white border-fuchsia-500 shadow-[0_0_14px_rgba(217,70,239,0.28)]'
                                 : 'bg-zinc-950 text-zinc-400 border-zinc-900 hover:text-white'
                             }`}
                           >
                             🎨 Secondary Leads ({secondaryGigsCount})
                             {leadsSubFilter === 'primary' && hasSecondaryAlerts && (
-                              <span className="absolute -top-1.5 -right-1.5 flex h-3 w-3 z-20">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-fuchsia-400 opacity-90" />
-                                <span className="relative inline-flex rounded-full h-3 w-3 bg-fuchsia-500" />
+                              <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5 z-20">
+                                <span className="inline-flex rounded-full h-2.5 w-2.5 bg-fuchsia-500 shadow-[0_0_8px_#d946ef]" />
                               </span>
                             )}
                           </button>
@@ -3615,12 +4036,9 @@ export default function CreativeDashboardViewV2({
 
                     {/* Floating alert bulletin */}
                     {leadsSubFilter === 'primary' && hasSecondaryAlerts && (
-                      <div className="bg-[#1a0a25] border border-fuchsia-900/60 px-3.5 py-2 rounded-xl flex items-center gap-2 animate-pulse font-mono text-[10px]">
-                        <span className="relative flex h-2 w-2 shrink-0">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-fuchsia-400 opacity-75" />
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-fuchsia-500" />
-                        </span>
-                        <span className="uppercase text-fuchsia-300 font-bold leading-none">
+                      <div className="bg-fuchsia-950/30 border border-fuchsia-500/35 px-3.5 py-2 rounded-xl flex items-center gap-2 font-mono text-[10px]">
+                        <span className="inline-flex rounded-full h-2 w-2 bg-fuchsia-400 shrink-0" />
+                        <span className="uppercase text-fuchsia-300 font-bold leading-snug">
                           Secondary alert: <strong className="text-white font-black">{secondaryGigsCount} live gigs</strong> matching your secondary specifications!
                         </span>
                       </div>
@@ -3630,14 +4048,14 @@ export default function CreativeDashboardViewV2({
                     <div className="space-y-4">
                       {leadsSubFilter === 'primary' && (
                         <div className="space-y-4">
-                          <div className="flash-box-fuchsia rounded-xl px-4 py-2.5 flex items-center justify-between bg-fuchsia-950/[0.02] shadow-[inset_0_1px_1px_rgba(217,70,239,0.04)] font-mono text-xs relative z-10 select-none">
-                            <div className="flex items-center gap-2">
-                              <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400 animate-pulse shrink-0" />
-                              <h3 className="font-black uppercase tracking-widest text-fuchsia-300">
-                                Primary Specialties: {formatCreativeCategoryLabel(primaryCategory)}
+                          <div className="border border-fuchsia-500/30 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#090a0f] font-mono text-xs relative z-10 select-none">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400 shrink-0" />
+                              <h3 className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-fuchsia-300 leading-snug">
+                                Primary Specialties: <span className="text-white">{formatCreativeCategoryLabel(primaryCategory)}</span>
                               </h3>
                             </div>
-                            <span className="bg-zinc-950 border border-zinc-850 text-zinc-400 px-2 py-0.5 rounded relative z-10 whitespace-nowrap shrink-0">
+                            <span className="bg-zinc-950 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded text-[10px] tabular-nums whitespace-nowrap shrink-0">
                               {matchingGigs.length} Match{matchingGigs.length === 1 ? '' : 'es'}
                             </span>
                           </div>
@@ -3656,14 +4074,14 @@ export default function CreativeDashboardViewV2({
 
                       {leadsSubFilter === 'secondary' && secondaryCategory && (
                         <div className="space-y-4">
-                          <div className="flash-box-purple rounded-xl px-4 py-2.5 flex items-center justify-between bg-purple-950/[0.02] shadow-[inset_0_1px_1px_rgba(147,51,234,0.04)] font-mono text-xs relative z-10 select-none">
-                            <div className="flex items-center gap-2">
-                              <span className="h-1.5 w-1.5 rounded-full bg-purple-400 animate-pulse shrink-0" />
-                              <h3 className="font-black uppercase tracking-widest text-purple-300">
-                                Secondary Specialties: {formatCreativeCategoryLabel(secondaryCategory)}
+                          <div className="border border-fuchsia-500/25 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#090a0f] font-mono text-xs relative z-10 select-none">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400 shrink-0" />
+                              <h3 className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-fuchsia-300 leading-snug">
+                                Secondary Specialties: <span className="text-white">{formatCreativeCategoryLabel(secondaryCategory)}</span>
                               </h3>
                             </div>
-                            <span className="bg-zinc-950 border border-zinc-850 text-zinc-400 px-2 py-0.5 rounded relative z-10 whitespace-nowrap shrink-0">
+                            <span className="bg-zinc-950 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded text-[10px] tabular-nums whitespace-nowrap shrink-0">
                               {secondaryGigsCount} Match{secondaryGigsCount === 1 ? '' : 'es'}
                             </span>
                           </div>
@@ -3681,14 +4099,14 @@ export default function CreativeDashboardViewV2({
 
                       {leadsSubFilter === 'all' && (
                         <div className="space-y-4">
-                          <div className="border border-zinc-800 rounded-xl px-4 py-2.5 flex items-center justify-between bg-zinc-900/[0.02] font-mono text-xs">
-                            <div className="flex items-center gap-2">
+                          <div className="border border-zinc-800 rounded-xl px-4 py-2.5 flex items-center justify-between gap-2 bg-[#090a0f] font-mono text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
                               <span className="h-1.5 w-1.5 rounded-full bg-zinc-500 shrink-0" />
-                              <h3 className="font-black uppercase tracking-widest text-zinc-300">
+                              <h3 className="font-black uppercase tracking-widest text-zinc-300 truncate">
                                 All Other Industry Placements
                               </h3>
                             </div>
-                            <span className="bg-zinc-950 border border-zinc-850 text-zinc-400 px-2 py-0.5 rounded whitespace-nowrap shrink-0">
+                            <span className="bg-zinc-950 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded whitespace-nowrap shrink-0">
                               {otherGigs.length} Open
                             </span>
                           </div>
@@ -3706,22 +4124,48 @@ export default function CreativeDashboardViewV2({
                     </div>
 
                   </div>
+                    </div>
+                  )}
 
                 </div>
               </div>
             </div>
           )}
 
+          {/* PACKAGES TAB RENDERING (Top-level Service Packages & Fixed-Scope Gigs) */}
+          {activeTab === 'PACKAGES' && (
+            <div className="space-y-3 sm:space-y-4 max-w-5xl mx-auto animate-fade-in w-full pb-6 px-0 sm:px-3">
+              <div className="bg-[#090a0f] border border-pink-500/25 rounded-2xl px-3.5 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-4">
+                <div className="min-w-0 space-y-0.5">
+                  <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider font-mono text-white flex items-center gap-2">
+                    <Package className="w-4 h-4 text-pink-400 shrink-0" />
+                    <span>SERVICE PACKAGES &amp; FIXED-SCOPE GIGS</span>
+                  </h2>
+                  <p className="text-[11px] text-zinc-400 leading-snug font-sans">
+                    Buy-now creative packages with fixed scope, turnaround, and 92.23% payout protection.
+                  </p>
+                </div>
+              </div>
+              <CreativeServicePackagesView
+                mode="manage"
+                currentUserId={userProfile?.id}
+                isCreativeUser
+                studioHandle={resolvedStudioHandle}
+                portfolioItems={galleryItems}
+                onNotify={safeTriggerNotification}
+              />
+            </div>
+          )}
+
           {/* PORTFOLIO TAB RENDERING */}
           {activeTab === 'PORTFOLIO' && (
-            <div className="space-y-10 max-w-5xl mx-auto animate-fade-in w-full pb-6 px-4">
-              <div className="bg-gradient-to-r from-[#170e23] via-[#0b0c10] to-[#07080a] border border-violet-500/20 rounded-2xl p-4.5 space-y-1 relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-[100px] h-[100px] rounded-full bg-violet-500/5 blur-2xl pointer-events-none" />
+            <div className="space-y-8 max-w-5xl mx-auto animate-fade-in w-full pb-6 px-2 sm:px-4">
+              <div className="bg-[#090a0f] border border-fuchsia-500/25 rounded-2xl p-4 sm:p-5 space-y-1 relative overflow-hidden">
                 <h2 className="text-sm font-black uppercase tracking-wider font-mono text-white flex items-center gap-2 relative z-10">
-                  <Layers className="text-violet-400 w-4 h-4" />
-                  MY VERIFIED WORKS PORTFOLIO & SHOWCASE
+                  <Layers className="text-fuchsia-400 w-4 h-4" />
+                  MY VERIFIED WORKS PORTFOLIO &amp; SHOWCASE
                 </h2>
-                <p className="text-[11.5px] text-zinc-400 relative z-10 leading-relaxed">
+                <p className="text-[11.5px] text-zinc-400 relative z-10 leading-relaxed font-sans">
                   Build trust by publishing live links to vector designs, sound recordings, film shoots, or booking history. Your directory card displays these documents directly to band operators looking to hire.
                 </p>
               </div>
@@ -3768,7 +4212,7 @@ export default function CreativeDashboardViewV2({
                                   orderId: prop.id,
                                 })
                               }
-                              className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer shrink-0"
+                              className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer shrink-0 shadow-[0_0_12px_rgba(217,70,239,0.3)]"
                             >
                               Publish to Portfolio
                             </button>
@@ -3780,23 +4224,43 @@ export default function CreativeDashboardViewV2({
               )}
 
               {/* 1. MEDIA GALLERY */}
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-zinc-900 pb-3">
                   <div>
-                    <span className="text-[10px] font-mono text-violet-400 uppercase tracking-widest font-black block">Live Showreel Portfolio Gallery</span>
+                    <span className="text-[10px] font-mono text-fuchsia-400 uppercase tracking-widest font-black block">Live Showreel Portfolio Gallery</span>
                     <h3 className="text-xs font-bold uppercase text-white font-mono mt-0.5">Interactive Creative Media Slides</h3>
                   </div>
-                  <span className="text-[9.5px] bg-zinc-900 border border-zinc-800 text-zinc-400 px-2.5 py-0.5 rounded font-mono">
-                    {galleryItems.length} {galleryItems.length === 1 ? 'Slide' : 'Slides'} Programmed
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="text-[9.5px] bg-zinc-900 border border-zinc-800 text-zinc-400 px-2.5 py-1 rounded-lg font-mono">
+                      {galleryItems.length} {galleryItems.length === 1 ? 'Slide' : 'Slides'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={galleryItems.length >= 24}
+                      onClick={() => setShowPhotoPitImportModal(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-500/10 hover:bg-pink-500/20 disabled:opacity-40 disabled:cursor-not-allowed border border-pink-500/40 text-pink-300 hover:text-pink-200 text-[9.5px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap transition-all"
+                    >
+                      <Folder className="w-3 h-3" />
+                      Import from Photo Pit
+                    </button>
+                    {galleryItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setIsPublishAssetOpen((prev) => !prev)}
+                        className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[9.5px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shadow-[0_0_12px_rgba(217,70,239,0.3)] transition-all"
+                      >
+                        {isPublishAssetOpen ? 'Close Uploader' : '+ Publish Asset'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {galleryItems.length > 0 ? (
                   <div className="grid grid-cols-1 gap-5">
                     {/* Interactive Slide Viewer */}
-                    <div className="w-full bg-zinc-950/80 border border-zinc-900/80 rounded-2xl overflow-hidden relative shadow-inner">
+                    <div className="w-full bg-[#090a0f] border border-zinc-800/90 rounded-2xl overflow-hidden relative shadow-inner">
                       <div 
-                        className="w-full h-56 sm:h-[450px] bg-zinc-900 flex items-center justify-center overflow-hidden relative group cursor-pointer"
+                        className="w-full h-56 sm:h-[420px] bg-zinc-900 flex items-center justify-center overflow-hidden relative group cursor-pointer"
                         onClick={() => setFullscreenSlide(galleryItems[activeSlideIndex] || null)}
                       >
                         {(() => {
@@ -3805,12 +4269,11 @@ export default function CreativeDashboardViewV2({
                           if ((item as any).mediaType === 'external' || !!(item as any).externalUrl) {
                             const embed = getEmbedData((item as any).externalUrl || item.imageUrl);
                             return (
-                              <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-950 p-6 text-center select-none">
-                                <div className="absolute inset-0 bg-violet-600/5 pulse animate-pulse opacity-60" />
-                                <span className="text-4xl mb-3 animate-bounce">🎬</span>
-                                <span className="text-[10px] font-black tracking-widest text-[#00ffcc] uppercase font-mono mb-1">CONNECTED STREAMING PREVIEW</span>
-                                <span className="text-xs text-zinc-400 font-sans max-w-xs">{item.title} ({embed.type.toUpperCase()})</span>
-                                <span className="text-[9px] bg-violet-955 border border-violet-800 text-violet-300 px-3 py-1 mt-4 rounded uppercase font-mono tracking-wider">Click to Play Live stream ➜</span>
+                              <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#090a0f] p-6 text-center select-none">
+                                <span className="text-3xl mb-2.5">🎬</span>
+                                <span className="text-[10px] font-black tracking-widest text-fuchsia-400 uppercase font-mono mb-1">CONNECTED STREAMING PREVIEW</span>
+                                <span className="text-xs text-zinc-300 font-sans max-w-xs">{item.title} ({embed.type.toUpperCase()})</span>
+                                <span className="text-[9px] bg-fuchsia-950/60 border border-fuchsia-500/40 text-fuchsia-300 px-3 py-1 mt-4 rounded-lg uppercase font-mono tracking-wider">Click to Play Live Stream ➜</span>
                               </div>
                             );
                           }
@@ -3818,8 +4281,7 @@ export default function CreativeDashboardViewV2({
                             return <video src={item.imageUrl} className="absolute inset-0 w-full h-full object-cover filter brightness-[0.45] transition-all duration-700 group-hover:brightness-[0.35]" autoPlay muted loop playsInline />;
                           } else if ((item as any).mediaType === 'audio') {
                             return (
-                              <div className="absolute inset-0 flex items-center justify-center bg-zinc-950 p-6 flex-col">
-                                <div className="absolute inset-0 bg-violet-500/5 pulse animate-pulse" />
+                              <div className="absolute inset-0 flex items-center justify-center bg-[#090a0f] p-6 flex-col">
                                 <audio src={item.imageUrl} controls className="w-full max-w-sm z-20" onClick={e => e.stopPropagation()} />
                               </div>
                             );
@@ -3835,7 +4297,7 @@ export default function CreativeDashboardViewV2({
                         <div className="absolute inset-0 p-4 flex flex-col justify-between select-none">
                           <div className="flex justify-between items-center w-full gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="self-start text-[8px] sm:text-[9px] uppercase bg-black/80 font-black border border-zinc-800 text-violet-300 px-2 py-0.5 rounded leading-none font-mono">
+                              <span className="self-start text-[8px] sm:text-[9px] uppercase bg-black/80 font-black border border-fuchsia-500/30 text-fuchsia-300 px-2 py-0.5 rounded leading-none font-mono">
                                 SHOWREEL SLIDE {activeSlideIndex + 1}
                               </span>
                               {isItemEmbargoed(galleryItems[activeSlideIndex] as any) && (
@@ -3865,7 +4327,7 @@ export default function CreativeDashboardViewV2({
                               {galleryItems[activeSlideIndex]?.title}
                             </h4>
                             {galleryItems[activeSlideIndex]?.subtitle && (
-                              <p className="text-[10px] text-[#00ffcc] italic font-mono mt-1">
+                              <p className="text-[10px] text-fuchsia-300 italic font-mono mt-1">
                                 {galleryItems[activeSlideIndex]?.subtitle}
                               </p>
                             )}
@@ -3876,12 +4338,12 @@ export default function CreativeDashboardViewV2({
                                 </span>
                               )}
                               {(galleryItems[activeSlideIndex] as any)?.genre && (
-                                <span className="text-[8px] uppercase tracking-wider font-extrabold font-mono bg-violet-955/80 border border-violet-800 text-violet-300 px-1.5 py-0.2 rounded-md leading-tight">
+                                <span className="text-[8px] uppercase tracking-wider font-extrabold font-mono bg-fuchsia-950/80 border border-fuchsia-500/35 text-fuchsia-300 px-1.5 py-0.5 rounded-md leading-tight">
                                   {(galleryItems[activeSlideIndex] as any).genre}
                                 </span>
                               )}
                               {(galleryItems[activeSlideIndex] as any)?.microGenre && (
-                                <span className="text-[8px] uppercase tracking-wider font-extrabold font-mono bg-emerald-955/80 border border-emerald-800 text-emerald-300 px-1.5 py-0.2 rounded-md leading-tight">
+                                <span className="text-[8px] uppercase tracking-wider font-extrabold font-mono bg-zinc-900/90 border border-zinc-700 text-zinc-300 px-1.5 py-0.5 rounded-md leading-tight">
                                   {(galleryItems[activeSlideIndex] as any).microGenre}
                                 </span>
                               )}
@@ -3890,16 +4352,41 @@ export default function CreativeDashboardViewV2({
                         </div>
                       </div>
                       
-                      {/* Slider Toggles */}
-                      <div className="bg-black/95 border-t border-zinc-900 px-4 py-3 flex items-center justify-between font-mono text-[9px] text-zinc-400">
-                        <span className="text-zinc-500">
-                          {galleryItems.length} Items Available
-                        </span>
-                        <div className="flex gap-4 font-bold text-violet-400 select-none">
+                      {/* Slider Toggles & Slide Details Trigger */}
+                      <div className="bg-black/95 border-t border-zinc-900 px-4 py-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[9px] text-zinc-400">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="text-zinc-500">
+                            {galleryItems.length} Items Available
+                          </span>
+                          {galleryItems[activeSlideIndex] && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditSlide(galleryItems[activeSlideIndex])}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[9px] font-mono font-black uppercase tracking-wider cursor-pointer transition-all ${
+                                editingSlideId === galleryItems[activeSlideIndex]?.id
+                                  ? 'bg-pink-500/20 border-pink-500/60 text-pink-200'
+                                  : 'bg-zinc-950 hover:bg-pink-500/10 border-zinc-800 hover:border-pink-500/40 text-zinc-300 hover:text-pink-300'
+                              }`}
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              {editingSlideId === galleryItems[activeSlideIndex]?.id ? 'Close Editor' : 'Edit Details'}
+                            </button>
+                          )}
+                          {(galleryItems[activeSlideIndex] as any)?.source_photo_pit_folder && (
+                            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-900/90 border border-zinc-800 text-[8.5px] text-zinc-400">
+                              <Folder className="w-2.5 h-2.5 text-pink-400" />
+                              {(galleryItems[activeSlideIndex] as any).source_photo_pit_folder}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex gap-4 font-bold text-fuchsia-400 select-none">
                           <button 
                             type="button"
                             className="hover:text-white cursor-pointer transition-colors flex items-center gap-1" 
-                            onClick={() => setActiveSlideIndex(prev => prev === 0 ? galleryItems.length - 1 : prev - 1)}
+                            onClick={() => {
+                              setEditingSlideId(null);
+                              setActiveSlideIndex(prev => prev === 0 ? galleryItems.length - 1 : prev - 1);
+                            }}
                           >
                             <ChevronLeft className="w-4 h-4 ml-[-4px]" /> PREV
                           </button>
@@ -3907,21 +4394,149 @@ export default function CreativeDashboardViewV2({
                           <button 
                             type="button"
                             className="hover:text-white cursor-pointer transition-colors flex items-center gap-1" 
-                            onClick={() => setActiveSlideIndex(prev => prev === galleryItems.length - 1 ? 0 : prev + 1)}
+                            onClick={() => {
+                              setEditingSlideId(null);
+                              setActiveSlideIndex(prev => prev === galleryItems.length - 1 ? 0 : prev + 1);
+                            }}
                           >
                             NEXT <ChevronRight className="w-4 h-4 mr-[-4px]" />
                           </button>
                         </div>
                       </div>
+
+                      {/* Inline Slide Metadata Editor */}
+                      {editingSlideId && galleryItems[activeSlideIndex]?.id === editingSlideId && (
+                        <form
+                          onSubmit={handleSaveSlideDetails}
+                          className="bg-[#090a0f] border-t border-pink-500/30 p-4 space-y-3 font-mono"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[9.5px] font-black uppercase tracking-widest text-pink-400 flex items-center gap-1.5">
+                              <Edit3 className="w-3 h-3" />
+                              Edit Slide Details
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSlideId(null)}
+                              className="text-zinc-500 hover:text-white p-1 rounded-lg hover:bg-zinc-900 cursor-pointer"
+                              aria-label="Cancel slide edit"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">
+                                Title *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={editSlideDraft.title}
+                                onChange={(e) => setEditSlideDraft((prev) => ({ ...prev, title: e.target.value }))}
+                                placeholder="Artwork or project title"
+                                className="w-full bg-zinc-950 border border-zinc-800 focus:border-pink-500 rounded-xl p-2 text-xs text-white focus:outline-none transition-all"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">
+                                Description (Optional)
+                              </label>
+                              <input
+                                type="text"
+                                value={editSlideDraft.subtitle}
+                                onChange={(e) => setEditSlideDraft((prev) => ({ ...prev, subtitle: e.target.value }))}
+                                placeholder="Client, role, or technique notes"
+                                className="w-full bg-zinc-950 border border-zinc-800 focus:border-pink-500 rounded-xl p-2 text-xs text-white focus:outline-none transition-all"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">
+                                Year (Optional)
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={4}
+                                value={editSlideDraft.year}
+                                onChange={(e) => setEditSlideDraft((prev) => ({ ...prev, year: e.target.value.replace(/[^0-9]/g, '').slice(0, 4) }))}
+                                placeholder="e.g. 2025"
+                                className="w-full bg-zinc-950 border border-zinc-800 focus:border-pink-500 rounded-xl p-2 text-xs text-white focus:outline-none transition-all"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">
+                                Genre (Optional)
+                              </label>
+                              <select
+                                value={editSlideDraft.genre}
+                                onChange={(e) => {
+                                  const nextGenre = e.target.value;
+                                  const micros = GENRE_MICRO_GENRES[nextGenre] || [];
+                                  setEditSlideDraft((prev) => ({
+                                    ...prev,
+                                    genre: nextGenre,
+                                    microGenre: nextGenre ? (micros.includes(prev.microGenre) ? prev.microGenre : micros[0] || '') : '',
+                                  }));
+                                }}
+                                className="w-full bg-zinc-950 border border-zinc-800 focus:border-pink-500 rounded-xl p-2 text-xs text-white cursor-pointer focus:outline-none transition-all"
+                              >
+                                <option value="">None / Unspecified</option>
+                                {Object.keys(GENRE_MICRO_GENRES).map((g, gIdx) => (
+                                  <option key={`edit-genre-${g}-${gIdx}`} value={g}>{g}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">
+                                Micro-Genre (Optional)
+                              </label>
+                              <select
+                                value={editSlideDraft.microGenre}
+                                disabled={!editSlideDraft.genre}
+                                onChange={(e) => setEditSlideDraft((prev) => ({ ...prev, microGenre: e.target.value }))}
+                                className="w-full bg-zinc-950 border border-zinc-800 focus:border-pink-500 disabled:opacity-45 rounded-xl p-2 text-xs text-white cursor-pointer focus:outline-none transition-all"
+                              >
+                                <option value="">None</option>
+                                {(GENRE_MICRO_GENRES[editSlideDraft.genre] || []).map((mg, mgIdx) => (
+                                  <option key={`edit-micro-${mg}-${mgIdx}`} value={mg}>{mg}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSlideId(null)}
+                              className="px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white text-[9.5px] font-bold uppercase tracking-wider cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={isSavingSlideEdit}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 disabled:opacity-50 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer shadow-[0_0_12px_rgba(236,72,153,0.35)]"
+                            >
+                              <Check className="w-3 h-3" />
+                              {isSavingSlideEdit ? 'Saving...' : 'Save Details'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
                     </div>
 
                     {/* Thumbnail Matrix & Manage List */}
-                    <div className="w-full flex flex-col justify-between space-y-3.5">
+                    <div className="w-full flex flex-col justify-between space-y-3">
                       <span className="text-[8.5px] uppercase text-zinc-500 block tracking-widest font-black font-mono">
                         Gallery Matrix
                       </span>
                       
-                      <div className="grid grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1 scrollbar-thin">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-80 overflow-y-auto pr-1 scrollbar-thin">
                         {galleryItems.map((item, idx) => {
                           const isLookbookSelected = activeLookbookItemIds.includes(item.id);
                           return (
@@ -3929,10 +4544,10 @@ export default function CreativeDashboardViewV2({
                               key={`${item.id}-${idx}`} 
                               className={`group h-20 rounded-xl cursor-pointer overflow-hidden transition-all relative border-2 ${
                                 isLookbookSelected 
-                                  ? 'border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.5)] ring-1 ring-amber-400/30' 
+                                  ? 'border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.45)] ring-1 ring-amber-400/30' 
                                   : idx === activeSlideIndex 
-                                    ? 'border-violet-500 ring-1 ring-violet-500/50 shadow-md shadow-violet-950/40' 
-                                    : 'border-zinc-850 hover:border-zinc-700'
+                                    ? 'border-fuchsia-500 ring-1 ring-fuchsia-500/40 shadow-[0_0_14px_rgba(217,70,239,0.25)]' 
+                                    : 'border-zinc-800 hover:border-zinc-700'
                               }`}
                               onClick={() => setActiveSlideIndex(idx)}
                             >
@@ -3943,7 +4558,7 @@ export default function CreativeDashboardViewV2({
                                 if ((item as any).mediaType === 'audio') {
                                   return (
                                     <div className="absolute inset-0 bg-zinc-900 flex items-center justify-center brightness-[0.4] group-hover:scale-105 transition-all duration-300 pointer-events-none">
-                                      <Music className="w-5 h-5 text-violet-500 opacity-50" />
+                                      <Music className="w-5 h-5 text-fuchsia-400 opacity-60" />
                                     </div>
                                   );
                                 }
@@ -3962,7 +4577,7 @@ export default function CreativeDashboardViewV2({
                                   e.stopPropagation();
                                   handleDeleteGalleryItem(item.id);
                                 }}
-                                className="absolute top-1.5 right-1.5 text-zinc-500 hover:text-red-400 bg-zinc-955/90 hover:bg-black p-1.5 rounded-full opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10"
+                                className="absolute top-1.5 right-1.5 text-zinc-400 hover:text-red-400 bg-zinc-950/90 hover:bg-black p-1.5 rounded-full opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10 cursor-pointer"
                                 title="Remove artwork"
                               >
                                 <X className="w-3.5 h-3.5" />
@@ -3977,12 +4592,9 @@ export default function CreativeDashboardViewV2({
                                   try {
                                     let existing = JSON.parse(localStorage.getItem(key) || '[]');
                                     if (isLookbookSelected) {
-                                      // Toggle off: remove
                                       existing = existing.filter((l: any) => l.id !== item.id);
                                       localStorage.setItem(key, JSON.stringify(existing));
                                       setActiveLookbookItemIds(prev => prev.filter(id => id !== item.id));
-                                      
-                                      // Optional Supabase integration clean
                                       const supabase = getSupabase();
                                       if (supabase) {
                                         supabase.from('creative_lookbook_feed').delete().eq('id', item.id).then(({error}) => { if (error) console.log(error) });
@@ -3993,7 +4605,6 @@ export default function CreativeDashboardViewV2({
                                         triggerNotification(`🔒 Embargoed until ${(item as any).embargo_until} — lift the embargo first before publishing to public Lookbook.`);
                                         return;
                                       }
-                                      // Toggle on: Check limit of 5 concurrent
                                       if (activeLookbookItemIds.length >= 5) {
                                         triggerNotification('⚠️ Lookbook limit reached! You can select up to 5 concurrent showcase items per account.');
                                         return;
@@ -4036,7 +4647,7 @@ export default function CreativeDashboardViewV2({
                                     console.warn(err);
                                   }
                                 }}
-                                className="absolute bottom-1.5 right-1.5 text-zinc-500 bg-zinc-955/95 hover:bg-black p-1.5 rounded-full hover:scale-110 transition-transform z-10 shadow-md"
+                                className="absolute bottom-1.5 right-1.5 text-zinc-400 bg-zinc-950/95 hover:bg-black p-1.5 rounded-full hover:scale-110 transition-transform z-10 shadow-md cursor-pointer"
                                 title={isLookbookSelected ? "Remove highlight" : "Highlight in Lookbook"}
                               >
                                 <Star className={`w-3.5 h-3.5 ${isLookbookSelected ? 'text-amber-400 fill-amber-400' : 'text-zinc-500 hover:text-amber-300'}`} />
@@ -4048,186 +4659,199 @@ export default function CreativeDashboardViewV2({
                     </div>
                   </div>
                 ) : (
-                  <div className="p-10 text-center bg-zinc-950/40 border border-dashed border-zinc-900 rounded-2xl">
-                    <Camera className="w-8 h-8 text-zinc-650 mx-auto mb-2 animate-pulse" />
-                    <p className="text-xs text-zinc-500 uppercase tracking-widest font-mono">Your Interactive Showreel is currently empty. Upload images below.</p>
+                  <div className="p-8 text-center bg-[#090a0f] border border-dashed border-zinc-800 rounded-2xl space-y-3">
+                    <Camera className="w-7 h-7 text-zinc-600 mx-auto" />
+                    <p className="text-xs text-zinc-400 uppercase tracking-widest font-mono">
+                      Your Interactive Showreel is currently empty. Publish an asset below or pull existing images from your Photo Pit.
+                    </p>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowPhotoPitImportModal(true)}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/45 text-pink-300 hover:text-pink-200 text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer transition-all shadow-[0_0_16px_rgba(236,72,153,0.18)]"
+                      >
+                        <Folder className="w-3.5 h-3.5" />
+                        Import from Photo Pit
+                      </button>
+                    </div>
                   </div>
                 )}
 
-                {/* New Slide Creator block */}
-                <form onSubmit={handleAddGalleryItem} className="bg-gradient-to-br from-[#120e1f] via-[#090a0f] to-[#050608] border border-violet-500/20 p-5 rounded-2xl space-y-4 font-mono shadow-[0_4px_25px_rgba(139,92,246,0.02)] relative overflow-hidden">
-                  <div className="flex justify-between items-center relative z-10">
-                    <span className="text-[10px] font-black text-violet-400 uppercase tracking-widest block flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-violet-400/80 animate-pulse" />
-                      Publish Showcase Asset
-                    </span>
-                    
-                    {/* Stream and File Selector Tabs */}
-                    <div className="flex gap-1.5 bg-zinc-950/80 border border-zinc-855 p-1 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => setGalUploadMethod('file')}
-                        className={`px-2.5 py-1 text-[8.5px] font-extrabold uppercase tracking-widest rounded-md transition-all cursor-pointer ${
-                          galUploadMethod === 'file'
-                            ? 'bg-violet-955 text-violet-300 shadow-inner'
-                            : 'text-zinc-500 hover:text-zinc-300'
-                        }`}
-                      >
-                        File Upload
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setGalUploadMethod('external')}
-                        className={`px-2.5 py-1 text-[8.5px] font-extrabold uppercase tracking-widest rounded-md transition-all cursor-pointer ${
-                          galUploadMethod === 'external'
-                            ? 'bg-violet-955 text-violet-300 shadow-inner'
-                            : 'text-zinc-500 hover:text-zinc-300'
-                        }`}
-                      >
-                        Stream Link
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 relative z-10">
-                    <div>
-                      <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Slide Title *</label>
-                      <input 
-                        type="text" 
-                        required 
-                        value={newGalTitle} 
-                        onChange={(e) => setNewGalTitle(e.target.value)} 
-                        placeholder={galUploadMethod === 'external' ? "e.g. Official Showreel Video" : "e.g. Venue Show 2025"}
-                        className="w-full bg-zinc-950/90 border border-zinc-855 hover:border-zinc-700 focus:border-violet-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Description (Optional)</label>
-                      <input 
-                        type="text" 
-                        value={newGalSubtitle} 
-                        onChange={(e) => setNewGalSubtitle(e.target.value)} 
-                        placeholder={galUploadMethod === 'external' ? "e.g. Music video showcase" : "e.g. Live stage photography"}
-                        className="w-full bg-zinc-950/90 border border-zinc-855 hover:border-zinc-700 focus:border-violet-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 relative z-10">
-                    <div>
-                      <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Genre Specialty *</label>
-                      <select 
-                        value={newGalGenre} 
-                        onChange={(e) => {
-                          const selectedGenre = e.target.value;
-                          setNewGalGenre(selectedGenre);
-                          const micros = GENRE_MICRO_GENRES[selectedGenre];
-                          if (micros && micros.length > 0) {
-                              setNewGalMicroGenre(micros[0]);
-                          }
-                        }}
-                        className="w-full bg-zinc-950 border border-zinc-855 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 transition"
-                      >
-                        {Object.keys(GENRE_MICRO_GENRES).map((g, gIdx) => (
-                          <option key={`${g}-${gIdx}`} value={g}>{g}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Micro-Genre Sub-tag *</label>
-                      <select 
-                        value={newGalMicroGenre} 
-                        onChange={(e) => setNewGalMicroGenre(e.target.value)}
-                        className="w-full bg-zinc-950 border border-zinc-855 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 transition"
-                      >
-                        {(GENRE_MICRO_GENRES[newGalGenre] || []).map((mg, idx) => (
-                          <option key={`${mg}-${idx}`} value={mg}>{mg}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end relative z-10">
-                    <div className="sm:col-span-3">
-                      <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Year *</label>
-                      <select 
-                        value={newGalYear} 
-                        onChange={(e) => setNewGalYear(e.target.value)}
-                        className="w-full bg-zinc-950 border border-zinc-855 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 transition"
-                      >
-                        <option value="2026">2026</option>
-                        <option value="2025">2025</option>
-                        <option value="2024">2024</option>
-                        <option value="2023">2023</option>
-                        <option value="2022">2022</option>
-                      </select>
-                    </div>
-
-                    {galUploadMethod === 'file' ? (
-                      <div className="sm:col-span-6">
-                        <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Upload Media (Images / Audio / Video)</label>
-                        <div className="relative">
-                          <input 
-                            type="file" 
-                            required 
-                            accept="image/*,video/*,audio/*"
-                            multiple
-                            ref={fileInputRef}
-                            className="w-full bg-zinc-950/90 border border-zinc-855 hover:border-zinc-700 focus:border-violet-500 rounded-xl p-1.5 text-[10px] text-zinc-400 focus:outline-none transition-all file:mr-2 file:py-1 file:px-2 file:rounded-md file:border-0 file:text-[9px] file:font-black file:uppercase file:bg-violet-955/60 file:text-violet-300 hover:file:bg-violet-900/60 cursor-pointer"
-                          />
-                        </div>
+                {/* New Slide Creator block (Expanded when empty, collapsible once slides exist) */}
+                {(galleryItems.length === 0 || isPublishAssetOpen) && (
+                  <form onSubmit={handleAddGalleryItem} className="bg-[#090a0f] border border-fuchsia-500/25 p-4 sm:p-5 rounded-2xl space-y-4 font-mono relative overflow-hidden">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative z-10">
+                      <span className="text-[10px] font-black text-fuchsia-400 uppercase tracking-widest flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
+                        Publish Showcase Asset
+                      </span>
+                      
+                      {/* Stream and File Selector Tabs */}
+                      <div className="flex gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-xl self-start sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={() => setGalUploadMethod('file')}
+                          className={`px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-wider rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                            galUploadMethod === 'file'
+                              ? 'bg-fuchsia-600 text-white shadow-[0_0_12px_rgba(217,70,239,0.4)]'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          File Upload
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setGalUploadMethod('external')}
+                          className={`px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-wider rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                            galUploadMethod === 'external'
+                              ? 'bg-fuchsia-600 text-white shadow-[0_0_12px_rgba(217,70,239,0.4)]'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          Stream Link
+                        </button>
                       </div>
-                    ) : (
-                      <div className="sm:col-span-6">
-                        <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Streaming Media Link *</label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 relative z-10">
+                      <div>
+                        <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Slide Title *</label>
                         <input 
-                          type="url" 
+                          type="text" 
                           required 
-                          value={externalEmbedUrl}
-                          onChange={(e) => setExternalEmbedUrl(e.target.value)}
-                          placeholder="YouTube, Vimeo, Spotify, or SoundCloud URL"
-                          className="w-full bg-zinc-950/90 border border-zinc-855 hover:border-zinc-700 focus:border-violet-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
+                          value={newGalTitle} 
+                          onChange={(e) => setNewGalTitle(e.target.value)} 
+                          placeholder={galUploadMethod === 'external' ? "e.g. Official Showreel Video" : "e.g. Venue Show 2025"}
+                          className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 focus:border-fuchsia-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
                         />
                       </div>
-                    )}
-
-                    <div className="sm:col-span-3">
-                      <button 
-                        type="submit"
-                        disabled={isUploadingGallery}
-                        className="w-full bg-gradient-to-r from-violet-600 to-[#8B5CF6] hover:from-violet-550 hover:to-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-[10px] px-6 py-2.5 rounded-xl uppercase border border-violet-500/30 shadow-md shadow-violet-950/40 cursor-pointer transition-all duration-150 active:scale-95 whitespace-nowrap h-[38px] flex items-center justify-center"
-                      >
-                        {isUploadingGallery ? 'Uploading...' : (galUploadMethod === 'external' ? 'Link Showreel' : 'Upload Gallery')}
-                      </button>
+                      <div>
+                        <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Description (Optional)</label>
+                        <input 
+                          type="text" 
+                          value={newGalSubtitle} 
+                          onChange={(e) => setNewGalSubtitle(e.target.value)} 
+                          placeholder={galUploadMethod === 'external' ? "e.g. Music video showcase" : "e.g. Live stage photography"}
+                          className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 focus:border-fuchsia-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
+                        />
+                      </div>
                     </div>
-                  </div>
-                </form>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 relative z-10">
+                      <div>
+                        <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Genre Specialty *</label>
+                        <select 
+                          value={newGalGenre} 
+                          onChange={(e) => {
+                            const selectedGenre = e.target.value;
+                            setNewGalGenre(selectedGenre);
+                            const micros = GENRE_MICRO_GENRES[selectedGenre];
+                            if (micros && micros.length > 0) {
+                                setNewGalMicroGenre(micros[0]);
+                            }
+                          }}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 focus:border-fuchsia-500 focus:outline-none transition"
+                        >
+                          {Object.keys(GENRE_MICRO_GENRES).map((g, gIdx) => (
+                            <option key={`${g}-${gIdx}`} value={g}>{g}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Micro-Genre Sub-tag *</label>
+                        <select 
+                          value={newGalMicroGenre} 
+                          onChange={(e) => setNewGalMicroGenre(e.target.value)}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 focus:border-fuchsia-500 focus:outline-none transition"
+                        >
+                          {(GENRE_MICRO_GENRES[newGalGenre] || []).map((mg, idx) => (
+                            <option key={`${mg}-${idx}`} value={mg}>{mg}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end relative z-10">
+                      <div className="sm:col-span-3">
+                        <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Year *</label>
+                        <select 
+                          value={newGalYear} 
+                          onChange={(e) => setNewGalYear(e.target.value)}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 focus:border-fuchsia-500 focus:outline-none transition"
+                        >
+                          <option value="2026">2026</option>
+                          <option value="2025">2025</option>
+                          <option value="2024">2024</option>
+                          <option value="2023">2023</option>
+                          <option value="2022">2022</option>
+                        </select>
+                      </div>
+
+                      {galUploadMethod === 'file' ? (
+                        <div className="sm:col-span-6">
+                          <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Upload Media (Images / Audio / Video)</label>
+                          <div className="relative">
+                            <input 
+                              type="file" 
+                              required 
+                              accept="image/*,video/*,audio/*"
+                              multiple
+                              ref={fileInputRef}
+                              className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 focus:border-fuchsia-500 rounded-xl p-1.5 text-[10px] text-zinc-400 focus:outline-none transition-all file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[9px] file:font-black file:uppercase file:bg-fuchsia-950/80 file:text-fuchsia-300 hover:file:bg-fuchsia-900/80 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="sm:col-span-6">
+                          <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Streaming Media Link *</label>
+                          <input 
+                            type="url" 
+                            required 
+                            value={externalEmbedUrl}
+                            onChange={(e) => setExternalEmbedUrl(e.target.value)}
+                            placeholder="YouTube, Vimeo, Spotify, or SoundCloud URL"
+                            className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 focus:border-fuchsia-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
+                          />
+                        </div>
+                      )}
+
+                      <div className="sm:col-span-3">
+                        <button 
+                          type="submit"
+                          disabled={isUploadingGallery}
+                          className="w-full bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-[10px] px-5 py-2.5 rounded-xl uppercase border border-fuchsia-400/40 shadow-[0_0_16px_rgba(217,70,239,0.35)] cursor-pointer transition-all duration-150 active:scale-95 whitespace-nowrap h-[38px] flex items-center justify-center"
+                        >
+                          {isUploadingGallery ? 'Publishing...' : (galUploadMethod === 'external' ? 'Link Showreel' : 'Publish Asset')}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
               </div>
 
               {/* 2. EXTERNAL VERIFIED URL REFERENCE LINKS */}
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-zinc-900 pb-3">
                   <div>
-                    <span className="text-[10px] font-mono text-[#ff6b00] uppercase tracking-widest font-black block">External References Stream</span>
+                    <span className="text-[10px] font-mono text-fuchsia-400 uppercase tracking-widest font-black block">External References Stream</span>
                     <h3 className="text-xs font-bold uppercase text-white font-mono mt-0.5">Verified Work Showcase Links</h3>
                   </div>
                   {creativeViewMode === 'simple' && (
                     <button
                       type="button"
                       onClick={() => setIsAddPortfolioLinkOpen(prev => !prev)}
-                      className="px-3 py-1.5 rounded-lg bg-[#ff6b00]/15 hover:bg-[#ff6b00]/25 border border-[#ff6b00]/40 text-[#ff6b00] hover:text-white text-[9.5px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 transition-all"
+                      className="px-3 py-1.5 rounded-lg bg-fuchsia-950/50 hover:bg-fuchsia-600 border border-fuchsia-500/40 text-fuchsia-300 hover:text-white text-[9.5px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 transition-all"
                     >
                       {isAddPortfolioLinkOpen ? 'Close Form' : '+ Add External Link'}
                     </button>
                   )}
                 </div>
 
-                {/* Portfolio Form Custom Warm Orange-Copper texture style (Expanded in Full Command, collapsible in Simple View) */}
+                {/* External Reference Link Form (Unified Obsidian + Fuchsia) */}
                 {(creativeViewMode === 'full' || isAddPortfolioLinkOpen) && (
-                  <form onSubmit={handleAddPortfolio} className="bg-gradient-to-br from-[#1c130d] via-[#100d0a] to-[#07080a] border border-[#ff6b00]/25 hover:border-[#ff6b00]/45 p-5 rounded-2xl space-y-4 font-mono shadow-[0_4px_25px_rgba(255,107,0,0.04)] relative overflow-hidden transition-all duration-300">
-                    <div className="absolute top-0 right-0 w-[80px] h-[80px] rounded-full bg-[#ff6b00]/5 blur-3xl pointer-events-none" />
-                    <span className="text-[9.5px] font-black text-[#ff6b00] uppercase tracking-widest block relative z-10 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[#ff6b00]/80 animate-pulse" />
+                  <form onSubmit={handleAddPortfolio} className="bg-[#090a0f] border border-fuchsia-500/25 hover:border-fuchsia-500/45 p-4 sm:p-5 rounded-2xl space-y-4 font-mono relative overflow-hidden transition-all duration-300">
+                    <span className="text-[9.5px] font-black text-fuchsia-400 uppercase tracking-widest relative z-10 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
                       Publish New Showcase Link
                     </span>
                     
@@ -4240,7 +4864,7 @@ export default function CreativeDashboardViewV2({
                           value={newPortTitle} 
                           onChange={(e) => setNewPortTitle(e.target.value)} 
                           placeholder="e.g. Festival Stage Backdrop"
-                          className="w-full bg-zinc-950/90 border border-zinc-855 hover:border-zinc-700 focus:border-[#ff6b00] rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
+                          className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 focus:border-fuchsia-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
                         />
                       </div>
                       <div>
@@ -4250,13 +4874,13 @@ export default function CreativeDashboardViewV2({
                           value={newPortClient} 
                           onChange={(e) => setNewPortClient(e.target.value)} 
                           placeholder="e.g. Client or Artist Name"
-                          className="w-full bg-zinc-950/90 border border-zinc-855 hover:border-zinc-700 focus:border-[#ff6b00] rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
+                          className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 focus:border-fuchsia-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end relative z-10">
-                      <div className="sm:col-span-8">
+                      <div className="sm:col-span-7">
                         <label className="block text-[8.5px] uppercase font-bold text-zinc-400 mb-1 tracking-wide">Reference URL Link *</label>
                         <input 
                           type="url" 
@@ -4264,7 +4888,7 @@ export default function CreativeDashboardViewV2({
                           value={newPortLink} 
                           onChange={(e) => setNewPortLink(e.target.value)} 
                           placeholder="e.g. https://behance.net/your_portfolio"
-                          className="w-full bg-zinc-950/90 border border-zinc-855 hover:border-zinc-700 focus:border-[#ff6b00] rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
+                          className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 focus:border-fuchsia-500 rounded-xl p-2.5 text-xs text-white focus:outline-none transition-all"
                         />
                       </div>
                       <div className="sm:col-span-2">
@@ -4272,17 +4896,17 @@ export default function CreativeDashboardViewV2({
                         <select 
                           value={newPortYear} 
                           onChange={(e) => setNewPortYear(e.target.value)}
-                          className="w-full bg-zinc-950 border border-zinc-855 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 transition"
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white cursor-pointer hover:border-zinc-700 focus:border-fuchsia-500 focus:outline-none transition"
                         >
                           <option value="2026">2026</option>
                           <option value="2025">2025</option>
                           <option value="2024">2024</option>
                         </select>
                       </div>
-                      <div className="sm:col-span-2">
+                      <div className="sm:col-span-3">
                         <button 
                           type="submit" 
-                          className="w-full bg-[#ff6b00] hover:bg-[#e05e00] text-white font-black text-[10px] py-3 rounded-xl uppercase border border-[#ff6b00]/30 shadow-md shadow-orange-950/40 cursor-pointer transition-all duration-150 active:scale-95"
+                          className="w-full bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-black text-[10px] py-2.5 px-4 rounded-xl uppercase border border-fuchsia-400/40 shadow-[0_0_14px_rgba(217,70,239,0.3)] cursor-pointer transition-all duration-150 active:scale-95 h-[38px]"
                         >
                           Publish Link
                         </button>
@@ -4294,18 +4918,18 @@ export default function CreativeDashboardViewV2({
                 {/* Portfolio Cards Grid */}
                 <div className="grid grid-cols-1 gap-3.5">
                   {portfolioItems.map((item, idx) => (
-                    <div key={`${item.id}-${idx}`} className="bg-gradient-to-r from-[#0d0d12] to-[#12121a] border border-zinc-855 hover:border-violet-500/40 p-4 rounded-xl flex items-center justify-between font-mono transition-all duration-200 shadow-md group">
+                    <div key={`${item.id}-${idx}`} className="bg-[#090a0f] border border-zinc-800 hover:border-fuchsia-500/45 p-4 rounded-xl flex items-center justify-between gap-3 font-mono transition-all duration-200 shadow-md group">
                       <div className="space-y-1 min-w-0">
-                        <span className="text-[8.5px] bg-zinc-900 border border-zinc-800 text-zinc-505 font-extrabold px-2 py-0.5 rounded-md uppercase">{item.client} • {item.year}</span>
-                        <h4 className="text-xs font-black text-white uppercase mt-1.5 transition-colors group-hover:text-[#ff6b00] truncate">{item.title}</h4>
-                        <a href={item.link} target="_blank" rel="noreferrer" className="text-zinc-400 hover:text-[#ff6b00]/70 hover:underline text-[10px] flex items-center gap-1 mt-1 shrink-0 truncate">
-                          {item.link.length > 44 ? `${item.link.substring(0, 44)}...` : item.link} <ExternalLink className="w-2.5 h-2.5 text-[#ff6b00]/70 shrink-0" />
+                        <span className="text-[8.5px] bg-zinc-900 border border-zinc-800 text-zinc-400 font-extrabold px-2 py-0.5 rounded-md uppercase">{item.client} • {item.year}</span>
+                        <h4 className="text-xs font-black text-white uppercase mt-1.5 transition-colors group-hover:text-fuchsia-300 truncate">{item.title}</h4>
+                        <a href={item.link} target="_blank" rel="noreferrer" className="text-zinc-400 hover:text-fuchsia-300 hover:underline text-[10px] flex items-center gap-1 mt-1 shrink-0 truncate">
+                          {item.link.length > 44 ? `${item.link.substring(0, 44)}...` : item.link} <ExternalLink className="w-2.5 h-2.5 text-fuchsia-400 shrink-0" />
                         </a>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleDeletePortfolio(item.id)}
-                        className="text-zinc-650 hover:text-red-400 p-2 rounded-lg hover:bg-red-955/20 transition-colors cursor-pointer shrink-0"
+                        className="text-zinc-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-950/30 transition-colors cursor-pointer shrink-0"
                         title="Delete link"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -4314,8 +4938,8 @@ export default function CreativeDashboardViewV2({
                   ))}
 
                   {portfolioItems.length === 0 && (
-                    <div className="w-full p-10 text-center bg-[#07080a] border border-dashed border-zinc-855 rounded-2xl">
-                      <p className="text-xs text-zinc-500 uppercase tracking-widest font-mono">Your showcase link queue is empty. Add external links to highlight your work.</p>
+                    <div className="w-full p-8 text-center bg-[#090a0f] border border-dashed border-zinc-800 rounded-2xl">
+                      <p className="text-xs text-zinc-400 uppercase tracking-widest font-mono">Your showcase link queue is empty. Add external links to highlight your work.</p>
                     </div>
                   )}
                 </div>
@@ -4324,25 +4948,24 @@ export default function CreativeDashboardViewV2({
               {/* CLIENT REVIEWS & ENDORSEMENTS SECTION (Full Command only — real reviews, authentic empty state) */}
               {creativeViewMode === 'full' && (
                 <div 
-                  className="bg-zinc-950/45 border border-fuchsia-500/20 rounded-2xl p-6 space-y-4 font-mono relative overflow-hidden shadow-md"
+                  className="bg-[#090a0f] border border-fuchsia-500/20 rounded-2xl p-5 sm:p-6 space-y-4 font-mono relative overflow-hidden shadow-md"
                 >
-                  <div className="absolute top-0 right-0 w-24 h-24 bg-fuchsia-600/[0.01] rounded-full blur-2xl pointer-events-none" />
-                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest block flex items-center gap-1.5">
-                    ⭐ Client Reviews & Endorsements
+                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-1.5">
+                    ⭐ Client Reviews &amp; Endorsements
                   </span>
                   {clientReviews.length > 0 ? (
                     <>
                       <div className="flex items-center gap-2 mb-2">
                         <div className="flex text-amber-400">
                           {[1, 2, 3, 4, 5].map((star) => {
-                            const avg = clientReviews.reduce((acc, r) => acc + (Number(r.rating) || 5), 0) / clientReviews.length;
+                            const avg = clientReviews.reduce((acc, r) => acc + (Number(r.rating ?? r.score) || 5), 0) / clientReviews.length;
                             return (
                               <Star key={star} className={`w-3.5 h-3.5 ${star <= Math.round(avg) ? 'fill-amber-400 text-amber-400' : 'text-zinc-700'}`} />
                             );
                           })}
                         </div>
                         <span className="text-white font-bold text-sm">
-                          {(clientReviews.reduce((acc, r) => acc + (Number(r.rating) || 5), 0) / clientReviews.length).toFixed(1)}
+                          {(clientReviews.reduce((acc, r) => acc + (Number(r.rating ?? r.score) || 5), 0) / clientReviews.length).toFixed(1)}
                         </span>
                         <span className="text-zinc-500 text-[10px]">
                           ({clientReviews.length} Verified {clientReviews.length === 1 ? 'Review' : 'Reviews'})
@@ -4353,7 +4976,7 @@ export default function CreativeDashboardViewV2({
                           <div key={rev.id || rIdx} className="bg-zinc-900/40 p-4 rounded-xl border border-zinc-800/50 space-y-2">
                             <p className="text-[11px] text-zinc-300 italic leading-relaxed font-sans">"{rev.text || rev.comment}"</p>
                             <span className="text-[8.5px] text-zinc-500 uppercase font-black tracking-widest block">
-                              - {rev.author || 'Verified Client'}{rev.date ? ` • ${rev.date}` : ''}
+                              - {rev.author || rev.name || 'Verified Client'}{rev.group ? ` (${rev.group})` : ''}{rev.date ? ` • ${rev.date}` : ''}
                             </span>
                           </div>
                         ))}
@@ -4372,15 +4995,15 @@ export default function CreativeDashboardViewV2({
 
           {/* BOOKINGS TAB RENDERING */}
           {activeTab === 'BOOKINGS' && (
-            <div className="space-y-6 max-w-5xl mx-auto animate-fade-in w-full pb-6 px-4">
+            <div className="space-y-4 sm:space-y-6 max-w-5xl mx-auto animate-fade-in w-full pb-6 px-0 sm:px-3">
               {/* SIMPLE VIEW: QUICK AVAILABILITY STATUS SELECTOR */}
               {creativeViewMode === 'simple' && (
-                <div className="bg-zinc-950/70 border border-fuchsia-500/20 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 font-mono">
+                <div className="bg-[#090a0f] border border-pink-500/25 rounded-2xl p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 font-mono">
                   <div className="space-y-1">
-                    <span className="text-[9px] font-black text-fuchsia-400 uppercase tracking-widest block">Booking Availability</span>
+                    <span className="text-[9.5px] font-black text-pink-400 uppercase tracking-widest block">Booking Availability</span>
                     <p className="text-xs text-zinc-400 font-sans">Set your current booking status for bands and promoters browsing the directory.</p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {[
                       { value: 'Available', label: '🟢 Available' },
                       { value: 'On Tour', label: '🟣 On Tour' },
@@ -4395,7 +5018,7 @@ export default function CreativeDashboardViewV2({
                         }}
                         className={`px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all cursor-pointer whitespace-nowrap ${
                           availabilityStatus === opt.value
-                            ? 'bg-fuchsia-950/50 border-fuchsia-500 text-white shadow-[0_0_12px_rgba(217,70,239,0.25)]'
+                            ? 'bg-pink-950/50 border-pink-500 text-white shadow-[0_0_12px_rgba(236,72,153,0.28)]'
                             : 'bg-black border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
                         }`}
                       >
@@ -4408,83 +5031,100 @@ export default function CreativeDashboardViewV2({
 
               {/* LARGE INTERACTIVE BOOKING CALENDAR (Full Command only) */}
               {creativeViewMode === 'full' && (
-              <div className="w-auto -mx-4 sm:mx-0 bg-gradient-to-b from-[#0b0d13] via-[#090b0f] to-[#06070a] border-y sm:border border-emerald-500/25 rounded-none sm:rounded-3xl p-4 sm:p-8 space-y-6 shadow-[0_10px_40px_rgba(16,185,129,0.06)] backdrop-blur-md relative overflow-hidden animate-fade-in">
-                {/* Visual decoration: Grid and Glowing Orbs similar to promoter portal calendar */}
-                <div className="absolute inset-0 bg-[radial-gradient(#10b98108_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
-                <div className="absolute -top-24 -right-24 w-[280px] h-[280px] rounded-full bg-emerald-500/5 blur-[80px] pointer-events-none" />
-                <div className="absolute -bottom-24 -left-24 w-[280px] h-[280px] rounded-full bg-violet-600/5 blur-[80px] pointer-events-none" />
-
-                {/* Calendar Header with Stats summary */}
-                <div className="flex flex-col items-center justify-center gap-4 border-b border-zinc-900 pb-5 relative z-10 text-center w-full">
-                  <div className="space-y-1.5 flex flex-col items-center justify-center text-center w-full">
-                    <span className="text-[10px] font-mono font-black text-emerald-400 uppercase tracking-[0.2em] flex items-center justify-center gap-2 text-center">
-                      <span className="relative flex h-2 w-2">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
-                      </span>
-                      Interactive Bookings Oracle v1.4
-                    </span>
-                    <h2 
-                      style={{ textAlign: 'center' }}
-                      className="text-xl font-black font-mono uppercase tracking-wide text-white flex items-center justify-center gap-2 text-center w-[284.157px] md:w-auto md:max-w-none mx-auto"
-                    >
-                      <Calendar className="w-5 h-5 text-emerald-400" />
-                      MY AVAILABILITY & GIG CALENDAR
+              <div className="w-full bg-[#090a0f] border border-zinc-800/90 rounded-2xl p-3 sm:p-6 space-y-4 sm:space-y-5 shadow-xl relative overflow-hidden animate-fade-in">
+                {/* Compact Calendar Header with Live Active Work + Booking Stats */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-zinc-900 pb-3.5 relative z-10 w-full">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-pink-400 shrink-0" />
+                    <h2 className="text-sm sm:text-base font-black font-mono uppercase tracking-wide text-white leading-tight truncate">
+                      MY AVAILABILITY &amp; GIG CALENDAR
                     </h2>
                   </div>
 
-                  {/* Micro stats banner inside calendar header */}
-                  <div 
-                    style={{ minWidth: 'max-content' }}
-                    className="flex items-center gap-3 bg-zinc-950/70 border border-zinc-850 p-2.5 rounded-2xl text-[10px] font-mono text-white mx-auto"
-                  >
-                    <div className="flex items-center gap-1 px-1">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                      <span className="text-zinc-400 uppercase">Booked:</span>
-                      <span className="text-white font-bold ml-1">{proposals.filter(p => p.status === 'accepted').length}</span>
-                    </div>
-                    <div className="h-3 w-[1px] bg-zinc-850" />
-                    <div className="flex items-center gap-1 px-1">
-                      <span className="w-2 h-2 rounded-full bg-amber-400" />
-                      <span className="text-zinc-405 uppercase">Offers:</span>
-                      <span className="text-white font-bold ml-1">{proposals.filter(p => p.status === 'pending').length}</span>
-                    </div>
-                    <div className="h-3 w-[1px] bg-zinc-850" />
-                    <div className="flex items-center gap-1 px-1">
-                      <span className="w-2 h-2 rounded-full bg-sky-400" />
-                      <span className="text-zinc-405 uppercase">Restricted:</span>
-                      <span className="text-white font-bold ml-1">{manualBlockedDates.length}</span>
-                    </div>
-                  </div>
+                  {/* Compact inline stats banner */}
+                  {(() => {
+                    const scheduledActiveDueCount =
+                      activeAcceptedProjects.filter((p) => Boolean(resolveProposalDueIso(p))).length +
+                      activeCustomJobs.filter((j) => Boolean(normalizeDueDateInput(j.dueDate))).length;
+                    const pendingOffersCount = proposals.filter((p) => p.status === 'pending').length;
+                    return (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-zinc-950/90 border border-zinc-800/90 px-2.5 py-1.5 rounded-xl text-[10px] font-mono text-white w-fit max-w-full">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('JOBS');
+                            setJobsSubView('active');
+                          }}
+                          className="flex items-center gap-1.5 hover:text-pink-300 transition-colors cursor-pointer"
+                          title="Open Active Work queue in Jobs"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-pink-400 shrink-0" />
+                          <span className="text-zinc-400 uppercase">Active Due:</span>
+                          <span className="text-white font-bold tabular-nums">{scheduledActiveDueCount}</span>
+                        </button>
+                        <div className="hidden sm:block h-3 w-[1px] bg-zinc-800" />
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                          <span className="text-zinc-400 uppercase">Offers:</span>
+                          <span className="text-white font-bold tabular-nums">{pendingOffersCount}</span>
+                        </div>
+                        <div className="hidden sm:block h-3 w-[1px] bg-zinc-800" />
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+                          <span className="text-zinc-400 uppercase">Locked:</span>
+                          <span className="text-white font-bold tabular-nums">{manualBlockedDates.length}</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
-                {/* Calendar Layout: Columns on Desktop */}
-                <div className="grid grid-cols-1 gap-6 relative z-10">
-                  {/* Left Column: Swipeable Calendar Grid */}
-                  <div className="w-full space-y-4">
+                {/* Calendar Layout */}
+                <div className="grid grid-cols-1 gap-4 sm:gap-5 relative z-10">
+                  {/* Calendar Grid */}
+                  <div className="w-full space-y-3">
                     {/* Month Picker Header */}
-                    <div className="w-full flex items-center justify-between bg-zinc-950 border border-zinc-900 rounded-2xl p-2.5 font-mono shadow-inner text-white">
+                    <div className="w-full flex items-center justify-between bg-zinc-950 border border-zinc-900 rounded-xl p-2 font-mono shadow-inner text-white">
                       <button
                         type="button"
                         onClick={calPreviousMonth}
-                        className="p-1 px-3 bg-zinc-900/85 hover:bg-zinc-850 border border-zinc-800 text-zinc-400 hover:text-white rounded-xl transition-all cursor-pointer active:scale-95 animate-fade-in"
+                        aria-label="Previous month"
+                        className="p-1.5 px-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all cursor-pointer active:scale-95"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
-                      <span className="text-xs font-black tracking-widest text-[#00ffcc] uppercase font-mono">
-                        {monthNames[calendarCurrentDate.getMonth()]} {calendarCurrentDate.getFullYear()}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black tracking-widest text-pink-300 uppercase font-mono">
+                          {monthNames[calendarCurrentDate.getMonth()]} {calendarCurrentDate.getFullYear()}
+                        </span>
+                        {(calendarCurrentDate.getMonth() !== new Date().getMonth() ||
+                          calendarCurrentDate.getFullYear() !== new Date().getFullYear()) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const now = new Date();
+                              setCalendarCurrentDate(now);
+                              setCalendarSelectedDate(now);
+                              setIsDateProfileExpanded(true);
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-pink-950/50 border border-pink-500/40 text-[9px] font-black uppercase tracking-wider text-pink-200 hover:bg-pink-600 hover:text-white transition-colors cursor-pointer"
+                          >
+                            Today
+                          </button>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={calNextMonth}
-                        className="p-1 px-3 bg-zinc-900/85 hover:bg-zinc-850 border border-zinc-800 text-zinc-400 hover:text-white rounded-xl transition-all cursor-pointer active:scale-95 animate-fade-in"
+                        aria-label="Next month"
+                        className="p-1.5 px-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all cursor-pointer active:scale-95"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     </div>
 
                     {/* Weekday Labels */}
-                    <div className="grid grid-cols-7 gap-1.5 text-center font-mono text-[10px] font-black text-zinc-500 uppercase tracking-widest py-1 border-b border-zinc-900/40">
+                    <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center font-mono text-[10px] font-black text-zinc-500 uppercase tracking-wider py-0.5 border-b border-zinc-900/50">
                       <span>Sun</span>
                       <span>Mon</span>
                       <span>Tue</span>
@@ -4495,47 +5135,67 @@ export default function CreativeDashboardViewV2({
                     </div>
 
                     {/* Calendar Days Matrix */}
-                    <div className="grid grid-cols-7 gap-1.5">
+                    <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
                       {(() => {
                         const totalDays = calDaysInMonth(calendarCurrentDate);
                         const startOffset = calStartDayOfMonth(calendarCurrentDate);
                         const daysArr = [];
+                        const todayStr = new Date().toDateString();
 
-                        // Empty start offsets
                         for (let i = 0; i < startOffset; i++) {
                           daysArr.push(<div key={`empty-leads-cal-${i}`} className="aspect-square bg-transparent rounded-xl" />);
                         }
 
-                        // Generate actual days
                         for (let d = 1; d <= totalDays; d++) {
                           const dayDate = new Date(calendarCurrentDate.getFullYear(), calendarCurrentDate.getMonth(), d);
-                          const isToday = dayDate.toDateString() === new Date().toDateString();
+                          const isToday = dayDate.toDateString() === todayStr;
                           const isSelected = dayDate.toDateString() === calendarSelectedDate.toDateString();
-                          
+
                           const dayEvents = getDayEvents(dayDate);
-                          const hasConfirmed = (dayEvents || []).some(e => e.type === 'proposal' && e.status === 'accepted');
-                          const hasPending = (dayEvents || []).some(e => e.type === 'proposal' && e.status === 'pending');
-                          const hasBlocked = (dayEvents || []).some(e => e.type === 'blocked');
+                          const hasActiveDue = dayEvents.some((e) => e.type === 'active_work' && !e.isDelivered);
+                          const hasUrgentDue = dayEvents.some((e) => e.type === 'active_work' && !e.isDelivered && e.isDueSoon);
+                          const hasDelivered = dayEvents.some((e) => e.type === 'active_work' && e.isDelivered);
+                          const hasPending = dayEvents.some((e) => e.type === 'proposal' && e.status === 'pending');
+                          const hasBlocked = dayEvents.some((e) => e.type === 'blocked');
 
-                          let dayStyles = 'bg-zinc-950/40 border-zinc-900/80 text-zinc-450 hover:bg-zinc-900/60';
-                          let markerDot = null;
+                          let dayStyles = 'bg-zinc-950/70 border-zinc-900 text-zinc-400 hover:bg-zinc-900/80';
 
-                          if (hasConfirmed) {
-                            dayStyles = 'bg-emerald-950/60 border-emerald-500/50 text-emerald-350 hover:bg-emerald-900/50 shadow-[0_0_10px_rgba(16,185,129,0.1)] font-extrabold';
-                            markerDot = <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute bottom-1 right-1" />;
+                          if (hasUrgentDue) {
+                            dayStyles = 'bg-amber-950/50 border-amber-500/60 text-amber-200 hover:bg-amber-900/45 font-extrabold';
+                          } else if (hasActiveDue) {
+                            dayStyles = 'bg-pink-950/45 border-pink-500/55 text-pink-200 hover:bg-pink-900/45 font-extrabold';
+                          } else if (hasDelivered) {
+                            dayStyles = 'bg-emerald-950/50 border-emerald-500/45 text-emerald-300 hover:bg-emerald-900/45 font-bold';
                           } else if (hasPending) {
-                            dayStyles = 'bg-amber-950/60 border-amber-500/50 text-amber-350 hover:bg-amber-900/50 shadow-[0_0_10px_rgba(245,158,11,0.1)] font-bold';
-                            markerDot = <span className="w-1.5 h-1.5 rounded-full bg-amber-400 absolute bottom-1 right-1 animate-pulse" />;
+                            dayStyles = 'bg-amber-950/45 border-amber-500/45 text-amber-300 hover:bg-amber-900/45 font-bold';
                           } else if (hasBlocked) {
-                            dayStyles = 'bg-sky-950/60 border-sky-500/50 text-sky-350 hover:bg-sky-900/50 shadow-[0_0_10px_rgba(14,165,233,0.1)]';
-                            markerDot = <span className="w-1.5 h-1.5 rounded-full bg-sky-400 absolute bottom-1 right-1" />;
+                            dayStyles = 'bg-sky-950/55 border-sky-500/50 text-sky-300 hover:bg-sky-900/45';
                           }
 
                           if (isSelected) {
-                            dayStyles += ' ring-2 ring-emerald-400 ring-offset-2 ring-offset-black scale-[1.05] z-10';
+                            dayStyles += ' ring-2 ring-pink-400 ring-offset-1 ring-offset-[#090a0f] scale-[1.02] z-10';
                           }
                           if (isToday) {
-                            dayStyles += ' border-white font-extrabold text-white shadow-[inset_0_0_8px_rgba(255,255,255,0.15)]';
+                            dayStyles += ' border-white/80 font-extrabold text-white';
+                          }
+
+                          const markerDots: React.ReactNode[] = [];
+                          if (hasActiveDue) {
+                            markerDots.push(
+                              <span
+                                key="dot-active"
+                                className={`w-1.5 h-1.5 rounded-full ${hasUrgentDue ? 'bg-amber-400' : 'bg-pink-400'}`}
+                              />
+                            );
+                          }
+                          if (hasDelivered) {
+                            markerDots.push(<span key="dot-delivered" className="w-1.5 h-1.5 rounded-full bg-emerald-400" />);
+                          }
+                          if (hasPending) {
+                            markerDots.push(<span key="dot-pending" className="w-1.5 h-1.5 rounded-full bg-amber-300" />);
+                          }
+                          if (hasBlocked) {
+                            markerDots.push(<span key="dot-blocked" className="w-1.5 h-1.5 rounded-full bg-sky-400" />);
                           }
 
                           daysArr.push(
@@ -4543,13 +5203,21 @@ export default function CreativeDashboardViewV2({
                               key={`leads-cal-day-${calendarCurrentDate.getFullYear()}-${calendarCurrentDate.getMonth()}-${d}`}
                               type="button"
                               onClick={() => {
+                                const nextIso = formatLocalDateIso(dayDate);
                                 setCalendarSelectedDate(dayDate);
                                 setIsDateProfileExpanded(true);
+                                if (newBlockoutEndDate && newBlockoutEndDate < nextIso) {
+                                  setNewBlockoutEndDate('');
+                                }
                               }}
-                              className={`aspect-square hover:scale-[1.05] transition-all flex flex-col justify-between p-2 rounded-xl border cursor-pointer relative overflow-hidden select-none ${dayStyles}`}
+                              className={`aspect-square hover:scale-[1.02] transition-all flex flex-col justify-between p-1.5 sm:p-2 rounded-xl border cursor-pointer relative overflow-hidden select-none ${dayStyles}`}
                             >
-                              <span className="text-[11px] font-mono font-bold leading-none">{d}</span>
-                              {markerDot}
+                              <span className="text-[11px] sm:text-xs font-mono font-bold leading-none">{d}</span>
+                              {markerDots.length > 0 && (
+                                <span className="flex items-center gap-0.5 self-end">
+                                  {markerDots}
+                                </span>
+                              )}
                             </button>
                           );
                         }
@@ -4559,107 +5227,198 @@ export default function CreativeDashboardViewV2({
                     </div>
 
                     {/* Color Legends */}
-                    <div className="flex flex-wrap gap-4 items-center justify-center pt-2.5 text-[9.5px] font-mono text-zinc-500 border-t border-zinc-900/40">
+                    <div className="flex flex-wrap gap-x-3.5 gap-y-1.5 items-center justify-center pt-2 text-[9.5px] font-mono text-zinc-500 border-t border-zinc-900/50">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-md bg-pink-950/60 border border-pink-500/60" />
+                        <span className="uppercase font-bold text-zinc-400">Active Due</span>
+                      </div>
                       <div className="flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-md bg-emerald-950/60 border border-emerald-500/50" />
-                        <span className="uppercase font-bold text-zinc-400">Booked & Locked</span>
+                        <span className="uppercase font-bold text-zinc-400">Delivered</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-md bg-amber-950/60 border border-amber-500/50" />
-                        <span className="uppercase font-bold text-zinc-400">Offer Pending</span>
+                        <span className="uppercase font-bold text-zinc-400">Offer / Urgent</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-md bg-sky-950/60 border border-sky-500/50" />
-                        <span className="uppercase font-bold text-zinc-400">Date Restricted / focus</span>
+                        <span className="uppercase font-bold text-zinc-400">Locked</span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Right Column: Date Action Details */}
+                  {/* Selected Day Planner + Availability Lock */}
                   <div className="w-full flex flex-col">
                     <AnimatePresence mode="wait">
                       {isDateProfileExpanded && (
                         <motion.div
                           key={calendarSelectedDate.toDateString()}
-                          initial={{ opacity: 0, x: 10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: -10 }}
-                          className="flex flex-col h-full space-y-4"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          className="flex flex-col h-full"
                         >
                           {/* Schedule Panel Detail Card */}
-                          <div 
-                            style={{ width: '310.157px', marginRight: 'auto', marginLeft: 'auto' }}
-                            className="bg-[#08090d] border border-zinc-850 rounded-2xl p-4.5 space-y-4 flex-1 shadow-inner flex flex-col justify-between relative md:!w-full md:!mx-0"
-                          >
-                            <div>
-                              <div className="flex items-center justify-center border-b border-zinc-900 pb-3 mb-3 relative">
-                                <div className="space-y-0.5 text-center flex flex-col items-center justify-center w-full">
-                                  <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest font-black block text-center">Selected Planner</span>
-                                  <h3 className="text-xs font-black uppercase text-white font-mono tracking-wide text-center">
-                                    📅 {calendarSelectedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                          <div className="w-full bg-[#08090d] border border-zinc-800 rounded-2xl p-3 sm:p-5 space-y-4 shadow-inner flex flex-col justify-between relative">
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between gap-2 border-b border-zinc-900 pb-2.5">
+                                <div className="space-y-0.5 text-left min-w-0">
+                                  <span className="text-[9px] font-mono text-pink-400 uppercase tracking-widest font-black block">
+                                    Selected Planner
+                                  </span>
+                                  <h3 className="text-xs sm:text-sm font-black uppercase text-white font-mono tracking-wide truncate">
+                                    {calendarSelectedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                                   </h3>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => setIsDateProfileExpanded(false)}
-                                  className="text-zinc-500 hover:text-white p-1 rounded-lg hover:bg-zinc-900 cursor-pointer absolute right-0 top-0.5"
+                                  aria-label="Collapse selected day planner"
+                                  className="text-zinc-500 hover:text-white p-1.5 rounded-lg hover:bg-zinc-900 cursor-pointer shrink-0"
                                 >
                                   <X className="w-4 h-4" />
                                 </button>
                               </div>
 
                               {/* Day Status and Events list */}
-                              <div className="space-y-3.5 max-h-[220px] overflow-y-auto pr-1">
+                              <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-0.5">
                                 {(() => {
                                   const selectedEvents = getDayEvents(calendarSelectedDate);
                                   if (selectedEvents.length === 0) {
                                     return (
-                                      <div className="text-center py-6 px-4 border border-dashed border-zinc-855 rounded-xl space-y-2">
-                                        <p className="text-[11px] font-mono text-zinc-500 leading-relaxed uppercase tracking-wider text-center font-bold">
-                                          No commitments or focus blocks recorded for this date.
+                                      <div className="text-left sm:text-center py-4 px-3.5 border border-dashed border-zinc-800 rounded-xl">
+                                        <p className="text-[11px] font-mono text-zinc-500 leading-relaxed uppercase tracking-wider font-bold">
+                                          Open date — no active work deadlines, enquiries, or lockouts recorded.
                                         </p>
                                       </div>
                                     );
                                   }
 
                                   return selectedEvents.map((ev, evIdx) => {
+                                    if (ev.type === 'active_work') {
+                                      const cardTone = ev.isDelivered
+                                        ? 'bg-emerald-950/20 border-emerald-500/35'
+                                        : ev.isDueSoon
+                                        ? 'bg-amber-950/25 border-amber-500/45'
+                                        : 'bg-pink-950/20 border-pink-500/35';
+                                      const stageBadgeTone = ev.isDelivered
+                                        ? 'text-emerald-300 bg-emerald-950/70 border-emerald-500/35'
+                                        : ev.isDueSoon
+                                        ? 'text-amber-300 bg-amber-950/70 border-amber-500/40'
+                                        : 'text-pink-300 bg-pink-950/70 border-pink-500/35';
+                                      return (
+                                        <div
+                                          key={`cal-event-active-${ev.id || 'ev'}-${evIdx}`}
+                                          className={`p-3 sm:p-4 border rounded-xl space-y-2.5 transition-all text-left ${cardTone}`}
+                                        >
+                                          <div className="flex items-start justify-between gap-2">
+                                            <div className="space-y-1 min-w-0">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded border ${stageBadgeTone}`}>
+                                                  {ev.stageLabel}
+                                                </span>
+                                                <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-zinc-950/80 border border-zinc-800 text-zinc-400">
+                                                  {ev.source === 'custom' ? 'Direct / Custom' : 'Active Contract'}
+                                                </span>
+                                                {ev.isDueSoon && !ev.isDelivered && ev.urgencyLabel && (
+                                                  <span className="text-[9px] font-mono font-black uppercase px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 inline-flex items-center gap-1">
+                                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                                    {ev.urgencyLabel}
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <h4 className="text-xs sm:text-sm font-black text-white font-mono uppercase tracking-wide truncate">
+                                                {ev.projectTitle || ev.name}
+                                              </h4>
+                                              {ev.clientName && (
+                                                <p className="text-[10.5px] font-mono text-zinc-400 truncate">
+                                                  Client: <span className="text-zinc-200 font-bold">{ev.clientName}</span>
+                                                </p>
+                                              )}
+                                            </div>
+                                            {ev.fee && (
+                                              <span className="text-xs font-black font-mono text-emerald-400 tabular-nums shrink-0">
+                                                {ev.fee}
+                                              </span>
+                                            )}
+                                          </div>
+                                          {ev.description && (
+                                            <p className="text-[11px] text-zinc-400 font-sans leading-relaxed line-clamp-2">
+                                              {ev.description}
+                                            </p>
+                                          )}
+                                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+                                            <span className="text-[9.5px] font-mono uppercase tracking-wider text-zinc-500">
+                                              Jobs → Active Work Deadline
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setActiveTab('JOBS');
+                                                setJobsSubView('active');
+                                              }}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-600/25 hover:bg-pink-600 border border-pink-500/45 text-pink-200 hover:text-white text-[9.5px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95"
+                                            >
+                                              <Briefcase className="w-3 h-3" />
+                                              Open in Jobs
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    }
+
                                     if (ev.type === 'proposal') {
                                       return (
-                                        <div key={`cal-event-prop-${ev.id || 'ev'}-${evIdx}`} className={`p-4 border rounded-xl space-y-2.5 transition-all shadow ${
-                                          ev.status === 'accepted' ? 'bg-emerald-950/20 border-emerald-500/30' : 
-                                          ev.status === 'declined' ? 'bg-red-950/20 border-red-500/30' : 'bg-amber-950/20 border-amber-500/30'
-                                        }`}>
-                                          <div className="flex flex-col items-center justify-center gap-2 text-center w-full">
-                                            <div className="space-y-1 flex flex-col items-center justify-center text-center">
-                                              <span className={`text-[9.5px] font-mono font-black uppercase px-2 py-0.5 rounded block w-max ${
-                                                ev.status === 'accepted' ? 'text-emerald-400 bg-emerald-950/60' :
-                                                ev.status === 'declined' ? 'text-red-400 bg-red-950/60' : 'text-amber-400 bg-amber-950/60'
-                                              }`}>
-                                                [{ev.status?.toUpperCase()}] ENQUIRY
+                                        <div
+                                          key={`cal-event-prop-${ev.id || 'ev'}-${evIdx}`}
+                                          className={`p-3 sm:p-4 border rounded-xl space-y-2.5 transition-all text-left ${
+                                            ev.status === 'accepted'
+                                              ? 'bg-emerald-950/20 border-emerald-500/30'
+                                              : ev.status === 'declined'
+                                              ? 'bg-red-950/20 border-red-500/30'
+                                              : 'bg-amber-950/20 border-amber-500/30'
+                                          }`}
+                                        >
+                                          <div className="flex items-start justify-between gap-2 w-full">
+                                            <div className="space-y-1 min-w-0">
+                                              <span
+                                                className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded inline-block ${
+                                                  ev.status === 'accepted'
+                                                    ? 'text-emerald-400 bg-emerald-950/60'
+                                                    : ev.status === 'declined'
+                                                    ? 'text-red-400 bg-red-950/60'
+                                                    : 'text-amber-300 bg-amber-950/60'
+                                                }`}
+                                              >
+                                                {ev.status?.toUpperCase()} ENQUIRY
                                               </span>
-                                              <h4 className="text-xs font-black text-white font-mono uppercase tracking-wide mt-1 text-center">
+                                              <h4 className="text-xs font-black text-white font-mono uppercase tracking-wide">
                                                 {ev.name}
                                               </h4>
                                             </div>
-                                            <span className="text-xs font-bold font-mono text-emerald-400 text-center">{ev.fee}</span>
+                                            <span className="text-xs font-bold font-mono text-emerald-400 tabular-nums shrink-0">
+                                              {ev.fee}
+                                            </span>
                                           </div>
-                                          <p className="text-[10.5px] text-zinc-400 font-sans leading-relaxed text-center">
+                                          <p className="text-[11px] text-zinc-400 font-sans leading-relaxed">
                                             {ev.description}
                                           </p>
-                                          
+
                                           {/* Accept/Decline action buttons directly inside the calendar */}
                                           {ev.status === 'pending' && (
-                                            <div className="flex gap-2 pt-1 justify-center items-center w-full">
+                                            <div className="flex flex-wrap gap-2 pt-1 items-center w-full">
                                               <button
+                                                type="button"
                                                 onClick={() => handleProposalStatus(ev.id, 'accepted')}
-                                                className="bg-emerald-900/30 hover:bg-[#00ffcc] text-emerald-400 hover:text-black border border-emerald-500/30 hover:border-emerald-400 text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1 active:scale-95"
+                                                className="bg-emerald-900/30 hover:bg-emerald-500 text-emerald-300 hover:text-black border border-emerald-500/35 hover:border-emerald-400 text-[9.5px] font-mono font-black uppercase tracking-wider px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1 active:scale-95"
                                               >
                                                 <Check className="w-3 h-3" />
                                                 Accept Offer
                                               </button>
                                               <button
+                                                type="button"
                                                 onClick={() => handleProposalStatus(ev.id, 'declined')}
-                                                className="bg-zinc-900 hover:bg-red-955 border border-zinc-800 text-zinc-550 hover:text-red-400 text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-1 rounded cursor-pointer transition-colors"
+                                                className="bg-zinc-900 hover:bg-red-950 border border-zinc-800 text-zinc-400 hover:text-red-400 text-[9.5px] font-mono font-black uppercase tracking-wider px-3 py-1.5 rounded-lg cursor-pointer transition-colors flex items-center gap-1"
                                               >
                                                 <X className="w-3 h-3" />
                                                 Decline
@@ -4668,95 +5427,183 @@ export default function CreativeDashboardViewV2({
                                           )}
                                         </div>
                                       );
-                                    } else {
-                                      // Blocked date
-                                      return (
-                                        <div key={`cal-event-block-${ev.id || 'ev'}-${evIdx}`} className="p-4 bg-sky-950/10 border border-sky-500/20 rounded-xl space-y-2 text-center flex flex-col items-center justify-center w-full">
-                                          <div className="flex flex-col items-center justify-center gap-2 w-full">
-                                            <div className="flex flex-col items-center justify-center text-center">
-                                              <span className="text-[9.5px] font-mono font-bold text-sky-450 bg-sky-950/50 border border-sky-500/25 px-2 py-0.5 rounded tracking-wide uppercase">
-                                                ⛔ DATE RESTRICTED
-                                              </span>
-                                              <h4 className="text-xs font-black text-white font-mono uppercase tracking-wide mt-1.5 text-center">
-                                                {ev.name}
-                                              </h4>
-                                            </div>
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                const iso = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
-                                                const updatedBlocks = manualBlockedDates.filter(b => b.dateStr !== iso);
-                                                setManualBlockedDates(updatedBlocks);
-                                                handleSaveProfile({ blocked_dates: updatedBlocks });
-                                                triggerNotification('✓ Availability blockout removed and synced to Supabase.');
-                                              }}
-                                              className="text-zinc-650 hover:text-red-400 p-1 rounded-lg hover:bg-red-955 cursor-pointer transition-colors"
-                                              title="Remove date blockout"
-                                            >
-                                              <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
-                                          </div>
-                                          <p className="text-[10.5px] text-zinc-400 font-sans leading-relaxed italic border-t border-sky-500/10 pt-2 text-center w-full">
-                                            "{ev.description}"
-                                          </p>
-                                        </div>
-                                      );
                                     }
+
+                                    return (
+                                      <div
+                                        key={`cal-event-block-${ev.id || 'ev'}-${evIdx}`}
+                                        className="p-3 sm:p-4 bg-sky-950/15 border border-sky-500/25 rounded-xl space-y-2 text-left w-full"
+                                      >
+                                        <div className="flex items-start justify-between gap-2 w-full">
+                                          <div className="space-y-1 min-w-0">
+                                            <span className="text-[9px] font-mono font-bold text-sky-300 bg-sky-950/60 border border-sky-500/30 px-2 py-0.5 rounded tracking-wide uppercase inline-block">
+                                              Date Locked
+                                            </span>
+                                            <h4 className="text-xs font-black text-white font-mono uppercase tracking-wide">
+                                              {ev.name}
+                                            </h4>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const iso = formatLocalDateIso(calendarSelectedDate);
+                                              const updatedBlocks = manualBlockedDates.filter((b) => b.dateStr !== iso);
+                                              setManualBlockedDates(updatedBlocks);
+                                              handleSaveProfile({ blocked_dates: updatedBlocks });
+                                              triggerNotification('✓ Availability blockout removed and synced to Supabase.');
+                                            }}
+                                            className="text-zinc-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-red-950/60 cursor-pointer transition-colors shrink-0"
+                                            title="Remove date blockout"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                        {ev.description && (
+                                          <p className="text-[11px] text-zinc-400 font-sans leading-relaxed border-t border-sky-500/15 pt-1.5">
+                                            {ev.description}
+                                          </p>
+                                        )}
+                                      </div>
+                                    );
                                   });
                                 })()}
                               </div>
                             </div>
 
-                            {/* Form to insert manual blockout if the day doesn't already have one */}
-                            {getDayEvents(calendarSelectedDate).filter(ev => ev.type === 'blocked').length === 0 && (
-                              <div className="border-t border-zinc-900 pt-3.5 space-y-3 font-mono text-center flex flex-col items-center w-full">
-                                <span className="text-[9.5px] text-zinc-500 uppercase tracking-widest font-black block text-center">🚫 Place Availability Lock</span>
-                                <div className="space-y-2 text-xs w-full flex flex-col items-center justify-center">
-                                  <div className="grid grid-cols-1 gap-2 w-full max-w-sm">
-                                    <input
-                                      type="text"
-                                      placeholder="Label (e.g. Studio Session)"
-                                      value={newBlockoutLabel}
-                                      onChange={(e) => setNewBlockoutLabel(e.target.value)}
-                                      className="w-full bg-zinc-950/90 border border-zinc-900 hover:border-zinc-850 rounded-lg p-2 text-[10.5px] text-white focus:outline-none focus:border-emerald-500 text-center"
-                                    />
+                            {/* Reordered full-width Place Availability Lock form: Presets -> Label -> Details/Reason -> Optional End Date -> Lockout button */}
+                            {getDayEvents(calendarSelectedDate).filter((ev) => ev.type === 'blocked').length === 0 && (() => {
+                              const selectedIso = formatLocalDateIso(calendarSelectedDate);
+                              const plannedDates = expandDateRangeIso(selectedIso, newBlockoutEndDate);
+                              const dayCount = plannedDates.length;
+                              const lockPresets = ['Studio Day', 'Booked Offline', 'Unavailable'];
+
+                              return (
+                                <div className="border-t border-zinc-900 pt-3.5 space-y-3 font-mono text-left w-full">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] text-zinc-300 uppercase tracking-widest font-black flex items-center gap-1.5">
+                                      <Lock className="w-3 h-3 text-pink-400" />
+                                      Place Availability Lock
+                                    </span>
+                                    <span className="text-[9.5px] text-zinc-500 tabular-nums">
+                                      {selectedIso}
+                                    </span>
+                                  </div>
+
+                                  {/* Quick one-tap preset chips */}
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {lockPresets.map((preset) => {
+                                      const isSelectedPreset = newBlockoutLabel.trim().toLowerCase() === preset.toLowerCase();
+                                      return (
+                                        <button
+                                          key={preset}
+                                          type="button"
+                                          onClick={() => setNewBlockoutLabel(preset)}
+                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider border transition-all cursor-pointer active:scale-95 ${
+                                            isSelectedPreset
+                                              ? 'bg-pink-950/60 border-pink-500/70 text-pink-200 shadow-[0_0_10px_rgba(236,72,153,0.2)]'
+                                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white hover:border-pink-500/40'
+                                          }`}
+                                        >
+                                          {preset}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+
+                                  {/* Full-width natural order: Label -> Details/Reason -> Optional End Date -> Submit */}
+                                  <div className="space-y-2.5 w-full">
+                                    <div className="space-y-1">
+                                      <label className="text-[9.5px] text-zinc-400 uppercase tracking-wider font-bold block">
+                                        Label *
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="e.g. Studio Day, Booked Offline, Out of Town"
+                                        value={newBlockoutLabel}
+                                        onChange={(e) => setNewBlockoutLabel(e.target.value)}
+                                        className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-pink-500 transition-colors"
+                                      />
+                                    </div>
+
+                                    <div className="space-y-1">
+                                      <label className="text-[9.5px] text-zinc-400 uppercase tracking-wider font-bold block">
+                                        Details / Reason <span className="text-zinc-600 font-normal">(Optional)</span>
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="Brief blockout notes or studio details..."
+                                        value={newBlockoutReason}
+                                        onChange={(e) => setNewBlockoutReason(e.target.value)}
+                                        className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-pink-500 transition-colors"
+                                      />
+                                    </div>
+
+                                    <div className="space-y-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <label className="text-[9.5px] text-zinc-400 uppercase tracking-wider font-bold block">
+                                          End Date <span className="text-zinc-600 font-normal">(Optional multi-day lock)</span>
+                                        </label>
+                                        {newBlockoutEndDate && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setNewBlockoutEndDate('')}
+                                            className="text-[9.5px] text-pink-400 hover:text-pink-300 uppercase font-bold cursor-pointer"
+                                          >
+                                            Clear
+                                          </button>
+                                        )}
+                                      </div>
+                                      <input
+                                        type="date"
+                                        min={selectedIso}
+                                        value={newBlockoutEndDate}
+                                        onChange={(e) => setNewBlockoutEndDate(e.target.value)}
+                                        className="w-full bg-zinc-950 border border-zinc-800 hover:border-zinc-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-pink-500 transition-colors [color-scheme:dark]"
+                                      />
+                                      {dayCount > 1 && (
+                                        <p className="text-[10px] text-pink-300 font-mono">
+                                          Will lock {dayCount} days ({selectedIso} → {plannedDates[plannedDates.length - 1]})
+                                        </p>
+                                      )}
+                                    </div>
+
                                     <button
                                       type="button"
                                       disabled={!newBlockoutLabel.trim()}
                                       onClick={() => {
-                                        const iso = `${calendarSelectedDate.getFullYear()}-${String(calendarSelectedDate.getMonth() + 1).padStart(2, '0')}-${String(calendarSelectedDate.getDate()).padStart(2, '0')}`;
-                                        const newBlock = {
-                                          dateStr: iso,
-                                          reason: newBlockoutReason || 'Unavailable',
-                                          label: newBlockoutLabel.trim()
-                                        };
-                                        const updatedBlocks = [...manualBlockedDates, newBlock];
+                                        const datesToLock = expandDateRangeIso(selectedIso, newBlockoutEndDate);
+                                        const label = newBlockoutLabel.trim();
+                                        const reason = newBlockoutReason.trim() || 'Unavailable';
+                                        const lockSet = new Set(datesToLock);
+                                        const remaining = manualBlockedDates.filter((b) => !lockSet.has(b.dateStr));
+                                        const added = datesToLock.map((dateStr) => ({ dateStr, reason, label }));
+                                        const updatedBlocks = [...remaining, ...added].sort((a, b) =>
+                                          a.dateStr.localeCompare(b.dateStr)
+                                        );
                                         setManualBlockedDates(updatedBlocks);
                                         handleSaveProfile({ blocked_dates: updatedBlocks });
                                         setNewBlockoutLabel('');
                                         setNewBlockoutReason('');
-                                        triggerNotification('✓ Availability lock saved and synced to Supabase.');
+                                        setNewBlockoutEndDate('');
+                                        triggerNotification(
+                                          datesToLock.length > 1
+                                            ? `✓ Locked ${datesToLock.length} dates (${selectedIso} → ${datesToLock[datesToLock.length - 1]}) and synced.`
+                                            : '✓ Availability lock saved and synced to Supabase.'
+                                        );
                                       }}
-                                      className={`py-2 rounded-lg text-[9.5px] font-black uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer transition-all ${
-                                        newBlockoutLabel.trim() 
-                                          ? 'bg-sky-900/30 border border-sky-500/40 text-sky-400 hover:bg-[#0ea5e9]/20 hover:text-white' 
-                                          : 'bg-zinc-950 text-zinc-650 border border-zinc-900 cursor-not-allowed'
+                                      className={`w-full py-2.5 rounded-xl text-[10.5px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                                        newBlockoutLabel.trim()
+                                          ? 'bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 border border-pink-400/40 text-white cursor-pointer shadow-[0_0_16px_rgba(236,72,153,0.28)] active:scale-[0.99]'
+                                          : 'bg-zinc-950 text-zinc-600 border border-zinc-900 cursor-not-allowed'
                                       }`}
                                     >
-                                      <Lock className="w-3 h-3" />
-                                      Lockout Date
+                                      <Lock className="w-3.5 h-3.5" />
+                                      {dayCount > 1 ? `Lockout ${dayCount} Days` : 'Lockout Date'}
                                     </button>
                                   </div>
-                                  <input
-                                    type="text"
-                                    placeholder="Brief blockout details / reason..."
-                                    value={newBlockoutReason}
-                                    onChange={(e) => setNewBlockoutReason(e.target.value)}
-                                    className="w-full bg-zinc-950/90 border border-zinc-900 hover:border-zinc-850 rounded-lg p-2 text-[10.5px] text-white focus:outline-none focus:border-emerald-500 text-center"
-                                  />
                                 </div>
-                              </div>
-                            )}
+                              );
+                            })()}
                           </div>
                         </motion.div>
                       )}
@@ -4766,24 +5613,36 @@ export default function CreativeDashboardViewV2({
               </div>
               )}
 
-              {/* DIRECT INCOMING BAND BOOKINGS + PROPOSALS OFFER CARDS + COGNITIVE EXPLANATORY COLLAPSED BAND MATRIC SECURITY SETUP */}
+              {/* DIRECT INCOMING BAND BOOKINGS + PROPOSALS OFFER CARDS */}
               <motion.div
                 initial={{ opacity: 0, y: 5 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -5 }}
-                className="space-y-4.5"
+                className="space-y-3.5 sm:space-y-4"
               >
-                <div 
-                  style={{ borderColor: '#04ea5d', borderWidth: '1px' }}
-                  className="bg-gradient-to-r from-[#0a181b] via-[#0b0c10] to-[#07080a] border rounded-2xl p-4.5 space-y-2 relative overflow-hidden flex flex-col items-center justify-center text-center"
-                >
-                  <div className="absolute top-0 right-0 w-[100px] h-[100px] rounded-full bg-teal-500/5 blur-2xl pointer-events-none" />
-                  <h2 className="text-sm font-black uppercase tracking-wider font-mono text-white flex items-center justify-center gap-2 relative z-10">
-                    <MessageSquare className="text-[#00ffcc] w-4 h-4" />
-                    DIRECT INCOMING BAND BOOKINGS
-                  </h2>
-                  <p className="text-[11.5px] text-zinc-400 relative z-10 leading-relaxed max-w-xl">
-                    These are direct incoming request proposals matching your base location and day-rate targets. Respond to seal active agreements.
+                <div className="bg-[#090a0f] border border-zinc-800/90 rounded-2xl p-3.5 sm:p-5 space-y-2.5 relative overflow-hidden text-left">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider font-mono text-white flex items-center gap-2 leading-snug">
+                      <MessageSquare className="text-pink-400 w-4 h-4 shrink-0" />
+                      <span>DIRECT INCOMING BAND BOOKINGS</span>
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleCopyBookingLink}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-pink-950/45 hover:bg-pink-600 border border-pink-500/40 text-pink-200 hover:text-white text-[9.5px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Copy Booking Link
+                      </button>
+                      <span className="inline-flex items-center gap-1.5 text-[9.5px] font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-300">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        {proposals.length} {proposals.length === 1 ? 'Enquiry' : 'Enquiries'}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[11.5px] text-zinc-400 leading-relaxed font-sans max-w-2xl">
+                    Direct booking requests and proposals matched to your discipline and rate targets. Review, quote, or accept agreements with payout protection.
                   </p>
                 </div>
 
@@ -4792,17 +5651,15 @@ export default function CreativeDashboardViewV2({
                   {proposals.map((prop, idx) => {
                     const isExpanded = !!expandedProposals[prop.id];
                     return (
-                      <div key={`${prop.id}-${idx}`} className="bg-gradient-to-br from-[#0c181f] via-[#070d10] to-[#050608] border border-sky-500/25 hover:border-sky-400/50 rounded-2xl shadow-[0_4px_25px_rgba(14,165,233,0.05)] transition-all duration-300 relative overflow-hidden flex flex-col">
-                        <div className="absolute -top-12 -left-12 w-24 h-24 rounded-full bg-sky-500/5 blur-2xl pointer-events-none" />
-                        
+                      <div key={`${prop.id}-${idx}`} className="bg-[#090a0f] border border-zinc-800 hover:border-pink-500/45 rounded-2xl transition-all duration-300 relative overflow-hidden flex flex-col">
                         {/* COLLAPSIBLE HEADER (Always visible) */}
                         <div 
                           onClick={() => toggleProposalExpand(prop.id)}
-                          className="p-5 flex flex-col sm:flex-row items-center justify-between gap-4 cursor-pointer hover:bg-white/5 transition-colors select-none relative z-10 w-full"
+                          className="p-3.5 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] transition-colors select-none relative z-10 w-full"
                         >
-                          <div className="flex flex-col items-center sm:items-start text-center sm:text-left gap-1.5">
-                            <div className="flex items-center gap-2 flex-wrap justify-center sm:justify-start">
-                              <span className="text-[9.5px] font-mono font-bold uppercase bg-sky-600/10 text-sky-400 border border-sky-500/20 px-2.5 py-0.5 rounded">
+                          <div className="flex flex-col items-start text-left gap-1.5 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[9.5px] font-mono font-bold uppercase bg-pink-950/40 text-pink-300 border border-pink-500/30 px-2.5 py-0.5 rounded">
                                 {prop.projectType}
                               </span>
                               <span className={`text-[9.5px] font-mono font-bold uppercase px-2 py-0.5 rounded ${
@@ -4812,19 +5669,19 @@ export default function CreativeDashboardViewV2({
                                 {prop.status}
                               </span>
                             </div>
-                            <h3 className="text-xs sm:text-sm font-black text-white uppercase font-mono mt-1 tracking-wide">
+                            <h3 className="text-xs sm:text-sm font-black text-white uppercase font-mono mt-0.5 tracking-wide">
                               Enquiry from {prop.bandName}
                             </h3>
                           </div>
 
-                          <div className="flex items-center gap-4">
-                            <div className="text-center sm:text-right">
-                              <span className="text-sm font-mono font-black text-emerald-400 block tracking-wide">{prop.proposedFee}</span>
-                              <span className="text-[9px] font-mono text-zinc-550 block font-bold">Required: {prop.deadline}</span>
+                          <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto pt-2 sm:pt-0 border-t border-zinc-900 sm:border-0">
+                            <div className="text-left sm:text-right">
+                              <span className="text-sm font-mono font-black text-emerald-400 block tracking-wide tabular-nums">{prop.proposedFee}</span>
+                              <span className="text-[9px] font-mono text-zinc-500 block font-bold">Required: {prop.deadline}</span>
                             </div>
                             
-                            <div className="text-zinc-400 p-1.5 rounded-lg border border-zinc-900 bg-zinc-950 hover:text-white transition-colors">
-                              {isExpanded ? <ChevronUp className="w-4.5 h-4.5" /> : <ChevronDown className="w-4.5 h-4.5" />}
+                            <div className="text-zinc-400 p-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:text-white transition-colors shrink-0">
+                              {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                             </div>
                           </div>
                         </div>
@@ -4838,7 +5695,7 @@ export default function CreativeDashboardViewV2({
                               exit={{ height: 0, opacity: 0 }}
                               className="overflow-hidden border-t border-zinc-900/60"
                             >
-                              <div className="p-5 space-y-4 flex flex-col items-center justify-center text-center">
+                              <div className="p-3.5 sm:p-5 space-y-4 flex flex-col items-center justify-center text-center">
                                 <p className="text-xs text-zinc-400 leading-relaxed font-sans relative z-10 text-center w-full max-w-lg mx-auto">
                                   {prop.description}
                                 </p>
@@ -4863,6 +5720,9 @@ export default function CreativeDashboardViewV2({
                                           setQuoteModalTarget({
                                             mode: 'proposal',
                                             clientName: prop.bandName,
+                                            peerId: prop.clientId || undefined,
+                                            recipientWorkspaceType: prop.bandId ? 'band' : 'personal',
+                                            recipientEntityId: prop.bandId || prop.clientId || undefined,
                                             proposalId: prop.id,
                                             initialScope: prop.projectType,
                                             initialDeliverables: prop.description,
@@ -4897,13 +5757,14 @@ export default function CreativeDashboardViewV2({
                                   )}
                                 </div>
 
-                                {/* Attached Actionable Custom Quote Card (if sent for this enquiry) */}
+                                {/* Attached Custom Quote Card (read-only creative status; funded only via real Stripe payment) */}
                                 {proposalQuotes[prop.id] && (
                                   <div className="w-full flex justify-center pt-2">
                                     <QuoteMessageCard
                                       quote={proposalQuotes[prop.id]}
                                       isAccepted={prop.status === 'accepted'}
-                                      onAcceptAndFund={handleAcceptAndFundQuote}
+                                      isFunded={isProposalEscrowFunded(prop)}
+                                      viewerRole="creative"
                                     />
                                   </div>
                                 )}
@@ -4942,33 +5803,61 @@ export default function CreativeDashboardViewV2({
                                       </div>
                                     ) : (
                                       <div className="space-y-6">
-                                        {/* Upwork Milestones Schedule */}
-                                        <div className="space-y-2 font-mono text-center flex flex-col items-center">
-                                          <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-black block">📍 Smart Milestones Schedule</span>
-                                          <div className="w-full max-w-md flex items-center justify-between bg-zinc-950 border border-emerald-900/40 p-2.5 rounded-lg text-[10px]">
-                                            <div className="flex items-center gap-2">
-                                              <div className="w-4 h-4 rounded-full bg-emerald-500/20 border border-emerald-500/50 flex items-center justify-center shrink-0">
-                                                <Check className="w-2.5 h-2.5 text-emerald-400" />
-                                              </div>
-                                              <span className="text-zinc-300">Phase 1: Concept & Setup</span>
+                                        {/* Real Stripe Escrow & Contract Milestones Status */}
+                                        {(() => {
+                                          const funded = isProposalEscrowFunded(prop);
+                                          const fundedAmt = Number(prop.payoutFundedAmount || 0);
+                                          const realMilestones =
+                                            prop.useMilestones && Array.isArray(prop.milestones) && prop.milestones.length > 0
+                                              ? prop.milestones
+                                              : null;
+                                          return (
+                                            <div className="space-y-2 font-mono text-center flex flex-col items-center">
+                                              <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-black block">
+                                                {realMilestones ? '📍 Contract Milestones' : '🔒 Stripe Escrow Funding Status'}
+                                              </span>
+                                              {realMilestones ? (
+                                                realMilestones.map((ms, mIdx) => {
+                                                  const msAmount = Number(ms.amount ?? ms.fee ?? 0);
+                                                  const msPaid = Boolean(ms.paid || ms.status === 'paid' || ms.status === 'released');
+                                                  const msFunded = Boolean(msPaid || ms.funded || ms.status === 'funded' || funded);
+                                                  return (
+                                                    <div
+                                                      key={ms.id || `ms-${mIdx}`}
+                                                      className={`w-full max-w-md flex items-center justify-between bg-zinc-950 border p-2.5 rounded-lg text-[10px] ${
+                                                        msFunded ? 'border-emerald-900/40' : 'border-zinc-800'
+                                                      }`}
+                                                    >
+                                                      <span className="text-zinc-200 truncate pr-2">
+                                                        {ms.title || ms.name || `Milestone ${mIdx + 1}`}
+                                                      </span>
+                                                      <span className={msFunded ? 'text-emerald-400 font-bold shrink-0' : 'text-amber-400 font-bold shrink-0'}>
+                                                        {formatCurrency(msAmount, creativeCurrency)} ({msPaid ? 'Paid' : msFunded ? 'Funded' : 'Unfunded'})
+                                                      </span>
+                                                    </div>
+                                                  );
+                                                })
+                                              ) : (
+                                                <div
+                                                  className={`w-full max-w-md flex items-center justify-between bg-zinc-950 border p-2.5 rounded-lg text-[10px] ${
+                                                    funded ? 'border-emerald-900/40' : 'border-amber-500/30'
+                                                  }`}
+                                                >
+                                                  <span className="text-zinc-300">
+                                                    {funded ? 'Stripe Escrow Confirmed' : 'Awaiting Client Stripe Funding'}
+                                                  </span>
+                                                  <span className={funded ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                                                    {funded
+                                                      ? fundedAmt > 0
+                                                        ? `${formatCurrency(fundedAmt, creativeCurrency)} Funded`
+                                                        : 'Funded via Stripe'
+                                                      : '$0.00 Funded'}
+                                                  </span>
+                                                </div>
+                                              )}
                                             </div>
-                                            <span className="text-emerald-400 font-bold">{formatCurrency(100, creativeCurrency)} (Funded)</span>
-                                          </div>
-                                          <div className="w-full max-w-md flex items-center justify-between bg-zinc-950 border border-violet-500/30 shadow-[0_0_10px_rgba(139,92,246,0.1)] p-2.5 rounded-lg text-[10px]">
-                                            <div className="flex items-center gap-2">
-                                              <div className="w-4 h-4 rounded-full bg-violet-500/20 border border-violet-500/50 flex items-center justify-center animate-pulse shrink-0">
-                                                <div className="w-1.5 h-1.5 rounded-full bg-violet-400" />
-                                              </div>
-                                              <span className="text-white font-bold">Phase 2: Final Delivery</span>
-                                            </div>
-                                            <span className="text-violet-400 font-bold">
-                                              {(() => {
-                                                const cleanFee = parseFloat(prop.proposedFee.replace(/[^0-9.]/g, '')) || 250;
-                                                return formatCurrency(cleanFee > 100 ? cleanFee - 100 : cleanFee, creativeCurrency);
-                                              })()} (Protected Payout)
-                                            </span>
-                                          </div>
-                                        </div>
+                                          );
+                                        })()}
 
                                         {/* Client Proofing, Revision Rounds & Final Master Approval Gate */}
                                         <ContractProofingPanel
@@ -4978,6 +5867,9 @@ export default function CreativeDashboardViewV2({
                                           userId={userProfile?.id || 'creative'}
                                           workflow={contractWorkflows[prop.id] || DEFAULT_CONTRACT_WORKFLOW}
                                           isEscrowReleased={false}
+                                          isEscrowFunded={isProposalEscrowFunded(prop)}
+                                          viewerRole="creative"
+                                          canReleaseEscrow={canCurrentUserReleaseProposal(prop)}
                                           onUpdateWorkflow={(nextWf) => handleUpdateContractWorkflow(prop.id, nextWf)}
                                           onTriggerEscrowRelease={() => setActiveReceiptProposal(prop)}
                                           onPublishToPortfolio={(prefill) => setEmbargoModalTarget(prefill)}
@@ -4996,12 +5888,12 @@ export default function CreativeDashboardViewV2({
                                         <div className="border-t border-zinc-900/90 pt-5 mt-5 space-y-4 w-full">
                                           <div className="text-center font-mono">
                                             <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-black block">📁 Deliverables Verification & Pipeline</span>
-                                            <p className="text-[9px] text-zinc-650 mt-0.5">Fulfill verification checklists below to authorize final contract release</p>
+                                            <p className="text-[9px] text-zinc-500 mt-0.5">Fulfill verification checklists below to authorize final contract release</p>
                                           </div>
 
                                           <div className="p-3 bg-zinc-950 border border-zinc-900 flex justify-center gap-2 items-center text-[10px] font-mono text-center max-w-md w-full mx-auto rounded-lg">
                                             <span className="text-zinc-500 uppercase">RUNNING WORKSPACE PIPELINE:</span>
-                                            <span className="text-violet-400 font-bold uppercase">[ PRO WORKSTATION ]</span>
+                                            <span className="text-fuchsia-400 font-bold uppercase">[ PRO WORKSTATION ]</span>
                                           </div>
                                           <CreativeWorkspaceProtocols
                                             workerCategory={creativeCategoryToProtocolKind(primaryCategory)}
@@ -5011,8 +5903,16 @@ export default function CreativeDashboardViewV2({
                                             isEditableByBand={false}
                                             onSubmitVerification={async () => {
                                               const wf = contractWorkflows[prop.id];
-                                              if (wf && wf.proofs.length > 0 && !wf.finalApproved) {
-                                                safeTriggerNotification('⚠️ Approve the Final Master proof above before authorizing escrow payout release.');
+                                              if (!isProposalEscrowFunded(prop)) {
+                                                safeTriggerNotification('⚠️ Awaiting client Stripe funding before escrow payout can be released.');
+                                                return;
+                                              }
+                                              if (!wf?.finalApproved) {
+                                                safeTriggerNotification('✓ Deliverables checklist verified — awaiting hiring client Final Master approval before payout release.');
+                                                return;
+                                              }
+                                              if (!canCurrentUserReleaseProposal(prop)) {
+                                                safeTriggerNotification('✓ Deliverables verified — only the hiring client/payer can authorize final Stripe payout release.');
                                                 return;
                                               }
                                               setActiveReceiptProposal(prop);
@@ -5032,9 +5932,34 @@ export default function CreativeDashboardViewV2({
                   })}
 
                   {proposals.length === 0 && (
-                    <div className="p-10 text-center bg-[#07080a] border border-dashed border-zinc-850 rounded-xl space-y-1.5">
-                      <p className="text-xs font-mono text-zinc-400 font-bold uppercase tracking-wider">No incoming booking enquiries yet.</p>
-                      <p className="text-[11px] text-zinc-600 font-sans">Direct booking offers sent to your Creative profile will appear here for review and escrow protection.</p>
+                    <div className="p-4 sm:p-7 text-center bg-[#090a0f] border border-dashed border-zinc-800 rounded-2xl space-y-4">
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-mono text-white font-black uppercase tracking-wider">No incoming booking enquiries yet.</p>
+                        <p className="text-[11px] text-zinc-400 font-sans max-w-md mx-auto leading-relaxed">
+                          Direct booking offers sent to your Creative profile will appear here for review and payout protection.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleCopyBookingLink}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white text-[10px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_14px_rgba(236,72,153,0.32)] active:scale-95"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          Copy Booking Link
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubTab('');
+                            setActiveTab('PACKAGES');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-pink-500/45 text-zinc-200 hover:text-white text-[10px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95"
+                        >
+                          <Package className="w-3.5 h-3.5 text-pink-400" />
+                          Manage Packages
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -5044,15 +5969,17 @@ export default function CreativeDashboardViewV2({
 
           {/* TEAMS TAB RENDERING */}
           {activeTab === 'TEAMS' && (
-            <div className="space-y-6 max-w-5xl mx-auto animate-fade-in w-full pb-6 px-4">
-              <div className="bg-gradient-to-r from-fuchsia-950/20 to-zinc-950 border border-fuchsia-500/20 rounded-2xl p-6 space-y-2">
-                <h2 className="text-xl font-black font-mono text-white flex items-center gap-2 uppercase tracking-wide">
-                  <Users className="text-fuchsia-400 w-5 h-5" />
-                  Alliances & Collaborative Teams
-                </h2>
-                <p className="text-xs text-zinc-400 leading-relaxed font-sans">
-                  Form collaborative alliances with other specialist creatives. Partner with vector illustrators, color separators, layout technicians, or mastering engineers to execute complex project packages together.
-                </p>
+            <div className="space-y-3 sm:space-y-4 max-w-5xl mx-auto animate-fade-in w-full pb-6 px-0 sm:px-3">
+              <div className="bg-[#090a0f] border border-pink-500/25 rounded-2xl px-3.5 py-2.5 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-4">
+                <div className="min-w-0 space-y-0.5">
+                  <h2 className="text-xs sm:text-sm font-black font-mono text-white flex items-center gap-2 uppercase tracking-wider">
+                    <Users className="text-pink-400 w-4 h-4 shrink-0" />
+                    <span>ALLIANCES &amp; COLLABORATIVE TEAMS</span>
+                  </h2>
+                  <p className="text-[11px] text-zinc-400 leading-snug font-sans">
+                    Partner with illustrators, engineers, or layout techs to split payouts and deliver together.
+                  </p>
+                </div>
               </div>
 
               <div className="w-full">
@@ -5061,6 +5988,25 @@ export default function CreativeDashboardViewV2({
                   triggerNotification={safeTriggerNotification}
                   addLog={addLog}
                   viewMode={creativeViewMode}
+                  currency={creativeCurrency}
+                  activeJobs={[
+                    ...activeAcceptedProjects.map((prop) => ({
+                      id: prop.id,
+                      source: 'proposal' as const,
+                      title: prop.projectType,
+                      clientName: prop.bandName,
+                      budget: parseBudgetAmount(prop.proposedFee),
+                      dueDate: contractWorkflows[prop.id]?.dueDate || prop.deadline,
+                    })),
+                    ...activeCustomJobs.map((job) => ({
+                      id: job.id,
+                      source: 'custom' as const,
+                      title: job.projectTitle,
+                      clientName: job.clientName,
+                      budget: Number(job.fee || 0),
+                      dueDate: job.dueDate,
+                    })),
+                  ]}
                 />
               </div>
             </div>
@@ -5074,8 +6020,6 @@ export default function CreativeDashboardViewV2({
                 setUserProfile={setUserProfile} 
                 activeClearanceLevel={5} 
                 showLocalToast={safeTriggerNotification} 
-                setLabelOAuthProcessor={() => {}}
-                setLabelOAuthStep={() => {}}
                 onLogout={onLogout}
                 initialSubTab={subTab}
               />
@@ -5085,7 +6029,7 @@ export default function CreativeDashboardViewV2({
           {/* QUICK PITCH APPLICATION MODAL OVERLAY */}
           <AnimatePresence>
             {applyingGig && (
-              <div className="fixed inset-0 z-[105] flex items-center justify-center p-4">
+              <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
                 <motion.div 
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -5103,8 +6047,8 @@ export default function CreativeDashboardViewV2({
                   {/* Header */}
                   <div className="px-5 py-4 border-b border-zinc-900 bg-black flex justify-between items-center">
                     <span className="text-xs font-black text-fuchsia-400 uppercase tracking-widest flex items-center gap-2">
-                      <Zap className="w-4 h-4 text-fuchsia-400 animate-pulse" />
-                      Select Pitch Template & Dispatch
+                      <Zap className="w-4 h-4 text-fuchsia-400" />
+                      Select Pitch Template &amp; Dispatch
                     </span>
                     <button 
                       onClick={() => setApplyingGig(null)}
@@ -5167,10 +6111,10 @@ export default function CreativeDashboardViewV2({
                         rows={4}
                         value={customPitchLetter}
                         onChange={(e) => setCustomPitchLetter(e.target.value)}
-                        className="w-full bg-black border border-zinc-900 rounded-xl p-3 text-xs text-zinc-350 focus:outline-none focus:border-fuchsia-500 leading-relaxed font-mono"
+                        className="w-full bg-black border border-zinc-900 rounded-xl p-3 text-xs text-zinc-200 focus:outline-none focus:border-fuchsia-500 leading-relaxed font-mono"
                         placeholder="Provide customized pitch details here..."
                       />
-                      <p className="text-[9px] text-zinc-550 leading-relaxed font-sans">
+                      <p className="text-[9px] text-zinc-500 leading-relaxed font-sans">
                         This pitch gets attached to your candidate profile of skills, verified portfolio work-samples, and active dry-hire gear specs when transmitted.
                       </p>
                     </div>
@@ -5202,7 +6146,7 @@ export default function CreativeDashboardViewV2({
           {/* EDIT PROFILE MODAL (REDEFINE PROFILE SPECS) */}
           <AnimatePresence>
             {isEditingProfile && (
-              <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+              <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
                 <motion.div 
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -5251,7 +6195,7 @@ export default function CreativeDashboardViewV2({
                             className={`py-2 px-2 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all border text-center cursor-pointer ${
                               normalizedPrimaryCategory === cat.id 
                                 ? 'bg-fuchsia-950/30 border-fuchsia-500 text-white shadow shadow-fuchsia-500/20'
-                                : 'bg-zinc-950 border-zinc-900 text-zinc-500 hover:text-zinc-350'
+                                : 'bg-zinc-950 border-zinc-900 text-zinc-500 hover:text-zinc-300'
                             }`}
                           >
                             {cat.label}
@@ -5262,7 +6206,7 @@ export default function CreativeDashboardViewV2({
 
                     {/* 1b. Secondary Specialty Switcher */}
                     <div className="space-y-1.5 border-t border-zinc-900 pt-2.5">
-                      <label className="block text-[10px] font-black uppercase text-purple-400">Secondary Specialty (Optional)</label>
+                      <label className="block text-[10px] font-black uppercase text-fuchsia-400">Secondary Specialty (Optional)</label>
                       <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
                         {[
                           ...CREATIVE_CATEGORY_OPTIONS,
@@ -5284,8 +6228,8 @@ export default function CreativeDashboardViewV2({
                             }}
                             className={`py-2 px-1.5 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all border text-center cursor-pointer ${
                               (cat.id === '' && !normalizedSecondaryCategory) || (normalizedSecondaryCategory === cat.id)
-                                ? 'bg-purple-950/30 border-purple-500 text-white shadow shadow-purple-500/20'
-                                : 'bg-zinc-950 border-zinc-900 text-zinc-500 hover:text-zinc-350'
+                                ? 'bg-fuchsia-950/30 border-fuchsia-500 text-white shadow shadow-fuchsia-500/20'
+                                : 'bg-zinc-950 border-zinc-900 text-zinc-500 hover:text-zinc-300'
                             }`}
                           >
                             {cat.label}
@@ -5649,7 +6593,7 @@ export default function CreativeDashboardViewV2({
         />
       )}
       {activeReceiptProposal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
           <PayoutReleaseReceipt
             grossAmount={
               parseFloat(String(activeReceiptProposal.proposedFee || '0').replace(/[^0-9.]/g, '')) || 250
@@ -5686,19 +6630,13 @@ export default function CreativeDashboardViewV2({
                     ? prev
                     : [...prev, activeReceiptProposal.id]
                 );
-                try {
-                  const savedStr = localStorage.getItem('nexus_core_creative_contracts_v1');
-                  if (savedStr) {
-                    const parsed = JSON.parse(savedStr);
-                    const next = parsed.map((c: any) =>
-                      c.id === activeReceiptProposal.id ? { ...c, status: 'released' } : c
-                    );
-                    localStorage.setItem('nexus_core_creative_contracts_v1', JSON.stringify(next));
-                  }
-                } catch {
-                  // ignore local storage error
-                }
+                updateBandScopedContract(
+                  activeReceiptProposal.id,
+                  (c: any) => ({ ...c, status: 'released' }),
+                  activeReceiptProposal.bandId
+                );
                 const ledger = await fetchPayoutLedgerFromServer();
+                setServerPayoutLedger(Array.isArray(ledger?.entries) ? ledger.entries : []);
                 setClearedBalance(
                   Number(fromStripeMinorUnits(ledger?.summary?.paidToDateCents || 0, creativeCurrency).toFixed(2))
                 );
@@ -5725,7 +6663,7 @@ export default function CreativeDashboardViewV2({
       {/* CREATIVE / CLIENT INBOX DRAWER */}
       <AnimatePresence>
         {isInboxOpen && (
-          <div className="fixed inset-0 z-[10040] flex justify-end">
+          <div className="fixed inset-0 z-[60] flex justify-end">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -5810,6 +6748,9 @@ export default function CreativeDashboardViewV2({
                                 setQuoteModalTarget({
                                   mode: 'proposal',
                                   clientName: prop.bandName,
+                                  peerId: prop.clientId || undefined,
+                                  recipientWorkspaceType: prop.bandId ? 'band' : 'personal',
+                                  recipientEntityId: prop.bandId || prop.clientId || undefined,
                                   proposalId: prop.id,
                                   initialScope: prop.projectType,
                                   initialDeliverables: prop.description,
@@ -5855,7 +6796,7 @@ export default function CreativeDashboardViewV2({
       {/* SHOWREEL LIGHTBOX / STREAM EMBED MODAL */}
       <AnimatePresence>
         {fullscreenSlide && (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -6007,6 +6948,27 @@ export default function CreativeDashboardViewV2({
         onClose={() => setEmbargoModalTarget(null)}
         onPublish={handlePublishCompletedToPortfolio}
         triggerNotification={safeTriggerNotification}
+      />
+
+      {/* IMPORT FROM PHOTO PIT MODAL */}
+      <PhotoPitPortfolioImportModal
+        isOpen={showPhotoPitImportModal}
+        onClose={() => setShowPhotoPitImportModal(false)}
+        userProfile={userProfile}
+        existingGalleryItems={galleryItems}
+        maxPortfolioSlides={24}
+        onImportSlides={handleImportFromPhotoPit}
+      />
+
+      {/* + CUSTOM JOB / QUOTE MODAL */}
+      <CustomJobModal
+        isOpen={isCustomJobModalOpen}
+        creativeCurrency={creativeCurrency}
+        turnaroundEstimate={turnaroundEstimate}
+        openSlotsCount={openSlotsCount}
+        maxActiveSlots={maxActiveSlots}
+        onClose={() => setIsCustomJobModalOpen(false)}
+        onCreateCustomJob={handleCreateCustomJob}
       />
     </div>
   );

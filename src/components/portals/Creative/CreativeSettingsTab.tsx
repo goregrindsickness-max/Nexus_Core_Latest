@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../../../types';
 import { 
-  Users, Shield, Zap, X, Trash2, Mail, CheckCircle2, Clock, 
+  Users, Shield, Zap, X, Trash2, Mail, CheckCircle2, Clock, Search,
   Globe, Upload, Disc, CreditCard, Banknote, ChevronDown, ChevronUp, ChevronRight, Lock, Settings,
   Star, MessageSquare, MessageCircle, HelpCircle, Palette, Briefcase, Heart, Code, RefreshCw
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { motion, AnimatePresence } from 'motion/react';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
 import SettingsView from '../../SettingsView';
@@ -26,50 +27,51 @@ import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode } fro
 import { formatCurrency, useLocalePreferences } from '../../../utils/localePreferences';
 import { CREATIVE_CORE_SKILLS, GENRE_CLUSTERS } from '../../auth/authConstants';
 import { authFetch } from '../../../utils/apiConfig';
-import { CreativeServicePackagesView } from '../../creatives/CreativeServicePackagesView';
+import { readScopedStorageItem, writeScopedStorageItem } from '../../../utils/scopedStorage';
+import { compressImageViaCanvas } from '../../../lib/uploadGuard';
 
-// Helper to compress uploaded images to avoid LocalStorage quota overflow
-function compressImage(base64Str: string, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<string> {
-  return new Promise((resolve) => {
-    const img = window.Image ? new window.Image() : null;
-    if (!img) {
-      resolve(base64Str);
-      return;
-    }
-    img.src = base64Str;
-    img.onload = () => {
-      let width = img.width;
-      let height = img.height;
+const REVIEWS_STORAGE_BASE = 'nexus_core_user_reviews';
 
-      if (width > maxWidth || height > maxHeight) {
-        if (width > height) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        } else {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
-      }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/webp', quality));
-      } else {
-        resolve(base64Str);
-      }
-    };
-    img.onerror = () => {
-      resolve(base64Str);
-    };
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('Failed to encode image'));
+    reader.readAsDataURL(blob);
   });
 }
 
+function normalizeCreativeReviewRecord(raw: any): any {
+  const numericRating = Number(raw?.rating ?? raw?.score ?? 5);
+  const clampedRating = Number.isFinite(numericRating)
+    ? Math.max(1, Math.min(5, Math.round(numericRating)))
+    : 5;
+  const resolvedAuthor = String(raw?.author || raw?.name || 'Verified Client').trim() || 'Verified Client';
+  return {
+    ...raw,
+    id: raw?.id || `rev-${Date.now()}`,
+    author: resolvedAuthor,
+    name: resolvedAuthor,
+    group: raw?.group || '',
+    rating: clampedRating,
+    score: clampedRating,
+    text: raw?.text || raw?.comment || '',
+    date: raw?.date || '',
+  };
+}
+
+export type CreativePlanTierId = 'freelance_specialist' | 'crew_syndicate' | 'sovereign_creative';
+
+export const CREATIVE_GEAR_PRESETS = [
+  'Photoshop',
+  'Vector / Illustrator',
+  'Pen Display',
+  'CMYK Print',
+  'X32 / Sub-Mix',
+] as const;
+
 // Creative Billing Matrix
-const CREATIVE_BILLING_MATRIX = {
+export const CREATIVE_BILLING_MATRIX = {
   trialPeriodDays: 30,
   tiers: {
     freelance_specialist: {
@@ -99,13 +101,41 @@ const CREATIVE_BILLING_MATRIX = {
   }
 };
 
+const CREATIVE_PLAN_RANK: Record<CreativePlanTierId, number> = {
+  freelance_specialist: 0,
+  crew_syndicate: 1,
+  sovereign_creative: 2,
+};
+
+export function resolveCreativePlanTier(
+  rawTier?: string | null,
+  fallback: CreativePlanTierId = 'crew_syndicate'
+): CreativePlanTierId {
+  const normalized = String(rawTier || '').trim().toLowerCase();
+  if (normalized === 'freelance_specialist' || normalized === 'crew_syndicate' || normalized === 'sovereign_creative') {
+    return normalized;
+  }
+  return fallback;
+}
+
+export function getCreativeTierButtonAction(
+  tierId: CreativePlanTierId,
+  activeTierId: CreativePlanTierId
+): { isCurrent: boolean; label: 'CURRENT PLAN' | 'UPGRADE' | 'SWITCH' } {
+  if (tierId === activeTierId) {
+    return { isCurrent: true, label: 'CURRENT PLAN' };
+  }
+  return {
+    isCurrent: false,
+    label: CREATIVE_PLAN_RANK[tierId] > CREATIVE_PLAN_RANK[activeTierId] ? 'UPGRADE' : 'SWITCH',
+  };
+}
+
 interface CreativeSettingsTabProps {
   userProfile: UserProfile;
   setUserProfile?: any;
   activeClearanceLevel?: number;
   showLocalToast?: (msg: string) => void;
-  setLabelOAuthProcessor?: (proc: { id: 'stripe' | 'paypal'; name: string } | null) => void;
-  setLabelOAuthStep?: (step: number) => void;
   onLogout?: () => void;
   initialSubTab?: string;
 }
@@ -115,8 +145,6 @@ export default function CreativeSettingsTab({
   setUserProfile: externalSetUserProfile, 
   activeClearanceLevel = 5, 
   showLocalToast = (msg) => console.log(msg),
-  setLabelOAuthProcessor: externalSetLabelOAuthProcessor,
-  setLabelOAuthStep: externalSetLabelOAuthStep,
   onLogout,
   initialSubTab
 }: CreativeSettingsTabProps) {
@@ -126,18 +154,6 @@ export default function CreativeSettingsTab({
   const setUserProfile = (updatedProfile: any) => {
     if (externalSetUserProfile) {
       externalSetUserProfile(updatedProfile);
-    }
-  };
-
-  const setLabelOAuthProcessor = (proc: { id: 'stripe' | 'paypal'; name: string } | null) => {
-    if (externalSetLabelOAuthProcessor) {
-      externalSetLabelOAuthProcessor(proc);
-    }
-  };
-
-  const setLabelOAuthStep = (step: number) => {
-    if (externalSetLabelOAuthStep) {
-      externalSetLabelOAuthStep(step);
     }
   };
 
@@ -165,32 +181,36 @@ export default function CreativeSettingsTab({
   const [localVenues, setLocalVenues] = useState<any[]>([]);
   const [localLogs, setLocalLogs] = useState<string[]>([]);
   const [localBands, setLocalBands] = useState<any[]>([]);
-  const [localActiveBand, setLocalActiveBand] = useState<any>({ id: 'b1', name: 'Creative Active Group' });
-  const [localActiveBandId, setLocalActiveBandId] = useState('b1');
-  const [isBandModalOpen, setIsBandModalOpen] = useState(false);
+  const [localActiveBand] = useState<any>({ id: 'b1', name: 'Creative Active Group' });
 
-  // Local states for Review / Experience feedback & Creative responses
-  const [reviewLeft, setReviewLeft] = useState(false);
-  const [reviewText, setReviewText] = useState('');
-  const [reviewScore, setReviewScore] = useState(5);
-  const [reviewerName, setReviewerName] = useState('');
-  const [reviewerGroup, setReviewerGroup] = useState('');
+  // Client reviews & creative responses (scoped to user, normalized rating/author shape)
   const [respondingToId, setRespondingToId] = useState<string | null>(null);
   const [responseText, setResponseText] = useState('');
-  const reviewsStorageKey = userProfile?.id
-    ? `nexus_core_user_reviews_${userProfile.id}`
-    : 'nexus_core_user_reviews';
 
   const [userReviews, setUserReviews] = useState<any[]>(() => {
     try {
-      const existing = localStorage.getItem(reviewsStorageKey);
+      const existing = readScopedStorageItem(REVIEWS_STORAGE_BASE, userProfile?.id);
       if (existing) {
         const parsed = JSON.parse(existing);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return parsed.map(normalizeCreativeReviewRecord);
       }
     } catch (_) {}
     return [];
   });
+
+  useEffect(() => {
+    try {
+      const existing = readScopedStorageItem(REVIEWS_STORAGE_BASE, userProfile?.id);
+      if (existing) {
+        const parsed = JSON.parse(existing);
+        if (Array.isArray(parsed)) {
+          setUserReviews(parsed.map(normalizeCreativeReviewRecord));
+          return;
+        }
+      }
+    } catch (_) {}
+    setUserReviews([]);
+  }, [userProfile?.id]);
 
   // Creative Profile states linked directly to metadata
   const [businessName, setBusinessName] = useState(userProfile.creative_metadata?.business_name || '');
@@ -225,7 +245,9 @@ export default function CreativeSettingsTab({
     userProfile.creative_metadata?.broadcast_bulletin ||
     ''
   );
-  const [rateType, setRateType] = useState<'day' | 'project'>('day');
+  const [rateType, setRateType] = useState<'day' | 'project'>(() =>
+    userProfile.creative_metadata?.rate_type === 'project' ? 'project' : 'day'
+  );
 
   // Additional schema-aligned states: Socials, Legal, Tax
   const [instagram, setInstagram] = useState(userProfile.creative_metadata?.instagram || '');
@@ -237,6 +259,8 @@ export default function CreativeSettingsTab({
   // Subscription states
   const [currentPlan, setCurrentPlan] = useState<'freelance_specialist' | 'crew_syndicate' | 'sovereign_creative'>('crew_syndicate');
   const [inviteEmail, setInviteEmail] = useState('');
+  const [isGenrePickerOpen, setIsGenrePickerOpen] = useState(false);
+  const [genreFilter, setGenreFilter] = useState('');
   
   // Team states
   const [teamMembers, setTeamMembers] = useState(() => {
@@ -278,12 +302,8 @@ export default function CreativeSettingsTab({
   );
   const [stripeAccountId, setStripeAccountId] = useState(userProfile?.creative_metadata?.stripe_account_id || '');
   const [paypalEmail, setPaypalEmail] = useState(userProfile?.creative_metadata?.paypal_email || '');
-  const [isConnectingStripe, setIsConnectingStripe] = useState(false);
   const [isConnectingPaypal, setIsConnectingPaypal] = useState(false);
   const [confirmDisconnectPaypal, setConfirmDisconnectPaypal] = useState(false);
-  const [isSuccessfullyConnected, setIsSuccessfullyConnected] = useState<boolean>(() => {
-    return (userProfile?.creative_metadata?.stripe_account_id || '').startsWith('acct_');
-  });
 
   // Sync state with userProfile
   useEffect(() => {
@@ -327,6 +347,8 @@ export default function CreativeSettingsTab({
           if (creativeRow.portfolio_link || creativeRow.website) setPortfolioLink(creativeRow.portfolio_link || creativeRow.website);
           if (creativeRow.biography || creativeRow.bio) setBio(creativeRow.biography || creativeRow.bio);
           if (creativeRow.day_rate || creativeRow.base_rate_value) setDayRate(String(creativeRow.day_rate || creativeRow.base_rate_value));
+          const hydratedRateType = creativeRow.rate_type || userProfile.creative_metadata?.rate_type;
+          if (hydratedRateType === 'project' || hydratedRateType === 'day') setRateType(hydratedRateType);
           if (creativeRow.pricing_notes) setPricingNotes(creativeRow.pricing_notes);
           if (creativeRow.primary_category || creativeRow.category) setPrimaryCategory(normalizeCreativeCategoryEnum(creativeRow.primary_category || creativeRow.category));
           if (creativeRow.primary_skill || (Array.isArray(creativeRow.skills) && creativeRow.skills[0])) setPrimarySkill(creativeRow.primary_skill || creativeRow.skills[0]);
@@ -364,6 +386,9 @@ export default function CreativeSettingsTab({
           setPortfolioLink(userProfile.creative_metadata.portfolio_link || '');
           setBio(userProfile.creative_metadata.bio || '');
           setDayRate(String(userProfile.creative_metadata.day_rate || ''));
+          if (userProfile.creative_metadata.rate_type === 'project' || userProfile.creative_metadata.rate_type === 'day') {
+            setRateType(userProfile.creative_metadata.rate_type);
+          }
           setPricingNotes(userProfile.creative_metadata.pricing_notes || '');
           setPrimaryCategory(normalizeCreativeCategoryEnum(userProfile.creative_metadata.primary_category));
           setPrimarySkill(userProfile.creative_metadata.primary_skill || '');
@@ -390,16 +415,18 @@ export default function CreativeSettingsTab({
     loadCreativeProfileData();
   }, [userProfile?.id, (userProfile as any)?.creative_id]);
 
-  const PLAN_LIMITS: Record<string, number> = {
-    'freelance_specialist': CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.adminSeatLimit,
-    'crew_syndicate': CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit,
-    'sovereign_creative': CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.adminSeatLimit
+  const PLAN_LIMITS: Record<CreativePlanTierId, number> = {
+    freelance_specialist: CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.adminSeatLimit,
+    crew_syndicate: CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit,
+    sovereign_creative: CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.adminSeatLimit,
   };
 
-  const activeTierId = userProfile?.sub_tier || currentPlan;
-  const currentLimit = PLAN_LIMITS[activeTierId] || CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.adminSeatLimit;
+  const fallbackPlanTier = resolveCreativePlanTier(currentPlan, 'crew_syndicate');
+  const activeTierId = resolveCreativePlanTier(userProfile?.sub_tier, fallbackPlanTier);
+  const currentLimit = PLAN_LIMITS[activeTierId];
+  const isUnlimitedSeats = currentLimit >= 9999;
   const occupiedSeats = teamMembers.length;
-  const isLimitReached = occupiedSeats >= currentLimit;
+  const isLimitReached = !isUnlimitedSeats && occupiedSeats >= currentLimit;
 
   // Invite handling
   const handleInvite = () => {
@@ -428,60 +455,60 @@ export default function CreativeSettingsTab({
     showLocalToast(`Updated member role to ${newRole}.`);
   };
 
-  // Image Uploads
-  const handleLocalImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        if (event.target?.result && typeof event.target.result === 'string') {
-          try {
-            const compressed = await compressImage(event.target.result, 800, 800, 0.88);
-            const publicUrl = await uploadBase64ToStorage(compressed, 'avatars', userProfile.id, 'creative-avatar');
-            if (publicUrl) {
-              setUserProfile((prev: any) => ({ ...prev, creative_avatar: publicUrl }));
-              // Update only avatar_url on creatives row
-              const supabase = getSupabase();
-              if (supabase && userProfile?.id) {
-                const creativeIdToUse = (userProfile as any).creative_id || (userProfile as any).registered_creative_id || userProfile.id;
-                await supabase.from('creatives').update({ avatar_url: publicUrl }).or(`id.eq.${creativeIdToUse},creator_id.eq.${userProfile.id}`);
-                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
-              }
-              showLocalToast("Creative logo updated successfully.");
-            }
-          } catch (err) {
-            console.error("Creative logo upload failed:", err);
-          }
+  // Image Uploads (consolidated onto uploadGuard compressImageViaCanvas)
+  const handleLocalImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageViaCanvas(file, {
+        maxDimension: 800,
+        quality: 0.88,
+        bucketName: 'avatars',
+        pathOrToken: 'creative-avatar',
+      });
+      const dataUrl = typeof compressed === 'string' ? compressed : await blobToDataUrl(compressed);
+      if (!dataUrl) return;
+      const publicUrl = await uploadBase64ToStorage(dataUrl, 'avatars', userProfile.id, 'creative-avatar');
+      if (publicUrl) {
+        setUserProfile((prev: any) => ({ ...prev, creative_avatar: publicUrl }));
+        const supabase = getSupabase();
+        if (supabase && userProfile?.id) {
+          const creativeIdToUse = (userProfile as any).creative_id || (userProfile as any).registered_creative_id || userProfile.id;
+          await supabase.from('creatives').update({ avatar_url: publicUrl }).or(`id.eq.${creativeIdToUse},creator_id.eq.${userProfile.id}`);
+          invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
         }
-      };
-      reader.readAsDataURL(e.target.files[0]);
+        showLocalToast("Creative logo updated successfully.");
+      }
+    } catch (err) {
+      console.error("Creative logo upload failed:", err);
     }
   };
 
-  const handleLocalCoverImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        if (event.target?.result && typeof event.target.result === 'string') {
-          try {
-            const compressed = await compressImage(event.target.result, 1920, 1080, 0.88);
-            const publicUrl = await uploadBase64ToStorage(compressed, 'bannersv2', userProfile.id, 'creative-banner');
-            if (publicUrl) {
-              setUserProfile((prev: any) => ({ ...prev, creative_banner: publicUrl }));
-              // Update only banner_url on creatives row
-              const supabase = getSupabase();
-              if (supabase && userProfile?.id) {
-                const creativeIdToUse = (userProfile as any).creative_id || (userProfile as any).registered_creative_id || userProfile.id;
-                await supabase.from('creatives').update({ banner_url: publicUrl }).or(`id.eq.${creativeIdToUse},creator_id.eq.${userProfile.id}`);
-                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
-              }
-              showLocalToast("Creative cover banner updated successfully.");
-            }
-          } catch (err) {
-            console.error("Creative cover upload failed:", err);
-          }
+  const handleLocalCoverImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageViaCanvas(file, {
+        maxDimension: 1600,
+        quality: 0.88,
+        bucketName: 'bannersv2',
+        pathOrToken: 'creative-banner',
+      });
+      const dataUrl = typeof compressed === 'string' ? compressed : await blobToDataUrl(compressed);
+      if (!dataUrl) return;
+      const publicUrl = await uploadBase64ToStorage(dataUrl, 'bannersv2', userProfile.id, 'creative-banner');
+      if (publicUrl) {
+        setUserProfile((prev: any) => ({ ...prev, creative_banner: publicUrl }));
+        const supabase = getSupabase();
+        if (supabase && userProfile?.id) {
+          const creativeIdToUse = (userProfile as any).creative_id || (userProfile as any).registered_creative_id || userProfile.id;
+          await supabase.from('creatives').update({ banner_url: publicUrl }).or(`id.eq.${creativeIdToUse},creator_id.eq.${userProfile.id}`);
+          invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
         }
-      };
-      reader.readAsDataURL(e.target.files[0]);
+        showLocalToast("Creative cover banner updated successfully.");
+      }
+    } catch (err) {
+      console.error("Creative cover upload failed:", err);
     }
   };
 
@@ -506,6 +533,10 @@ export default function CreativeSettingsTab({
     const updatedLink = overrides?.portfolio_link !== undefined ? overrides.portfolio_link : portfolioLink;
     const updatedBio = overrides?.bio !== undefined ? overrides.bio : bio;
     const updatedRate = String(overrides?.day_rate !== undefined ? overrides.day_rate : dayRate);
+    const updatedRateType: 'day' | 'project' =
+      overrides?.rate_type === 'project' || overrides?.rate_type === 'day'
+        ? overrides.rate_type
+        : rateType;
     const updatedNotes = overrides?.pricing_notes !== undefined ? overrides.pricing_notes : pricingNotes;
     const updatedCat = overrides?.primary_category !== undefined ? overrides.primary_category : primaryCategory;
     const updatedSkill = overrides?.primary_skill !== undefined ? overrides.primary_skill : primarySkill;
@@ -544,6 +575,7 @@ export default function CreativeSettingsTab({
         portfolio_link: updatedLink,
         bio: updatedBio,
         day_rate: updatedRate,
+        rate_type: updatedRateType,
         pricing_notes: updatedNotes,
         primary_category: updatedCat,
         primary_skill: updatedSkill,
@@ -576,6 +608,7 @@ export default function CreativeSettingsTab({
     const supabase = getSupabase();
     if (supabase && userProfile?.id) {
       try {
+        const rateSuffix = updatedRateType === 'project' ? '/ Project' : '/ Day';
         // 1. Separate Creative Payload: Update/Upsert the creatives table separately with schema-aligned fields
         const creativePayload = formatCreativePayload({
           id: creativeIdToUse,
@@ -604,11 +637,12 @@ export default function CreativeSettingsTab({
           biography: updatedBio,
           bio: updatedBio,
           day_rate: updatedRate,
+          rate_type: updatedRateType,
           base_rate_value: Number(updatedRate) || 0,
           rate_range: updatedRate
             ? (Number.isFinite(Number(updatedRate))
-                ? `${formatCurrency(Number(updatedRate), localePrefs.currency)} / Day`
-                : `${updatedRate} / Day`)
+                ? `${formatCurrency(Number(updatedRate), localePrefs.currency)} ${rateSuffix}`
+                : `${updatedRate} ${rateSuffix}`)
             : '',
           pricing_notes: updatedNotes,
           city: updatedCity.trim() || undefined,
@@ -665,6 +699,7 @@ export default function CreativeSettingsTab({
             portfolio_link: updatedLink,
             bio: updatedBio,
             day_rate: updatedRate,
+            rate_type: updatedRateType,
             pricing_notes: updatedNotes,
             primary_category: normalizeCreativeCategoryEnum(updatedCat),
             primary_skill: updatedSkill,
@@ -708,14 +743,24 @@ export default function CreativeSettingsTab({
 
   // Gear Management
   const addGearItem = () => {
-    if (!newGearTag.trim()) return;
-    if (gearTags.includes(newGearTag.trim())) {
-      showLocalToast("Gear item already exists.");
+    const trimmed = newGearTag.trim();
+    if (!trimmed) return;
+    if (gearTags.some((g) => g.toLowerCase() === trimmed.toLowerCase())) {
+      showLocalToast('Spec item already listed.');
       return;
     }
-    const updated = [...gearTags, newGearTag.trim()];
+    const updated = [...gearTags, trimmed];
     setGearTags(updated);
     setNewGearTag('');
+    handleSaveCreativeProfile({ gear_tags: updated });
+  };
+
+  const toggleGearPreset = (preset: string) => {
+    const exists = gearTags.some((g) => g.toLowerCase() === preset.toLowerCase());
+    const updated = exists
+      ? gearTags.filter((g) => g.toLowerCase() !== preset.toLowerCase())
+      : [...gearTags, preset];
+    setGearTags(updated);
     handleSaveCreativeProfile({ gear_tags: updated });
   };
 
@@ -779,31 +824,15 @@ export default function CreativeSettingsTab({
     handleSaveCreativeProfile({ selected_skills: updated });
   };
 
-  // Review submission
-  const submitReview = () => {
-    if (!reviewText.trim()) return;
-    const newRev = {
-      id: `rev-${Date.now()}`,
-      name: reviewerName || 'Anonymous Client',
-      group: reviewerGroup || 'Independent Promoter',
-      score: reviewScore,
-      text: reviewText,
-      date: new Date().toISOString().split('T')[0]
-    };
-    const updatedReviews = [newRev, ...userReviews];
-    setUserReviews(updatedReviews);
-    localStorage.setItem(reviewsStorageKey, JSON.stringify(updatedReviews));
-    setReviewText('');
-    setReviewerName('');
-    setReviewerGroup('');
-    setReviewLeft(true);
-    showLocalToast("Thank you for sharing your experience. Review published to your portfolio!");
+  const persistNormalizedReviews = (list: any[]) => {
+    const normalized = list.map(normalizeCreativeReviewRecord);
+    setUserReviews(normalized);
+    writeScopedStorageItem(REVIEWS_STORAGE_BASE, userProfile?.id, JSON.stringify(normalized));
   };
 
   const deleteReview = (id: string) => {
     const updated = userReviews.filter(r => r.id !== id);
-    setUserReviews(updated);
-    localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
+    persistNormalizedReviews(updated);
     showLocalToast("Review deleted.");
   };
 
@@ -815,8 +844,7 @@ export default function CreativeSettingsTab({
       }
       return r;
     });
-    setUserReviews(updated);
-    localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
+    persistNormalizedReviews(updated);
     setRespondingToId(null);
     setResponseText('');
     showLocalToast("✓ Response published to public client review.");
@@ -830,8 +858,7 @@ export default function CreativeSettingsTab({
       }
       return r;
     });
-    setUserReviews(updated);
-    localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
+    persistNormalizedReviews(updated);
     showLocalToast("Response removed.");
   };
 
@@ -861,24 +888,27 @@ export default function CreativeSettingsTab({
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in pb-6 px-4 max-w-5xl mx-auto">
+    <div className="w-full space-y-5 animate-fade-in pb-6 px-0 sm:px-3 max-w-5xl mx-auto">
       
       {/* HEADER CAPTION */}
-      <div className="flex items-center justify-between border-b border-zinc-900 pb-4 mb-2">
-        <div className="flex items-center gap-2">
-          <Settings className="w-5 h-5 text-fuchsia-500 animate-spin" style={{ animationDuration: '6s' }} />
-          <div>
-            <h2 className="text-sm font-black font-mono tracking-widest text-zinc-100 uppercase">
-              CREATIVE PORTAL SETTINGS & CONTRACTS
+      <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-3 border-b border-zinc-900 pb-3.5 mb-1">
+        <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+          <Settings className="w-5 h-5 text-pink-500 shrink-0 mt-0.5 sm:mt-0" />
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm font-black font-mono tracking-wider text-zinc-100 uppercase leading-snug">
+              CREATIVE PORTAL SETTINGS &amp; CONTRACTS
             </h2>
-            <p className="text-[10px] text-zinc-500 font-mono">MANAGE CO-OP WORKSPACE, SPECIFICATIONS & MERCHANT CHANNELS</p>
+            <p className="text-[10px] text-zinc-500 font-mono leading-snug mt-0.5">
+              MANAGE CO-OP WORKSPACE, SPECIFICATIONS &amp; MERCHANT CHANNELS
+            </p>
           </div>
         </div>
         
         {onLogout && (
           <button
+            type="button"
             onClick={onLogout}
-            className="flex items-center gap-1 bg-zinc-950 border border-zinc-900 hover:border-red-500 hover:text-red-400 text-zinc-400 px-3 py-1.5 rounded-xl font-mono text-[10px] uppercase font-bold transition-all cursor-pointer"
+            className="flex items-center justify-center gap-1.5 bg-zinc-950 border border-zinc-800 hover:border-red-500/70 hover:text-red-400 text-zinc-300 px-3.5 py-2 rounded-xl font-mono text-[10px] uppercase font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 self-end sm:self-auto"
           >
             Sign Out
           </button>
@@ -886,10 +916,10 @@ export default function CreativeSettingsTab({
       </div>
 
       {/* PROFILE SETTINGS GROUP */}
-      <div className="space-y-4">
+      <div className="space-y-3.5">
         <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-fuchsia-500 shadow-[0_0_8px_#d946ef] animate-pulse" />
-          <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Creative Profile settings</h3>
+          <span className="w-2 h-2 rounded-full bg-pink-500" />
+          <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Creative Profile Settings</h3>
         </div>
 
         <div className="space-y-3">
@@ -900,7 +930,7 @@ export default function CreativeSettingsTab({
             isExpanded={expandedSection === 'profile_ab'} 
             onToggle={() => toggleSection('profile_ab')}
           >
-            <div className="p-5 space-y-8 text-left">
+            <div className="p-3 sm:p-5 space-y-6 sm:space-y-8 text-left">
               
               {/* SECTION A: MEDIA ASSETS */}
               <div className="space-y-4">
@@ -1021,9 +1051,9 @@ export default function CreativeSettingsTab({
                           </button>
                         </>
                       ) : (
-                        <div className="flex flex-col items-center text-zinc-750 gap-1">
-                          <Disc className="w-8 h-8 opacity-30 animate-spin" style={{ animationDuration: '10s' }} />
-                          <span className="text-[8px] font-mono">[ NO BANNER LOADED ]</span>
+                        <div className="flex flex-col items-center text-zinc-700 gap-1">
+                          <Disc className="w-8 h-8 opacity-30" />
+                          <span className="text-[8px] font-mono">No Banner Loaded</span>
                         </div>
                       )}
                     </div>
@@ -1054,29 +1084,18 @@ export default function CreativeSettingsTab({
               {/* SECTION B: IDENTITY & METADATA */}
               <div className="space-y-4">
                 <h4 className="text-xs uppercase font-mono tracking-widest text-fuchsia-400 font-bold border-b border-zinc-900 pb-2">
-                  Section B: Studio Identity & Profile Variables
+                  Section B: Studio Identity &amp; Profile Variables
                 </h4>
                 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 font-mono">
-                  <div className="space-y-1 text-left">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 pt-2 font-mono">
+                  <div className="space-y-1 text-left md:col-span-2">
                     <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Studio / Brand Name</label>
                     <input
                       type="text"
-                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs"
+                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-fuchsia-500 text-xs"
                       value={businessName}
                       onChange={(e) => setBusinessName(e.target.value)}
                       placeholder="e.g. OBITUARY DESIGNS CO"
-                    />
-                  </div>
-                  
-                  <div className="space-y-1 text-left">
-                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Live Update Ticker</label>
-                    <input
-                      type="text"
-                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs"
-                      value={quickBroadcast}
-                      onChange={(e) => setQuickBroadcast(e.target.value)}
-                      placeholder="e.g. Ready for commissions & tour assignments"
                     />
                   </div>
                   
@@ -1220,8 +1239,8 @@ export default function CreativeSettingsTab({
                   <div className="space-y-1 text-left md:col-span-2">
                     <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Biography Tagline Summary</label>
                     <textarea
-                      rows={2}
-                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-sans"
+                      rows={Math.max(4, Math.min(8, Math.ceil((bio?.length || 0) / 72) + 1))}
+                      className="w-full min-h-[108px] resize-y bg-[#090b0e] border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-lg focus:outline-none focus:border-fuchsia-500 text-xs font-sans leading-relaxed"
                       value={bio}
                       onChange={(e) => setBio(e.target.value)}
                       placeholder="Give a brief summary of your creative background, tour experience, and subcultural specialties..."
@@ -1233,7 +1252,7 @@ export default function CreativeSettingsTab({
                   <button
                     type="button"
                     onClick={() => handleSaveCreativeProfile()}
-                    className="bg-fuchsia-500 hover:bg-fuchsia-400 text-black px-4 py-2 rounded-lg text-[10px] font-black uppercase font-mono tracking-wider transition-all cursor-pointer shadow-[0_0_15px_rgba(217,70,239,0.3)]"
+                    className="w-full sm:w-auto bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white px-4 py-2.5 rounded-lg text-[10px] font-black uppercase font-mono tracking-wider transition-all cursor-pointer shadow-md shadow-pink-500/15"
                   >
                     Save Identity Specifications
                   </button>
@@ -1335,44 +1354,102 @@ export default function CreativeSettingsTab({
                   </div>
                 </div>
 
-                {/* COMMUNITY GENRES (Using Registration Form Taxonomy) */}
+                {/* COMMUNITY GENRES (Compact Collapsible Picker) */}
                 <div className="space-y-3 pt-2 font-mono">
-                  <span className="text-[9.5px] uppercase font-mono tracking-widest text-purple-400 font-bold border-b border-zinc-900 pb-2 block">
-                    Subcultural Scene Affinity Presets (Taxonomy)
-                  </span>
-                  <p className="text-[10px] text-zinc-400 font-sans">Select which underground genre clusters fit your creative style best.</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-900 pb-2">
+                    <span className="text-[9.5px] uppercase font-mono tracking-widest text-fuchsia-400 font-bold">
+                      Subcultural Scene Affinity Presets
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsGenrePickerOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-fuchsia-500/40 text-fuchsia-300 text-[9px] font-black uppercase tracking-wider cursor-pointer transition-colors"
+                    >
+                      <span>{isGenrePickerOpen ? 'Hide Presets' : `Browse 60+ Presets (${genreTags.length} Selected)`}</span>
+                      {isGenrePickerOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-zinc-400 font-sans">Selected underground genres appear on your public creative card and improve gig matching.</p>
 
-                  <div className="space-y-3">
-                    {GENRE_CLUSTERS.map((cluster, clusterIdx) => (
-                      <div key={`creative-settings-cluster-${clusterIdx}-${cluster.name}`} className="space-y-1.5">
-                        <span className="text-[8.5px] font-mono text-zinc-500 font-bold uppercase tracking-wider">{cluster.name}</span>
-                        <div className="flex flex-wrap gap-1.5 font-mono">
-                          {cluster.genres.map((genre, gIdx) => {
-                            const selected = genreTags.includes(genre);
-                            return (
-                              <button
-                                key={`creative-settings-cluster-${clusterIdx}-genre-${gIdx}-${genre}`}
-                                type="button"
-                                onClick={() => toggleGenreTag(genre)}
-                                className={`px-2.5 py-1 border rounded-lg text-[9px] font-black uppercase transition-all flex items-center gap-1 cursor-pointer ${
-                                  selected 
-                                    ? 'bg-purple-950/40 border-purple-500 text-purple-300' 
-                                    : 'bg-zinc-950 border-zinc-900 text-zinc-550 hover:text-zinc-400'
-                                }`}
-                              >
-                                {selected ? '●' : '○'} {genre}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
+                  {/* Selected Genre Summary Chips */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {genreTags.length > 0 ? (
+                      genreTags.map((tag, idx) => (
+                        <span
+                          key={`selected-genre-${tag}-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-fuchsia-950/40 border border-fuchsia-500/45 text-fuchsia-200 text-[9.5px] font-bold uppercase"
+                        >
+                          <span>{tag}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleGenreTag(tag)}
+                            aria-label={`Remove ${tag}`}
+                            className="text-fuchsia-300/70 hover:text-white cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[10px] text-zinc-500 italic font-sans">
+                        No genre affinities selected yet — open the preset picker or add a custom tag below.
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex gap-3 pt-2 font-mono">
+                  {isGenrePickerOpen && (
+                    <div className="bg-zinc-950/90 border border-zinc-800 rounded-xl p-3.5 space-y-3">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={genreFilter}
+                          onChange={(e) => setGenreFilter(e.target.value)}
+                          placeholder="Filter genres (e.g. Punk, Shoegaze, Doom, Hardcore)..."
+                          className="w-full bg-[#090b0e] border border-zinc-800 focus:border-fuchsia-500 rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-200 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-3 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
+                        {GENRE_CLUSTERS.map((cluster, clusterIdx) => {
+                          const q = genreFilter.trim().toLowerCase();
+                          const filteredGenres = q
+                            ? cluster.genres.filter((g) => g.toLowerCase().includes(q) || cluster.name.toLowerCase().includes(q))
+                            : cluster.genres;
+                          if (filteredGenres.length === 0) return null;
+                          return (
+                            <div key={`creative-settings-cluster-${clusterIdx}-${cluster.name}`} className="space-y-1.5">
+                              <span className="text-[8.5px] font-mono text-zinc-500 font-bold uppercase tracking-wider">{cluster.name}</span>
+                              <div className="flex flex-wrap gap-1.5 font-mono">
+                                {filteredGenres.map((genre, gIdx) => {
+                                  const selected = genreTags.includes(genre);
+                                  return (
+                                    <button
+                                      key={`creative-settings-cluster-${clusterIdx}-genre-${gIdx}-${genre}`}
+                                      type="button"
+                                      onClick={() => toggleGenreTag(genre)}
+                                      className={`px-2.5 py-1 border rounded-lg text-[9px] font-black uppercase transition-all flex items-center gap-1 cursor-pointer ${
+                                        selected 
+                                          ? 'bg-fuchsia-950/50 border-fuchsia-500 text-fuchsia-200' 
+                                          : 'bg-[#090b0e] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                      }`}
+                                    >
+                                      {selected ? '●' : '○'} {genre}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-1 font-mono">
                     <input
                       type="text"
-                      className="flex-grow bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
+                      className="flex-grow bg-[#090b0e] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
                       placeholder="Add custom musical subgenre affinity..."
                       value={newGenreInput}
                       onChange={(e) => setNewGenreInput(e.target.value)}
@@ -1381,7 +1458,7 @@ export default function CreativeSettingsTab({
                     <button
                       type="button"
                       onClick={addCustomGenre}
-                      className="bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer"
+                      className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Add Custom Genre
                     </button>
@@ -1391,7 +1468,7 @@ export default function CreativeSettingsTab({
                 {/* CORE CREATIVE SKILLS & DELIVERABLES */}
                 <div className="space-y-3 pt-2 border-t border-zinc-900/60 font-mono">
                   <span className="text-[9.5px] uppercase font-mono tracking-widest text-fuchsia-400 font-bold border-b border-zinc-900 pb-2 block">
-                    Core Creative Skills & Deliverables
+                    Core Creative Skills &amp; Deliverables
                   </span>
                   <p className="text-[10px] text-zinc-400 font-sans">Tag specific services and deliverables you offer to bands, labels, and production teams.</p>
 
@@ -1410,7 +1487,7 @@ export default function CreativeSettingsTab({
                           className={`px-3 py-1.5 border rounded-xl text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
                             selected 
                               ? 'bg-fuchsia-950/40 border-fuchsia-500 text-fuchsia-300' 
-                              : 'bg-zinc-950 border-zinc-900 text-zinc-550 hover:text-zinc-400'
+                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           {selected ? '●' : '○'} {skill}
@@ -1445,10 +1522,10 @@ export default function CreativeSettingsTab({
                     </div>
                   )}
 
-                  <div className="flex gap-3 pt-2 font-mono">
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-2 font-mono">
                     <input
                       type="text"
-                      className="flex-grow bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
+                      className="flex-grow bg-[#090b0e] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
                       placeholder="Add custom creative skill (e.g. 3D Stage Animation, Tape Mastering)..."
                       value={newSkillInput}
                       onChange={(e) => setNewSkillInput(e.target.value)}
@@ -1457,7 +1534,7 @@ export default function CreativeSettingsTab({
                     <button
                       type="button"
                       onClick={addCustomSkill}
-                      className="bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer"
+                      className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Add Skill
                     </button>
@@ -1475,21 +1552,21 @@ export default function CreativeSettingsTab({
             isExpanded={expandedSection === 'profile_d'} 
             onToggle={() => toggleSection('profile_d')}
           >
-            <div className="p-5 space-y-8 text-left">
+            <div className="p-3 sm:p-5 space-y-6 text-left">
               {/* SUBSECTION A: RATES CONFIGURATION */}
-              <div className="space-y-4 font-mono">
-                <div className="space-y-1.5">
-                  <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-fuchsia-400 block">Base Rate Matrix Configuration</span>
-                  <p className="text-[10px] text-zinc-400 font-sans leading-normal">
+              <div className="space-y-3.5 font-mono">
+                <div className="space-y-1">
+                  <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-pink-400 block">Base Rate Matrix Configuration</span>
+                  <p className="text-[11px] text-zinc-400 font-sans leading-normal">
                     Configure your standard pricing structures, invoicing preferences, and security authorization for processing agency co-op payouts.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-1">
-                  <div className="space-y-2">
-                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard Pricing Tier Format</label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4 pt-1">
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold block">Standard Pricing Tier Format</label>
                     <select
-                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs uppercase"
+                      className="w-full min-w-0 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-pink-500 text-xs"
                       value={rateType}
                       onChange={(e) => setRateType(e.target.value as any)}
                     >
@@ -1498,22 +1575,22 @@ export default function CreativeSettingsTab({
                     </select>
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Standard Base Rate ({localePrefs.currency})</label>
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold block">Standard Base Rate ({localePrefs.currency})</label>
                     <input
                       type="text"
-                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
+                      className="w-full min-w-0 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-pink-500 text-xs font-mono"
                       value={dayRate}
                       onChange={(e) => setDayRate(e.target.value)}
                       placeholder="e.g. 350"
                     />
                   </div>
 
-                  <div className="space-y-2 md:col-span-2">
-                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Pricing Conditions & Expense Coverage Notes</label>
+                  <div className="space-y-1.5 md:col-span-2 min-w-0">
+                    <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold block">Pricing Conditions &amp; Expense Coverage Notes</label>
                     <textarea
-                      rows={2}
-                      className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-sans leading-relaxed"
+                      rows={3}
+                      className="w-full min-h-[84px] bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-pink-500 text-xs font-sans leading-relaxed"
                       value={pricingNotes}
                       onChange={(e) => setPricingNotes(e.target.value)}
                       placeholder="e.g. Travel and hotel accommodations must be covered for gigs outside base location. Day rate includes standard post-production editing files."
@@ -1521,11 +1598,11 @@ export default function CreativeSettingsTab({
                   </div>
                 </div>
 
-                <div className="pt-2 flex justify-end font-mono">
+                <div className="pt-1 flex justify-end font-mono">
                   <button
                     type="button"
                     onClick={() => handleSaveCreativeProfile()}
-                    className="bg-fuchsia-500 hover:bg-fuchsia-400 text-black px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md shadow-fuchsia-500/10"
+                    className="w-full sm:w-auto bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white px-4 py-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md shadow-pink-500/15"
                   >
                     Save Rates Configuration
                   </button>
@@ -1535,21 +1612,23 @@ export default function CreativeSettingsTab({
               <hr className="border-zinc-900" />
 
               {/* SUBSECTION B: FULFILLMENT GATEWAY CONFIGURATION */}
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <StripeConnectPayoutSection
                   userProfile={userProfile}
                   setUserProfile={setUserProfile}
                   triggerNotification={(msg) => showLocalToast(msg)}
                   showLocalToast={showLocalToast}
                   role="creative"
-                  theme="purple"
+                  theme="pink"
+                  accentColor="pink"
+                  collapsiblePanels
                   clearanceLevel={5}
                 />
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 font-mono">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1 font-mono">
 
                   {/* PayPal Merchant Node */}
-                  <div className="p-4 bg-zinc-950/45 border border-zinc-900 rounded-xl space-y-3 relative overflow-hidden flex flex-col justify-between">
+                  <div className="p-3 sm:p-4 bg-[#090a0f] border border-zinc-800/90 rounded-xl space-y-3 relative overflow-hidden flex flex-col justify-between">
                     <div className="space-y-1.5 text-left">
                       <span className="text-[9px] text-zinc-500 uppercase font-black tracking-wider block">PayPal Processing Node</span>
                       <h5 className="text-xs font-black text-white flex items-center gap-1.5">
@@ -1579,7 +1658,7 @@ export default function CreativeSettingsTab({
                                   handleSaveProfile({ payout_method: 'paypal' });
                                   showLocalToast('✓ Switched active payout method to PayPal.');
                                 }}
-                                className="text-[8.5px] bg-zinc-900 hover:bg-zinc-850 text-zinc-300 font-bold px-2 py-1 rounded border border-zinc-800 transition-colors cursor-pointer uppercase"
+                                className="text-[8.5px] bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-bold px-2 py-1 rounded border border-zinc-800 transition-colors cursor-pointer uppercase"
                               >
                                 Activate
                               </button>
@@ -1636,14 +1715,18 @@ export default function CreativeSettingsTab({
                             const response = await authFetch('/api/auth/paypal/url');
                             if (!response.ok) throw new Error('Failed to fetch PayPal auth URL');
                             const { url } = await response.json();
-                            const width = 600, height = 700;
-                            const left = window.screen.width / 2 - width / 2;
-                            const top = window.screen.height / 2 - height / 2;
-                            const win = window.open(url, 'paypal_oauth_popup', `width=${width},height=${height},top=${top},left=${left}`);
-                            if (!win) {
-                              showLocalToast("⚠️ POPUP BLOCKED: Please enable popups.");
-                              setIsConnectingPaypal(false);
+                            if (!url || typeof url !== 'string') {
+                              throw new Error('Missing PayPal authorization URL');
                             }
+                            if (Capacitor.isNativePlatform()) {
+                              const browserPlugin = (Capacitor as any)?.Plugins?.Browser;
+                              if (browserPlugin && typeof browserPlugin.open === 'function') {
+                                await browserPlugin.open({ url });
+                                setIsConnectingPaypal(false);
+                                return;
+                              }
+                            }
+                            window.location.assign(url);
                           } catch (err: any) {
                             showLocalToast(`⚠️ PAYPAL CONNECT ERROR: ${err.message}`);
                             setIsConnectingPaypal(false);
@@ -1658,7 +1741,7 @@ export default function CreativeSettingsTab({
                           </>
                         ) : (
                           <>
-                            <Banknote className="w-3.5 h-3.5 animate-pulse" />
+                            <Banknote className="w-3.5 h-3.5" />
                             <span>Connect PayPal via OAuth</span>
                           </>
                         )}
@@ -1668,32 +1751,32 @@ export default function CreativeSettingsTab({
                 </div>
 
                 {/* LEGAL ENTITY & TAX SPECIFICATIONS */}
-                <div className="space-y-4 pt-3 border-t border-zinc-900/60 font-mono">
+                <div className="space-y-3.5 pt-3 border-t border-zinc-900/60 font-mono">
                   <div className="space-y-1">
-                    <span className="text-[9px] uppercase font-mono tracking-widest text-fuchsia-400 font-bold block">
-                      Legal Entity & Tax Compliance Specifications
+                    <span className="text-[9.5px] uppercase font-mono tracking-widest text-pink-400 font-bold block">
+                      Legal Entity &amp; Tax Compliance Specifications
                     </span>
-                    <p className="text-[10px] text-zinc-400 font-sans">
+                    <p className="text-[11px] text-zinc-400 font-sans">
                       Provide accurate legal tax metadata for tax disbursements, automated invoicing headers, and local payment compliance.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
-                    <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Legal Full / Entity Name</label>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-1">
+                    <div className="space-y-1.5 text-left min-w-0">
+                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold block">Legal Full / Entity Name</label>
                       <input
                         type="text"
-                        className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
+                        className="w-full min-w-0 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-pink-500 text-xs font-mono"
                         value={legalFullName}
                         onChange={(e) => setLegalFullName(e.target.value)}
                         placeholder="e.g. Full Name or Registered Studio Name"
                       />
                     </div>
 
-                    <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Entity Structure Type</label>
+                    <div className="space-y-1.5 text-left min-w-0">
+                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold block">Entity Structure Type</label>
                       <select
-                        className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs uppercase"
+                        className="w-full min-w-0 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-pink-500 text-xs"
                         value={legalEntityType}
                         onChange={(e) => setLegalEntityType(e.target.value)}
                       >
@@ -1715,11 +1798,11 @@ export default function CreativeSettingsTab({
                       </select>
                     </div>
 
-                    <div className="space-y-1 text-left">
-                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Tax ID / VAT / GST / EIN</label>
+                    <div className="space-y-1.5 text-left min-w-0">
+                      <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold block">Tax ID / VAT / GST / EIN</label>
                       <input
                         type="text"
-                        className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded focus:outline-none focus:border-fuchsia-500 text-xs font-mono"
+                        className="w-full min-w-0 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-pink-500 text-xs font-mono"
                         value={taxId}
                         onChange={(e) => setTaxId(e.target.value)}
                         placeholder="e.g. VAT / GST / ABN / UTR / EIN"
@@ -1727,13 +1810,13 @@ export default function CreativeSettingsTab({
                     </div>
                   </div>
 
-                  <div className="pt-2 flex justify-end">
+                  <div className="pt-1 flex justify-end">
                     <button
                       type="button"
                       onClick={() => handleSaveCreativeProfile()}
-                      className="bg-fuchsia-500 hover:bg-fuchsia-400 text-black px-4 py-2 rounded-lg text-[10px] font-black uppercase font-mono tracking-wider transition-all cursor-pointer shadow-md shadow-fuchsia-500/10"
+                      className="w-full sm:w-auto bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white px-4 py-2.5 rounded-lg text-[10px] font-black uppercase font-mono tracking-wider transition-all cursor-pointer shadow-md shadow-pink-500/15"
                     >
-                      Save Tax & Payout Specifications
+                      Save Tax &amp; Payout Specifications
                     </button>
                   </div>
                 </div>
@@ -1741,61 +1824,73 @@ export default function CreativeSettingsTab({
             </div>
           </V2ExpandableCard>
 
-          {/* 2.5 HUB: Fixed-Scope Service Packages */}
-          <V2ExpandableCard
-            theme="fuchsia"
-            title="Service Packages (Fixed-Scope Gigs)"
-            isExpanded={expandedSection === 'service_packages'}
-            onToggle={() => toggleSection('service_packages')}
-          >
-            <div className="p-4 sm:p-5 text-left">
-              <CreativeServicePackagesView
-                mode="manage"
-                currentUserId={userProfile?.id}
-                isCreativeUser
-                onNotify={showLocalToast}
-              />
-            </div>
-          </V2ExpandableCard>
-
-          {/* 3. HUB: Gear & Inventory */}
+          {/* 3. HUB: Gear & Inventory (Service Packages promoted to top-level PACKAGES tab) */}
           <V2ExpandableCard 
             theme="fuchsia" 
             title="Gear & Inventory" 
             isExpanded={expandedSection === 'profile_c'} 
             onToggle={() => toggleSection('profile_c')}
           >
-            <div className="p-5 space-y-6 text-left">
-              <div className="space-y-1.5">
-                <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-fuchsia-400 block">Tech Specifications Inventory</span>
-                <p className="text-[10.5px] text-zinc-400 leading-normal font-sans">
-                  List your professional hardware setup, cameras, active sub-mix boards, synthesis gear, or specific portable rigs that travel with you to assignments. This inventory is attached to matching bids automatically.
+            <div className="p-3 sm:p-5 space-y-5 text-left">
+              <div className="space-y-1">
+                <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-pink-400 block">Hardware, Software &amp; Rig Specs</span>
+                <p className="text-[11px] text-zinc-400 leading-normal font-sans">
+                  List your design suites, print/vector pipelines, pen displays, cameras, consoles, or portable rigs. These specs attach automatically to matching pitches and bids.
                 </p>
               </div>
 
-              <div className="flex flex-wrap gap-2 pt-2">
+              {/* Quick-Add Preset Chips */}
+              <div className="space-y-2">
+                <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-500 font-bold block">
+                  Quick-Add Studio &amp; Rig Presets
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {CREATIVE_GEAR_PRESETS.map((preset) => {
+                    const isAdded = gearTags.some((g) => g.toLowerCase() === preset.toLowerCase());
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => toggleGearPreset(preset)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer border ${
+                          isAdded
+                            ? 'bg-pink-500/20 border-pink-500/60 text-pink-200'
+                            : 'bg-[#090a0f] border-zinc-800 text-zinc-400 hover:border-pink-500/40 hover:text-zinc-200'
+                        }`}
+                      >
+                        {isAdded ? '✓ ' : '+ '}
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Active Listed Gear & Software */}
+              <div className="flex flex-wrap gap-2 pt-1">
                 {gearTags.map((item, idx) => (
-                  <div key={`${item}-${idx}`} className="bg-zinc-950 border border-zinc-900 px-3 py-1.5 rounded-lg flex items-center gap-2 text-xs text-zinc-200 font-mono">
-                    <span>🔧 {item}</span>
+                  <div key={`${item}-${idx}`} className="bg-[#090a0f] border border-zinc-800 px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-zinc-200 font-mono max-w-full">
+                    <span className="truncate">{item}</span>
                     <button 
                       type="button" 
                       onClick={() => removeGearItem(item)}
-                      className="text-zinc-500 hover:text-red-400 font-bold ml-1 cursor-pointer"
+                      aria-label={`Remove ${item}`}
+                      className="text-zinc-500 hover:text-red-400 font-bold ml-0.5 cursor-pointer shrink-0"
                     >
                       ×
                     </button>
                   </div>
                 ))}
                 {gearTags.length === 0 && (
-                  <span className="text-[10px] italic text-zinc-500 font-mono">[ No custom dry-hire gear listed ]</span>
+                  <span className="text-[10px] italic text-zinc-500 font-mono">No custom hardware or software specs listed yet.</span>
                 )}
               </div>
 
-              <div className="pt-2 flex gap-3 font-mono">
+              <div className="pt-1 flex flex-col sm:flex-row gap-2.5 font-mono">
                 <input
                   type="text"
-                  className="flex-grow bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
-                  placeholder="e.g. Behringer X32, Wacom Cintiq 24 Pro, Canon EOS R5"
+                  className="w-full min-w-0 sm:flex-1 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl focus:outline-none focus:border-pink-500 text-xs"
+                  placeholder="e.g. Adobe Illustrator, Wacom Cintiq 24, Canon EOS R5, X32"
                   value={newGearTag}
                   onChange={(e) => setNewGearTag(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && addGearItem()}
@@ -1803,37 +1898,42 @@ export default function CreativeSettingsTab({
                 <button
                   type="button"
                   onClick={addGearItem}
-                  className="bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-200 px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer"
+                  className="w-full sm:w-auto bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap shrink-0"
                 >
                   Add Custom Gear
                 </button>
               </div>
             </div>
           </V2ExpandableCard>
+
+          {/* 4. HUB: Team & Seat Licenses */}
           <V2ExpandableCard 
             theme="fuchsia" 
             title="Team & Seat Licenses" 
             isExpanded={expandedSection === 'team'} 
             onToggle={() => toggleSection('team')}
           >
-            <div className="p-5 space-y-8 text-left">
+            <div className="p-3 sm:p-5 space-y-6 text-left">
               
               {/* SUBSECTION A: CO-OP ROSTER & SEATS */}
-              <div className="space-y-6">
-                <div className="flex items-center justify-between border-b border-zinc-900 pb-3 flex-wrap gap-4">
-                  <div>
-                    <h4 className="text-[10px] uppercase font-mono tracking-wider text-fuchsia-400 font-bold">Group Seat Capacity & Roster</h4>
-                    <p className="text-[10.5px] text-zinc-400 font-sans mt-0.5">Delegate contract management, scheduling access, and invoicing authorization.</p>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between border-b border-zinc-900 pb-3 flex-wrap gap-3">
+                  <div className="min-w-0">
+                    <h4 className="text-[10px] uppercase font-mono tracking-wider text-pink-400 font-bold">Group Seat Capacity &amp; Roster</h4>
+                    <p className="text-[11px] text-zinc-400 font-sans mt-0.5">Delegate contract management, scheduling access, and invoicing authorization.</p>
                   </div>
                   
-                  <div className="flex items-center gap-3 bg-zinc-950 border border-zinc-900 px-4 py-2 rounded-xl shrink-0 font-mono">
+                  <div className="flex items-center gap-3 bg-[#090a0f] border border-zinc-800 px-3.5 py-2 rounded-xl shrink-0 font-mono">
                     <div className="flex flex-col">
-                      <span className="text-[8px] text-zinc-500 uppercase font-black">Seats occupied</span>
-                      <span className="text-sm font-black text-white">{occupiedSeats} / {currentLimit}</span>
+                      <span className="text-[8px] text-zinc-500 uppercase font-black">Seats Occupied</span>
+                      <span className="text-sm font-black text-white tabular-nums">
+                        {occupiedSeats} / {isUnlimitedSeats ? '∞' : currentLimit}
+                      </span>
                     </div>
-                    <div className="w-[1px] h-6 bg-zinc-900" />
-                    <div className="text-[10px] text-zinc-400 uppercase font-extrabold px-1">
-                      {isLimitReached ? '🔴 FULL CAPACITY' : '🟢 OPEN SLOTS'}
+                    <div className="w-[1px] h-6 bg-zinc-800" />
+                    <div className={`text-[10px] uppercase font-extrabold px-1 flex items-center gap-1.5 ${isLimitReached ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      <span className={`w-2 h-2 rounded-full ${isLimitReached ? 'bg-rose-500' : 'bg-emerald-400'}`} />
+                      {isLimitReached ? 'FULL CAPACITY' : 'OPEN SLOTS'}
                     </div>
                   </div>
                 </div>
@@ -1843,21 +1943,21 @@ export default function CreativeSettingsTab({
                   {teamMembers.map((member, idx) => (
                     <div 
                       key={`${member.id}-${idx}`} 
-                      className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-3.5 bg-zinc-950/45 border border-zinc-900 rounded-xl gap-3 hover:border-zinc-850 transition-colors"
+                      className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-3 bg-[#090a0f] border border-zinc-800/80 rounded-xl gap-3 hover:border-zinc-700 transition-colors"
                     >
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-fuchsia-950/40 border border-fuchsia-500/20 text-fuchsia-300 flex items-center justify-center text-xs font-black">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-full bg-pink-950/40 border border-pink-500/30 text-pink-300 flex items-center justify-center text-xs font-black shrink-0">
                           {member?.name.substring(0,2).toUpperCase()}
                         </div>
-                        <div className="flex flex-col text-left">
-                          <span className="text-xs font-black text-white">{member?.name}</span>
-                          <span className="text-[9.5px] text-zinc-500">{member.email}</span>
+                        <div className="flex flex-col text-left min-w-0">
+                          <span className="text-xs font-black text-white truncate">{member?.name}</span>
+                          <span className="text-[9.5px] text-zinc-500 truncate">{member.email}</span>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+                      <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
                         <select
-                          className="bg-[#090b0e] border border-zinc-900 text-zinc-400 text-[10px] px-2 py-1 rounded focus:outline-none uppercase font-bold"
+                          className="bg-[#11131b] border border-zinc-800 text-zinc-300 text-[10px] px-2.5 py-1.5 rounded-lg focus:outline-none focus:border-pink-500 uppercase font-bold min-w-0 max-w-full"
                           value={member.role}
                           onChange={(e) => handleRoleChange(member.id, e.target.value)}
                           disabled={member.role.includes('CHIEF OPERATOR')}
@@ -1872,7 +1972,7 @@ export default function CreativeSettingsTab({
                           <button 
                             type="button" 
                             onClick={() => handleRemove(member.id)}
-                            className="text-zinc-650 hover:text-red-400 p-1 cursor-pointer transition-colors"
+                            className="text-zinc-600 hover:text-red-400 p-1 cursor-pointer transition-colors shrink-0"
                             title="Remove collaborator"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1887,10 +1987,10 @@ export default function CreativeSettingsTab({
                 {!isLimitReached && (
                   <div className="pt-2 border-t border-zinc-900/60 font-mono">
                     <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest block mb-2">Transcribe Crew Invitation Token</span>
-                    <div className="flex gap-3">
+                    <div className="flex flex-col sm:flex-row gap-2.5">
                       <input
                         type="email"
-                        className="flex-grow bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
+                        className="w-full min-w-0 sm:flex-1 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl focus:outline-none focus:border-pink-500 text-xs"
                         placeholder="e.g. collaborator@soundcrew-alliance.net"
                         value={inviteEmail}
                         onChange={(e) => setInviteEmail(e.target.value)}
@@ -1898,7 +1998,7 @@ export default function CreativeSettingsTab({
                       <button
                         type="button"
                         onClick={handleInvite}
-                        className="bg-fuchsia-500 hover:bg-fuchsia-400 text-black px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md"
+                        className="w-full sm:w-auto bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md whitespace-nowrap shrink-0"
                       >
                         Issue Seat Invite
                       </button>
@@ -1910,73 +2010,87 @@ export default function CreativeSettingsTab({
               <hr className="border-zinc-900" />
 
               {/* SUBSECTION B: SUBSCRIPTION TIERS & BILLING */}
-              <div className="space-y-6 font-mono">
-                <div className="space-y-1.5">
-                  <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-fuchsia-400 block">Workspace Subscription Matrices</span>
-                  <p className="text-[10.5px] text-zinc-400 leading-normal font-sans">
+              <div className="space-y-4 font-mono">
+                <div className="space-y-1">
+                  <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-pink-400 block">Workspace Subscription Matrices</span>
+                  <p className="text-[11px] text-zinc-400 leading-normal font-sans">
                     Evaluate and transition between co-op platform packages. Higher-tier models unlock additional administrative seats, gig-match alerts, and high-volume media storage quotas.
                   </p>
                 </div>
 
                 {/* ACTIVE TIER OVERVIEW */}
-                <div className="bg-zinc-950/45 border border-zinc-900 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                  <div className="space-y-1 text-left">
-                    <span className="text-[8px] uppercase tracking-wider text-zinc-550 font-black">ACTIVE MEMBERSHIP TIER</span>
+                <div className="bg-[#090a0f] border border-pink-500/30 rounded-xl p-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div className="space-y-1 text-left min-w-0">
+                    <span className="text-[8px] uppercase tracking-wider text-zinc-500 font-black">ACTIVE MEMBERSHIP TIER</span>
                     <h4 className="text-sm font-black text-white uppercase flex items-center gap-2">
-                      <Zap className="w-4 h-4 text-fuchsia-400 animate-pulse" />
-                      {CREATIVE_BILLING_MATRIX.tiers[activeTierId as keyof typeof CREATIVE_BILLING_MATRIX.tiers]?.name || 'Production Crew Syndicate'}
+                      <Zap className="w-4 h-4 text-pink-400 shrink-0" />
+                      {CREATIVE_BILLING_MATRIX.tiers[activeTierId].name}
                     </h4>
-                    <p className="text-[10px] text-zinc-400 leading-normal font-sans max-w-lg mt-0.5">
-                      Your account is set to the {CREATIVE_BILLING_MATRIX.tiers[activeTierId as keyof typeof CREATIVE_BILLING_MATRIX.tiers]?.name} package, renewal cycles process on the first of each month.
+                    <p className="text-[10.5px] text-zinc-400 leading-normal font-sans max-w-lg">
+                      Your account is set to the {CREATIVE_BILLING_MATRIX.tiers[activeTierId].name} package ({isUnlimitedSeats ? 'unlimited seats' : `up to ${currentLimit} ${currentLimit === 1 ? 'seat' : 'seats'}`}), renewing on the first of each month.
                     </p>
                   </div>
 
                   <div className="flex flex-col text-left sm:text-right shrink-0">
-                    <span className="text-[8px] uppercase tracking-wider text-zinc-550 font-black">Renewal Cycle Status</span>
-                    <span className="text-[10px] text-fuchsia-400 uppercase font-black tracking-widest mt-0.5">🟢 ACTIVE / TRIAL LIFE-CYCLE</span>
+                    <span className="text-[8px] uppercase tracking-wider text-zinc-500 font-black">Renewal Cycle Status</span>
+                    <span className="text-[10px] text-emerald-400 uppercase font-black tracking-widest mt-0.5">● Active / Trial Cycle</span>
                   </div>
                 </div>
 
                 {/* THREE PLANS GRID */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-left font-sans">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1 text-left font-sans">
                   {plans.map((p, pIdx) => {
-                    const isCurrent = activeTierId === p.id;
+                    const tierId = p.id as CreativePlanTierId;
+                    const tierAction = getCreativeTierButtonAction(tierId, activeTierId);
                     return (
                       <div 
                         key={`${p.id}-${pIdx}`}
-                        className={`p-4 rounded-xl border flex flex-col justify-between gap-4 transition-all relative overflow-hidden ${
-                          isCurrent 
-                            ? 'border-fuchsia-500 bg-fuchsia-950/15 shadow-[0_0_15px_rgba(217,70,239,0.15)]' 
-                            : 'border-zinc-900 bg-[#090b0e] hover:border-zinc-800'
+                        className={`p-3 sm:p-4 rounded-xl border flex flex-col justify-between gap-3 transition-all relative overflow-hidden ${
+                          tierAction.isCurrent 
+                            ? 'border-pink-500/80 bg-pink-500/10 shadow-[0_0_15px_rgba(236,72,153,0.12)]' 
+                            : 'border-zinc-800/90 bg-[#090a0f] hover:border-zinc-700'
                         }`}
                       >
-                        {isCurrent && (
-                          <span className="absolute top-2 right-2 bg-fuchsia-500 text-black text-[7px] font-black px-1.5 py-0.5 rounded uppercase tracking-widest font-mono">
-                            ACTIVE TIER
-                          </span>
-                        )}
-
-                        <div className="space-y-2">
-                          <span className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-widest block">CO-OP LICENSE</span>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[9.5px] font-mono font-bold text-zinc-500 uppercase tracking-widest">CO-OP LICENSE</span>
+                            {tierAction.isCurrent && (
+                              <span className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[8.5px] font-black px-2 py-0.5 rounded uppercase tracking-wider font-mono shrink-0">
+                                CURRENT PLAN
+                              </span>
+                            )}
+                          </div>
                           <h5 className="text-xs font-black text-white uppercase font-mono">{p.title}</h5>
-                          <p className="text-[11px] text-zinc-400 leading-relaxed italic">
+                          <p className="text-[11px] text-zinc-400 leading-snug">
                             {p.details}
                           </p>
                         </div>
 
-                        <div className="space-y-3 pt-3 border-t border-zinc-900/60 font-mono">
-                          <span className="text-xs font-black text-white">{p.price}</span>
-                          {!isCurrent && (
+                        <div className="space-y-2.5 pt-2.5 border-t border-zinc-800/70 font-mono">
+                          <span className="text-xs font-black text-white block">{p.price}</span>
+                          {tierAction.isCurrent ? (
+                            <div className="w-full py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[9.5px] font-black uppercase tracking-widest rounded-xl text-center">
+                              CURRENT PLAN
+                            </div>
+                          ) : (
                             <button
                               type="button"
                               onClick={() => {
-                                setCurrentPlan(p.id as any);
-                                setUserProfile({...userProfile, sub_tier: p.id as any});
-                                showLocalToast(`Upgraded license to ${p.title}. Subscription modified.`);
+                                setCurrentPlan(tierId);
+                                setUserProfile({ ...userProfile, sub_tier: tierId });
+                                showLocalToast(
+                                  tierAction.label === 'UPGRADE'
+                                    ? `Upgraded license to ${p.title}.`
+                                    : `Switched license to ${p.title}.`
+                                );
                               }}
-                              className="w-full py-2 bg-fuchsia-500 hover:bg-fuchsia-400 text-black text-[9px] font-black uppercase tracking-widest rounded-xl transition-all cursor-pointer text-center"
+                              className={`w-full py-2 text-[9.5px] font-black uppercase tracking-widest rounded-xl transition-all cursor-pointer text-center ${
+                                tierAction.label === 'UPGRADE'
+                                  ? 'bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white'
+                                  : 'bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200'
+                              }`}
                             >
-                              SELECT LICENSE TIER
+                              {tierAction.label}
                             </button>
                           )}
                         </div>
@@ -2022,8 +2136,8 @@ export default function CreativeSettingsTab({
                 bands={localBands}
                 setBands={setLocalBands}
                 activeBand={localActiveBand}
-                setActiveBandId={setLocalActiveBandId}
-                setIsBandModalOpen={setIsBandModalOpen}
+                setActiveBandId={() => {}}
+                setIsBandModalOpen={() => {}}
                 hideSectionProcessors
                 hideSectionTools
               />
@@ -2037,17 +2151,17 @@ export default function CreativeSettingsTab({
             isExpanded={expandedSection === 'help'} 
             onToggle={() => toggleSection('help')}
           >
-            <div className="p-5 space-y-8 text-left">
+            <div className="p-3 sm:p-5 space-y-6 text-left">
               
               {/* SUBSECTION: REVIEWS & TESTIMONIAL MANAGEMENT */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
                   <div className="space-y-0.5">
-                    <span className="text-[9.5px] uppercase font-mono tracking-widest text-fuchsia-400 font-bold flex items-center gap-1.5">
-                      <Star className="w-3.5 h-3.5 fill-fuchsia-400 text-fuchsia-400" />
-                      Client Reviews & Responses
+                    <span className="text-[9.5px] uppercase font-mono tracking-widest text-pink-400 font-bold flex items-center gap-1.5">
+                      <Star className="w-3.5 h-3.5 fill-pink-400 text-pink-400" />
+                      Client Reviews &amp; Responses
                     </span>
-                    <p className="text-[10px] text-zinc-400 font-sans">
+                    <p className="text-[10.5px] text-zinc-400 font-sans">
                       Read, respond to, and manage verified testimonials left by clients from your public profile card.
                     </p>
                   </div>
@@ -2055,16 +2169,21 @@ export default function CreativeSettingsTab({
 
                 {/* Published Reviews List with Creative Responses */}
                 <div className="space-y-3 font-mono">
-                  {userReviews.map((rev, idx) => (
-                    <div key={`${rev.id}-${idx}`} className="p-4 bg-zinc-950/60 border border-zinc-900 rounded-xl space-y-3">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="text-left space-y-1">
+                  {userReviews.map((rev, idx) => {
+                    const reviewAuthor = rev.author || rev.name || 'Verified Client';
+                    const reviewRating = Math.max(1, Math.min(5, Math.round(Number(rev.rating ?? rev.score ?? 5))));
+                    return (
+                    <div key={`${rev.id}-${idx}`} className="p-3.5 bg-[#090a0f] border border-zinc-800/90 rounded-xl space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="text-left space-y-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-xs font-black text-white">{rev.name}</span>
-                            <span className="text-[9px] text-zinc-500 uppercase font-bold">({rev.group})</span>
+                            <span className="text-xs font-black text-white">{reviewAuthor}</span>
+                            {rev.group && (
+                              <span className="text-[9px] text-zinc-500 uppercase font-bold">({rev.group})</span>
+                            )}
                             <div className="flex gap-0.5">
-                              {Array.from({ length: rev.score }).map((_, i) => (
-                                <Star key={`rev-star-${idx}-${i}`} className="w-3 h-3 fill-fuchsia-400 text-fuchsia-400" />
+                              {Array.from({ length: reviewRating }).map((_, i) => (
+                                <Star key={`rev-star-${idx}-${i}`} className="w-3 h-3 fill-pink-400 text-pink-400" />
                               ))}
                             </div>
                             {rev.date && (
@@ -2085,9 +2204,9 @@ export default function CreativeSettingsTab({
 
                       {/* Display Existing Response */}
                       {rev.creativeResponse && respondingToId !== rev.id && (
-                        <div className="bg-fuchsia-950/20 border-l-2 border-fuchsia-500 rounded-r-xl p-3 space-y-1">
+                        <div className="bg-pink-950/20 border-l-2 border-pink-500 rounded-r-xl p-3 space-y-1">
                           <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-bold text-fuchsia-400 uppercase tracking-wider flex items-center gap-1">
+                            <span className="text-[9px] font-bold text-pink-400 uppercase tracking-wider flex items-center gap-1">
                               <MessageCircle className="w-3 h-3" /> Your Response {rev.responseDate && `(${rev.responseDate})`}
                             </span>
                             <div className="flex items-center gap-2">
@@ -2097,7 +2216,7 @@ export default function CreativeSettingsTab({
                                   setRespondingToId(rev.id);
                                   setResponseText(rev.creativeResponse || '');
                                 }}
-                                className="text-[9px] text-fuchsia-400 hover:underline cursor-pointer"
+                                className="text-[9px] text-pink-400 hover:underline cursor-pointer"
                               >
                                 Edit
                               </button>
@@ -2117,12 +2236,12 @@ export default function CreativeSettingsTab({
                       {/* Respond Form */}
                       {respondingToId === rev.id ? (
                         <div className="pt-2 border-t border-zinc-900 space-y-2">
-                          <span className="text-[9px] uppercase font-bold text-fuchsia-400 tracking-wider block">
-                            Compose Response to {rev.name}
+                          <span className="text-[9px] uppercase font-bold text-pink-400 tracking-wider block">
+                            Compose Response to {reviewAuthor}
                           </span>
                           <textarea
                             rows={2}
-                            className="w-full bg-black border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs font-sans"
+                            className="w-full bg-black border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-pink-500 text-xs font-sans"
                             placeholder="Write your public response to this client review..."
                             value={responseText}
                             onChange={(e) => setResponseText(e.target.value)}
@@ -2141,7 +2260,7 @@ export default function CreativeSettingsTab({
                             <button
                               type="button"
                               onClick={() => handleSaveReviewResponse(rev.id)}
-                              className="px-3 py-1.5 bg-fuchsia-500 hover:bg-fuchsia-400 text-black text-[9px] font-black uppercase rounded-lg cursor-pointer font-bold"
+                              className="px-3 py-1.5 bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white text-[9px] font-black uppercase rounded-lg cursor-pointer"
                             >
                               Save Response
                             </button>
@@ -2155,17 +2274,18 @@ export default function CreativeSettingsTab({
                               setRespondingToId(rev.id);
                               setResponseText('');
                             }}
-                            className="text-[9px] text-fuchsia-400 hover:text-fuchsia-300 font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                            className="text-[9px] text-pink-400 hover:text-pink-300 font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer"
                           >
                             <MessageCircle className="w-3 h-3" /> Reply to Review
                           </button>
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
 
                   {userReviews.length === 0 && (
-                    <p className="text-[10px] italic text-zinc-500">[ No client reviews submitted yet. When clients leave feedback on your public profile, it will appear here. ]</p>
+                    <p className="text-[10px] italic text-zinc-500">No client reviews submitted yet. When clients leave feedback on your public profile, it will appear here.</p>
                   )}
                 </div>
               </div>
@@ -2173,24 +2293,34 @@ export default function CreativeSettingsTab({
               <hr className="border-zinc-900" />
 
               {/* SUBSECTION: HELP DESK */}
-              <div className="space-y-3">
-                <span className="text-[9.5px] uppercase font-mono tracking-widest text-fuchsia-400 font-bold block">
-                  Support Help Desk
+              <div className="space-y-2.5">
+                <span className="text-[9.5px] uppercase font-mono tracking-widest text-pink-400 font-bold block">
+                  Creative Help Desk &amp; Support
                 </span>
-                <div className="bg-[#090b0e] border border-zinc-900 rounded-xl overflow-hidden">
-                  <HelpDeskView onBack={() => {}} triggerNotification={showLocalToast} />
+                <div className="bg-[#090a0f] border border-zinc-800/90 rounded-xl overflow-hidden">
+                  <HelpDeskView
+                    onBack={() => {}}
+                    triggerNotification={showLocalToast}
+                    portalType="creative"
+                    isEmbedded
+                  />
                 </div>
               </div>
 
               <hr className="border-zinc-900" />
 
               {/* SUBSECTION: TERMS OF SERVICE */}
-              <div className="space-y-3">
-                <span className="text-[9.5px] uppercase font-mono tracking-widest text-fuchsia-400 font-bold block">
-                  Co-Op Terms of Service & Privacy Shield
+              <div className="space-y-2.5">
+                <span className="text-[9.5px] uppercase font-mono tracking-widest text-pink-400 font-bold block">
+                  Co-Op Terms of Service &amp; Privacy Shield
                 </span>
-                <div className="bg-[#090b0e] border border-zinc-900 rounded-xl overflow-hidden">
-                  <TermsOfServiceView onBack={() => {}} triggerNotification={showLocalToast} />
+                <div className="bg-[#090a0f] border border-zinc-800/90 rounded-xl overflow-hidden">
+                  <TermsOfServiceView
+                    onBack={() => {}}
+                    triggerNotification={showLocalToast}
+                    isEmbedded
+                    defaultSectionsCollapsed
+                  />
                 </div>
               </div>
 

@@ -1,8 +1,38 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Pencil, Check, Shirt, Building2, Star, MessageCircle, Zap, Clock, ShieldCheck, CheckCircle2, ChevronLeft, ChevronRight, Quote, Send, Layers, Sparkles, Sliders, ExternalLink, Share2 } from 'lucide-react';
-import { hasRegisteredWorkspace } from '../../../types';
-import { getProfileGlowInfo } from '../../../utils/profileGlow';
+import {
+  X,
+  ArrowLeft,
+  Edit2,
+  AlertTriangle,
+  Briefcase,
+  Plus,
+  Tag,
+  Disc,
+  UserCheck,
+  UserPlus,
+  MessageSquare,
+  Shield,
+  Activity,
+  Camera,
+  ArrowUpRight,
+  Pencil,
+  Check,
+  Star,
+  MessageCircle,
+  Zap,
+  Clock,
+  ShieldCheck,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Quote,
+  Send,
+  Layers,
+  ExternalLink,
+  Share2,
+  Package,
+} from 'lucide-react';
 import { resolveProfileCardTheme } from '../../../utils/profileCardTheme';
 import {
   ProfileStickyHeader,
@@ -16,68 +46,268 @@ import { formatLocationDisplay } from '../../../constants/location';
 import {
   useLocalePreferences,
   formatCurrency,
+  formatMinorCurrency,
   normalizeCurrencyCode,
 } from '../../../utils/localePreferences';
+import { getApiEndpoint } from '../../../utils/apiConfig';
 import { useUserPresence } from '../../../lib/presence';
-import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
-import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert } from '../../../supabase';
-import { BAND_DETAIL_COLUMNS, CREATIVE_DETAIL_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
-import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, resolveCreativeLogo, VORTEX_GRAPHICS_DEFAULT_COVER, DEFAULT_PERSONAL_AVATAR, DEFAULT_PERSONAL_COVER } from '../../../utils/bandProfileUtils';
-import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
-import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
-import { isBandUnclaimedSeeded, isBandClaimPending, isBandVerified } from '../../../utils/bandClaimUtils';
-import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
-import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME } from '../../../utils/followSyncService';
+import {
+  normalizeLoadedProfile,
+  getSupabase,
+  executeWithSchemaResilience,
+} from '../../../supabase';
+import {
+  CREATIVE_CARD_COLUMNS,
+  CREATIVE_DETAIL_COLUMNS,
+  selectProfilesSafe,
+  cachedSupabaseQuery,
+  fetchCachedFollowCounts,
+  invalidateSupabaseQueryCache,
+} from '../../../lib/supabaseQueryCache';
+import { isPromoterAvatarUrl, isPromoterCoverUrl } from '../../../utils/bandProfileUtils';
+import { getEmbedUrl, extractUUID } from '../../../utils/socialFeedUtils';
+import {
+  isProfileFollowedGlobally,
+  saveFollowStateGlobally,
+  FOLLOW_EVENT_NAME,
+} from '../../../utils/followSyncService';
+import { normalizeUuid } from '../../../utils/profileTimelineAndFollows';
+import { generateDeterministicUUID } from '../../social/follows/followService';
+import { createMonogramPlaceholderSvg } from '../../../utils/imageFallbacks';
+import {
+  readScopedStorageItem,
+  writeScopedStorageItem,
+  normalizeScopeId,
+} from '../../../utils/scopedStorage';
 import MarqueeText from '../../MarqueeText';
-import { ListenerMetric, calculateListenerMetrics } from '../../profile/SonicFootprint';
 import { TimelineTab } from '../../profile/TimelineTab';
 import { BandcampEmbedCard } from '../../social/embeds/BandcampEmbedCard';
-import { ProfileMarketplaceTab } from '../../profile/ProfileMarketplaceTab';
 import { GalleryTab } from '../../profile/GalleryTab';
 import { CrtTvFrame } from '../../profile/CrtTvFrame';
-import { VORTEX_GRAPHICS_SVG_AVATAR, VORTEX_GRAPHICS_SVG_COVER } from '../../../utils/imageFallbacks';
-
-export type { ListenerMetric };
-export { calculateListenerMetrics };
-
-export const getReleaseCoverUrl = (release: any): string | null => {
-  if (!release) return null;
-  const url =
-    release.cover_url ||
-    release.cover_image ||
-    release.coverUrl ||
-    release.coverImage ||
-    release.image_url ||
-    release.imageUrl ||
-    release.artwork_url ||
-    release.artworkUrl ||
-    release.artwork ||
-    release.cover ||
-    release.thumbnail ||
-    release.thumbnailUrl ||
-    release.thumbnail_url ||
-    release.image ||
-    release.poster ||
-    release.flyer ||
-    null;
-  if (typeof url === 'string' && url.trim().length > 0 && !url.includes('undefined') && !url.includes('null')) {
-    return url.trim();
-  }
-  return null;
-};
-
 import { MASTER_GENRES } from '../../../constants/genres';
 import { FollowersModal } from '../../social/follows/FollowersModal';
 import type { PublicProfileModalProps } from '../../social/modals/PublicProfileModal';
+
+const REVIEWS_STORAGE_BASE = 'nexus_core_user_reviews';
+const TICKER_STORAGE_BASE = 'nexus_creative_ticker';
+const BIO_STORAGE_BASE = 'nexus_creative_bio';
+const AVATAR_STORAGE_BASE = 'nexus_creative_avatar';
+const BANNER_STORAGE_BASE = 'nexus_creative_banner';
+const CREATIVE_ANTHEM_STORAGE_BASE = 'nexus_creative_anthem';
+
+const CREATIVE_ALLOWED_TABS = new Set(['timeline', 'portfolio', 'reviews', 'gallery']);
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const GENERIC_CREATIVE_BIOS = new Set([
+  'independent creative specialist on the nexus network.',
+  'independent creative specialist on the nexus network',
+  'click edit to add your studio bio.',
+  'no bio written yet.',
+  'no bio added yet.',
+]);
+
+const CREATIVE_RESILIENT_SELECT_COLUMNS = Array.from(
+  new Set(
+    `${CREATIVE_DETAIL_COLUMNS}, skills, max_active_slots, turnaround_estimate, portfolio_items, gallery_items`
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean)
+  )
+);
+
+function scrubOversizedCreativeDataUrls(row: any): any {
+  if (!row || typeof row !== 'object') return row;
+  const cleaned = { ...row };
+  const MAX_INLINE_DATA_URL = 24_000;
+  for (const field of ['avatar_url', 'banner_url', 'creative_avatar', 'creative_banner', 'cover_url']) {
+    if (
+      typeof cleaned[field] === 'string' &&
+      cleaned[field].startsWith('data:') &&
+      cleaned[field].length > MAX_INLINE_DATA_URL
+    ) {
+      cleaned[field] = null;
+    }
+  }
+  return cleaned;
+}
+
+function isMissingCreativeColumnError(error: any): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('column') ||
+    msg.includes('schema cache')
+  );
+}
+
+function extractMissingColumnName(error: any): string | null {
+  const msg = String(error?.message || '');
+  const pgMatch = msg.match(/column\s+(?:[a-z0-9_]+\.)?"?([a-z0-9_]+)"?\s+does not exist/i);
+  if (pgMatch?.[1]) return pgMatch[1];
+  const pgrstMatch = msg.match(/could not find the ['"]([a-z0-9_]+)['"] column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+  return null;
+}
+
+async function selectCreativeRecordSafe(
+  buildQuery: (columns: string) => PromiseLike<{ data: any; error: any }>
+): Promise<{ data: any | null; error: any }> {
+  let activeCols = [...CREATIVE_RESILIENT_SELECT_COLUMNS];
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const result = await buildQuery(activeCols.join(', '));
+    if (!result?.error) {
+      return { data: scrubOversizedCreativeDataUrls(result?.data || null), error: null };
+    }
+    if (!isMissingCreativeColumnError(result.error)) {
+      return { data: null, error: result.error };
+    }
+    const missingCol = extractMissingColumnName(result.error);
+    if (missingCol && activeCols.includes(missingCol)) {
+      activeCols = activeCols.filter((c) => c !== missingCol);
+      if (activeCols.length > 0) continue;
+    }
+    break;
+  }
+
+  // Fallback to CREATIVE_CARD_COLUMNS, then single-row '*'
+  let fallback = await buildQuery(CREATIVE_CARD_COLUMNS);
+  if (fallback?.error && isMissingCreativeColumnError(fallback.error)) {
+    fallback = await buildQuery('*');
+  }
+  return {
+    data: scrubOversizedCreativeDataUrls(fallback?.data || null),
+    error: fallback?.error || null,
+  };
+}
+
+function normalizeCreativeReviewEntry(raw: any): any {
+  const numericRating = Number(raw?.rating ?? raw?.score ?? 5);
+  const clampedRating = Number.isFinite(numericRating)
+    ? Math.max(1, Math.min(5, Math.round(numericRating)))
+    : 5;
+  const resolvedAuthor =
+    String(raw?.author || raw?.name || 'Verified Client').trim() || 'Verified Client';
+  return {
+    ...raw,
+    id: raw?.id || `rev-${Date.now()}`,
+    author: resolvedAuthor,
+    name: resolvedAuthor,
+    group: raw?.group || '',
+    role: raw?.role || 'Verified Client',
+    rating: clampedRating,
+    score: clampedRating,
+    text: raw?.text || raw?.comment || '',
+    date: raw?.date || '',
+  };
+}
+
+function isValidHttpOrDataImage(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes('unsplash.com')) return false;
+  return (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:image') ||
+    trimmed.startsWith('/')
+  );
+}
+
+const SKILL_BADGE_MAP: Record<string, { label: string; classes: string }> = {
+  LOGO_ART: {
+    label: 'Logo Designer',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  ALBUM_ARTWORK: {
+    label: 'Cover Artist',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  LAYOUT_DESIGN: {
+    label: 'Layout Designer',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  GRAPHIC_DESIGN: {
+    label: 'Graphic Designer',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  MERCHANDISE_DESIGN: {
+    label: 'Merch Designer',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  MERCH_DESIGN: {
+    label: 'Merch Designer',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  TYPOGRAPHY_LETTERING: {
+    label: 'Typography & Lettering',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  ANIMATION_MOTION: {
+    label: 'Motion Designer',
+    classes: 'bg-pink-950/65 border border-pink-500/40 text-pink-200',
+  },
+  '3D_RENDERING': {
+    label: '3D Artist',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  MIX_MASTER: {
+    label: 'Sound Engineer',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  FOH_SOUND: {
+    label: 'FOH Sound Engineer',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  SYSTEM_MONITOR_TECH: {
+    label: 'System & Monitor Tech',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  PHOTOGRAPHY: {
+    label: 'Photographer',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  VIDEO_PRODUCTION: {
+    label: 'Video Producer',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  MUSIC_VIDEO_DIRECTOR: {
+    label: 'Music Video Director',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  TOUR_MANAGEMENT: {
+    label: 'Tour Manager',
+    classes: 'bg-zinc-900/90 border border-zinc-700 text-zinc-200',
+  },
+  SESSION_MUSICIAN: {
+    label: 'Session Musician',
+    classes: 'bg-zinc-900/90 border border-zinc-700 text-zinc-200',
+  },
+  LIGHTING_DIRECTOR: {
+    label: 'Lighting Director',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  STAGE_DESIGN: {
+    label: 'Stage Designer',
+    classes: 'bg-zinc-900/90 border border-pink-500/30 text-pink-200',
+  },
+  BOOKING_AGENT: {
+    label: 'Booking Agent',
+    classes: 'bg-zinc-900/90 border border-zinc-700 text-zinc-200',
+  },
+};
+
 export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   selectedUserProfile,
   setSelectedUserProfile,
   onBackProfile,
-  profileHistory,
   targetProfile,
   userProfile,
   setUserProfile,
-  portalRole = '',
+  portalRole = 'creative',
   profileActiveTab,
   setProfileActiveTab,
   triggerPictureViewer,
@@ -86,17 +316,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   handleFollowProfile,
   setViewingFollowersOrFollowing,
   openFloatingChat,
-  bandJoinRequests,
-  setBandJoinRequests,
   setLeftDrawerOpen,
   setDrawerCurrentView,
-  openCheckout,
   setShowReportModal,
-  setShowSubmitEpkModal,
-  setShowAddItemModal,
-  setShopBrandFilter,
-  setSecondaryUserProfile,
-  setActiveTab,
   profileBlurb,
   setProfileBlurb,
   saveProfileData,
@@ -110,596 +332,890 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   setProfileTopSongTitle,
   setProfileFavoriteSong,
   setProfileTopSongUrl,
-  rosterExpanded,
-  setRosterExpanded,
-  collectionTab,
-  setCollectionTab,
-  myCollections,
-  collPlayerActiveId,
-  setCollPlayerActiveId,
-  collPlayerActiveTrackId,
-  setCollPlayerActiveTrackId,
-  collPlayerIsPlaying,
-  setCollPlayerIsPlaying,
   setSelectedGalleryItem,
-  selectedLabelBand,
-  setSelectedLabelBand,
-  profileActivePlaybackTrackId,
-  setProfileActivePlaybackTrackId,
-  profileIsPlaying,
-  setProfileIsPlaying,
-  profilePlaybackProgress,
-  setProfilePlaybackProgress,
   getProfileForUser,
   supabase,
   liveProfileStats,
   setLiveProfileStats,
-  feed
+  feed,
 }) => {
-  const [liveRoutingStats, setLiveRoutingStats] = React.useState<{ toursCount: number; showsCount: number }>({ toursCount: 0, showsCount: 0 });
-  const [internalFollowsModal, setInternalFollowsModal] = React.useState<'followers' | 'following' | null>(null);
-  const [fetchedBandData, setFetchedBandData] = React.useState<any>(null);
-  const [linkedBandData, setLinkedBandData] = React.useState<any>(null);
+  const baseTarget = selectedUserProfile || targetProfile;
+
+  const [internalFollowsModal, setInternalFollowsModal] = React.useState<
+    'followers' | 'following' | null
+  >(null);
   const [fetchedProfileData, setFetchedProfileData] = React.useState<any>(null);
   const [fetchedCreativeData, setFetchedCreativeData] = React.useState<any>(null);
+  const [creativeFollowStats, setCreativeFollowStats] = React.useState<{
+    followers: number;
+    following: number;
+    isFollowedByMe?: boolean;
+  }>({ followers: 0, following: 0 });
+  const [creativeBioDraft, setCreativeBioDraft] = React.useState<string>('');
   const [isEditingBio, setIsEditingBio] = React.useState(false);
   const [isEditingTopSong, setIsEditingTopSong] = React.useState(false);
   const [isEditingTicker, setIsEditingTicker] = React.useState(false);
   const [showStickyHeader, setShowStickyHeader] = React.useState(false);
   const [copiedShare, setCopiedShare] = React.useState(false);
 
-  React.useEffect(() => {
-    setShowStickyHeader(false);
-    setCopiedShare(false);
-  }, [selectedUserProfile?.id]);
+  const isTargetSelf = Boolean(
+    selectedUserProfile?.isYou ||
+      baseTarget?.isYou ||
+      (userProfile?.id &&
+        (String(selectedUserProfile?.user_id || '').toLowerCase() ===
+          String(userProfile.id).toLowerCase() ||
+          String(baseTarget?.user_id || '').toLowerCase() ===
+            String(userProfile.id).toLowerCase() ||
+          String(selectedUserProfile?.id || '').toLowerCase() ===
+            String(userProfile.id).toLowerCase() ||
+          String(baseTarget?.id || '').toLowerCase() === String(userProfile.id).toLowerCase() ||
+          (fetchedCreativeData?.creator_id &&
+            String(fetchedCreativeData.creator_id).toLowerCase() ===
+              String(userProfile.id).toLowerCase()) ||
+          (fetchedCreativeData?.user_id &&
+            String(fetchedCreativeData.user_id).toLowerCase() ===
+              String(userProfile.id).toLowerCase()))) ||
+      (userProfile?.email &&
+        (String(selectedUserProfile?.email || '').toLowerCase() ===
+          String(userProfile.email).toLowerCase() ||
+          String(baseTarget?.email || '').toLowerCase() ===
+            String(userProfile.email).toLowerCase()))
+  );
+
+  // Merge creative_metadata in ascending priority (fresh Supabase profile row wins over stale props)
+  const creativeMetaSource = React.useMemo<Record<string, any>>(() => {
+    const fromSelfUser =
+      isTargetSelf && userProfile?.creative_metadata && typeof userProfile.creative_metadata === 'object'
+        ? userProfile.creative_metadata
+        : {};
+    const fromTarget =
+      baseTarget?.creative_metadata && typeof baseTarget.creative_metadata === 'object'
+        ? baseTarget.creative_metadata
+        : {};
+    const fromFetched =
+      fetchedProfileData?.creative_metadata &&
+      typeof fetchedProfileData.creative_metadata === 'object'
+        ? fetchedProfileData.creative_metadata
+        : {};
+    return {
+      ...fromSelfUser,
+      ...fromTarget,
+      ...fromFetched,
+    };
+  }, [isTargetSelf, userProfile?.creative_metadata, baseTarget?.creative_metadata, fetchedProfileData?.creative_metadata]);
+
+  // Personal owner UUID (NEVER used as the Creative page's follow target!)
+  const personalUserUuid = React.useMemo<string | null>(() => {
+    const candidates = [
+      isTargetSelf ? userProfile?.id : null,
+      fetchedProfileData?.id,
+      selectedUserProfile?.user_id,
+      baseTarget?.user_id,
+      fetchedCreativeData?.creator_id,
+      fetchedCreativeData?.user_id,
+    ];
+    for (const c of candidates) {
+      const uid = normalizeUuid(c);
+      if (uid) return uid;
+    }
+    return null;
+  }, [
+    isTargetSelf,
+    userProfile?.id,
+    fetchedProfileData?.id,
+    selectedUserProfile?.user_id,
+    baseTarget?.user_id,
+    fetchedCreativeData?.creator_id,
+    fetchedCreativeData?.user_id,
+  ]);
+
+  // Real Creative entity UUID (strictly distinct from personalUserUuid)
+  const creativeEntityUuid = React.useMemo<string | null>(() => {
+    const candidates = [
+      fetchedCreativeData?.id,
+      selectedUserProfile?.creative_id,
+      selectedUserProfile?.registered_creative_id,
+      targetProfile?.creative_id,
+      fetchedProfileData?.creative_id,
+      creativeMetaSource?.id,
+      creativeMetaSource?.creative_id,
+      isTargetSelf ? (userProfile as any)?.creative_id : null,
+      isTargetSelf ? (userProfile as any)?.registered_creative_id : null,
+      selectedUserProfile?.raw_id,
+      selectedUserProfile?.id,
+      targetProfile?.id,
+    ];
+    for (const c of candidates) {
+      const uid = normalizeUuid(c);
+      if (uid && uid !== personalUserUuid) return uid;
+    }
+    return null;
+  }, [
+    fetchedCreativeData?.id,
+    selectedUserProfile?.creative_id,
+    selectedUserProfile?.registered_creative_id,
+    selectedUserProfile?.raw_id,
+    selectedUserProfile?.id,
+    targetProfile?.creative_id,
+    targetProfile?.id,
+    fetchedProfileData?.creative_id,
+    creativeMetaSource?.id,
+    creativeMetaSource?.creative_id,
+    isTargetSelf,
+    (userProfile as any)?.creative_id,
+    (userProfile as any)?.registered_creative_id,
+    personalUserUuid,
+  ]);
+
+  const creativeCardScopeId = React.useMemo(() => {
+    const seed =
+      creativeEntityUuid ||
+      selectedUserProfile?.creative_handle ||
+      fetchedCreativeData?.creative_handle ||
+      selectedUserProfile?.business_name ||
+      fetchedCreativeData?.business_name ||
+      selectedUserProfile?.name ||
+      personalUserUuid ||
+      'creative';
+    return normalizeScopeId(String(seed));
+  }, [
+    creativeEntityUuid,
+    selectedUserProfile?.creative_handle,
+    fetchedCreativeData?.creative_handle,
+    selectedUserProfile?.business_name,
+    fetchedCreativeData?.business_name,
+    selectedUserProfile?.name,
+    personalUserUuid,
+  ]);
+
+  // Isolated Creative follow target UUID: ALWAYS distinct from personal Industry Pro UUID
+  const creativeFollowTargetUuid = React.useMemo<string | null>(() => {
+    if (creativeEntityUuid) return creativeEntityUuid;
+    const seed =
+      personalUserUuid ||
+      selectedUserProfile?.creative_handle ||
+      selectedUserProfile?.business_name ||
+      selectedUserProfile?.name ||
+      targetProfile?.name ||
+      '';
+    if (!seed) return null;
+    return generateDeterministicUUID(`creative-page-${String(seed).toLowerCase().trim()}`);
+  }, [
+    creativeEntityUuid,
+    personalUserUuid,
+    selectedUserProfile?.creative_handle,
+    selectedUserProfile?.business_name,
+    selectedUserProfile?.name,
+    targetProfile?.name,
+  ]);
+
+  const targetScopeId = creativeCardScopeId;
+
   const [isAddingPublicReview, setIsAddingPublicReview] = React.useState(false);
   const [publicReviewName, setPublicReviewName] = React.useState('');
   const [publicReviewGroup, setPublicReviewGroup] = React.useState('');
   const [publicReviewScore, setPublicReviewScore] = React.useState(5);
   const [publicReviewText, setPublicReviewText] = React.useState('');
   const [testimonialIndex, setTestimonialIndex] = React.useState(0);
+
   const localePrefs = useLocalePreferences(null, userProfile);
   const profileCurrency = normalizeCurrencyCode(
-    (targetProfile as any)?.currency || (selectedUserProfile as any)?.currency || localePrefs.currency
+    (targetProfile as any)?.currency ||
+      (selectedUserProfile as any)?.currency ||
+      localePrefs.currency
   );
+
   const commissionBudgetOptions = React.useMemo(() => {
     const fmt = (n: number) => formatCurrency(n, profileCurrency, { maximumFractionDigits: 0 });
     return [
-      { value: `Under ${fmt(300)}`, label: `Under ${fmt(300)} (Single item/stills)` },
+      { value: `Under ${fmt(300)}`, label: `Under ${fmt(300)} (Single asset / stills)` },
       { value: `${fmt(300)} – ${fmt(700)}`, label: `${fmt(300)} – ${fmt(700)} (Merch / Logo)` },
       { value: `${fmt(500)} – ${fmt(1000)}`, label: `${fmt(500)} – ${fmt(1000)} (Album Gatefold)` },
-      { value: `${fmt(1000)} – ${fmt(2500)}`, label: `${fmt(1000)} – ${fmt(2500)} (Full Campaign / Package)` },
+      {
+        value: `${fmt(1000)} – ${fmt(2500)}`,
+        label: `${fmt(1000)} – ${fmt(2500)} (Full Campaign / Package)`,
+      },
       { value: `${fmt(2500)}+`, label: `${fmt(2500)}+ (Label Multi-Release)` },
     ];
   }, [profileCurrency]);
+
   const [showCommissionModal, setShowCommissionModal] = React.useState(false);
   const [commissionService, setCommissionService] = React.useState('Album Art & Gatefold Vinyl');
   const [commissionTimeline, setCommissionTimeline] = React.useState('Standard (7–10 Days)');
   const [commissionBudget, setCommissionBudget] = React.useState(commissionBudgetOptions[2].value);
+  const [commissionBrief, setCommissionBrief] = React.useState('');
+  const [activePackages, setActivePackages] = React.useState<any[]>([]);
+  const [selectedBookingPackage, setSelectedBookingPackage] = React.useState<any | null>(null);
+
   React.useEffect(() => {
-    if (!commissionBudgetOptions.some((opt) => opt.value === commissionBudget)) {
+    setShowStickyHeader(false);
+    setCopiedShare(false);
+    setSelectedBookingPackage(null);
+  }, [selectedUserProfile?.id]);
+
+  React.useEffect(() => {
+    if (
+      !selectedBookingPackage &&
+      !commissionBudgetOptions.some((opt) => opt.value === commissionBudget)
+    ) {
       setCommissionBudget(commissionBudgetOptions[2].value);
     }
-  }, [commissionBudgetOptions, commissionBudget]);
-  const [commissionBrief, setCommissionBrief] = React.useState('');
-  const reviewsStorageKey = `nexus_core_user_reviews_${selectedUserProfile?.id || userProfile?.id || 'default'}`;
+  }, [commissionBudgetOptions, commissionBudget, selectedBookingPackage]);
+
+  const reviewsScopeId = selectedUserProfile?.id || userProfile?.id || null;
   const [publicReviewsList, setPublicReviewsList] = React.useState<any[]>(() => {
     try {
-      const stored = localStorage.getItem(reviewsStorageKey);
+      const stored = readScopedStorageItem(REVIEWS_STORAGE_BASE, reviewsScopeId);
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
-          return parsed.filter((r: any) => !['rev-sample-1', 'rev-sample-2', 'rev-sample-3'].includes(r?.id));
+          return parsed
+            .filter((r: any) => !['rev-sample-1', 'rev-sample-2', 'rev-sample-3'].includes(r?.id))
+            .map(normalizeCreativeReviewEntry);
         }
       }
     } catch (_) {}
     return [];
   });
 
-  const handleClientSubmitReview = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!publicReviewText.trim()) return;
-    const newRev = {
-      id: `rev-${Date.now()}`,
-      name: publicReviewName.trim() || userProfile?.name || 'Anonymous Client',
-      group: publicReviewGroup.trim() || userProfile?.role || 'Verified Client',
-      role: userProfile?.role || 'Band / Label Client',
-      score: publicReviewScore,
-      text: publicReviewText.trim(),
-      date: new Date().toISOString().split('T')[0]
-    };
-    const updated = [newRev, ...publicReviewsList];
-    setPublicReviewsList(updated);
+  React.useEffect(() => {
     try {
-      localStorage.setItem(reviewsStorageKey, JSON.stringify(updated));
-    } catch (_) {}
-    setPublicReviewName('');
-    setPublicReviewGroup('');
-    setPublicReviewText('');
-    setPublicReviewScore(5);
-    setIsAddingPublicReview(false);
-    triggerNotification?.("✓ Thank you! Your client review and endorsement have been published.");
-  };
-
-  const handleSendCommissionInquiry = (e: React.FormEvent) => {
-    e.preventDefault();
-    const eff = effTarget || selectedUserProfile;
-    const targetName = eff?.full_name || eff?.name || eff?.console_handle || 'Creative';
-    let targetId = eff?.id || (typeof targetProfile === 'string' ? targetProfile : null);
-
-    if (targetId && !targetId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
-      const realProfile = allProfiles.find(p => p.email?.toLowerCase().trim() === targetId?.toLowerCase().trim());
-      if (realProfile?.id && realProfile.id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
-        targetId = realProfile.id;
+      const stored = readScopedStorageItem(REVIEWS_STORAGE_BASE, reviewsScopeId);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          setPublicReviewsList(
+            parsed
+              .filter(
+                (r: any) => !['rev-sample-1', 'rev-sample-2', 'rev-sample-3'].includes(r?.id)
+              )
+              .map(normalizeCreativeReviewEntry)
+          );
+          return;
+        }
       }
-    }
+    } catch (_) {}
+    setPublicReviewsList([]);
+  }, [reviewsScopeId]);
 
-    if (!targetId) targetId = eff?.name || 'user';
-
-    const inquiryMessage = `⚡ [COMMISSION INQUIRY]\n• Service: ${commissionService}\n• Timeline: ${commissionTimeline}\n• Estimated Budget: ${commissionBudget}\n• Brief / Details: ${commissionBrief.trim() || 'Please contact me to discuss project scope and asset deliverables.'}`;
-
-    window.dispatchEvent(
-      new CustomEvent('nexus_open_chat', {
-        detail: {
-          profile_id: targetId,
-          name: targetName,
-          username: targetName,
-          avatar_url: eff?.avatar || eff?.avatar_url || null,
-          prefill: inquiryMessage
-        },
-      })
-    );
-    if (openFloatingChat) {
-      openFloatingChat(targetId, eff);
-    }
-    setShowCommissionModal(false);
-    setCommissionBrief('');
-    triggerNotification?.(`⚡ Commission quote request sent to ${targetName}!`);
-  };
   const [tickerUpdateText, setTickerUpdateText] = React.useState<string>(() => {
-    const targetId = selectedUserProfile?.id || 'guest';
-    const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
-    if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") return stored;
-    const ticker = selectedUserProfile?.initial_broadcast_bulletin || selectedUserProfile?.inital_broadcast_bulletin || selectedUserProfile?.quick_broadcast || selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
-    if (!ticker || ticker.includes('NAVIGATING THE NEXUS MATRIX') || ticker.includes('EXTREME SONIC') || ticker.includes('SEWER GASKET')) {
-      return "No updates posted yet";
-    }
-    return ticker;
+    const stored = readScopedStorageItem(TICKER_STORAGE_BASE, targetScopeId);
+    if (stored && stored.trim()) return stored.trim();
+    const ticker =
+      creativeMetaSource?.live_update_ticker ||
+      creativeMetaSource?.broadcast_bulletin ||
+      creativeMetaSource?.quick_broadcast ||
+      selectedUserProfile?.live_update_ticker ||
+      selectedUserProfile?.broadcast_bulletin ||
+      selectedUserProfile?.initial_broadcast_bulletin ||
+      selectedUserProfile?.inital_broadcast_bulletin ||
+      selectedUserProfile?.quick_broadcast ||
+      '';
+    return typeof ticker === 'string' && ticker.trim() ? ticker.trim() : 'No updates posted yet';
   });
 
   React.useEffect(() => {
-    const targetId = selectedUserProfile?.id || 'guest';
-    const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);
-    const currentTicker = selectedUserProfile?.initial_broadcast_bulletin || selectedUserProfile?.inital_broadcast_bulletin || selectedUserProfile?.quick_broadcast || selectedUserProfile?.rosterTicker || selectedUserProfile?.update_ticker || labelRosterTicker;
-    let nextTicker = "No updates posted yet";
-    if (stored && stored !== "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES") {
-      nextTicker = stored;
-    } else if (currentTicker && !currentTicker.includes('NAVIGATING THE NEXUS MATRIX') && !currentTicker.includes('EXTREME SONIC') && !currentTicker.includes('SEWER GASKET')) {
-      nextTicker = currentTicker;
-    }
+    if (isEditingTicker) return;
+    const stored = readScopedStorageItem(TICKER_STORAGE_BASE, targetScopeId);
+    const currentTicker =
+      fetchedCreativeData?.live_update_ticker ||
+      fetchedCreativeData?.broadcast_bulletin ||
+      fetchedCreativeData?.initial_broadcast_bulletin ||
+      fetchedCreativeData?.inital_broadcast_bulletin ||
+      fetchedCreativeData?.quick_broadcast ||
+      creativeMetaSource?.live_update_ticker ||
+      creativeMetaSource?.broadcast_bulletin ||
+      creativeMetaSource?.quick_broadcast ||
+      selectedUserProfile?.live_update_ticker ||
+      selectedUserProfile?.broadcast_bulletin ||
+      selectedUserProfile?.initial_broadcast_bulletin ||
+      selectedUserProfile?.inital_broadcast_bulletin ||
+      selectedUserProfile?.quick_broadcast ||
+      '';
+    const nextTicker =
+      (typeof currentTicker === 'string' && currentTicker.trim()) ||
+      (stored && stored.trim()) ||
+      'No updates posted yet';
     setTickerUpdateText((prev) => (prev === nextTicker ? prev : nextTicker));
-  }, [selectedUserProfile?.id, selectedUserProfile?.initial_broadcast_bulletin, selectedUserProfile?.inital_broadcast_bulletin, selectedUserProfile?.quick_broadcast, labelRosterTicker]);
+  }, [
+    targetScopeId,
+    isEditingTicker,
+    fetchedCreativeData?.live_update_ticker,
+    fetchedCreativeData?.broadcast_bulletin,
+    fetchedCreativeData?.initial_broadcast_bulletin,
+    fetchedCreativeData?.inital_broadcast_bulletin,
+    fetchedCreativeData?.quick_broadcast,
+    creativeMetaSource?.live_update_ticker,
+    creativeMetaSource?.broadcast_bulletin,
+    creativeMetaSource?.quick_broadcast,
+    selectedUserProfile?.live_update_ticker,
+    selectedUserProfile?.broadcast_bulletin,
+    selectedUserProfile?.initial_broadcast_bulletin,
+    selectedUserProfile?.inital_broadcast_bulletin,
+    selectedUserProfile?.quick_broadcast,
+  ]);
 
-  const handleSaveTickerUpdate = (newText: string) => {
-    const cleanText = newText.slice(0, 200);
-    setTickerUpdateText(cleanText);
-    const targetId = selectedUserProfile?.id || userProfile?.id || 'guest';
-    try {
-      localStorage.setItem(`nexus_active_ticker_${targetId}`, cleanText);
-    } catch(err){}
-    
-    setSelectedUserProfile((prev: any) => prev ? { 
-      ...prev, 
-      rosterTicker: cleanText, 
-      update_ticker: cleanText, 
-      initial_broadcast_bulletin: cleanText, 
-      inital_broadcast_bulletin: cleanText,
-      quick_broadcast: cleanText 
-    } : null);
-    if (setUserProfile) {
-      queueMicrotask(() => {
-        setUserProfile((pPrev: any) => pPrev ? { 
-          ...pPrev, 
-          rosterTicker: cleanText, 
-          update_ticker: cleanText, 
-          initial_broadcast_bulletin: cleanText, 
-          inital_broadcast_bulletin: cleanText,
-          quick_broadcast: cleanText 
-        } : null);
-      });
+  // Isolated Creative Highlight Track (NEVER falls back to personal Industry Pro top_song_*)
+  const personalSongUrl = String(
+    fetchedProfileData?.top_song_url ||
+      (isTargetSelf ? (userProfile as any)?.top_song_url : '') ||
+      ''
+  ).trim();
+
+  const resolveAtomicCreativeAnthem = React.useCallback((): {
+    url: string;
+    artist: string;
+    title: string;
+  } => {
+    const cleanStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+
+    // 1. Live Supabase `creatives` row
+    const dbUrl = cleanStr(
+      fetchedCreativeData?.top_song_url ||
+        fetchedCreativeData?.highlight_track_url ||
+        fetchedCreativeData?.featured_youtube_url ||
+        fetchedCreativeData?.featured_video_url
+    );
+    const dbArtist = cleanStr(
+      fetchedCreativeData?.top_song_artist || fetchedCreativeData?.highlight_track_artist
+    );
+    const dbTitle = cleanStr(
+      fetchedCreativeData?.top_song_title || fetchedCreativeData?.highlight_track_title
+    );
+    if (dbUrl || dbArtist || dbTitle) {
+      return { url: dbUrl, artist: dbArtist, title: dbTitle };
     }
-    setIsEditingTicker(false);
 
-    if (targetId && targetId !== 'guest') {
-      const supabase = getSupabase();
-      if (supabase) {
-        // Update profiles table
-        executeSanitizedProfileUpsert(
-          supabase,
-          { id: targetId, update_ticker: cleanText }
-        ).catch(err => console.error('[Supabase update_ticker error]:', err));
+    // 2. Live Supabase `profiles.creative_metadata` / creative_metadata prop
+    const metaUrl = cleanStr(
+      creativeMetaSource?.top_song_url ||
+        creativeMetaSource?.highlight_track_url ||
+        creativeMetaSource?.featured_youtube_url ||
+        creativeMetaSource?.featured_video_url
+    );
+    const metaArtist = cleanStr(
+      creativeMetaSource?.top_song_artist || creativeMetaSource?.highlight_track_artist
+    );
+    const metaTitle = cleanStr(
+      creativeMetaSource?.top_song_title || creativeMetaSource?.highlight_track_title
+    );
+    if (metaUrl || metaArtist || metaTitle) {
+      return { url: metaUrl, artist: metaArtist, title: metaTitle };
+    }
 
-        // If creative profile, update creatives table columns initial_broadcast_bulletin & inital_broadcast_bulletin
-        const targetRoleStr = (selectedUserProfile?.role || selectedUserProfile?.portalRole || selectedUserProfile?.account_type || '').toLowerCase();
-        const isCreativeTarget = targetRoleStr.includes('creative') || selectedUserProfile?.isCreativeProfile || selectedUserProfile?.workspace_type === 'creative';
-        if (isCreativeTarget) {
-          const creativeIdToUse = (selectedUserProfile as any)?.creative_id || (userProfile as any)?.creative_id || targetId;
-          const validUUID = extractUUID(creativeIdToUse);
-          if (validUUID) {
-            supabase.from('creatives').update({
-              initial_broadcast_bulletin: cleanText,
-              inital_broadcast_bulletin: cleanText,
-              quick_broadcast: cleanText,
-              broadcast_bulletin: cleanText
-            }).or(`id.eq.${validUUID},creator_id.eq.${validUUID},user_id.eq.${validUUID}`)
-            .then(({ error }: any) => {
-              if (error) console.warn('Could not update creative broadcast ticker:', error);
-              else console.log('✓ Updated initial_broadcast_bulletin in creatives table');
-            });
-          }
-          setFetchedCreativeData((prev: any) => prev ? { 
-            ...prev, 
-            initial_broadcast_bulletin: cleanText, 
-            inital_broadcast_bulletin: cleanText,
-            quick_broadcast: cleanText,
-            broadcast_bulletin: cleanText 
-          } : { initial_broadcast_bulletin: cleanText, inital_broadcast_bulletin: cleanText });
+    // 3. Scoped local cache for this Creative entity
+    try {
+      const rawStored = readScopedStorageItem(CREATIVE_ANTHEM_STORAGE_BASE, creativeCardScopeId);
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        const sUrl = cleanStr(parsed?.url);
+        const sArtist = cleanStr(parsed?.artist);
+        const sTitle = cleanStr(parsed?.title);
+        if (sUrl || sArtist || sTitle) {
+          return { url: sUrl, artist: sArtist, title: sTitle };
         }
       }
+    } catch (_) {}
+
+    // 4. Explicit Creative highlight fields on target prop ONLY if not leaking personal profile's song
+    const propHighlightUrl = cleanStr(
+      baseTarget?.highlight_track_url ||
+        (baseTarget?.top_song_url &&
+        cleanStr(baseTarget.top_song_url) !== personalSongUrl
+          ? baseTarget.top_song_url
+          : '')
+    );
+    const propHighlightArtist = cleanStr(
+      baseTarget?.highlight_track_artist ||
+        (propHighlightUrl ? baseTarget?.top_song_artist : '')
+    );
+    const propHighlightTitle = cleanStr(
+      baseTarget?.highlight_track_title ||
+        (propHighlightUrl ? baseTarget?.top_song_title : '')
+    );
+    if (propHighlightUrl || propHighlightArtist || propHighlightTitle) {
+      return {
+        url: propHighlightUrl,
+        artist: propHighlightArtist,
+        title: propHighlightTitle,
+      };
     }
 
-    if (saveProfileData) {
-      saveProfileData(true);
-    }
-  };
+    return { url: '', artist: '', title: '' };
+  }, [
+    fetchedCreativeData?.top_song_url,
+    fetchedCreativeData?.highlight_track_url,
+    fetchedCreativeData?.featured_youtube_url,
+    fetchedCreativeData?.featured_video_url,
+    fetchedCreativeData?.top_song_artist,
+    fetchedCreativeData?.highlight_track_artist,
+    fetchedCreativeData?.top_song_title,
+    fetchedCreativeData?.highlight_track_title,
+    creativeMetaSource?.top_song_url,
+    creativeMetaSource?.highlight_track_url,
+    creativeMetaSource?.featured_youtube_url,
+    creativeMetaSource?.featured_video_url,
+    creativeMetaSource?.top_song_artist,
+    creativeMetaSource?.highlight_track_artist,
+    creativeMetaSource?.top_song_title,
+    creativeMetaSource?.highlight_track_title,
+    creativeCardScopeId,
+    baseTarget?.highlight_track_url,
+    baseTarget?.highlight_track_artist,
+    baseTarget?.highlight_track_title,
+    baseTarget?.top_song_url,
+    baseTarget?.top_song_artist,
+    baseTarget?.top_song_title,
+    personalSongUrl,
+  ]);
 
-  const isTargetExplicitSelf = Boolean(
-    selectedUserProfile?.isYou ||
-    targetProfile?.isYou ||
-    (selectedUserProfile?.id && userProfile?.id && String(selectedUserProfile.id) === String(userProfile.id)) ||
-    (selectedUserProfile?.email && userProfile?.email && selectedUserProfile.email.toLowerCase() === userProfile.email.toLowerCase())
-  );
-
-  const isOwnerMiguel = isMiguelNameOrProfile(selectedUserProfile) || isMiguelNameOrProfile(targetProfile) || (isTargetExplicitSelf && isMiguelNameOrProfile(userProfile));
+  const [creativeAnthem, setCreativeAnthem] = React.useState<{
+    url: string;
+    artist: string;
+    title: string;
+  }>(() => resolveAtomicCreativeAnthem());
 
   React.useEffect(() => {
+    if (isEditingTopSong) return;
+    const next = resolveAtomicCreativeAnthem();
+    setCreativeAnthem((prev) =>
+      prev.url === next.url && prev.artist === next.artist && prev.title === next.title ? prev : next
+    );
+  }, [resolveAtomicCreativeAnthem, isEditingTopSong]);
+
+  // Hydrate live Creative + Profile records from Supabase (strictly schema-resilient & isolated)
+  React.useEffect(() => {
     let isMounted = true;
-    async function loadProfileBandDataAndShows() {
+    setFetchedProfileData(null);
+    setFetchedCreativeData(null);
+
+    async function loadCreativeProfileFromSupabase() {
       const base = selectedUserProfile || targetProfile;
       if (!base) return;
 
-      if (isMounted) {
-        setFetchedBandData(null);
-        setLinkedBandData(null);
-      }
+      const sb = supabase || getSupabase();
+      if (!sb) return;
 
-      const targetRoleStr = (base?.role || base?.portalRole || '').toLowerCase();
-      const isPersonal = !!(
-        base?.isPersonal ||
-        targetRoleStr === 'fan' ||
-        targetRoleStr === 'industry pro' ||
-        targetRoleStr === 'member' ||
-        targetRoleStr === 'creative' ||
-        targetRoleStr === 'promoter' ||
-        targetRoleStr === 'label'
+      const selfHint = Boolean(
+        base?.isYou ||
+          selectedUserProfile?.isYou ||
+          (userProfile?.id &&
+            (String(base?.user_id || '') === String(userProfile.id) ||
+              String(base?.id || '') === String(userProfile.id)))
       );
 
-      const isBand = !isPersonal && !!(
-        base?.isBandProfile ||
-        base?.type === 'band' ||
-        targetRoleStr === 'band' ||
-        targetRoleStr === 'artist'
-      );
+      const targetId = base?.id || selectedUserProfile?.id || targetProfile?.id;
+      const ownerUserIdHint =
+        base?.user_id ||
+        selectedUserProfile?.user_id ||
+        (selfHint ? userProfile?.id : null) ||
+        base?.creator_id ||
+        targetId;
+      const targetCreativeId =
+        (base as any)?.creative_id ||
+        (selectedUserProfile as any)?.creative_id ||
+        (base as any)?.registered_creative_id ||
+        (selfHint
+          ? (userProfile as any)?.creative_id ||
+            (userProfile as any)?.registered_creative_id ||
+            (userProfile as any)?.creative_metadata?.id
+          : null);
+      const targetEmail = base?.email || selectedUserProfile?.email || (selfHint ? userProfile?.email : null);
+      const targetHandle =
+        base?.creative_handle ||
+        base?.console_handle ||
+        base?.handle ||
+        base?.username ||
+        selectedUserProfile?.console_handle;
+      const targetName =
+        (base as any)?.business_name ||
+        (base as any)?.creative_name ||
+        base?.full_name ||
+        base?.name ||
+        selectedUserProfile?.name;
+      const validUUID = targetId ? extractUUID(targetId) : null;
+      const validOwnerUserUUID = ownerUserIdHint ? extractUUID(ownerUserIdHint) : validUUID;
+      let validCreativeUUID = targetCreativeId ? extractUUID(targetCreativeId) : null;
 
-      const targetId = base.id || selectedUserProfile?.id;
-      const targetName = base.band_name || base.name || base.bandName || selectedUserProfile?.name;
-
-      // A) Fetch shows from Supabase table 'shows' to compute real Live Routing Status
-      if (supabase && isBand) {
-        try {
-          let showsList: any[] = [];
-          const validUUID = targetId && extractUUID(targetId);
-          if (validUUID || targetName) {
-            const data = await fetchCachedShowsList(supabase, { limit: 200, ascending: false });
-            if (data && data.length > 0) {
-              showsList = data.filter((s: any) => 
-                (validUUID && (s.band_id === validUUID || s.user_id === validUUID || s.creator_id === validUUID)) ||
-                (targetName && (s.headliner?.toLowerCase().includes(targetName.toLowerCase()) || s.band_name?.toLowerCase().includes(targetName.toLowerCase())))
-              );
-            }
-          }
-
-          if (isMounted) {
-            if (showsList.length > 0) {
-              const distinctTours = new Set(
-                showsList.map((s: any) => s.tour_name || s.tour_id || s.tour).filter(Boolean)
-              );
-              setLiveRoutingStats({
-                toursCount: distinctTours.size,
-                showsCount: showsList.length
-              });
-            } else {
-              setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
-            }
-          }
-        } catch (e) {
-          if (isMounted) setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
-        }
-      } else {
-        if (isMounted) setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
-      }
-
-      // B) Fetch/Sync Band Data from Supabase 'bands' table
-      if (supabase) {
-        try {
-          const validUUID = targetId && extractUUID(targetId);
-          const lookupKey = validUUID || targetName?.trim()?.toLowerCase() || '';
-          const record: any = lookupKey
-            ? await cachedSupabaseQuery(`band:detail:${lookupKey}`, async () => {
-                let found: any = null;
-                if (validUUID) {
-                  const { data } = await supabase
-                    .from('bands')
-                    .select(BAND_DETAIL_COLUMNS)
-                    .eq('id', validUUID)
-                    .maybeSingle();
-                  if (data) found = data;
-
-                  if (!found) {
-                    const { data: creatorBand } = await supabase
-                      .from('bands')
-                      .select(BAND_DETAIL_COLUMNS)
-                      .eq('creator_id', validUUID)
-                      .order('created_at', { ascending: false })
-                      .limit(1)
-                      .maybeSingle();
-                    if (creatorBand) found = creatorBand;
-                  }
-                }
-                if (!found && targetName) {
-                  const { data } = await supabase
-                    .from('bands')
-                    .select(BAND_DETAIL_COLUMNS)
-                    .ilike('band_name', `%${targetName}%`)
-                    .limit(1)
-                    .maybeSingle();
-                  if (data) found = data;
-                }
-                return found;
-              })
-            : null;
-
-          if (isMounted && record) {
-            setFetchedBandData(record);
-          }
-        } catch (err) {
-          // Fallback silently
-        }
-      }
-
-      // B2) Fetch Linked Band Data if profile has an associated band (for personal/industry pro/creative/promoter/label)
+      // 1. Fetch base profile from 'profiles' (for creative_metadata & creative_id only; NEVER mutate personal top_song_* or blurb)
+      let normProfRecord: any = null;
       try {
-        let linkedBandRecord: any = null;
-        const targetUserId = base?.id || selectedUserProfile?.id || targetProfile?.id;
-        const validUUID = targetUserId && extractUUID(targetUserId);
-        const targetBandId = base?.band_id || selectedUserProfile?.band_id || (base?.isYou ? userProfile?.band_id : null);
-        const targetBandName = base?.band_name || base?.bandName || selectedUserProfile?.band_name || selectedUserProfile?.bandName || (base?.isYou ? (userProfile?.band_name || userProfile?.bandName) : null);
+        const profileCacheKey =
+          validOwnerUserUUID ||
+          targetEmail?.trim()?.toLowerCase() ||
+          targetHandle?.trim()?.toLowerCase() ||
+          targetName?.trim()?.toLowerCase() ||
+          '';
 
-        if (supabase) {
-          const validBandUUID = targetBandId ? extractUUID(targetBandId) : null;
-          const linkedKey = validBandUUID || validUUID || targetBandName?.trim()?.toLowerCase() || '';
-          if (linkedKey) {
-            linkedBandRecord = await cachedSupabaseQuery(`band:linked:${linkedKey}`, async () => {
-              let found: any = null;
-              if (validBandUUID) {
-                try {
-                  const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).eq('id', validBandUUID).maybeSingle();
-                  if (data) found = data;
-                } catch (_) {}
-              }
-
-              if (!found && targetBandName) {
-                try {
-                  const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).ilike('band_name', `%${targetBandName.trim()}%`).limit(1).maybeSingle();
-                  if (data) found = data;
-                } catch (_) {}
-              }
-
-              if (!found && validUUID) {
-                try {
-                  const { data } = await supabase.from('bands').select(BAND_DETAIL_COLUMNS).eq('creator_id', validUUID).order('created_at', { ascending: false }).limit(25);
-                  if (Array.isArray(data) && data.length > 0) {
-                    const managed = data.filter(
-                      (row: any) => !isBandUnclaimedSeeded(row) && !isBandClaimPending(row)
-                    );
-                    found = managed.find((row: any) => isBandVerified(row)) || managed[0] || null;
-                  }
-                } catch (_) {}
-              }
-              return found;
-            });
-          }
-        }
-
-        if (!linkedBandRecord && (base?.isYou || selectedUserProfile?.isYou || userProfile?.id === targetUserId) && (userProfile?.bandName || userProfile?.band_name || userProfile?.band_id)) {
-          try {
-            const localBandStr = localStorage.getItem('nexus_my_band_profile');
-            if (localBandStr) {
-              const parsed = JSON.parse(localBandStr);
-              if (parsed && !isCommunityBandRecord(parsed.id) && !isCommunityBandRecord(parsed.name || parsed.band_name)) {
-                linkedBandRecord = parsed;
-              }
-            }
-          } catch (_) {}
-
-          if (!linkedBandRecord) {
-            const isOwnerMiguel = isMiguelNameOrProfile(selectedUserProfile) || isMiguelNameOrProfile(targetProfile) || (isTargetExplicitSelf && isMiguelNameOrProfile(userProfile));
-            const veLogo = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396';
-            const candidateBandLogo = (
-              userProfile.band_logo || 
-              userProfile.band_metadata?.logo_url || 
-              (isOwnerMiguel ? veLogo : (userProfile.avatar_url || userProfile.avatar))
-            );
-            if (isOwnerMiguel || userProfile.band_id || userProfile.band_name || userProfile.bandName) {
-              linkedBandRecord = {
-                id: isOwnerMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : (userProfile.band_id || 'my_band_id'),
-                band_name: isOwnerMiguel ? 'Virulent Excision' : (userProfile.band_name || userProfile.bandName || 'Band / Artist'),
-                name: isOwnerMiguel ? 'Virulent Excision' : (userProfile.band_name || userProfile.bandName || 'Band / Artist'),
-                logo_url: candidateBandLogo,
-                genre: isOwnerMiguel ? 'Brutal Death Metal' : (userProfile.genre || 'Metal')
-              };
-            }
-          }
-        }
-
-        if (isMounted) {
-          if (linkedBandRecord) {
-            setLinkedBandData(linkedBandRecord);
-          } else if (targetBandName) {
-            setLinkedBandData({
-              id: targetBandId || `band_fallback_${Date.now()}`,
-              band_name: targetBandName,
-              name: targetBandName,
-              genre: 'Metal / Hardcore'
-            });
-          } else {
-            setLinkedBandData(null);
-          }
-        }
-      } catch (err) {
-        console.warn('Could not fetch linked band data:', err);
-      }
-      // C) Fetch Profile from 'profiles' table for full name, console handle, location, bio
-      if (supabase) {
-        try {
-          const targetId = base?.id || selectedUserProfile?.id || targetProfile?.id;
-          const targetEmail = base?.email || selectedUserProfile?.email;
-          const targetHandle = base?.console_handle || base?.handle || base?.username || selectedUserProfile?.console_handle;
-          const targetName = base?.full_name || base?.name || selectedUserProfile?.name;
-          const validUUID = targetId && extractUUID(targetId);
-          const profileCacheKey = validUUID || targetEmail?.trim()?.toLowerCase() || targetHandle?.trim()?.toLowerCase() || targetName?.trim()?.toLowerCase() || '';
-
-          const profRecord: any = profileCacheKey
-            ? await cachedSupabaseQuery(`profile:detail:${profileCacheKey}`, async () => {
+        const profRecord: any = profileCacheKey
+          ? await cachedSupabaseQuery(
+              `profile:detail:${profileCacheKey}`,
+              async () => {
                 let found: any = null;
-                if (validUUID) {
-                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).eq('id', validUUID).maybeSingle());
+                if (validOwnerUserUUID) {
+                  const { data } = await selectProfilesSafe((cols) =>
+                    sb.from('profiles').select(cols).eq('id', validOwnerUserUUID).maybeSingle()
+                  );
                   if (data) found = data;
                 }
                 if (!found && targetEmail) {
-                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).ilike('email', targetEmail.trim()).limit(1).maybeSingle());
+                  const { data } = await selectProfilesSafe((cols) =>
+                    sb
+                      .from('profiles')
+                      .select(cols)
+                      .ilike('email', targetEmail.trim())
+                      .limit(1)
+                      .maybeSingle()
+                  );
                   if (data) found = data;
                 }
                 if (!found && targetHandle) {
-                  const cleanHandle = targetHandle.replace('@', '').trim();
-                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).ilike('console_handle', cleanHandle).limit(1).maybeSingle());
-                  if (data) found = data;
+                  const cleanHandle = String(targetHandle).replace(/^@+/, '').trim();
+                  if (cleanHandle) {
+                    const { data } = await selectProfilesSafe((cols) =>
+                      sb
+                        .from('profiles')
+                        .select(cols)
+                        .ilike('console_handle', cleanHandle)
+                        .limit(1)
+                        .maybeSingle()
+                    );
+                    if (data) found = data;
+                  }
                 }
                 if (!found && targetName) {
-                  const { data } = await selectProfilesSafe((cols) => supabase.from('profiles').select(cols).or(`full_name.ilike.%${targetName.trim()}%,console_handle.ilike.%${targetName.trim()}%`).limit(1).maybeSingle());
+                  const { data } = await selectProfilesSafe((cols) =>
+                    sb
+                      .from('profiles')
+                      .select(cols)
+                      .or(
+                        `full_name.ilike.%${String(targetName).trim()}%,console_handle.ilike.%${String(targetName).trim()}%`
+                      )
+                      .limit(1)
+                      .maybeSingle()
+                  );
                   if (data) found = data;
                 }
                 return found;
-              })
-            : null;
+              },
+              60_000,
+              (val) => Boolean(val)
+            )
+          : null;
 
-          if (isMounted && profRecord) {
-            const normProf = normalizeLoadedProfile(profRecord);
-            setFetchedProfileData(normProf);
-            if (normProf.top_song_url && setProfileTopSongUrl) {
-              setProfileTopSongUrl(normProf.top_song_url);
-            }
-            if (normProf.bio && setProfileBlurb && !targetRoleStr.includes('creative')) {
-              if (base?.isYou || selectedUserProfile?.isYou) {
-                setProfileBlurb(normProf.bio);
-              }
-            }
+        if (isMounted && profRecord) {
+          normProfRecord = normalizeLoadedProfile(profRecord);
+          setFetchedProfileData(normProfRecord);
+          if (!validCreativeUUID) {
+            validCreativeUUID =
+              extractUUID(normProfRecord?.creative_id) ||
+              extractUUID(normProfRecord?.creative_metadata?.id) ||
+              extractUUID(normProfRecord?.creative_metadata?.creative_id) ||
+              null;
           }
-        } catch (err) {
-          // Fallback silently
         }
+      } catch (_) {}
 
-        // D) Fetch Creative Record from 'creatives' table for creative bio, live_update_ticker, micro_genres, highlight track
-        try {
-          const targetId = base?.id || selectedUserProfile?.id || targetProfile?.id;
-          const targetCreativeId = (base as any)?.creative_id || (selectedUserProfile as any)?.creative_id || (base?.isYou ? (userProfile as any)?.creative_id : null);
-          const validUUID = targetId && extractUUID(targetId);
-          const validCreativeUUID = targetCreativeId && extractUUID(targetCreativeId);
-          const targetName = (base as any)?.business_name || (base as any)?.creative_name || base?.name || selectedUserProfile?.name;
-          const creativeLookupKey = validCreativeUUID || validUUID || targetName?.trim()?.toLowerCase() || '';
+      // 2. Fetch Creative record from 'creatives' with automatic missing-column resilience
+      try {
+        const ownerLookupUuid = extractUUID(normProfRecord?.id) || validOwnerUserUUID || validUUID;
+        const creativeLookupKey =
+          validCreativeUUID || ownerLookupUuid || targetName?.trim()?.toLowerCase() || '';
 
-          const creativeRecord: any = creativeLookupKey
-            ? await cachedSupabaseQuery(`creatives:detail:${creativeLookupKey}`, async () => {
+        const creativeRecord: any = creativeLookupKey
+          ? await cachedSupabaseQuery(
+              `creatives:detail:${creativeLookupKey}`,
+              async () => {
                 let found: any = null;
                 if (validCreativeUUID) {
-                  const { data } = await supabase.from('creatives').select(CREATIVE_DETAIL_COLUMNS).eq('id', validCreativeUUID).maybeSingle();
+                  const { data } = await selectCreativeRecordSafe((cols) =>
+                    sb.from('creatives').select(cols).eq('id', validCreativeUUID).maybeSingle()
+                  );
                   if (data) found = data;
                 }
-                if (!found && validUUID) {
-                  const { data } = await supabase.from('creatives').select(CREATIVE_DETAIL_COLUMNS).eq('id', validUUID).maybeSingle();
+                if (!found && validUUID && validUUID !== validCreativeUUID) {
+                  const { data } = await selectCreativeRecordSafe((cols) =>
+                    sb.from('creatives').select(cols).eq('id', validUUID).maybeSingle()
+                  );
                   if (data) found = data;
                 }
-                if (!found && validUUID) {
-                  const { data } = await supabase.from('creatives').select(CREATIVE_DETAIL_COLUMNS).eq('creator_id', validUUID).limit(1).maybeSingle();
+                if (!found && ownerLookupUuid) {
+                  const { data } = await selectCreativeRecordSafe((cols) =>
+                    sb
+                      .from('creatives')
+                      .select(cols)
+                      .eq('creator_id', ownerLookupUuid)
+                      .limit(1)
+                      .maybeSingle()
+                  );
                   if (data) found = data;
                 }
-                if (!found && validUUID) {
-                  const { data } = await supabase.from('creatives').select(CREATIVE_DETAIL_COLUMNS).eq('user_id', validUUID).limit(1).maybeSingle();
+                if (!found && ownerLookupUuid) {
+                  const { data } = await selectCreativeRecordSafe((cols) =>
+                    sb
+                      .from('creatives')
+                      .select(cols)
+                      .eq('user_id', ownerLookupUuid)
+                      .limit(1)
+                      .maybeSingle()
+                  );
                   if (data) found = data;
+                }
+                if (!found && targetHandle) {
+                  const cleanHandle = String(targetHandle).replace(/^@+/, '').trim();
+                  if (cleanHandle) {
+                    const { data } = await selectCreativeRecordSafe((cols) =>
+                      sb
+                        .from('creatives')
+                        .select(cols)
+                        .ilike('creative_handle', cleanHandle)
+                        .limit(1)
+                        .maybeSingle()
+                    );
+                    if (data) found = data;
+                  }
                 }
                 if (!found && targetName) {
-                  const { data } = await supabase.from('creatives').select(CREATIVE_DETAIL_COLUMNS).or(`business_name.ilike.%${targetName.trim()}%,creative_handle.ilike.%${targetName.trim()}%`).limit(1).maybeSingle();
+                  const cleanName = String(targetName).trim();
+                  const { data } = await selectCreativeRecordSafe((cols) =>
+                    sb
+                      .from('creatives')
+                      .select(cols)
+                      .or(`business_name.ilike.%${cleanName}%,creative_handle.ilike.%${cleanName}%`)
+                      .limit(1)
+                      .maybeSingle()
+                  );
                   if (data) found = data;
                 }
                 return found;
-              })
-            : null;
+              },
+              60_000,
+              (val) => Boolean(val)
+            )
+          : null;
 
-          if (isMounted && creativeRecord) {
-            setFetchedCreativeData(creativeRecord);
-            const cBio = creativeRecord.bio || creativeRecord.biography;
-            if (cBio && setProfileBlurb && (isPersonal && (targetRoleStr.includes('creative') || (base as any)?.account_type === 'creative'))) {
-              setProfileBlurb(cBio);
-            }
-            const cTicker = creativeRecord.initial_broadcast_bulletin || creativeRecord.inital_broadcast_bulletin || creativeRecord.quick_broadcast || creativeRecord.broadcast_bulletin;
-            if (cTicker) {
-              setTickerUpdateText(cTicker);
-            }
-            const cTopSongUrl = creativeRecord.top_song_url || creativeRecord.highlight_track_url || creativeRecord.featured_youtube_url;
-            if (cTopSongUrl && setProfileTopSongUrl && (targetRoleStr.includes('creative') || (base as any)?.account_type === 'creative')) {
-              setProfileTopSongUrl(cTopSongUrl);
-            }
-            const cTopSongTitle = creativeRecord.top_song_title || creativeRecord.highlight_track_title;
-            if (cTopSongTitle && setProfileTopSongTitle && (targetRoleStr.includes('creative') || (base as any)?.account_type === 'creative')) {
-              setProfileTopSongTitle(cTopSongTitle);
-            }
-            const cTopSongArtist = creativeRecord.top_song_artist || creativeRecord.highlight_track_artist;
-            if (cTopSongArtist && setProfileTopSongArtist && (targetRoleStr.includes('creative') || (base as any)?.account_type === 'creative')) {
-              setProfileTopSongArtist(cTopSongArtist);
-            }
-          }
-        } catch (cErr) {
-          console.warn('Could not fetch creative data from creatives table:', cErr);
+        if (isMounted && creativeRecord) {
+          setFetchedCreativeData(creativeRecord);
         }
+      } catch (cErr) {
+        console.warn('Could not fetch creative data from creatives table:', cErr);
       }
     }
 
-    loadProfileBandDataAndShows();
-    return () => { isMounted = false; };
-  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase]);
-
-  const baseTarget = selectedUserProfile || targetProfile;
-
-  // Sync follow state globally across all components (always declared before early return to respect Rules of Hooks)
-  React.useEffect(() => {
-    if (!selectedUserProfile) return;
-    const handleGlobalFollowUpdate = () => {
-      if (!selectedUserProfile) return;
-      const targetObj = { ...selectedUserProfile, ...baseTarget };
-      const isFollowedNow = isProfileFollowedGlobally(targetObj);
-      setSelectedUserProfile((prev: any) => (prev && prev.isFollowed !== isFollowedNow) ? { ...prev, isFollowed: isFollowedNow } : prev);
+    loadCreativeProfileFromSupabase();
+    return () => {
+      isMounted = false;
     };
-    handleGlobalFollowUpdate();
+  }, [
+    selectedUserProfile?.id,
+    selectedUserProfile?.user_id,
+    selectedUserProfile?.creative_id,
+    selectedUserProfile?.email,
+    selectedUserProfile?.console_handle,
+    selectedUserProfile?.name,
+    targetProfile?.id,
+    targetProfile?.creative_id,
+    targetProfile?.name,
+    userProfile?.id,
+    supabase,
+  ]);
+
+  // Isolated Creative Follow Stats (strictly queried by creativeFollowTargetUuid, NEVER personal Industry Pro counts)
+  React.useEffect(() => {
+    let cancelled = false;
+    setCreativeFollowStats({ followers: 0, following: 0 });
+
+    const sb = supabase || getSupabase();
+    if (!sb || !creativeFollowTargetUuid) return;
+
+    const loadCreativeFollows = async () => {
+      try {
+        const counts = await fetchCachedFollowCounts(sb, creativeFollowTargetUuid);
+        let isFollowedByMe: boolean | undefined = undefined;
+        const viewerUuid = normalizeUuid(userProfile?.id);
+        if (viewerUuid && !isTargetSelf) {
+          const { data: followRow } = await sb
+            .from('follows')
+            .select('id')
+            .eq('follower_id', viewerUuid)
+            .eq('following_id', creativeFollowTargetUuid)
+            .limit(1)
+            .maybeSingle();
+          isFollowedByMe = Boolean(followRow);
+        }
+        if (!cancelled) {
+          setCreativeFollowStats({
+            followers: counts?.followers ?? 0,
+            following: counts?.following ?? 0,
+            isFollowedByMe,
+          });
+          setSelectedUserProfile((prev: any) => {
+            if (!prev) return prev;
+            const needsSync =
+              prev.creative_id !== creativeFollowTargetUuid ||
+              prev.followersCount !== (counts?.followers ?? 0) ||
+              prev.followingCount !== (counts?.following ?? 0) ||
+              (isFollowedByMe !== undefined && prev.isFollowed !== isFollowedByMe);
+            if (!needsSync) return prev;
+            return {
+              ...prev,
+              creative_id: creativeFollowTargetUuid,
+              followersCount: counts?.followers ?? 0,
+              followers: counts?.followers ?? 0,
+              followingCount: counts?.following ?? 0,
+              following: counts?.following ?? 0,
+              ...(isFollowedByMe !== undefined ? { isFollowed: isFollowedByMe } : {}),
+            };
+          });
+        }
+      } catch (_) {}
+    };
+
+    loadCreativeFollows();
+    return () => {
+      cancelled = true;
+    };
+  }, [creativeFollowTargetUuid, userProfile?.id, isTargetSelf, supabase]);
+
+  // Fetch active fixed-scope Service Packages for this creative profile
+  React.useEffect(() => {
+    if (!selectedUserProfile) {
+      setActivePackages([]);
+      return;
+    }
+
+    const candidateCreativeId =
+      extractUUID(fetchedCreativeData?.id) ||
+      extractUUID(selectedUserProfile?.creative_id) ||
+      extractUUID(targetProfile?.creative_id) ||
+      null;
+    const candidateOwnerUserId =
+      extractUUID(fetchedCreativeData?.creator_id) ||
+      extractUUID(fetchedCreativeData?.user_id) ||
+      extractUUID(fetchedProfileData?.id) ||
+      extractUUID(selectedUserProfile?.id) ||
+      extractUUID(targetProfile?.id) ||
+      null;
+
+    if (!candidateCreativeId && !candidateOwnerUserId) {
+      setActivePackages([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadActivePackages = async () => {
+      const normalizeRows = (rows: any[]): any[] => {
+        const seen = new Set<string>();
+        const out: any[] = [];
+        for (const row of rows || []) {
+          if (!row || row.is_active === false) continue;
+          const id = String(row.id || `${row.title || 'pkg'}-${row.price_cents || 0}`);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          out.push(row);
+        }
+        return out.slice(0, 6);
+      };
+
+      try {
+        let loaded: any[] = [];
+
+        if (candidateCreativeId) {
+          try {
+            const resp = await fetch(
+              `${getApiEndpoint('/api/creative-packages')}?creativeId=${encodeURIComponent(
+                candidateCreativeId
+              )}`
+            );
+            if (resp.ok) {
+              const payload = await resp.json();
+              if (Array.isArray(payload?.packages)) {
+                loaded = normalizeRows(payload.packages);
+              }
+            }
+          } catch (_) {}
+        }
+
+        if (loaded.length === 0) {
+          const sb = supabase || getSupabase();
+          if (sb) {
+            const orParts: string[] = [];
+            if (candidateCreativeId) {
+              orParts.push(`creative_id.eq.${candidateCreativeId}`);
+            }
+            if (candidateOwnerUserId) {
+              orParts.push(`owner_user_id.eq.${candidateOwnerUserId}`);
+              if (candidateOwnerUserId !== candidateCreativeId) {
+                orParts.push(`creative_id.eq.${candidateOwnerUserId}`);
+              }
+            }
+            if (orParts.length > 0) {
+              const { data } = await sb
+                .from('creative_service_packages')
+                .select(
+                  'id, creative_id, owner_user_id, title, category, description, price_cents, currency, turnaround_days, revisions_included, is_active'
+                )
+                .eq('is_active', true)
+                .or(orParts.join(','))
+                .order('created_at', { ascending: false })
+                .limit(6);
+              if (Array.isArray(data)) {
+                loaded = normalizeRows(data);
+              }
+            }
+          }
+        }
+
+        if (!cancelled) {
+          setActivePackages(loaded);
+        }
+      } catch (_) {
+        if (!cancelled) {
+          setActivePackages([]);
+        }
+      }
+    };
+
+    loadActivePackages();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedUserProfile?.id,
+    selectedUserProfile?.creative_id,
+    targetProfile?.id,
+    targetProfile?.creative_id,
+    fetchedCreativeData?.id,
+    fetchedCreativeData?.creator_id,
+    fetchedCreativeData?.user_id,
+    fetchedProfileData?.id,
+    supabase,
+  ]);
+
+  // Sync follow state globally across all components (scoped strictly to Creative entity UUID)
+  React.useEffect(() => {
+    if (!selectedUserProfile || !creativeFollowTargetUuid) return;
+    const handleGlobalFollowUpdate = () => {
+      if (!selectedUserProfile || !creativeFollowTargetUuid) return;
+      const creativeFollowObj = {
+        id: creativeFollowTargetUuid,
+        creative_id: creativeFollowTargetUuid,
+        type: 'creative',
+        role: 'Creative',
+        name:
+          fetchedCreativeData?.business_name ||
+          selectedUserProfile?.business_name ||
+          selectedUserProfile?.name,
+      };
+      const isFollowedNow = isProfileFollowedGlobally(creativeFollowObj);
+      setCreativeFollowStats((prev) =>
+        prev.isFollowedByMe === isFollowedNow ? prev : { ...prev, isFollowedByMe: isFollowedNow }
+      );
+      setSelectedUserProfile((prev: any) =>
+        prev && prev.isFollowed !== isFollowedNow ? { ...prev, isFollowed: isFollowedNow } : prev
+      );
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener(FOLLOW_EVENT_NAME, handleGlobalFollowUpdate);
       window.addEventListener('storage', handleGlobalFollowUpdate);
@@ -708,261 +1224,241 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         window.removeEventListener('storage', handleGlobalFollowUpdate);
       };
     }
-  }, [selectedUserProfile?.id, selectedUserProfile?.name, baseTarget?.id, baseTarget?.name]);
+  }, [
+    creativeFollowTargetUuid,
+    fetchedCreativeData?.business_name,
+    selectedUserProfile?.business_name,
+    selectedUserProfile?.name,
+  ]);
+
+  const userPresence = useUserPresence(
+    baseTarget?.id ||
+      baseTarget?.email ||
+      baseTarget?.handle ||
+      baseTarget?.name ||
+      selectedUserProfile?.id ||
+      selectedUserProfile?.email ||
+      selectedUserProfile?.name
+  );
 
   if (!selectedUserProfile) return null;
 
-  const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || '').toLowerCase();
+  const scopedSelfAvatar = isTargetSelf
+    ? readScopedStorageItem(AVATAR_STORAGE_BASE, creativeCardScopeId) ||
+      readScopedStorageItem(AVATAR_STORAGE_BASE, userProfile?.id)
+    : null;
+  const scopedSelfBanner = isTargetSelf
+    ? readScopedStorageItem(BANNER_STORAGE_BASE, creativeCardScopeId) ||
+      readScopedStorageItem(BANNER_STORAGE_BASE, userProfile?.id)
+    : null;
+  const scopedSelfBio = isTargetSelf
+    ? readScopedStorageItem(BIO_STORAGE_BASE, creativeCardScopeId) ||
+      readScopedStorageItem(BIO_STORAGE_BASE, userProfile?.id)
+    : null;
 
-  const isExplicitPersonal = !!(
-    baseTarget?.isPersonal ||
-    baseTarget?.type === 'user' ||
-    baseTarget?.isBandProfile === false ||
-    targetRole === 'fan' ||
-    targetRole.includes('industry') ||
-    targetRole === 'member' ||
-    targetRole === 'creative' ||
-    targetRole === 'promoter' ||
-    targetRole === 'label'
-  );
+  const creativeBizName =
+    fetchedCreativeData?.business_name ||
+    fetchedCreativeData?.creative_name ||
+    fetchedCreativeData?.name ||
+    creativeMetaSource?.business_name ||
+    baseTarget?.business_name ||
+    baseTarget?.businessName ||
+    baseTarget?.creative_business_name ||
+    baseTarget?.creative_name ||
+    fetchedProfileData?.creative_business_name ||
+    fetchedProfileData?.creative_name ||
+    (isTargetSelf ? userProfile?.creative_business_name || userProfile?.creative_name : null) ||
+    baseTarget?.full_name ||
+    baseTarget?.name ||
+    fetchedProfileData?.full_name ||
+    fetchedProfileData?.name ||
+    'Creative Studio';
 
-  const isArtistOrBand = !isExplicitPersonal && !!(
-    baseTarget?.isBandProfile ||
-    baseTarget?.type === 'band' ||
-    targetRole === 'artist' ||
-    targetRole === 'band'
-  );
+  const rawHandle =
+    fetchedCreativeData?.creative_handle ||
+    fetchedCreativeData?.handle ||
+    creativeMetaSource?.creative_handle ||
+    baseTarget?.creative_handle ||
+    fetchedProfileData?.creative_handle ||
+    (isTargetSelf ? userProfile?.creative_handle : null) ||
+    baseTarget?.console_handle ||
+    baseTarget?.handle ||
+    fetchedProfileData?.console_handle ||
+    fetchedProfileData?.handle ||
+    (isTargetSelf ? userProfile?.console_handle || userProfile?.handle : null);
 
-  const isCurrentUserBand = isArtistOrBand && !!(
-    baseTarget?.isYou ||
-    baseTarget?.id === userProfile?.id ||
-    baseTarget?.name === userProfile?.bandName
-  );
+  const normalizedHandle = rawHandle
+    ? String(rawHandle).startsWith('@')
+      ? String(rawHandle)
+      : `@${rawHandle}`
+    : `@${String(creativeBizName)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'creative'}`;
 
-  let localSavedBand: any = null;
-  if (isCurrentUserBand) {
-    try {
-      const localStr = localStorage.getItem('nexus_my_band_profile');
-      if (localStr) localSavedBand = JSON.parse(localStr);
-    } catch (e) {}
-  }
+  const personalUserAvatar = isTargetSelf ? userProfile?.avatar_url || null : null;
+  const pickCreativeAvatar = (candidate: unknown): string | null => {
+    if (!isValidHttpOrDataImage(candidate)) return null;
+    if (isPromoterAvatarUrl(candidate)) return null;
+    if (personalUserAvatar && candidate === personalUserAvatar) return null;
+    return candidate;
+  };
 
-  const bData = isCurrentUserBand ? (fetchedBandData || localSavedBand) : null;
+  const resolvedCreativeAvatar =
+    pickCreativeAvatar(fetchedCreativeData?.avatar_url) ||
+    pickCreativeAvatar(fetchedCreativeData?.creative_avatar) ||
+    pickCreativeAvatar(creativeMetaSource?.avatar_url) ||
+    pickCreativeAvatar(scopedSelfAvatar) ||
+    pickCreativeAvatar(baseTarget?.creative_avatar) ||
+    pickCreativeAvatar(baseTarget?.avatar) ||
+    pickCreativeAvatar(baseTarget?.avatar_url) ||
+    pickCreativeAvatar(fetchedProfileData?.creative_avatar) ||
+    (isTargetSelf ? pickCreativeAvatar(userProfile?.creative_avatar) : null) ||
+    (isValidHttpOrDataImage(fetchedProfileData?.avatar_url)
+      ? fetchedProfileData.avatar_url
+      : null);
 
-  const isCreativeTarget = Boolean(
-    baseTarget?.isCreativeProfile === true ||
-    baseTarget?.account_type === 'creative' || 
-    baseTarget?.type === 'creative' || 
-    baseTarget?.role === 'Creative' || 
-    baseTarget?.workspace_type === 'creative' || 
-    baseTarget?.workspaceType === 'creative' ||
-    (typeof baseTarget?.name === 'string' && baseTarget.name.toLowerCase().includes('vortex')) ||
-    (typeof baseTarget?.creative_name === 'string' && baseTarget.creative_name.toLowerCase().includes('vortex')) ||
-    (typeof baseTarget?.business_name === 'string' && baseTarget.business_name.toLowerCase().includes('vortex'))
-  );
+  const personalUserBanner = isTargetSelf ? userProfile?.banner_url || null : null;
+  const pickCreativeBanner = (candidate: unknown): string | null => {
+    if (!isValidHttpOrDataImage(candidate)) return null;
+    if (isPromoterCoverUrl(candidate)) return null;
+    if (personalUserBanner && candidate === personalUserBanner) return null;
+    return candidate;
+  };
 
-  const creativeBizName = baseTarget?.business_name || baseTarget?.businessName || baseTarget?.creative_business_name || baseTarget?.creative_name || fetchedCreativeData?.business_name || fetchedCreativeData?.creative_name || fetchedCreativeData?.name || fetchedProfileData?.creative_business_name || fetchedProfileData?.creative_name || fetchedProfileData?.creative_metadata?.business_name || (baseTarget?.isYou ? (userProfile?.creative_business_name || userProfile?.creative_name) : null);
-  const creativeHandleVal = baseTarget?.creative_handle || fetchedCreativeData?.handle || fetchedCreativeData?.creative_handle || fetchedProfileData?.creative_handle || (baseTarget?.isYou ? userProfile?.creative_handle : null);
+  const resolvedCreativeBanner =
+    pickCreativeBanner(fetchedCreativeData?.banner_url) ||
+    pickCreativeBanner(fetchedCreativeData?.cover_url) ||
+    pickCreativeBanner(fetchedCreativeData?.creative_banner) ||
+    pickCreativeBanner(creativeMetaSource?.banner_url) ||
+    pickCreativeBanner(scopedSelfBanner) ||
+    pickCreativeBanner(baseTarget?.creative_banner) ||
+    pickCreativeBanner(baseTarget?.banner_url) ||
+    pickCreativeBanner(baseTarget?.banner) ||
+    pickCreativeBanner(fetchedProfileData?.creative_banner) ||
+    (isTargetSelf ? pickCreativeBanner(userProfile?.creative_banner) : null);
 
-  const isTargetMiguel = isMiguelNameOrProfile(baseTarget) || (baseTarget?.isYou && isMiguelNameOrProfile(userProfile)) || isMiguelNameOrProfile(selectedUserProfile);
-  const personalName = baseTarget?.full_name || baseTarget?.name || fetchedProfileData?.full_name || fetchedProfileData?.name || (baseTarget?.isYou ? (userProfile?.full_name || userProfile?.name) : null) || (isTargetMiguel ? 'Miguel Goregrinder Medina' : 'Member Profile');
-  const rawPersonalHandle = baseTarget?.console_handle || baseTarget?.handle || fetchedProfileData?.console_handle || fetchedProfileData?.handle || (baseTarget?.isYou ? (userProfile?.console_handle || userProfile?.handle) : null);
-  const fallbackCreativeHandle = isTargetMiguel ? '@bdmCEO' : (personalName && !personalName.toLowerCase().includes('miguel') ? `@${personalName.replace(/\s+/g, '_').toLowerCase()}` : (userProfile?.email ? `@${userProfile.email.split('@')[0]}` : '@member'));
-  const personalHandle = (!rawPersonalHandle || (isTargetMiguel && rawPersonalHandle.toLowerCase().includes('virulent')) || (!isTargetMiguel && (rawPersonalHandle.toLowerCase().includes('bdmceo') || rawPersonalHandle.toLowerCase().includes('goregrinder')))) ? fallbackCreativeHandle : (rawPersonalHandle.startsWith('@') ? rawPersonalHandle : `@${rawPersonalHandle}`);
+  // Strict Creative-only Bio resolution: NEVER fall back to generic placeholder or personal Industry Pro bio
+  const personalProfileBioNorm = String(
+    fetchedProfileData?.bio || (isTargetSelf ? userProfile?.bio : '') || ''
+  )
+    .trim()
+    .toLowerCase();
 
-  const localSavedCreativeAvatar = typeof window !== 'undefined' ? localStorage.getItem('nexus_creative_avatar') : null;
-  const localSavedCreativeBanner = typeof window !== 'undefined' ? localStorage.getItem('nexus_creative_banner') : null;
+  const pickCreativeBio = (raw: unknown, allowPersonalMatch: boolean): string => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const low = trimmed.toLowerCase();
+    if (GENERIC_CREATIVE_BIOS.has(low)) return '';
+    if (!allowPersonalMatch && personalProfileBioNorm && low === personalProfileBioNorm) return '';
+    return trimmed;
+  };
 
-  const personalUserAvatar = userProfile?.avatar_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_user_avatar') : null);
-  const resolvedCreativeAvatar = (
-    (localSavedCreativeAvatar && !isPromoterAvatarUrl(localSavedCreativeAvatar) ? localSavedCreativeAvatar : null) ||
-    (fetchedCreativeData?.avatar_url && fetchedCreativeData.avatar_url !== personalUserAvatar && !isPromoterAvatarUrl(fetchedCreativeData.avatar_url) ? fetchedCreativeData.avatar_url : null) ||
-    (fetchedCreativeData?.creative_avatar && fetchedCreativeData.creative_avatar !== personalUserAvatar && !isPromoterAvatarUrl(fetchedCreativeData.creative_avatar) ? fetchedCreativeData.creative_avatar : null) ||
-    (baseTarget?.creative_avatar && baseTarget.creative_avatar !== personalUserAvatar && !isPromoterAvatarUrl(baseTarget.creative_avatar) ? baseTarget.creative_avatar : null) ||
-    (baseTarget?.avatar && baseTarget.avatar !== personalUserAvatar && !baseTarget.avatar.includes('photo-1535713875002') && !baseTarget.avatar.includes('photo-1534528741775') && !isPromoterAvatarUrl(baseTarget.avatar) ? baseTarget.avatar : null) ||
-    (fetchedProfileData?.creative_avatar && fetchedProfileData.creative_avatar !== personalUserAvatar && !isPromoterAvatarUrl(fetchedProfileData.creative_avatar) ? fetchedProfileData.creative_avatar : null) ||
-    (fetchedProfileData?.creative_metadata?.avatar_url && fetchedProfileData.creative_metadata.avatar_url !== personalUserAvatar && !isPromoterAvatarUrl(fetchedProfileData.creative_metadata.avatar_url) ? fetchedProfileData.creative_metadata.avatar_url : null) ||
-    (userProfile?.creative_avatar && userProfile.creative_avatar !== personalUserAvatar && !isPromoterAvatarUrl(userProfile.creative_avatar) ? userProfile.creative_avatar : null) ||
-    VORTEX_GRAPHICS_SVG_AVATAR
-  );
-
-  const personalUserBanner = userProfile?.banner_url || (typeof window !== 'undefined' ? localStorage.getItem('nexus_user_banner') : null);
-  const resolvedCreativeBanner = (
-    (localSavedCreativeBanner && !isPromoterCoverUrl(localSavedCreativeBanner) ? localSavedCreativeBanner : null) ||
-    (fetchedCreativeData?.banner_url && fetchedCreativeData.banner_url !== personalUserBanner ? fetchedCreativeData.banner_url : null) ||
-    (fetchedCreativeData?.cover_url && fetchedCreativeData.cover_url !== personalUserBanner ? fetchedCreativeData.cover_url : null) ||
-    (fetchedCreativeData?.creative_banner && fetchedCreativeData.creative_banner !== personalUserBanner ? fetchedCreativeData.creative_banner : null) ||
-    (baseTarget?.creative_banner && baseTarget.creative_banner !== personalUserBanner ? baseTarget.creative_banner : null) ||
-    (baseTarget?.banner && baseTarget.banner !== personalUserBanner && !baseTarget.banner.includes('photo-1511671782779') ? baseTarget.banner : null) ||
-    (fetchedProfileData?.creative_banner && fetchedProfileData.creative_banner !== personalUserBanner ? fetchedProfileData.creative_banner : null) ||
-    (fetchedProfileData?.creative_metadata?.banner_url && fetchedProfileData.creative_metadata.banner_url !== personalUserBanner ? fetchedProfileData.creative_metadata.banner_url : null) ||
-    (userProfile?.creative_banner && userProfile.creative_banner !== personalUserBanner ? userProfile.creative_banner : null) ||
-    VORTEX_GRAPHICS_SVG_COVER
-  );
+  const resolvedBio =
+    pickCreativeBio(fetchedCreativeData?.bio, true) ||
+    pickCreativeBio(fetchedCreativeData?.biography, true) ||
+    pickCreativeBio(fetchedProfileData?.creative_metadata?.bio, true) ||
+    pickCreativeBio(baseTarget?.creative_metadata?.bio, true) ||
+    pickCreativeBio(baseTarget?.creative_bio, true) ||
+    (isTargetSelf ? pickCreativeBio((userProfile as any)?.creative_metadata?.bio, true) : '') ||
+    (isTargetSelf ? pickCreativeBio((userProfile as any)?.creative_bio, true) : '') ||
+    pickCreativeBio(scopedSelfBio, true) ||
+    pickCreativeBio(baseTarget?.bio, false) ||
+    '';
 
   const effTarget = {
     ...baseTarget,
-    avatar: isCreativeTarget ? resolvedCreativeAvatar : (baseTarget?.avatar || userProfile?.avatar_url),
-    avatar_url: isCreativeTarget ? resolvedCreativeAvatar : (baseTarget?.avatar_url || userProfile?.avatar_url),
-    creative_avatar: isCreativeTarget ? resolvedCreativeAvatar : undefined,
-    banner: isCreativeTarget ? resolvedCreativeBanner : (baseTarget?.banner || userProfile?.banner_url),
-    banner_url: isCreativeTarget ? resolvedCreativeBanner : (baseTarget?.banner_url || userProfile?.banner_url),
-    cover_url: isCreativeTarget ? resolvedCreativeBanner : undefined,
-    ...(fetchedProfileData ? {
-      full_name: isCreativeTarget ? (creativeBizName || fetchedProfileData.creative_business_name || fetchedProfileData.creative_name || (isOwnerMiguel ? 'Vortex Graphics' : personalName)) : (personalName || fetchedProfileData.full_name || fetchedProfileData.name),
-      name: isCreativeTarget ? (creativeBizName || fetchedProfileData.creative_business_name || fetchedProfileData.creative_name || (isOwnerMiguel ? 'Vortex Graphics' : personalName)) : (personalName || fetchedProfileData.name || fetchedProfileData.full_name),
-      business_name: isCreativeTarget ? (creativeBizName || (isOwnerMiguel ? 'Vortex Graphics' : undefined)) : undefined,
-      businessName: isCreativeTarget ? (creativeBizName || (isOwnerMiguel ? 'Vortex Graphics' : undefined)) : undefined,
-      creative_name: creativeBizName || baseTarget.creative_name,
-      creative_handle: creativeHandleVal || baseTarget.creative_handle || (isOwnerMiguel ? 'vortexgraphics' : personalHandle),
-      console_handle: isCreativeTarget ? (creativeHandleVal || (isOwnerMiguel ? 'vortexgraphics' : personalHandle)) : personalHandle,
-      handle: isCreativeTarget ? (creativeHandleVal || (isOwnerMiguel ? 'vortexgraphics' : personalHandle)) : personalHandle,
-      registered_workspaces: fetchedProfileData.registered_workspaces || baseTarget.registered_workspaces,
-      allowed_workspaces: fetchedProfileData.allowed_workspaces || baseTarget.allowed_workspaces,
-      city: fetchedProfileData.city || baseTarget.city,
-      state_province: fetchedProfileData.state_province || baseTarget.state_province,
-      country: fetchedProfileData.country || baseTarget.country,
-      homebase: fetchedProfileData.homebase || baseTarget.homebase,
-      location: formatLocationDisplay(fetchedProfileData) || baseTarget.location,
-      bio: (isCreativeTarget && (fetchedCreativeData?.bio || fetchedCreativeData?.biography))
-        ? (fetchedCreativeData.bio || fetchedCreativeData.biography)
-        : ((fetchedProfileData.bio !== undefined && fetchedProfileData.bio !== null && fetchedProfileData.bio !== '')
-          ? fetchedProfileData.bio
-          : (((baseTarget?.isYou || selectedUserProfile?.isYou || (userProfile?.id && (baseTarget?.id === userProfile.id || selectedUserProfile?.id === userProfile.id))))
-              ? (profileBlurb || (userProfile as any)?.bio || baseTarget?.bio || '')
-              : (baseTarget?.bio || ''))),
-      avatar: isCreativeTarget ? resolvedCreativeAvatar : (fetchedProfileData?.avatar_url || baseTarget?.avatar_url || (baseTarget?.isYou ? userProfile?.avatar_url : null) || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150'),
-      avatar_url: isCreativeTarget ? resolvedCreativeAvatar : (fetchedProfileData?.avatar_url || baseTarget?.avatar_url || (baseTarget?.isYou ? userProfile?.avatar_url : null) || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150'),
-      banner: isCreativeTarget ? resolvedCreativeBanner : (fetchedProfileData?.banner_url || baseTarget?.banner_url || (baseTarget?.isYou ? userProfile?.banner_url : null) || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=1200'),
-      banner_url: isCreativeTarget ? resolvedCreativeBanner : (fetchedProfileData?.banner_url || baseTarget?.banner_url || (baseTarget?.isYou ? userProfile?.banner_url : null) || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=1200'),
-      top_song_url: isCreativeTarget
-        ? (fetchedCreativeData?.top_song_url || fetchedCreativeData?.highlight_track_url || fetchedCreativeData?.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.top_song_url)
-        : (fetchedProfileData.top_song_url !== undefined && fetchedProfileData.top_song_url !== null && fetchedProfileData.top_song_url !== '' ? fetchedProfileData.top_song_url : baseTarget?.top_song_url),
-      top_song_title: isCreativeTarget
-        ? (fetchedCreativeData?.top_song_title || fetchedCreativeData?.highlight_track_title || fetchedProfileData.top_song_title || baseTarget?.top_song_title)
-        : (fetchedProfileData.top_song_title || fetchedProfileData.favoriteSong || baseTarget?.top_song_title || baseTarget?.favoriteSong),
-      top_song_artist: isCreativeTarget
-        ? (fetchedCreativeData?.top_song_artist || fetchedCreativeData?.highlight_track_artist || fetchedProfileData.top_song_artist || baseTarget?.top_song_artist)
-        : (fetchedProfileData.top_song_artist || baseTarget?.top_song_artist),
-      featured_youtube_url: isCreativeTarget
-        ? (fetchedCreativeData?.featured_youtube_url || fetchedCreativeData?.top_song_url || fetchedCreativeData?.highlight_track_url || fetchedProfileData.featured_youtube_url || baseTarget?.featured_youtube_url)
-        : (fetchedProfileData.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.featured_youtube_url),
-      initial_broadcast_bulletin: isCreativeTarget
-        ? (fetchedCreativeData?.initial_broadcast_bulletin || fetchedCreativeData?.inital_broadcast_bulletin || fetchedCreativeData?.quick_broadcast || fetchedCreativeData?.broadcast_bulletin || baseTarget?.initial_broadcast_bulletin || baseTarget?.inital_broadcast_bulletin || tickerUpdateText)
-        : (baseTarget?.initial_broadcast_bulletin || baseTarget?.inital_broadcast_bulletin || tickerUpdateText),
-      micro_genres: isCreativeTarget
-        ? (fetchedCreativeData?.micro_genres || fetchedCreativeData?.genre_tags || fetchedCreativeData?.genres || baseTarget?.micro_genres || baseTarget?.genre_tags || baseTarget?.genres)
-        : (baseTarget?.micro_genres || baseTarget?.genre_tags || baseTarget?.genres),
-    } : {
-      bio: isCreativeTarget
-        ? (fetchedCreativeData?.bio || fetchedCreativeData?.biography || baseTarget?.bio || ((baseTarget?.isYou || selectedUserProfile?.isYou) ? profileBlurb : '') || '')
-        : (baseTarget?.bio || ((baseTarget?.isYou || selectedUserProfile?.isYou) ? profileBlurb : '') || ''),
-      initial_broadcast_bulletin: isCreativeTarget ? (fetchedCreativeData?.initial_broadcast_bulletin || fetchedCreativeData?.inital_broadcast_bulletin || fetchedCreativeData?.quick_broadcast || baseTarget?.initial_broadcast_bulletin || baseTarget?.inital_broadcast_bulletin || tickerUpdateText) : (baseTarget?.initial_broadcast_bulletin || baseTarget?.inital_broadcast_bulletin || tickerUpdateText),
-      micro_genres: isCreativeTarget ? (fetchedCreativeData?.micro_genres || fetchedCreativeData?.genre_tags || fetchedCreativeData?.genres || baseTarget?.micro_genres || baseTarget?.genre_tags || baseTarget?.genres) : (baseTarget?.micro_genres || baseTarget?.genre_tags || baseTarget?.genres),
-      top_song_url: isCreativeTarget ? (fetchedCreativeData?.top_song_url || fetchedCreativeData?.highlight_track_url || fetchedCreativeData?.featured_youtube_url || baseTarget?.top_song_url) : baseTarget?.top_song_url,
-      top_song_title: isCreativeTarget ? (fetchedCreativeData?.top_song_title || fetchedCreativeData?.highlight_track_title || baseTarget?.top_song_title) : baseTarget?.top_song_title,
-      top_song_artist: isCreativeTarget ? (fetchedCreativeData?.top_song_artist || fetchedCreativeData?.highlight_track_artist || baseTarget?.top_song_artist) : baseTarget?.top_song_artist,
-    }),
-    ...(fetchedCreativeData ? {
-      bio: fetchedCreativeData.bio || fetchedCreativeData.biography || baseTarget?.bio || ((baseTarget?.isYou || selectedUserProfile?.isYou) ? profileBlurb : '') || '',
-      initial_broadcast_bulletin: fetchedCreativeData.initial_broadcast_bulletin || fetchedCreativeData.inital_broadcast_bulletin || fetchedCreativeData.quick_broadcast || fetchedCreativeData.broadcast_bulletin || baseTarget?.initial_broadcast_bulletin || baseTarget?.inital_broadcast_bulletin || tickerUpdateText,
-      inital_broadcast_bulletin: fetchedCreativeData.inital_broadcast_bulletin || fetchedCreativeData.initial_broadcast_bulletin || fetchedCreativeData.quick_broadcast || tickerUpdateText,
-      micro_genres: fetchedCreativeData.micro_genres || fetchedCreativeData.genre_tags || fetchedCreativeData.genres || baseTarget?.micro_genres || baseTarget?.genre_tags || baseTarget?.genres,
-      top_song_url: fetchedCreativeData.top_song_url || fetchedCreativeData.highlight_track_url || fetchedCreativeData.featured_youtube_url || baseTarget?.top_song_url,
-      top_song_title: fetchedCreativeData.top_song_title || fetchedCreativeData.highlight_track_title || baseTarget?.top_song_title,
-      top_song_artist: fetchedCreativeData.top_song_artist || fetchedCreativeData.highlight_track_artist || baseTarget?.top_song_artist,
-      featured_youtube_url: fetchedCreativeData.featured_youtube_url || fetchedCreativeData.top_song_url || fetchedCreativeData.highlight_track_url || baseTarget?.featured_youtube_url,
-      day_rate: fetchedCreativeData.day_rate || fetchedCreativeData.base_rate_value || baseTarget?.day_rate,
-      skills: fetchedCreativeData.skills || fetchedCreativeData.selected_skills || baseTarget?.skills,
-      gear: fetchedCreativeData.gear || fetchedCreativeData.gear_tags || baseTarget?.gear,
-    } : {}),
-    ...(bData && !isCreativeTarget ? {
-      name: bData.band_name || bData.name || baseTarget.name,
-      band_name: bData.band_name || bData.name || baseTarget.band_name,
-      avatar: bData.logo_url || bData.avatar_url || baseTarget.avatar || baseTarget.avatar_url,
-      avatar_url: bData.logo_url || bData.avatar_url || baseTarget.avatar_url || baseTarget.avatar,
-      banner: bData.cover_url || bData.banner_url || baseTarget.banner || baseTarget.banner_url,
-      banner_url: bData.cover_url || bData.banner_url || baseTarget.banner_url || baseTarget.banner,
-      cover_url: bData.cover_url || baseTarget.cover_url,
-      logo_url: bData.logo_url || baseTarget.logo_url,
-      city: bData.city || baseTarget.city,
-      state_province: bData.state_province || baseTarget.state_province,
-      country: bData.country || baseTarget.country,
-      homebase: bData.homebase || formatLocationDisplay(bData) || baseTarget.homebase,
-      bio: bData.bio || baseTarget.bio,
-      custom_slug: isArtistOrBand ? (bData.custom_slug || baseTarget.custom_slug) : (fetchedProfileData?.custom_slug || baseTarget.custom_slug),
-      console_handle: isCreativeTarget 
-        ? (creativeHandleVal || 'vortexgraphics') 
-        : ((baseTarget?.isYou || selectedUserProfile?.isYou)
-            ? (isTargetMiguel ? '@bdmCEO' : fallbackCreativeHandle)
-            : (isArtistOrBand && bData.custom_slug ? `@${bData.custom_slug.replace('@', '')}` : (baseTarget.console_handle || baseTarget.handle || (isTargetMiguel ? '@bdmCEO' : fallbackCreativeHandle)))),
-      genre: bData.genre || baseTarget.genre,
-      genre_tags: bData.genre_tags || (bData.genre ? [bData.genre] : baseTarget.genre_tags),
-      lineup: bData.lineup || baseTarget.lineup,
-      streaming_url: bData.streaming_url || baseTarget.streaming_url,
-      featured_youtube_url: bData.featured_youtube_url || baseTarget.featured_youtube_url,
-      metal_archives_url: bData.metal_archives_url || baseTarget.metal_archives_url,
-      booking_email: bData.booking_email || baseTarget.booking_email,
-      booking_phone: bData.booking_phone || baseTarget.booking_phone,
-    } : {
-      name: isCreativeTarget ? (creativeBizName || (isOwnerMiguel ? 'Vortex Graphics' : personalName)) : personalName,
-      console_handle: isCreativeTarget ? (creativeHandleVal || (isOwnerMiguel ? 'vortexgraphics' : personalHandle)) : personalHandle
-    })
+    ...(fetchedProfileData
+      ? {
+          registered_workspaces:
+            fetchedProfileData.registered_workspaces || baseTarget.registered_workspaces,
+          allowed_workspaces:
+            fetchedProfileData.allowed_workspaces || baseTarget.allowed_workspaces,
+          city: fetchedProfileData.city || baseTarget.city,
+          state_province: fetchedProfileData.state_province || baseTarget.state_province,
+          country: fetchedProfileData.country || baseTarget.country,
+          homebase: fetchedProfileData.homebase || baseTarget.homebase,
+          location: formatLocationDisplay(fetchedProfileData) || baseTarget.location,
+        }
+      : {}),
+    ...(fetchedCreativeData
+      ? {
+          city: fetchedCreativeData.city || fetchedProfileData?.city || baseTarget?.city,
+          state_province:
+            fetchedCreativeData.state_province ||
+            fetchedProfileData?.state_province ||
+            baseTarget?.state_province,
+          country: fetchedCreativeData.country || fetchedProfileData?.country || baseTarget?.country,
+          location:
+            formatLocationDisplay(fetchedCreativeData) ||
+            formatLocationDisplay(fetchedProfileData) ||
+            baseTarget?.location,
+          day_rate:
+            fetchedCreativeData.day_rate ||
+            fetchedCreativeData.base_rate_value ||
+            baseTarget?.day_rate,
+          skills:
+            fetchedCreativeData.skills ||
+            fetchedCreativeData.selected_skills ||
+            baseTarget?.skills,
+          gear: fetchedCreativeData.gear || fetchedCreativeData.gear_tags || baseTarget?.gear,
+        }
+      : {}),
+    creative_id: creativeFollowTargetUuid || creativeEntityUuid || baseTarget?.creative_id,
+    creative_metadata: creativeMetaSource,
+    full_name: creativeBizName,
+    name: creativeBizName,
+    business_name: creativeBizName,
+    businessName: creativeBizName,
+    creative_name: creativeBizName,
+    creative_handle: normalizedHandle,
+    console_handle: normalizedHandle,
+    handle: normalizedHandle,
+    avatar: resolvedCreativeAvatar,
+    avatar_url: resolvedCreativeAvatar,
+    creative_avatar: resolvedCreativeAvatar,
+    banner: resolvedCreativeBanner,
+    banner_url: resolvedCreativeBanner,
+    cover_url: resolvedCreativeBanner,
+    bio: resolvedBio,
+    initial_broadcast_bulletin:
+      fetchedCreativeData?.live_update_ticker ||
+      fetchedCreativeData?.broadcast_bulletin ||
+      fetchedCreativeData?.initial_broadcast_bulletin ||
+      fetchedCreativeData?.inital_broadcast_bulletin ||
+      fetchedCreativeData?.quick_broadcast ||
+      creativeMetaSource?.live_update_ticker ||
+      creativeMetaSource?.broadcast_bulletin ||
+      creativeMetaSource?.quick_broadcast ||
+      tickerUpdateText,
+    micro_genres:
+      fetchedCreativeData?.micro_genres ||
+      fetchedCreativeData?.genre_tags ||
+      fetchedCreativeData?.genres ||
+      creativeMetaSource?.genre_tags ||
+      creativeMetaSource?.genres ||
+      baseTarget?.micro_genres ||
+      baseTarget?.genre_tags ||
+      baseTarget?.genres,
+    top_song_url: creativeAnthem.url,
+    top_song_title: creativeAnthem.title,
+    top_song_artist: creativeAnthem.artist,
+    featured_youtube_url: creativeAnthem.url,
   };
 
-  const prof = effTarget;
-  const userPresence = useUserPresence(effTarget?.id || effTarget?.email || effTarget?.handle || effTarget?.name || selectedUserProfile?.id || selectedUserProfile?.email || selectedUserProfile?.name);
-  const isOnline = selectedUserProfile?.isYou || userPresence?.isOnline || userPresence?.formatted?.statusType === 'online';
-  const isRecentlyActive = userPresence?.formatted?.isRecentlyActive || userPresence?.formatted?.statusType === 'recent';
-  const workspaces = prof?.registered_workspaces || prof?.workspaces || (prof?.isYou || prof?.id === userProfile?.id ? (userProfile?.registered_workspaces || userProfile?.workspaces) : []) || [];
-  const isPro = prof?.is_pro === true;
-  const r = (prof?.portalRole || prof?.role || prof?.account_type || targetRole || '').toLowerCase();
-  const isBandProfile = !!(prof?.isBandProfile || prof?.type === 'band' || ((r.includes('artist') || r.includes('band')) && !prof?.isPersonal && prof?.type !== 'user' && !r.includes('industry') && !r.includes('creative') && !r.includes('pro')));
+  const isOnline =
+    isTargetSelf ||
+    userPresence?.isOnline ||
+    userPresence?.formatted?.statusType === 'online';
+  const isRecentlyActive =
+    userPresence?.formatted?.isRecentlyActive ||
+    userPresence?.formatted?.statusType === 'recent';
 
-  const isSelfUserPro = Boolean(
-    (userProfile?.id === effTarget?.id || effTarget?.isYou) &&
-    (
-      userProfile?.is_pro === true ||
-      userProfile?.account_type === 'industry pro' ||
-      userProfile?.account_type === 'industry_pro' ||
-      userProfile?.account_type === 'pro' ||
-      userProfile?.account_type === 'admin'
-    )
-  );
-  const isProAccount = !!(
-    prof?.account_type === 'industry pro' ||
-    prof?.account_type === 'industry_pro' ||
-    prof?.account_type === 'pro' ||
-    prof?.active_workspace === 'industry_pro' ||
-    isPro ||
-    r.includes('industry') ||
-    r.includes('pro') ||
-    r.includes('creative') ||
-    r.includes('promoter') ||
-    r.includes('label') ||
-    (Array.isArray(workspaces) && workspaces.some((w: any) => ['industry_pro', 'industry pro', 'pro', 'creative', 'promoter', 'label', 'band'].includes(typeof w === 'string' ? w.toLowerCase() : String(w?.type || '').toLowerCase()))) ||
-    (Array.isArray(selectedUserProfile?.registered_workspaces) && selectedUserProfile.registered_workspaces.some((w: any) => ['industry_pro', 'industry pro', 'pro', 'creative', 'promoter', 'label', 'band'].includes(typeof w === 'string' ? w.toLowerCase() : String(w?.type || '').toLowerCase()))) ||
-    isSelfUserPro
-  );
-  
   const cardTheme = resolveProfileCardTheme(effTarget, 'creative');
-  const isCardYou = Boolean(selectedUserProfile?.isYou || effTarget?.isYou);
-  const cardDisplayName =
-    effTarget.full_name ||
-    effTarget.name ||
-    effTarget.legalName ||
-    effTarget.band_name ||
-    (selectedUserProfile as any)?.full_name ||
-    selectedUserProfile?.name ||
-    'Creative';
-  const cardHandle =
-    effTarget?.console_handle ||
-    effTarget?.handle ||
-    selectedUserProfile?.console_handle ||
-    selectedUserProfile?.handle ||
-    'creative';
-  const cardAvatarUrl =
-    effTarget.avatar || effTarget.avatar_url || effTarget.creative_avatar || selectedUserProfile?.avatar;
+  const cardDisplayName = creativeBizName;
+  const cardHandle = normalizedHandle;
+  const cardAvatarUrl = resolvedCreativeAvatar;
   const cardFallbackInitials =
     String(cardDisplayName)
       .replace(/^@+/, '')
@@ -972,58 +1468,399 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       .filter(Boolean)
       .join('')
       .slice(0, 2)
-      .toUpperCase() || 'C';
-  const followersDisplayCount =
-    liveProfileStats?.followers !== undefined
-      ? liveProfileStats.followers
-      : (effTarget.followersCount !== undefined ? effTarget.followersCount : (effTarget.followers || 0));
-  const followingDisplayCount =
-    liveProfileStats?.following !== undefined
-      ? liveProfileStats.following
-      : (effTarget.followingCount !== undefined ? effTarget.followingCount : (effTarget.following || 0));
+      .toUpperCase() || 'CR';
+
+  // Strictly Creative entity follow counts (NEVER falls back to personal Industry Pro liveProfileStats)
+  const followersDisplayCount = creativeFollowStats.followers;
+  const followingDisplayCount = creativeFollowStats.following;
+  const isFollowingCreative =
+    creativeFollowStats.isFollowedByMe ?? Boolean(selectedUserProfile?.isFollowed);
+
+  const activeCreativeTab = CREATIVE_ALLOWED_TABS.has(profileActiveTab)
+    ? profileActiveTab
+    : 'timeline';
+
+  const resolveCreativeChatTarget = () => {
+    let targetId =
+      effTarget?.user_id ||
+      effTarget?.creator_id ||
+      personalUserUuid ||
+      effTarget?.id ||
+      (typeof targetProfile === 'string' ? targetProfile : null);
+    if (targetId && !UUID_REGEX.test(String(targetId))) {
+      const realProfile = allProfiles.find(
+        (p) => p.email?.toLowerCase().trim() === String(targetId).toLowerCase().trim()
+      );
+      if (realProfile?.id && UUID_REGEX.test(realProfile.id)) {
+        targetId = realProfile.id;
+      }
+    }
+    const entityId =
+      creativeEntityUuid ||
+      effTarget?.creative_id ||
+      fetchedCreativeData?.id ||
+      effTarget?.id ||
+      targetId ||
+      null;
+    return {
+      targetId: targetId || cardDisplayName || 'creative',
+      entityId,
+    };
+  };
+
+  // Shared helper to persist Creative-only patches atomically to `creatives` AND `profiles.creative_metadata`
+  const persistCreativeFieldsToSupabase = async (
+    creativesPatch: Record<string, any>,
+    metadataPatch: Record<string, any>
+  ) => {
+    const sb = supabase || getSupabase();
+    if (!sb) return;
+
+    const targetCreativeRowId =
+      normalizeUuid(fetchedCreativeData?.id) ||
+      normalizeUuid(creativeEntityUuid) ||
+      null;
+    const ownerUuid = personalUserUuid || normalizeUuid(userProfile?.id);
+
+    if (targetCreativeRowId) {
+      await executeWithSchemaResilience(
+        async (payload) => sb.from('creatives').update(payload).eq('id', targetCreativeRowId),
+        creativesPatch
+      ).catch((err) => console.warn('Could not update creative record by id:', err));
+    } else if (ownerUuid) {
+      await executeWithSchemaResilience(
+        async (payload) =>
+          sb
+            .from('creatives')
+            .update(payload)
+            .or(`creator_id.eq.${ownerUuid},user_id.eq.${ownerUuid}`),
+        creativesPatch
+      ).catch((err) => console.warn('Could not update creative record by owner:', err));
+    }
+
+    if (ownerUuid) {
+      const nextMeta = {
+        ...creativeMetaSource,
+        ...metadataPatch,
+      };
+      await sb
+        .from('profiles')
+        .update({ creative_metadata: nextMeta })
+        .eq('id', ownerUuid)
+        .then(({ error }: any) => {
+          if (error) console.warn('Could not sync profiles.creative_metadata:', error);
+        });
+      setFetchedProfileData((prev: any) =>
+        prev ? { ...prev, creative_metadata: nextMeta } : prev
+      );
+      if (setUserProfile && isTargetSelf) {
+        queueMicrotask(() => {
+          setUserProfile((pPrev: any) =>
+            pPrev
+              ? {
+                  ...pPrev,
+                  creative_metadata: {
+                    ...(pPrev.creative_metadata || {}),
+                    ...metadataPatch,
+                  },
+                }
+              : null
+          );
+        });
+      }
+    }
+
+    invalidateSupabaseQueryCache('creatives:');
+    invalidateSupabaseQueryCache('profile:detail:');
+  };
+
+  const handleSaveTickerUpdate = (newText: string) => {
+    const cleanText = newText.slice(0, 200).trim();
+    setTickerUpdateText(cleanText || 'No updates posted yet');
+    writeScopedStorageItem(TICKER_STORAGE_BASE, creativeCardScopeId, cleanText);
+
+    setSelectedUserProfile((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            live_update_ticker: cleanText,
+            broadcast_bulletin: cleanText,
+            initial_broadcast_bulletin: cleanText,
+            quick_broadcast: cleanText,
+            creative_metadata: {
+              ...(prev.creative_metadata || {}),
+              live_update_ticker: cleanText,
+              broadcast_bulletin: cleanText,
+              quick_broadcast: cleanText,
+            },
+          }
+        : null
+    );
+    setFetchedCreativeData((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            live_update_ticker: cleanText,
+            broadcast_bulletin: cleanText,
+          }
+        : { live_update_ticker: cleanText, broadcast_bulletin: cleanText }
+    );
+    setIsEditingTicker(false);
+
+    persistCreativeFieldsToSupabase(
+      {
+        live_update_ticker: cleanText,
+        broadcast_bulletin: cleanText,
+      },
+      {
+        live_update_ticker: cleanText,
+        broadcast_bulletin: cleanText,
+        quick_broadcast: cleanText,
+      }
+    );
+  };
+
+  const persistCreativeBioToSupabase = (bioVal: string) => {
+    const cleanBio = String(bioVal || '').trim().slice(0, 500);
+    writeScopedStorageItem(BIO_STORAGE_BASE, creativeCardScopeId, cleanBio);
+    setFetchedCreativeData((prev: any) =>
+      prev ? { ...prev, bio: cleanBio } : { bio: cleanBio }
+    );
+    setSelectedUserProfile((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            bio: cleanBio,
+            creative_bio: cleanBio,
+            creative_metadata: {
+              ...(prev.creative_metadata || {}),
+              bio: cleanBio,
+            },
+          }
+        : null
+    );
+    if (setUserProfile && isTargetSelf) {
+      queueMicrotask(() => {
+        setUserProfile((pPrev: any) =>
+          pPrev
+            ? {
+                ...pPrev,
+                creative_bio: cleanBio,
+                creative_metadata: {
+                  ...(pPrev.creative_metadata || {}),
+                  bio: cleanBio,
+                },
+              }
+            : null
+        );
+      });
+    }
+    persistCreativeFieldsToSupabase({ bio: cleanBio }, { bio: cleanBio });
+  };
+
+  const persistHighlightTrackToSupabase = (nextAnthem: {
+    artist: string;
+    title: string;
+    url: string;
+  }) => {
+    const artist = String(nextAnthem.artist || '').trim();
+    const title = String(nextAnthem.title || '').trim();
+    const url = String(nextAnthem.url || '').trim();
+    const normalized = { artist, title, url };
+
+    setCreativeAnthem(normalized);
+    try {
+      writeScopedStorageItem(
+        CREATIVE_ANTHEM_STORAGE_BASE,
+        creativeCardScopeId,
+        JSON.stringify(normalized)
+      );
+    } catch (_) {}
+
+    const creativePatch = {
+      top_song_artist: artist,
+      top_song_title: title,
+      top_song_url: url,
+    };
+    const metaPatch = {
+      top_song_artist: artist,
+      top_song_title: title,
+      top_song_url: url,
+      highlight_track_artist: artist,
+      highlight_track_title: title,
+      highlight_track_url: url,
+      featured_video_url: url,
+    };
+
+    setFetchedCreativeData((prev: any) => (prev ? { ...prev, ...creativePatch } : creativePatch));
+    setSelectedUserProfile((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            ...creativePatch,
+            highlight_track_artist: artist,
+            highlight_track_title: title,
+            highlight_track_url: url,
+            featured_youtube_url: url,
+            creative_metadata: {
+              ...(prev.creative_metadata || {}),
+              ...metaPatch,
+            },
+          }
+        : null
+    );
+
+    persistCreativeFieldsToSupabase(creativePatch, metaPatch);
+  };
+
+  const handleClientSubmitReview = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!publicReviewText.trim()) return;
+    const authorName = publicReviewName.trim() || userProfile?.name || 'Verified Client';
+    const newRev = normalizeCreativeReviewEntry({
+      id: `rev-${Date.now()}`,
+      author: authorName,
+      name: authorName,
+      group: publicReviewGroup.trim() || userProfile?.role || 'Verified Client',
+      role: userProfile?.role || 'Band / Label Client',
+      rating: publicReviewScore,
+      score: publicReviewScore,
+      text: publicReviewText.trim(),
+      date: new Date().toISOString().split('T')[0],
+    });
+    const updated = [newRev, ...publicReviewsList];
+    setPublicReviewsList(updated);
+    writeScopedStorageItem(REVIEWS_STORAGE_BASE, reviewsScopeId, JSON.stringify(updated));
+    setPublicReviewName('');
+    setPublicReviewGroup('');
+    setPublicReviewText('');
+    setPublicReviewScore(5);
+    setIsAddingPublicReview(false);
+    triggerNotification?.('Thank you! Your client review has been published.');
+  };
+
+  const handleOpenPackageBooking = (pkg: any) => {
+    const pkgCurrency = normalizeCurrencyCode(pkg?.currency || profileCurrency, profileCurrency);
+    const formattedPrice = formatMinorCurrency(Number(pkg?.price_cents || 0), pkgCurrency);
+    const turnaroundDays = Number(pkg?.turnaround_days || 0);
+    const turnaroundLabel =
+      turnaroundDays > 0
+        ? `${turnaroundDays} Day${turnaroundDays === 1 ? '' : 's'} (Fixed Package)`
+        : 'Standard (7–10 Days)';
+    const revisionsCount = Number(pkg?.revisions_included ?? 2);
+
+    setSelectedBookingPackage({
+      ...pkg,
+      formattedPrice,
+      turnaroundLabel,
+      revisionsCount,
+    });
+    setCommissionService(pkg?.title || 'Custom Creative Package');
+    setCommissionTimeline(turnaroundLabel);
+    setCommissionBudget(formattedPrice);
+    setCommissionBrief(
+      `Fixed-scope package request: "${pkg?.title || 'Service Package'}" (${formattedPrice}, ${
+        turnaroundDays > 0 ? `${turnaroundDays}d turnaround` : turnaroundEst
+      }, ${revisionsCount} revision${revisionsCount === 1 ? '' : 's'} included). `
+    );
+    setShowCommissionModal(true);
+  };
+
+  const handleOpenCustomCommissionModal = () => {
+    setSelectedBookingPackage(null);
+    setCommissionService('Album Art & Gatefold Vinyl');
+    setCommissionTimeline('Standard (7–10 Days)');
+    setCommissionBudget(commissionBudgetOptions[2].value);
+    setCommissionBrief('');
+    setShowCommissionModal(true);
+  };
+
+  const handleSendCommissionInquiry = (e: React.FormEvent) => {
+    e.preventDefault();
+    const { targetId, entityId } = resolveCreativeChatTarget();
+    const headerTag = selectedBookingPackage
+      ? '[FIXED-SCOPE PACKAGE BOOKING]'
+      : '[COMMISSION INQUIRY]';
+    const inquiryMessage = `${headerTag}\n• Service: ${commissionService}\n• Timeline: ${commissionTimeline}\n• ${
+      selectedBookingPackage ? 'Package Price' : 'Estimated Budget'
+    }: ${commissionBudget}\n• Brief / Details: ${
+      commissionBrief.trim() || 'Please contact me to discuss project scope and deliverables.'
+    }`;
+
+    window.dispatchEvent(
+      new CustomEvent('nexus_open_chat', {
+        detail: {
+          profile_id: targetId,
+          name: cardDisplayName,
+          username: cardDisplayName,
+          avatar_url: cardAvatarUrl || null,
+          recipientWorkspaceType: 'creative',
+          recipientEntityId: entityId,
+          prefill: inquiryMessage,
+        },
+      })
+    );
+    setShowCommissionModal(false);
+    setSelectedBookingPackage(null);
+    setCommissionBrief('');
+    triggerNotification?.(
+      selectedBookingPackage
+        ? `Package booking inquiry opened for ${cardDisplayName}.`
+        : `Commission quote request opened for ${cardDisplayName}.`
+    );
+  };
 
   const handleFollowAction = async () => {
-    if (isCardYou) {
-      return;
-    }
+    if (isTargetSelf || !creativeFollowTargetUuid) return;
+    const followEntityObj = {
+      id: creativeFollowTargetUuid,
+      creative_id: creativeFollowTargetUuid,
+      name: cardDisplayName,
+      role: 'Creative',
+      type: 'creative',
+      isCreativeProfile: true,
+    };
     const isCurrentlyFollowed =
-      isProfileFollowedGlobally(effTarget) || isProfileFollowedGlobally(selectedUserProfile);
+      creativeFollowStats.isFollowedByMe ?? isProfileFollowedGlobally(followEntityObj);
     const nextFollowed = !isCurrentlyFollowed;
-    saveFollowStateGlobally(effTarget, nextFollowed);
-    saveFollowStateGlobally(selectedUserProfile, nextFollowed);
+    saveFollowStateGlobally(followEntityObj, nextFollowed);
     const diff = nextFollowed ? 1 : -1;
+    const nextFollowers = Math.max(0, creativeFollowStats.followers + diff);
+    setCreativeFollowStats((prev) => ({
+      ...prev,
+      followers: nextFollowers,
+      isFollowedByMe: nextFollowed,
+    }));
     setSelectedUserProfile((prev: any) => {
       if (!prev) return null;
       return {
         ...prev,
+        creative_id: creativeFollowTargetUuid,
         isFollowed: nextFollowed,
-        followersCount: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff),
-        followers: Math.max(0, (prev.followersCount ?? prev.followers ?? 0) + diff),
+        followersCount: nextFollowers,
+        followers: nextFollowers,
       };
     });
     if (setLiveProfileStats) {
-      setLiveProfileStats((prev: any) =>
-        prev
-          ? {
-              ...prev,
-              followers: Math.max(0, (prev.followers || 0) + diff),
-              isFollowedByMe: nextFollowed,
-            }
-          : {
-              followers: Math.max(0, diff),
-              following: 0,
-              shares: 0,
-              isFollowedByMe: nextFollowed,
-            }
-      );
+      setLiveProfileStats((prev: any) => ({
+        ...(prev || { following: creativeFollowStats.following, shares: 0 }),
+        followers: nextFollowers,
+        following: creativeFollowStats.following,
+        isFollowedByMe: nextFollowed,
+      }));
     }
+    invalidateSupabaseQueryCache('follows:');
     if (handleFollowProfile) {
       const targetToFollow = {
         ...selectedUserProfile,
-        id: selectedUserProfile?.raw_id || selectedUserProfile?.id || effTarget?.id,
-        name: effTarget?.name || selectedUserProfile?.name,
+        id: creativeFollowTargetUuid,
+        raw_id: creativeFollowTargetUuid,
+        creative_id: creativeFollowTargetUuid,
+        name: cardDisplayName,
         role: 'Creative',
         type: 'creative',
+        isCreativeProfile: true,
+        isPersonal: false,
       };
       await handleFollowProfile(targetToFollow, nextFollowed ? 'follow' : 'unfollow');
     }
@@ -1046,6 +1883,412 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     }
   };
 
+  const handleOpenDirectMessage = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (isTargetSelf) return;
+    const { targetId, entityId } = resolveCreativeChatTarget();
+    const chatTarget = {
+      ...effTarget,
+      id: targetId,
+      name: cardDisplayName,
+      avatar: cardAvatarUrl,
+      avatar_url: cardAvatarUrl,
+      workspace_type: 'creative',
+      recipientWorkspaceType: 'creative',
+      recipientEntityId: entityId,
+    };
+    if (openFloatingChat) {
+      openFloatingChat(targetId, chatTarget);
+    } else {
+      window.dispatchEvent(
+        new CustomEvent('nexus_open_chat', {
+          detail: {
+            profile_id: targetId,
+            name: cardDisplayName,
+            username: cardDisplayName,
+            avatar_url: cardAvatarUrl || null,
+            recipientWorkspaceType: 'creative',
+            recipientEntityId: entityId,
+          },
+        })
+      );
+    }
+  };
+
+  // Build Creative Specialty Badges strictly from live profile data
+  const specialtyBadges = (() => {
+    const rawSkills: string[] = [];
+    if (Array.isArray(effTarget?.skills)) rawSkills.push(...effTarget.skills);
+    if (Array.isArray(effTarget?.selected_skills)) rawSkills.push(...effTarget.selected_skills);
+    if (Array.isArray(effTarget?.creative_metadata?.selected_skills))
+      rawSkills.push(...effTarget.creative_metadata.selected_skills);
+    if (Array.isArray(effTarget?.creative_metadata?.skills))
+      rawSkills.push(...effTarget.creative_metadata.skills);
+    if (Array.isArray(effTarget?.specialties)) rawSkills.push(...effTarget.specialties);
+
+    const splitFields = [
+      effTarget?.skills,
+      effTarget?.specialty,
+      effTarget?.primary_specialty,
+      effTarget?.job_title,
+    ];
+    splitFields.forEach((field) => {
+      if (typeof field === 'string' && field.trim()) {
+        rawSkills.push(...field.split(/[,/•|]/).map((s: string) => s.trim()));
+      }
+    });
+
+    const excludedGeneric = new Set([
+      'industry pro',
+      'industry_pro',
+      'creative',
+      'creatives',
+      'designer',
+      'designers',
+      'pro',
+      'general',
+      'artist',
+    ]);
+
+    const badges: { label: string; classes: string }[] = [];
+    const seen = new Set<string>();
+
+    rawSkills.forEach((raw) => {
+      const clean = String(raw || '').trim();
+      const low = clean.toLowerCase();
+      if (!low || excludedGeneric.has(low)) return;
+
+      const normKey = clean.toUpperCase().replace(/\s+/g, '_');
+      const mapped = SKILL_BADGE_MAP[normKey];
+      if (mapped) {
+        if (!seen.has(mapped.label)) {
+          seen.add(mapped.label);
+          badges.push(mapped);
+        }
+      } else {
+        const formatted = clean.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        if (!seen.has(formatted)) {
+          seen.add(formatted);
+          badges.push({
+            label: formatted,
+            classes: 'bg-fuchsia-950/70 border border-fuchsia-500/40 text-fuchsia-300',
+          });
+        }
+      }
+    });
+
+    return badges;
+  })();
+
+  // Optional Associated Workspaces strictly from verified profile/workspace records (zero hardcoded personas)
+  const associatedWorkspaces = (() => {
+    const entities: Array<{
+      key: string;
+      typeLabel: string;
+      name: string;
+      logo: string;
+      subtitle: string;
+      onClick: () => void;
+    }> = [];
+
+    const ownerId = effTarget?.user_id || effTarget?.id || null;
+    if (!Array.isArray(allProfiles) || !ownerId) return entities;
+
+    const matchBand = allProfiles.find(
+      (p: any) =>
+        (p.type === 'band' || p.isBandProfile || p.account_type === 'band') &&
+        ((effTarget.band_id &&
+          String(effTarget.band_id) !== String(ownerId) &&
+          (p.id === effTarget.band_id || p.band_id === effTarget.band_id)) ||
+          p.creator_id === ownerId ||
+          p.user_id === ownerId)
+    );
+    if (matchBand && (matchBand.band_name || matchBand.name)) {
+      const name = String(matchBand.band_name || matchBand.name).trim();
+      const logo = isValidHttpOrDataImage(matchBand.logo_url || matchBand.avatar_url || matchBand.avatar)
+        ? (matchBand.logo_url || matchBand.avatar_url || matchBand.avatar)
+        : createMonogramPlaceholderSvg(name, 'band');
+      entities.push({
+        key: 'band',
+        typeLabel: 'Band',
+        name,
+        logo,
+        subtitle: matchBand.genre || 'Artist Workspace',
+        onClick: () =>
+          setSelectedUserProfile({
+            ...matchBand,
+            name,
+            band_name: name,
+            type: 'band',
+            role: 'Band',
+            portalRole: 'band',
+            account_type: 'band',
+            isBandProfile: true,
+            isPersonal: false,
+            avatar: logo,
+            avatar_url: logo,
+          }),
+      });
+    }
+
+    const matchPromoter = allProfiles.find(
+      (p: any) =>
+        (p.type === 'promoter' || p.account_type === 'promoter') &&
+        ((effTarget.promoter_id &&
+          String(effTarget.promoter_id) !== String(ownerId) &&
+          (p.id === effTarget.promoter_id || p.promoter_id === effTarget.promoter_id)) ||
+          p.user_id === ownerId ||
+          p.owner_id === ownerId)
+    );
+    if (matchPromoter && (matchPromoter.brand_name || matchPromoter.agency_name || matchPromoter.name)) {
+      const name = String(
+        matchPromoter.brand_name || matchPromoter.agency_name || matchPromoter.name
+      ).trim();
+      const logo = isValidHttpOrDataImage(
+        matchPromoter.promoter_logo || matchPromoter.logo_url || matchPromoter.avatar_url
+      )
+        ? matchPromoter.promoter_logo || matchPromoter.logo_url || matchPromoter.avatar_url
+        : createMonogramPlaceholderSvg(name, 'venue');
+      entities.push({
+        key: 'promoter',
+        typeLabel: 'Promoter',
+        name,
+        logo,
+        subtitle: matchPromoter.location || 'Promoter & Venue Booking',
+        onClick: () =>
+          setSelectedUserProfile({
+            ...matchPromoter,
+            name,
+            type: 'promoter',
+            role: 'Promoter',
+            portalRole: 'promoter',
+            workspace_type: 'promoter',
+            account_type: 'promoter',
+            isPromoterProfile: true,
+            isPersonal: false,
+            avatar: logo,
+            avatar_url: logo,
+          }),
+      });
+    }
+
+    const matchLabel = allProfiles.find(
+      (p: any) =>
+        (p.type === 'label' || p.account_type === 'label') &&
+        ((effTarget.label_id &&
+          String(effTarget.label_id) !== String(ownerId) &&
+          (p.id === effTarget.label_id || p.label_id === effTarget.label_id)) ||
+          p.user_id === ownerId ||
+          p.owner_id === ownerId)
+    );
+    if (
+      matchLabel &&
+      (matchLabel.label_company_name || matchLabel.label_name || matchLabel.name)
+    ) {
+      const name = String(
+        matchLabel.label_company_name || matchLabel.label_name || matchLabel.name
+      ).trim();
+      const logo = isValidHttpOrDataImage(
+        matchLabel.label_avatar || matchLabel.logo_url || matchLabel.avatar_url
+      )
+        ? matchLabel.label_avatar || matchLabel.logo_url || matchLabel.avatar_url
+        : createMonogramPlaceholderSvg(name, 'band');
+      entities.push({
+        key: 'label',
+        typeLabel: 'Record Label',
+        name,
+        logo,
+        subtitle: matchLabel.location || 'Independent Label',
+        onClick: () =>
+          setSelectedUserProfile({
+            ...matchLabel,
+            name,
+            label_company_name: name,
+            type: 'label',
+            role: 'Record Label',
+            portalRole: 'label',
+            workspace_type: 'label',
+            account_type: 'label',
+            isLabelProfile: true,
+            isPersonal: false,
+            avatar: logo,
+            avatar_url: logo,
+          }),
+      });
+    }
+
+    return entities;
+  })();
+
+  // Genres grouped by MASTER_GENRES taxonomy
+  const genreSections = (() => {
+    let rawList: string[] = [];
+    if (isTargetSelf) {
+      rawList = [
+        ...(profileMicroGenres || []),
+        ...(profilePrimaryGenres || []),
+        ...(profileGenres || []),
+        ...(effTarget?.micro_genres || []),
+        ...(effTarget?.genre_tags || []),
+        ...(effTarget?.genres || []),
+      ];
+    } else {
+      rawList = [
+        ...(Array.isArray(effTarget?.micro_genres) ? effTarget.micro_genres : []),
+        ...(Array.isArray(effTarget?.genre_tags) ? effTarget.genre_tags : []),
+        ...(Array.isArray(effTarget?.genres) ? effTarget.genres : []),
+      ];
+    }
+    const allGenres = Array.from(
+      new Set(rawList.map((g) => (typeof g === 'string' ? g.trim() : '')).filter(Boolean))
+    );
+    if (allGenres.length === 0) return null;
+
+    const clusterMap: Record<string, string[]> = {};
+    const unassignedGenres: string[] = [];
+
+    allGenres.forEach((g) => {
+      const normalized = g.toLowerCase().replace(/[\s_-]+/g, '');
+      let matchedCluster: string | null = null;
+      for (const cluster of MASTER_GENRES) {
+        const tagMatch = cluster.tags.some((t) => {
+          const tNorm = t.label.toLowerCase().replace(/[\s_-]+/g, '');
+          const idNorm = t.id.toLowerCase().replace(/[\s_-]+/g, '');
+          return (
+            normalized === tNorm ||
+            normalized === idNorm ||
+            normalized.includes(tNorm) ||
+            tNorm.includes(normalized)
+          );
+        });
+        if (tagMatch) {
+          matchedCluster = cluster.name;
+          break;
+        }
+      }
+      if (matchedCluster) {
+        if (!clusterMap[matchedCluster]) clusterMap[matchedCluster] = [];
+        clusterMap[matchedCluster].push(g);
+      } else {
+        unassignedGenres.push(g);
+      }
+    });
+
+    return { allGenres, clusterMap, unassignedGenres };
+  })();
+
+  // Commission & Booking Capacity derived from live Creative metadata
+  const meta = effTarget?.creative_metadata || selectedUserProfile?.creative_metadata || {};
+  const maxSlotsRaw = Number(
+    fetchedCreativeData?.max_active_slots ?? meta?.max_active_slots ?? effTarget?.max_active_slots ?? 3
+  );
+  const maxSlots =
+    Number.isFinite(maxSlotsRaw) && maxSlotsRaw > 0 ? Math.min(20, Math.round(maxSlotsRaw)) : 3;
+  const activeCountRaw = Number(
+    meta?.active_accepted_count ?? effTarget?.active_accepted_count ?? 0
+  );
+  const activeCount = Number.isFinite(activeCountRaw) && activeCountRaw >= 0 ? activeCountRaw : 0;
+  const openSlots = Math.max(0, maxSlots - activeCount);
+  const isWaitlistFull = openSlots <= 0;
+  const turnaroundEst =
+    fetchedCreativeData?.turnaround_estimate ||
+    meta?.turnaround_estimate ||
+    effTarget?.turnaround_estimate ||
+    '3–7 Days';
+
+  // Reviews summary stats
+  const averageRating =
+    publicReviewsList.length > 0
+      ? (
+          publicReviewsList.reduce((acc, r) => acc + (Number(r.rating ?? r.score) || 5), 0) /
+          publicReviewsList.length
+        ).toFixed(1)
+      : null;
+  const currentTestimonial =
+    publicReviewsList[testimonialIndex % (publicReviewsList.length || 1)] ||
+    publicReviewsList[0] ||
+    null;
+
+  // Highlight Track Player state (strictly isolated to Creative entity)
+  const songUrl = creativeAnthem.url.trim();
+  const embedUrl = getEmbedUrl(songUrl);
+  const songTitle = (() => {
+    const artist = creativeAnthem.artist.trim();
+    const title = creativeAnthem.title.trim();
+    if (artist && title) return `${artist} - ${title}`;
+    return title || artist || '';
+  })();
+
+  const creativeTabs = [
+    { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'portfolio', label: 'PORTFOLIO', icon: <Briefcase className="w-3.5 h-3.5 shrink-0" /> },
+    {
+      id: 'reviews',
+      label: 'REVIEWS',
+      icon: <Star className="w-3.5 h-3.5 shrink-0 text-pink-400" />,
+    },
+    { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
+  ];
+
+  const normalizedTickerText = (tickerUpdateText || '').trim();
+  const hasLiveTickerUpdate =
+    Boolean(normalizedTickerText) &&
+    normalizedTickerText.toLowerCase() !== 'no updates posted yet';
+  const hasBioContent = Boolean((resolvedBio || '').trim());
+
+  // Portfolio items with strict embargo_until filtering
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const rawGallery = Array.isArray(fetchedCreativeData?.gallery_items)
+    ? fetchedCreativeData.gallery_items
+    : Array.isArray(effTarget?.creative_metadata?.gallery_items)
+    ? effTarget.creative_metadata.gallery_items
+    : Array.isArray(selectedUserProfile?.creative_metadata?.gallery_items)
+    ? selectedUserProfile.creative_metadata.gallery_items
+    : [];
+  const rawPortfolio = Array.isArray(fetchedCreativeData?.portfolio_items)
+    ? fetchedCreativeData.portfolio_items
+    : Array.isArray(effTarget?.creative_metadata?.portfolio_items)
+    ? effTarget.creative_metadata.portfolio_items
+    : Array.isArray(selectedUserProfile?.creative_metadata?.portfolio_items)
+    ? selectedUserProfile.creative_metadata.portfolio_items
+    : [];
+
+  const isClearedForPublic = (item: any) => {
+    const emb = item?.embargo_until ? String(item.embargo_until).trim().slice(0, 10) : '';
+    return !emb || emb <= todayIso;
+  };
+
+  const combinedPublicItems = [
+    ...rawGallery.filter(isClearedForPublic).map((g: any) => ({
+      id: g.id || g.title,
+      title: g.title || 'Verified Showcase Piece',
+      client: g.client || g.subtitle || 'Verified Client',
+      category: g.genre || g.category || 'Verified Showcase',
+      year: g.year || String(new Date().getFullYear()),
+      status: g.verified_order_id ? 'Verified Order' : 'Verified Showcase',
+      image: g.imageUrl || g.image_url || '',
+      link: g.externalUrl || g.imageUrl || '',
+      desc:
+        g.subtitle ||
+        g.description ||
+        'Verified studio work published from the Creative Workspace.',
+    })),
+    ...rawPortfolio.filter(isClearedForPublic).map((p: any) => ({
+      id: p.id || p.title,
+      title: p.title || 'Completed Project',
+      client: p.client || 'Verified Client',
+      category: 'Verified Project Link',
+      year: p.year || String(new Date().getFullYear()),
+      status: p.completed ? 'Verified & Delivered' : 'Active Showcase',
+      image: p.imageUrl || '',
+      link: p.link || '',
+      desc: p.link
+        ? `External portfolio case study: ${p.link}`
+        : 'Verified completed client project.',
+    })),
+  ];
+
   return (
     <AnimatePresence>
       {selectedUserProfile && (
@@ -1063,8 +2306,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             initial={{ scale: 0.96, y: 14, opacity: 0 }}
             animate={{ scale: 1, y: 0, opacity: 1 }}
             exit={{ scale: 0.96, y: 14, opacity: 0 }}
-            transition={{ type: "spring", damping: 28, stiffness: 360 }}
-            className="relative w-full max-w-md bg-[#090a0f] rounded-2xl overflow-x-clip shrink-0 transition-all border"
+            transition={{ type: 'spring', damping: 28, stiffness: 360 }}
+            className="relative w-full max-w-md bg-[#090a0f] rounded-2xl overflow-x-clip shrink-0 transition-all border border-pink-500/25"
             style={cardTheme.cardStyle}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1075,7 +2318,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               displayName={cardDisplayName}
               avatarUrl={typeof cardAvatarUrl === 'string' ? cardAvatarUrl : null}
               fallbackInitials={cardFallbackInitials}
-              isYou={isCardYou}
+              isYou={isTargetSelf}
               isFollowed={Boolean(selectedUserProfile?.isFollowed)}
               onFollowClick={handleFollowAction}
               onBack={() => (onBackProfile ? onBackProfile() : setSelectedUserProfile(null))}
@@ -1085,22 +2328,23 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             />
 
             {/* Cover Banner */}
-            <div className={`h-60 sm:h-64 w-full rounded-t-2xl bg-gradient-to-br ${cardTheme.bannerFallbackClass} relative overflow-hidden flex items-center justify-center group`}>
-              {(effTarget.banner_url || effTarget.cover_url || effTarget.banner) ? (
-                <img 
-                  src={effTarget.banner_url || effTarget.cover_url || effTarget.banner} 
-                  className="absolute inset-0 w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500" 
-                  alt="Cover Banner" 
+            <div
+              className={`h-60 sm:h-64 w-full rounded-t-2xl bg-gradient-to-br ${cardTheme.bannerFallbackClass} relative overflow-hidden flex items-center justify-center group`}
+            >
+              {resolvedCreativeBanner ? (
+                <img
+                  src={resolvedCreativeBanner}
+                  className="absolute inset-0 w-full h-full object-cover cursor-pointer group-hover:scale-105 transition-transform duration-500"
+                  alt="Cover Banner"
                   onClick={(e) => {
                     e.stopPropagation();
-                    const bannerUrl = effTarget.banner_url || effTarget.cover_url || effTarget.banner;
                     triggerPictureViewer?.({
                       photoId: `banner_${effTarget.id || selectedUserProfile.id || 'banner'}`,
                       profileId: effTarget.id || selectedUserProfile.id,
-                      username: selectedUserProfile.name || 'User',
-                      imageUrl: bannerUrl,
+                      username: cardDisplayName,
+                      imageUrl: resolvedCreativeBanner,
                       title: 'Profile Cover Banner',
-                      caption: `Cover banner image of @${selectedUserProfile.name}`
+                      caption: `Cover banner image of ${cardDisplayName}`,
                     });
                   }}
                 />
@@ -1111,26 +2355,25 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 </>
               )}
 
-              {/* Extended cinematic multi-stop dissolve into #090a0f canvas */}
               <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent via-35% to-[#090a0f] pointer-events-none" />
               <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#090a0f] via-[#090a0f]/75 via-40% to-transparent pointer-events-none" />
-              
-              {selectedUserProfile.isYou && (
+
+              {isTargetSelf && (
                 <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-10">
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => {
                       setSelectedUserProfile(null);
                       setLeftDrawerOpen?.(true);
                       setDrawerCurrentView?.('profile');
-                    }} 
-                    className="px-3 py-1.5 bg-[#090a0f]/85 hover:bg-[#090a0f] text-white text-[10px] font-bold uppercase font-mono tracking-widest rounded-lg border border-white/15 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    }}
+                    className="px-3 py-1.5 bg-[#090a0f]/85 hover:bg-[#090a0f] text-white text-[10px] font-bold uppercase font-mono tracking-widest rounded-lg border border-pink-500/35 flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Edit2 className="w-3 h-3" /> Edit Cover
+                    <Edit2 className="w-3 h-3 text-pink-400" /> Edit Cover
                   </button>
                 </div>
               )}
 
-              {/* Top Left: Glass Back Button */}
               <button
                 type="button"
                 onClick={(e) => {
@@ -1142,13 +2385,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   }
                 }}
                 className="absolute top-3.5 left-3.5 w-9 h-9 bg-[#090a0f]/65 hover:bg-[#090a0f]/90 backdrop-blur-md text-zinc-200 hover:text-white rounded-full transition-colors border border-white/[0.12] z-20 flex items-center justify-center shadow-lg cursor-pointer"
-                title="Go back to previous profile card"
+                title="Go back"
                 aria-label="Go back"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
 
-              {/* Top Right: Glass Share & Close Controls */}
               <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5 z-20">
                 <button
                   type="button"
@@ -1160,7 +2402,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   title="Copy profile link"
                   aria-label="Share profile"
                 >
-                  {copiedShare ? <Check className={`w-4 h-4 ${cardTheme.accentTextClass}`} /> : <Share2 className="w-4 h-4" />}
+                  {copiedShare ? (
+                    <Check className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <Share2 className="w-4 h-4" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1175,74 +2421,68 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
             {/* Profile Body */}
             <div className="px-5 pb-6 pt-1 relative transform-gpu isolate">
-              {/* Soft unclipped ambient Fuchsia radial aura behind hero */}
               <div
                 className="pointer-events-none absolute -top-24 inset-x-0 h-56 opacity-80"
                 style={cardTheme.ambientGlowStyle}
               />
 
-              {selectedUserProfile.isYou && (
-                <span className={`absolute -top-6 right-5 text-[10px] uppercase tracking-wider font-mono font-bold px-2.5 py-1 rounded-md border backdrop-blur-md z-20 ${cardTheme.selfChipClass}`}>
+              {isTargetSelf && (
+                <span
+                  className={`absolute -top-6 right-5 text-[10px] uppercase tracking-wider font-mono font-bold px-2.5 py-1 rounded-md border backdrop-blur-md z-20 ${cardTheme.selfChipClass}`}
+                >
                   Your Profile
                 </span>
               )}
-              {/* Avatar section */}
+
+              {/* Avatar & Identity Header */}
               <div className="flex flex-col items-start mb-2 relative z-10 transform-gpu isolate">
                 <div className="relative group/avatar -mt-24 sm:-mt-28 flex flex-col items-start">
-                  <div 
+                  <div
                     className="relative p-[2.5px] rounded-full mb-2.5 cursor-pointer transition-transform duration-200 hover:scale-[1.03]"
                     style={cardTheme.avatarOuterRingStyle}
                     onClick={(e) => {
                       e.stopPropagation();
-                      const avatarImg = effTarget.avatar || effTarget.avatar_url || effTarget.creative_avatar || selectedUserProfile.avatar;
-                      triggerPictureViewer?.({
-                        photoId: `avatar_${effTarget.id || selectedUserProfile.id || 'avatar'}`,
-                        profileId: effTarget.id || selectedUserProfile.id,
-                        username: selectedUserProfile.name || 'User',
-                        avatarUrl: typeof avatarImg === 'string' ? avatarImg : undefined,
-                        imageUrl: typeof avatarImg === 'string' ? avatarImg : undefined,
-                        title: 'Profile Avatar Picture',
-                        caption: `Profile avatar picture of @${selectedUserProfile.name}`
-                      });
+                      if (cardAvatarUrl) {
+                        triggerPictureViewer?.({
+                          photoId: `avatar_${effTarget.id || selectedUserProfile.id || 'avatar'}`,
+                          profileId: effTarget.id || selectedUserProfile.id,
+                          username: cardDisplayName,
+                          avatarUrl: cardAvatarUrl,
+                          imageUrl: cardAvatarUrl,
+                          title: 'Profile Avatar Picture',
+                          caption: `Profile avatar of ${cardDisplayName}`,
+                        });
+                      }
                     }}
                   >
-                    <div 
-                      className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-zinc-950 flex items-center justify-center text-3xl font-black text-white shrink-0 overflow-hidden border-2 relative shadow-2xl"
-                      style={{
-                        borderColor: '#09090b'
-                      }}
-                    >
-                      {(() => {
-                        const resolvedAvatar = effTarget.avatar || effTarget.avatar_url || effTarget.creative_avatar || selectedUserProfile.avatar;
-                        const fallbackInitials = (effTarget.name || effTarget.full_name || 'C').slice(0, 2).toUpperCase();
-                        if (resolvedAvatar && (typeof resolvedAvatar === 'string') && (resolvedAvatar.startsWith('http') || resolvedAvatar.startsWith('data:image') || resolvedAvatar.startsWith('/'))) {
-                          return (
-                            <img 
-                              src={resolvedAvatar} 
-                              className="w-full h-full object-cover" 
-                              alt="" 
-                              referrerPolicy="no-referrer" 
-                              onError={(e) => {
-                                e.currentTarget.onerror = null;
-                                e.currentTarget.style.display = 'none';
-                                const parent = e.currentTarget.parentElement;
-                                if (parent && !parent.querySelector('.avatar-fallback-initials')) {
-                                  const span = document.createElement('span');
-                                  span.className = 'font-bold avatar-fallback-initials';
-                                  span.innerText = fallbackInitials;
-                                  parent.appendChild(span);
-                                }
-                              }}
-                            />
-                          );
-                        }
-                        return <span className="font-bold">{resolvedAvatar || fallbackInitials}</span>;
-                      })()}
-                      
-                      {selectedUserProfile.isYou && (
-                        <div 
+                    <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-zinc-950 flex items-center justify-center text-3xl font-black text-white shrink-0 overflow-hidden border-2 border-[#090a0f] relative shadow-2xl">
+                      {cardAvatarUrl ? (
+                        <img
+                          src={cardAvatarUrl}
+                          className="w-full h-full object-cover"
+                          alt={cardDisplayName}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.style.display = 'none';
+                            const parent = e.currentTarget.parentElement;
+                            if (parent && !parent.querySelector('.avatar-fallback-initials')) {
+                              const span = document.createElement('span');
+                              span.className = 'font-bold text-pink-300 avatar-fallback-initials';
+                              span.innerText = cardFallbackInitials;
+                              parent.appendChild(span);
+                            }
+                          }}
+                        />
+                      ) : (
+                        <span className="font-bold text-pink-300">{cardFallbackInitials}</span>
+                      )}
+
+                      {isTargetSelf && (
+                        <div
                           className="absolute inset-0 bg-black/60 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             setSelectedUserProfile(null);
                             setLeftDrawerOpen?.(true);
                             setDrawerCurrentView?.('profile');
@@ -1253,2259 +2493,875 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       )}
                     </div>
 
-                    {/* Live Online Status Indicator */}
-                    <div 
+                    {/* Live Presence Dot */}
+                    <div
                       className="absolute bottom-1 right-1 z-30 flex items-center justify-center pointer-events-none"
-                      title={selectedUserProfile.isYou ? "Online (You)" : isOnline ? "Online Now" : isRecentlyActive ? "Recently Active" : "Offline"}
+                      title={
+                        isTargetSelf
+                          ? 'Online (You)'
+                          : isOnline
+                          ? 'Online Now'
+                          : isRecentlyActive
+                          ? 'Recently Active'
+                          : 'Offline'
+                      }
                     >
-                      <span className="relative flex h-4 w-4 sm:h-4.5 sm:w-4.5">
-                        {isOnline && (
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                        )}
-                        <span className={`relative inline-flex rounded-full h-4 w-4 sm:h-4.5 sm:w-4.5 border-2 border-zinc-950 ${
-                          isOnline
-                            ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.95)] ring-1 ring-emerald-400/60'
-                            : isRecentlyActive
-                            ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)] ring-1 ring-amber-400/50'
-                            : 'bg-zinc-600 shadow-[0_0_6px_rgba(0,0,0,0.6)]'
-                        }`} />
+                      <span className="relative flex h-4 w-4">
+                        <span
+                          className={`relative inline-flex rounded-full h-4 w-4 border-2 border-[#090a0f] ${
+                            isOnline
+                              ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.75)] ring-1 ring-emerald-400/60'
+                              : isRecentlyActive
+                              ? 'bg-amber-500 ring-1 ring-amber-400/50'
+                              : 'bg-zinc-600'
+                          }`}
+                        />
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Identity: Display Name, Copyable Handle & Clean Inline Metadata */}
                 <div className="w-full mt-0.5">
                   <h2 className="text-2xl font-black text-white uppercase tracking-tight font-display leading-tight">
                     <span>{cardDisplayName}</span>
-                    {selectedUserProfile.isYou && (
-                      <Shield className={`inline-block align-middle ml-2 -mt-0.5 w-4 h-4 shrink-0 ${cardTheme.accentIconClass}`} />
+                    {isTargetSelf && (
+                      <Shield
+                        className={`inline-block align-middle ml-2 -mt-0.5 w-4 h-4 shrink-0 ${cardTheme.accentIconClass}`}
+                      />
                     )}
                   </h2>
 
                   <ProfileHandleAndMeta
                     theme={cardTheme}
                     handle={cardHandle}
-                    metaItems={[
-                      formatLocationDisplay(effTarget),
-                      'Creative Studio',
-                    ]}
+                    metaItems={[formatLocationDisplay(effTarget), 'Creative Studio']}
                     triggerNotification={triggerNotification}
                   />
 
-                  {/* Tiered Action Hierarchy: Dominant Fuchsia Follow CTA + Dark-Glass Message + Recessed Stats */}
-                  {(() => {
-                    const isYou = isCardYou;
-
-                    const openDirectMessage = async (e: React.MouseEvent) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      if (isYou) return;
-
-                      let targetId = effTarget?.id || (typeof targetProfile === 'string' ? targetProfile : null);
-                      if (targetId && !targetId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
-                        const realProfile = allProfiles.find(p => p.email?.toLowerCase().trim() === targetId?.toLowerCase().trim());
-                        if (realProfile?.id && realProfile.id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)) {
-                          targetId = realProfile.id;
-                        }
-                      }
-                      const targetName = effTarget?.full_name || effTarget?.name || effTarget?.console_handle || effTarget?.username || 'User';
-                      if (!targetId) targetId = effTarget?.name || 'user';
-
-                      window.dispatchEvent(
-                        new CustomEvent('nexus_open_chat', {
-                          detail: {
-                            profile_id: targetId,
-                            name: targetName,
-                            username: targetName,
-                            avatar_url: effTarget?.avatar || effTarget?.avatar_url || null,
-                          },
-                        })
-                      );
-                      if (openFloatingChat) {
-                        openFloatingChat(targetId, effTarget);
-                      }
-                    };
-
-                    return (
-                      <div className="mt-4 space-y-2.5 w-full">
-                        <div className="flex items-center gap-2">
-                          {!isYou ? (
-                            <button
-                              type="button"
-                              onClick={handleFollowAction}
-                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${
-                                selectedUserProfile?.isFollowed
-                                  ? cardTheme.followedCtaClass
-                                  : cardTheme.primaryCtaClass
-                              }`}
-                            >
-                              {selectedUserProfile?.isFollowed ? (
-                                <>
-                                  <UserCheck className="w-4 h-4" />
-                                  <span>Following</span>
-                                </>
-                              ) : (
-                                <>
-                                  <UserPlus className="w-4 h-4" />
-                                  <span>Follow</span>
-                                </>
-                              )}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedUserProfile(null);
-                                setLeftDrawerOpen?.(true);
-                                setDrawerCurrentView?.('profile');
-                              }}
-                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${cardTheme.primaryCtaClass}`}
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                              <span>Edit Profile</span>
-                            </button>
-                          )}
-
-                          {!isYou && (
-                            <button
-                              type="button"
-                              onClick={openDirectMessage}
-                              className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${cardTheme.utilityBtnClass}`}
-                              title="Secure Direct Message"
-                            >
-                              <MessageSquare className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
-                              <span>Message</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <ProfileStatsStrip
-                          theme={cardTheme}
-                          items={[
-                            {
-                              label: 'Followers',
-                              value: followersDisplayCount,
-                              onClick: () => {
-                                setViewingFollowersOrFollowing?.('followers');
-                                setInternalFollowsModal('followers');
-                              },
-                            },
-                            {
-                              label: 'Following',
-                              value: followingDisplayCount,
-                              onClick: () => {
-                                setViewingFollowersOrFollowing?.('following');
-                                setInternalFollowsModal('following');
-                              },
-                            },
-                          ]}
-                          className="mt-1"
-                        />
-                      </div>
-                    );
-                  })()}
-                </div>
-              </div>
-
-                {/* Creative Specialties Badges (Replacing generic Industry Pro, Creative, and Designer badges) */}
-                {(() => {
-                  const prof = effTarget;
-                  const rawSkills: string[] = [];
-
-                  if (Array.isArray(prof?.skills)) rawSkills.push(...prof.skills);
-                  if (Array.isArray(prof?.selected_skills)) rawSkills.push(...prof.selected_skills);
-                  if (Array.isArray(prof?.creative_metadata?.selected_skills)) rawSkills.push(...prof.creative_metadata.selected_skills);
-                  if (Array.isArray(prof?.creative_metadata?.skills)) rawSkills.push(...prof.creative_metadata.skills);
-                  if (Array.isArray(prof?.specialties)) rawSkills.push(...prof.specialties);
-
-                  if (typeof prof?.skills === 'string' && prof.skills.trim()) {
-                    rawSkills.push(...prof.skills.split(/[,/•|]/).map((s: string) => s.trim()));
-                  }
-                  if (typeof prof?.specialty === 'string' && prof.specialty.trim()) {
-                    rawSkills.push(...prof.specialty.split(/[,/•|]/).map((s: string) => s.trim()));
-                  }
-                  if (typeof prof?.primary_specialty === 'string' && prof.primary_specialty.trim()) {
-                    rawSkills.push(...prof.primary_specialty.split(/[,/•|]/).map((s: string) => s.trim()));
-                  }
-                  if (typeof prof?.role === 'string' && prof.role.trim()) {
-                    rawSkills.push(...prof.role.split(/[,/•|]/).map((s: string) => s.trim()));
-                  }
-                  if (typeof prof?.job_title === 'string' && prof.job_title.trim()) {
-                    rawSkills.push(...prof.job_title.split(/[,/•|]/).map((s: string) => s.trim()));
-                  }
-
-                  // If profile is Garrett Workman (@gort), ensure Sound Engineer specialty is present
-                  const isGarrett = (prof?.name && prof.name.toLowerCase().includes('garrett')) ||
-                                   (prof?.handle && (prof.handle.toLowerCase().includes('gort') || prof.handle.toLowerCase().includes('garrett')));
-                  if (isGarrett && !rawSkills.some(s => String(s).toLowerCase().includes('sound'))) {
-                    rawSkills.push('Sound Engineer');
-                  }
-
-                  // Filter out generic keywords like "industry pro", "creative", "designer"
-                  const cleanSkills = rawSkills
-                    .map(s => String(s).trim())
-                    .filter(s => {
-                      const low = s.toLowerCase();
-                      return low && 
-                        low !== 'industry pro' && 
-                        low !== 'industry_pro' && 
-                        low !== 'creative' && 
-                        low !== 'creatives' && 
-                        low !== 'designer' &&
-                        low !== 'designers' &&
-                        low !== 'pro' &&
-                        low !== 'general' &&
-                        low !== 'artist';
-                    });
-
-                  // Canonical specialties mapping
-                  const skillMap: Record<string, { label: string; classes: string }> = {
-                    'LOGO_ART': { label: '🎨 Logo Designer', classes: 'bg-fuchsia-950/80 border border-fuchsia-500/60 text-fuchsia-300 shadow-[0_0_8px_rgba(217,70,239,0.25)]' },
-                    'ALBUM_ARTWORK': { label: '🖼️ Cover Artist', classes: 'bg-rose-950/80 border border-rose-500/60 text-rose-300 shadow-[0_0_8px_rgba(244,63,94,0.25)]' },
-                    'LAYOUT_DESIGN': { label: '📐 Layout Designer', classes: 'bg-pink-950/80 border border-pink-500/60 text-pink-300 shadow-[0_0_8px_rgba(236,72,153,0.25)]' },
-                    'GRAPHIC_DESIGN': { label: '✨ Graphic Designer', classes: 'bg-fuchsia-950/80 border border-fuchsia-500/60 text-fuchsia-300 shadow-[0_0_8px_rgba(217,70,239,0.25)]' },
-                    'MERCHANDISE_DESIGN': { label: '👕 Merch Designer', classes: 'bg-violet-950/80 border border-violet-500/60 text-violet-300 shadow-[0_0_8px_rgba(139,92,246,0.25)]' },
-                    'MERCH_DESIGN': { label: '👕 Merch Designer', classes: 'bg-violet-950/80 border border-violet-500/60 text-violet-300 shadow-[0_0_8px_rgba(139,92,246,0.25)]' },
-                    'TYPOGRAPHY_LETTERING': { label: '✍️ Typography & Lettering', classes: 'bg-purple-950/80 border border-purple-500/60 text-purple-300 shadow-[0_0_8px_rgba(168,85,247,0.25)]' },
-                    'ANIMATION_MOTION': { label: '🎬 Motion Designer', classes: 'bg-indigo-950/80 border border-indigo-500/60 text-indigo-300 shadow-[0_0_8px_rgba(99,102,241,0.25)]' },
-                    '3D_RENDERING': { label: '💎 3D Artist', classes: 'bg-cyan-950/80 border border-cyan-500/60 text-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.25)]' },
-                    'MIX_MASTER': { label: '🎚️ Sound Engineer', classes: 'bg-cyan-950/80 border border-cyan-500/60 text-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.25)]' },
-                    'FOH_SOUND': { label: '🔊 FOH Sound Engineer', classes: 'bg-sky-950/80 border border-sky-500/60 text-sky-300 shadow-[0_0_8px_rgba(14,165,233,0.25)]' },
-                    'SYSTEM_MONITOR_TECH': { label: '🎛️ System & Monitor Tech', classes: 'bg-teal-950/80 border border-teal-500/60 text-teal-300 shadow-[0_0_8px_rgba(20,184,166,0.25)]' },
-                    'PHOTOGRAPHY': { label: '📷 Photographer', classes: 'bg-amber-950/80 border border-amber-500/60 text-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.25)]' },
-                    'VIDEO_PRODUCTION': { label: '🎥 Video Producer', classes: 'bg-orange-950/80 border border-orange-500/60 text-orange-300 shadow-[0_0_8px_rgba(249,115,22,0.25)]' },
-                    'MUSIC_VIDEO_DIRECTOR': { label: '🎬 Music Video Director', classes: 'bg-red-950/80 border border-red-500/60 text-red-300 shadow-[0_0_8px_rgba(239,68,68,0.25)]' },
-                    'TOUR_MANAGEMENT': { label: '🗺️ Tour Manager', classes: 'bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.25)]' },
-                    'SESSION_MUSICIAN': { label: '🎸 Session Musician', classes: 'bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.25)]' },
-                    'LIGHTING_DIRECTOR': { label: '💡 Lighting Director', classes: 'bg-yellow-950/80 border border-yellow-500/60 text-yellow-300 shadow-[0_0_8px_rgba(234,179,8,0.25)]' },
-                    'STAGE_DESIGN': { label: '🏛️ Stage Designer', classes: 'bg-purple-950/80 border border-purple-500/60 text-purple-300 shadow-[0_0_8px_rgba(168,85,247,0.25)]' },
-                    'BOOKING_AGENT': { label: '🎫 Booking Agent', classes: 'bg-amber-950/80 border border-amber-500/60 text-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.25)]' }
-                  };
-
-                  // Only render real skills/specialties provided by the user (no fake default fallbacks)
-                  const sourceSkills = cleanSkills;
-
-                  const badgesToRender: { label: string; classes: string }[] = [];
-                  const seenLabels = new Set<string>();
-
-                  sourceSkills.forEach(raw => {
-                    const normKey = raw.toUpperCase().replace(/\s+/g, '_');
-                    const mapped = skillMap[normKey];
-                    if (mapped) {
-                      if (!seenLabels.has(mapped.label)) {
-                        seenLabels.add(mapped.label);
-                        badgesToRender.push(mapped);
-                      }
-                    } else {
-                      const cleanWord = raw
-                        .replace(/_/g, ' ')
-                        .replace(/\b\w/g, c => c.toUpperCase());
-                      const low = cleanWord.toLowerCase();
-                      
-                      let style = 'bg-fuchsia-950/80 border border-fuchsia-500/60 text-fuchsia-300 shadow-[0_0_8px_rgba(217,70,239,0.25)]';
-                      let icon = '✨';
-
-                      if (low.includes('sound') || low.includes('audio') || low.includes('mix') || low.includes('master') || low.includes('engineer')) {
-                        style = 'bg-cyan-950/80 border border-cyan-500/60 text-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.25)]';
-                        icon = '🎚️';
-                      } else if (low.includes('light') || low.includes('lighting') || low.includes('stage') || low.includes('laser')) {
-                        style = 'bg-yellow-950/80 border border-yellow-500/60 text-yellow-300 shadow-[0_0_8px_rgba(234,179,8,0.25)]';
-                        icon = '💡';
-                      } else if (low.includes('photo') || low.includes('video') || low.includes('camera') || low.includes('director')) {
-                        style = 'bg-amber-950/80 border border-amber-500/60 text-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.25)]';
-                        icon = '🎥';
-                      } else if (low.includes('logo')) {
-                        style = 'bg-fuchsia-950/80 border border-fuchsia-500/60 text-fuchsia-300 shadow-[0_0_8px_rgba(217,70,239,0.25)]';
-                        icon = '🎨';
-                      } else if (low.includes('cover') || low.includes('album') || low.includes('art')) {
-                        style = 'bg-rose-950/80 border border-rose-500/60 text-rose-300 shadow-[0_0_8px_rgba(244,63,94,0.25)]';
-                        icon = '🖼️';
-                      }
-
-                      const fullLabel = `${icon} ${cleanWord}`;
-                      if (!seenLabels.has(fullLabel)) {
-                        seenLabels.add(fullLabel);
-                        badgesToRender.push({ label: fullLabel, classes: style });
-                      }
-                    }
-                  });
-
-                  // Keep Founder/Overlord badge for Miguel if applicable
-                  const isMiguelProfile = !selectedUserProfile.isBandProfile && selectedUserProfile.type !== 'band' && isMiguelNameOrProfile(selectedUserProfile);
-
-                  const isTargetSelf = Boolean(
-                    effTarget?.isYou ||
-                    baseTarget?.isYou ||
-                    selectedUserProfile?.isYou ||
-                    (userProfile?.id && effTarget?.id && String(effTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.id && baseTarget?.id && String(baseTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.email && effTarget?.email && String(effTarget.email).toLowerCase() === String(userProfile.email).toLowerCase()) ||
-                    (userProfile?.email && baseTarget?.email && String(baseTarget.email).toLowerCase() === String(userProfile.email).toLowerCase())
-                  );
-
-                  // 🎸 Musician Badge: Associated with anyone tied to a confirmed band profile
-                  const rawWs = prof?.registered_workspaces || prof?.workspaces || (isTargetSelf ? (userProfile?.registered_workspaces || userProfile?.workspaces) : []) || [];
-                  const workspaces = Array.isArray(rawWs)
-                    ? rawWs.map((w: any) => (typeof w === 'string' ? w.toLowerCase() : w?.type?.toLowerCase() || ''))
-                    : [];
-                  const isProfExplicitFan = (prof?.account_type === 'fan' || prof?.account_type === 'fan_only' || (prof?.role || '').toLowerCase() === 'fan') && prof?.is_pro !== true;
-                  const confirmedBandIdBadge = prof?.band_id && String(prof.band_id) !== String(prof?.id || '') ? prof.band_id : null;
-                  const confirmedBandProfileIdBadge = prof?.band_profile_id && String(prof.band_profile_id) !== String(prof?.id || '') ? prof.band_profile_id : null;
-                  const isTiedToBand = Boolean(
-                    (!isProfExplicitFan && workspaces.includes('band')) ||
-                    confirmedBandIdBadge ||
-                    confirmedBandProfileIdBadge ||
-                    (typeof prof?.band_name === 'string' && prof.band_name.trim()) ||
-                    prof?.is_musician === true ||
-                    prof?.isMusician === true ||
-                    (prof?.role && typeof prof.role === 'string' && (
-                      prof.role.toLowerCase() === 'musician' ||
-                      prof.role.toLowerCase().includes('guitar') ||
-                      prof.role.toLowerCase().includes('drum') ||
-                      prof.role.toLowerCase().includes('vocal') ||
-                      prof.role.toLowerCase().includes('bass')
-                    )) ||
-                    (isTargetSelf && ((userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || '')) || (typeof userProfile?.band_name === 'string' && userProfile.band_name.trim()) || userProfile?.band_profile_id)) ||
-                    (isTargetSelf && isMiguelProfile)
-                  );
-
-                  if (isTiedToBand && !seenLabels.has('🎸 Musician')) {
-                    seenLabels.add('🎸 Musician');
-                    badgesToRender.push({
-                      label: '🎸 Musician',
-                      classes: 'bg-emerald-950/80 border border-emerald-500 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.25)]'
-                    });
-                  }
-
-                  if (isMiguelProfile) {
-                    badgesToRender.unshift({
-                      label: '🌀 Nexus Overlord',
-                      classes: 'bg-amber-950/85 border border-amber-500 text-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
-                    });
-                    badgesToRender.unshift({
-                      label: '👑 Founder',
-                      classes: 'bg-rose-950/85 border border-rose-500 text-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.4)]'
-                    });
-                  }
-
-                  if (badgesToRender.length === 0) return null;
-
-                  return (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {badgesToRender.map((b, idx) => (
-                        <span 
-                          key={`creative-badge-${b.label || ''}-${idx}`} 
-                          className={`inline-flex items-center gap-1 text-[9px] font-mono font-black px-2.5 py-0.5 rounded uppercase tracking-wider ${b.classes}`}
-                        >
-                          {b.label}
-                        </span>
-                      ))}
-                    </div>
-                  );
-                })()}
-
-
-
-                
-                {/* ASSOCIATED ENTITIES (2x2 GRID) */}
-                {(() => {
-                  const isTargetSelf = Boolean(
-                    effTarget?.isYou ||
-                    baseTarget?.isYou ||
-                    selectedUserProfile?.isYou ||
-                    (userProfile?.id && effTarget?.id && String(effTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.id && baseTarget?.id && String(baseTarget.id).toLowerCase() === String(userProfile.id).toLowerCase()) ||
-                    (userProfile?.email && effTarget?.email && String(effTarget.email).toLowerCase() === String(userProfile.email).toLowerCase()) ||
-                    (userProfile?.email && baseTarget?.email && String(baseTarget.email).toLowerCase() === String(userProfile.email).toLowerCase())
-                  );
-                  const registeredWorkspaces = isTargetSelf
-                    ? (userProfile?.registered_workspaces || effTarget?.registered_workspaces || effTarget?.workspaces || [])
-                    : (effTarget?.registered_workspaces || effTarget?.workspaces || []);
-
-                  const hasWorkspaceType = (type: string) => {
-                    if (!registeredWorkspaces || !Array.isArray(registeredWorkspaces)) return false;
-                    const targetType = type.toLowerCase();
-                    return registeredWorkspaces.some((w: any) => {
-                      if (!w) return false;
-                      if (typeof w === 'string') return w.toLowerCase() === targetType;
-                      if (typeof w === 'object' && w.type) return w.type.toLowerCase() === targetType;
-                      return false;
-                    });
-                  };
-                  
-                  const bandWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'band') || (typeof w === 'string' && w.toLowerCase() === 'band')) 
-                    : null;
-                  const promoterWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'promoter') || (typeof w === 'string' && w.toLowerCase() === 'promoter')) 
-                    : null;
-                  const creativeWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'creative') || (typeof w === 'string' && w.toLowerCase() === 'creative')) 
-                    : null;
-                  const labelWsRef = Array.isArray(registeredWorkspaces) 
-                    ? registeredWorkspaces.find((w: any) => (typeof w === 'object' && w?.type?.toLowerCase() === 'label') || (typeof w === 'string' && w.toLowerCase() === 'label')) 
-                    : null;
-
-                  const entities: Array<{
-                    key: string;
-                    icon: string;
-                    badgeClass: string;
-                    borderHoverClass: string;
-                    typeLabel: string;
-                    name: string;
-                    logo: string;
-                    subtitle: string;
-                    onClick: () => void;
-                  }> = [];
-
-                  // 1. BAND / ARTIST WORKSPACE
-                  const isCurrentProfileBand = Boolean(
-                    effTarget?.type === 'band' || 
-                    effTarget?.isBandProfile || 
-                    effTarget?.account_type === 'band' ||
-                    (targetRole && targetRole.toLowerCase() === 'band')
-                  );
-
-                  const isEffTargetMiguel = (isTargetSelf && isMiguelNameOrProfile(userProfile)) || (!isTargetSelf && (isMiguelNameOrProfile(effTarget) || isMiguelNameOrProfile(baseTarget) || isMiguelNameOrProfile(selectedUserProfile)));
-                  const targetAccTypeLower = String(effTarget?.account_type || baseTarget?.account_type || '').toLowerCase();
-                  const isTargetFanAccount = (targetAccTypeLower === 'fan' || targetAccTypeLower === 'fan_only' || targetAccTypeLower === 'listener') && effTarget?.is_pro !== true;
-                  const cleanNonMiguelPromoterName = (val: any) => {
-                    const s = typeof val === 'string' ? val.trim() : '';
-                    if (!s) return '';
-                    if (!isEffTargetMiguel && s.toLowerCase() === 'nexus live productions') return '';
-                    return s;
-                  };
-                  const cleanNonMiguelCreativeName = (val: any) => {
-                    const s = typeof val === 'string' ? val.trim() : '';
-                    if (!s) return '';
-                    if (!isEffTargetMiguel && s.toLowerCase() === 'vortex graphics') return '';
-                    return s;
-                  };
-
-                  const rawTargetBandId = isEffTargetMiguel ? 'cbddb810-259b-4230-9968-3d402dfdb872' : (effTarget?.band_id || (isTargetSelf ? userProfile?.band_id : null));
-                  const targetBandId = rawTargetBandId && String(rawTargetBandId) !== String(effTarget?.id || '') ? rawTargetBandId : null;
-
-                  const targetBandNameDirect = (
-                    effTarget?.band_name ||
-                    effTarget?.bandName ||
-                    selectedUserProfile?.band_name ||
-                    selectedUserProfile?.bandName ||
-                    baseTarget?.band_name ||
-                    baseTarget?.bandName ||
-                    (isTargetSelf ? (userProfile?.band_name || userProfile?.bandName) : null) ||
-                    ''
-                  ).trim();
-
-                  const targetFullName = (
-                    effTarget?.full_name ||
-                    effTarget?.name ||
-                    effTarget?.display_name ||
-                    selectedUserProfile?.full_name ||
-                    selectedUserProfile?.name ||
-                    baseTarget?.full_name ||
-                    baseTarget?.name ||
-                    (isTargetSelf ? (userProfile?.full_name || userProfile?.name || userProfile?.display_name) : null) ||
-                    ''
-                  ).trim();
-
-                  let matchingBandProfile: any = null;
-
-                  if (isEffTargetMiguel) {
-                    matchingBandProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                      const isBandType = p.type === 'band' || p.isBandProfile || p.category === 'bands' || (p.role && p.role.toLowerCase() === 'band') || (p.portalRole && p.portalRole.toLowerCase() === 'band');
-                      if (!isBandType) return false;
-                      const pId = String(p.id || '').toLowerCase().trim();
-                      const rawId = String(p.raw_id || p.band_id || '').toLowerCase().trim();
-                      const cleanName = (p.name || p.band_name || '').toLowerCase().trim();
-                      return pId === 'cbddb810-259b-4230-9968-3d402dfdb872' || pId === 'real-b-cbddb810-259b-4230-9968-3d402dfdb872' || rawId === 'cbddb810-259b-4230-9968-3d402dfdb872' || cleanName === 'virulent excision';
-                    }) : null;
-                  } else if (targetBandNameDirect) {
-                    const commBand = communityBandManager.findByName(targetBandNameDirect) || communityBandManager.findMatch(targetBandNameDirect);
-                    if (commBand) {
-                      matchingBandProfile = commBand;
-                    } else if (Array.isArray(allProfiles)) {
-                      matchingBandProfile = allProfiles.find((p: any) => {
-                        const isBandType = p.type === 'band' || p.isBandProfile || p.category === 'bands' || (p.role && p.role.toLowerCase() === 'band') || (p.portalRole && p.portalRole.toLowerCase() === 'band');
-                        if (!isBandType) return false;
-                        return (p.name?.toLowerCase() === targetBandNameDirect.toLowerCase() || p.band_name?.toLowerCase() === targetBandNameDirect.toLowerCase());
-                      });
-                    }
-                  } else if (targetBandId) {
-                    const commBand = communityBandManager.getById(targetBandId);
-                    if (commBand) {
-                      matchingBandProfile = commBand;
-                    } else if (Array.isArray(allProfiles)) {
-                      matchingBandProfile = allProfiles.find((p: any) => {
-                        const isBandType = p.type === 'band' || p.isBandProfile || p.category === 'bands' || (p.role && p.role.toLowerCase() === 'band') || (p.portalRole && p.portalRole.toLowerCase() === 'band');
-                        if (!isBandType) return false;
-                        return p.id === targetBandId || p.band_id === targetBandId || p.id === `real-b-${targetBandId}`;
-                      });
-                    }
-                  } else if (typeof bandWsRef === 'object' && bandWsRef?.name) {
-                    const commBand = communityBandManager.findByName(bandWsRef.name) || communityBandManager.findMatch(bandWsRef.name);
-                    if (commBand) {
-                      matchingBandProfile = commBand;
-                    } else if (Array.isArray(allProfiles)) {
-                      matchingBandProfile = allProfiles.find((p: any) => (p.type === 'band' || p.isBandProfile || p.category === 'bands' || p.role === 'Band') && p.name?.toLowerCase() === bandWsRef.name.toLowerCase());
-                    }
-                  }
-
-                  // Only apply verified email band overrides for confirmed accounts (no unconfirmed name-based auto-assignment)
-                  if (!matchingBandProfile && !isEffTargetMiguel) {
-                    const targetEmailLower = (effTarget?.email || baseTarget?.email || selectedUserProfile?.email || (isTargetSelf ? userProfile?.email : '') || '').toLowerCase();
-                    if (targetEmailLower.includes('exposedentrails')) {
-                      matchingBandProfile = communityBandManager.findByName('Cordyceps');
-                    } else if (targetEmailLower.includes('wirstrom84')) {
-                      matchingBandProfile = communityBandManager.findByName('Cranial Impalement');
-                    }
-                  }
-
-                  let localSavedBand: any = null;
-                  if (isTargetSelf) {
-                    try {
-                      const localStr = localStorage.getItem('nexus_my_band_profile');
-                      if (localStr) localSavedBand = JSON.parse(localStr);
-                    } catch (e) {}
-                  }
-
-                  const lbd = matchingBandProfile || (
-                    isTargetSelf && (userProfile?.band_name || (userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || ''))) ? (
-                      (typeof linkedBandData !== 'undefined' && linkedBandData) ? linkedBandData : (
-                        (typeof fetchedBandData !== 'undefined' && fetchedBandData) ? fetchedBandData : localSavedBand
-                      )
-                    ) : null
-                  );
-
-                  let rawBandName = isEffTargetMiguel
-                    ? 'Virulent Excision'
-                    : (
-                      matchingBandProfile?.name ||
-                      matchingBandProfile?.band_name ||
-                      targetBandNameDirect ||
-                      lbd?.band_name ||
-                      lbd?.name ||
-                      (isTargetSelf ? (localSavedBand?.name || userProfile?.band_name || userProfile?.bandName) : null) ||
-                      (typeof bandWsRef === 'object' && bandWsRef?.name ? bandWsRef.name : null) ||
-                      null
-                    );
-
-                  const hasBandWorkspace = (
-                    isEffTargetMiguel ||
-                    Boolean(matchingBandProfile) ||
-                    Boolean(targetBandNameDirect) ||
-                    Boolean(targetBandId) ||
-                    (typeof bandWsRef === 'object' && Boolean(bandWsRef?.name)) ||
-                    (isTargetSelf && Boolean(userProfile?.band_name || (userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || ''))))
-                  ) && Boolean(rawBandName) && String(rawBandName).trim() !== '';
-
-                  const hasBand = !isCurrentProfileBand && hasBandWorkspace;
-
-                   const promoterRefLogo = effTarget?.promoter_logo || effTarget?.promoter_metadata?.logo_url || (isTargetSelf ? (userProfile?.promoter_logo || userProfile?.promoter_metadata?.logo_url) : null) || (isTargetSelf && typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null);
-
-                   const isLogoPromoterLogo = (candidateLogo?: string | null) => {
-                     if (!candidateLogo) return false;
-                     if (promoterRefLogo && candidateLogo === promoterRefLogo) return true;
-                     if (effTarget?.promoter_logo && candidateLogo === effTarget.promoter_logo) return true;
-                     if (effTarget?.promoter_metadata?.logo_url && candidateLogo === effTarget.promoter_metadata.logo_url) return true;
-                     if (isTargetSelf && userProfile?.promoter_logo && candidateLogo === userProfile.promoter_logo) return true;
-                     if (isTargetSelf && userProfile?.promoter_metadata?.logo_url && candidateLogo === userProfile.promoter_metadata.logo_url) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_promoter_logo') === candidateLogo) return true;
-                     return false;
-                   };
-
-                   const isPersonalOrOtherAvatar = (candidateLogo?: string | null) => {
-                     if (!candidateLogo) return false;
-                     if (effTarget?.avatar && candidateLogo === effTarget.avatar) return true;
-                     if (effTarget?.avatar_url && candidateLogo === effTarget.avatar_url) return true;
-                     if (baseTarget?.avatar && candidateLogo === baseTarget.avatar) return true;
-                     if (baseTarget?.avatar_url && candidateLogo === baseTarget.avatar_url) return true;
-                     if (selectedUserProfile?.avatar && candidateLogo === selectedUserProfile.avatar) return true;
-                     if (selectedUserProfile?.avatar_url && candidateLogo === selectedUserProfile.avatar_url) return true;
-                     if (isTargetSelf && userProfile?.avatar && candidateLogo === userProfile.avatar) return true;
-                     if (isTargetSelf && userProfile?.avatar_url && candidateLogo === userProfile.avatar_url) return true;
-                     if (isTargetSelf && userProfile?.creative_avatar && candidateLogo === userProfile.creative_avatar) return true;
-                     if (isTargetSelf && userProfile?.label_avatar && candidateLogo === userProfile.label_avatar) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_user_avatar') === candidateLogo) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_creative_avatar') === candidateLogo) return true;
-                     if (isTargetSelf && typeof window !== 'undefined' && localStorage.getItem('nexus_label_avatar') === candidateLogo) return true;
-                     return false;
-                   };
-
-                   const isValidBandLogo = (candidateLogo?: string | null) => {
-                     if (!candidateLogo || typeof candidateLogo !== 'string') return false;
-                     if (candidateLogo.trim() === '') return false;
-                     if (candidateLogo.includes('unsplash')) return false;
-                     if (candidateLogo.startsWith('data:image')) return false;
-                     if (candidateLogo.includes('default') || candidateLogo.includes('photo-')) return false;
-                     if (isLogoPromoterLogo(candidateLogo)) return false;
-                     if (isPersonalOrOtherAvatar(candidateLogo)) return false;
-                     return true;
-                   };
-
-                   if (hasBand) {
-                    const isVeOverride = isEffTargetMiguel || (typeof rawBandName === 'string' && rawBandName.toLowerCase() === 'virulent excision');
-                    const name = isVeOverride ? 'Virulent Excision' : String(rawBandName).trim();
-                    const isVirulentExcision = name.toLowerCase() === 'virulent excision' || isVeOverride;
-                    const veLogo = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396';
-                    const veBanner = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123';
-                    
-                    const savedCoreBandLogo = (typeof window !== 'undefined') ? (
-                      (isVirulentExcision ? (localStorage.getItem('nexus_core_band_logo_cbddb810-259b-4230-9968-3d402dfdb872') || localStorage.getItem('nexus_band_logo_cbddb810-259b-4230-9968-3d402dfdb872')) : null) ||
-                      (isTargetSelf && targetBandId ? localStorage.getItem(`nexus_core_band_logo_${targetBandId}`) : null)
-                    ) : null;
-
-                    const candidateBandLogo = (
-                      (!isVirulentExcision && matchingBandProfile?.logo_url && isValidBandLogo(matchingBandProfile.logo_url) ? matchingBandProfile.logo_url : null) ||
-                      (!isVirulentExcision && matchingBandProfile?.avatar_url && isValidBandLogo(matchingBandProfile.avatar_url) ? matchingBandProfile.avatar_url : null) ||
-                      (!isVirulentExcision && matchingBandProfile?.avatar && isValidBandLogo(matchingBandProfile.avatar) ? matchingBandProfile.avatar : null) ||
-                      (savedCoreBandLogo && isValidBandLogo(savedCoreBandLogo) ? savedCoreBandLogo : null) ||
-                      (isTargetSelf && userProfile?.band_logo && isValidBandLogo(userProfile.band_logo) ? userProfile.band_logo : null) ||
-                      (isTargetSelf && userProfile?.band_metadata?.logo_url && isValidBandLogo(userProfile.band_metadata.logo_url) ? userProfile.band_metadata.logo_url : null) ||
-                      (isTargetSelf && localSavedBand?.logo_url && isValidBandLogo(localSavedBand.logo_url) ? localSavedBand.logo_url : null) ||
-                      (lbd?.logo_url && isValidBandLogo(lbd.logo_url) ? lbd.logo_url : null) ||
-                      (lbd?.avatar_url && isValidBandLogo(lbd.avatar_url) ? lbd.avatar_url : null) ||
-                      (lbd?.avatar && isValidBandLogo(lbd.avatar) ? lbd.avatar : null) ||
-                      null
-                    );
-
-                    const logo = isVirulentExcision
-                      ? ((candidateBandLogo && isValidBandLogo(candidateBandLogo) && (candidateBandLogo.includes('band-logo') || candidateBandLogo.includes('cbddb810') || candidateBandLogo.includes('virulent'))) ? candidateBandLogo : veLogo)
-                      : (candidateBandLogo || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300');
-                    const subtitle = isVirulentExcision
-                      ? 'Brutal Death Metal • Slamming BDM • Death Metal'
-                      : (lbd?.genre || matchingBandProfile?.genre || (lbd?.micro_genres && Array.isArray(lbd.micro_genres) && lbd.micro_genres.length > 0 ? lbd.micro_genres.join(' • ') : 'Metal / Hardcore'));
-
-                    entities.push({
-                      key: 'band',
-                      icon: '🎸',
-                      badgeClass: 'bg-purple-950/80 border border-purple-500/50 text-purple-300',
-                      borderHoverClass: 'hover:border-purple-400/80',
-                      typeLabel: 'Band',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const targetBandProfile = matchingBandProfile || lbd;
-
-                        const bandProfileObj = {
-                          ...(isVirulentExcision ? {} : (targetBandProfile || {})),
-                          id: isVirulentExcision ? 'cbddb810-259b-4230-9968-3d402dfdb872' : (targetBandProfile?.id || lbd?.id || targetBandId || `band_${effTarget?.id || Date.now()}`),
-                          name,
-                          band_name: name,
-                          bandName: name,
-                          type: 'band',
-                          role: 'Band',
-                          portalRole: 'band',
-                          account_type: 'band',
-                          isBandProfile: true,
-                          isPersonal: false,
-                          avatar: logo,
-                          avatar_url: logo,
-                          banner: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || matchingBandProfile?.banner_url || lbd?.cover_url || lbd?.banner_url || targetBandProfile?.banner_url || effTarget.banner_url),
-                          banner_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || matchingBandProfile?.banner_url || lbd?.cover_url || lbd?.banner_url || targetBandProfile?.banner_url || effTarget.banner_url),
-                          cover_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || lbd?.cover_url || targetBandProfile?.cover_url),
-                          logo_url: logo,
-                          genre: isVirulentExcision ? 'Brutal Death Metal' : subtitle,
-                          micro_genres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : (matchingBandProfile?.micro_genres || lbd?.micro_genres || targetBandProfile?.micro_genres || []),
-                          subgenres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          genre_tags: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          homebase: isVirulentExcision ? 'Denison, TX, USA' : (lbd?.homebase || targetBandProfile?.homebase || effTarget.homebase || 'Global Scene'),
-                          city: isVirulentExcision ? 'Denison' : undefined,
-                          state_province: isVirulentExcision ? 'TX' : undefined,
-                          country: isVirulentExcision ? 'US' : undefined,
-                          custom_slug: isVirulentExcision ? 'virulent-excision' : (lbd?.custom_slug || targetBandProfile?.custom_slug),
-                          handle: isVirulentExcision ? '@virulent-excision' : (lbd?.custom_slug ? `@${lbd.custom_slug}` : undefined),
-                          console_handle: isVirulentExcision ? '@virulent-excision' : undefined,
-                          record_label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          metal_archives_url: isVirulentExcision ? 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437' : undefined,
-                          bio: isVirulentExcision ? 'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam. Driven by themes of biological reconfiguration and systemic depopulation, the project stands as an uncompromising, heavy-hitting soundtrack to humanity’s extinction..' : (matchingBandProfile?.bio || lbd?.bio || lbd?.description || targetBandProfile?.bio || `Official Nexus Artist Profile for ${name}.`)
-                        };
-                        setSelectedUserProfile(bandProfileObj);
-                      }
-                    });
-                  }
-
-                  // 2. PROMOTER WORKSPACE
-                  const isCurrentProfilePromoter = Boolean(
-                    effTarget?.type === 'promoter' || 
-                    effTarget?.account_type === 'promoter' ||
-                    (targetRole && targetRole.toLowerCase() === 'promoter')
-                  );
-
-                  const rawMatchingPromoterProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                    const isPromoterType = p.type === 'promoter' || p.role === 'Promoter' || p.category === 'venues' || p.account_type === 'promoter';
-                    if (!isPromoterType) return false;
-                    if (effTarget.promoter_id && String(effTarget.promoter_id) !== String(effTarget.id || '') && (p.id === effTarget.promoter_id || p.promoter_id === effTarget.promoter_id)) return true;
-                    if (effTarget.id && (p.user_id === effTarget.id || p.owner_id === effTarget.id)) return true;
-                    if (typeof promoterWsRef === 'object' && promoterWsRef?.workspace_id && (p.id === promoterWsRef.workspace_id || p.promoter_id === promoterWsRef.workspace_id)) return true;
-                    return false;
-                  }) : null;
-                  const matchingPromoterProfile = rawMatchingPromoterProfile && (
-                    isEffTargetMiguel ||
-                    cleanNonMiguelPromoterName(rawMatchingPromoterProfile.brand_name || rawMatchingPromoterProfile.promoter_name || rawMatchingPromoterProfile.agency_name || rawMatchingPromoterProfile.name) !== ''
-                  ) ? rawMatchingPromoterProfile : null;
-
-                  const confirmedPromoterId = effTarget.promoter_id && String(effTarget.promoter_id) !== String(effTarget.id || '') ? effTarget.promoter_id : null;
-                  const rawPromoterName = 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.brand_name) ||
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.promoter_name) || 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.promoterName) || 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.agency_name) || 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.company_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_agency) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_brand) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_name) || 
-                    cleanNonMiguelPromoterName(effTarget.promoterName) || 
-                    cleanNonMiguelPromoterName(effTarget.agency_name) || 
-                    cleanNonMiguelPromoterName(effTarget.company_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_metadata?.brand_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_metadata?.agency_name) ||
-                    cleanNonMiguelPromoterName(effTarget.promoter_metadata?.promoter_name) ||
-                    (isTargetSelf ? (cleanNonMiguelPromoterName(userProfile?.promoter_metadata?.brand_name) || cleanNonMiguelPromoterName(userProfile?.promoter_metadata?.agency_name) || cleanNonMiguelPromoterName(userProfile?.promoter_agency) || cleanNonMiguelPromoterName(userProfile?.promoter_brand) || cleanNonMiguelPromoterName(userProfile?.promoter_name)) : '') ||
-                    (typeof promoterWsRef === 'object' && promoterWsRef?.name ? cleanNonMiguelPromoterName(promoterWsRef.name) : '') || 
-                    cleanNonMiguelPromoterName(matchingPromoterProfile?.name) ||
-                    (isEffTargetMiguel ? 'Nexus Live Productions' : '');
-                  const hasPromoterWorkspace = (
-                    isEffTargetMiguel ||
-                    Boolean(matchingPromoterProfile) ||
-                    (!isTargetFanAccount && (
-                      hasWorkspaceType('promoter') ||
-                      Boolean(confirmedPromoterId) ||
-                      Boolean(cleanNonMiguelPromoterName(effTarget.agency_name || effTarget.promoter_name || effTarget.promoter_agency || effTarget.promoter_brand || effTarget.promoter_metadata?.brand_name || effTarget.promoter_metadata?.agency_name))
-                    ))
-                  ) && Boolean(rawPromoterName) && String(rawPromoterName).trim() !== '';
-
-                  const hasPromoter = !isCurrentProfilePromoter && hasPromoterWorkspace;
-
-                  if (hasPromoter) {
-                    const name = String(rawPromoterName).trim();
-                    const logo = matchingPromoterProfile?.promoter_logo || matchingPromoterProfile?.logo_url || effTarget?.promoter_logo || effTarget?.promoter_metadata?.logo_url || (isTargetSelf ? (userProfile?.promoter_logo || userProfile?.promoter_metadata?.logo_url) : null) || 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&q=80&w=300';
-                    const subtitle = effTarget?.promoter_metadata?.region || effTarget?.target_region || (isTargetSelf ? (userProfile?.promoter_metadata?.region || userProfile?.target_region) : null) || effTarget.venue || effTarget.location || 'Promoter & Venue Booking';
-
-                    entities.push({
-                      key: 'promoter',
-                      icon: '🎪',
-                      badgeClass: 'bg-emerald-950/80 border border-emerald-500/50 text-emerald-300',
-                      borderHoverClass: 'hover:border-emerald-400/80',
-                      typeLabel: 'Promoter',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const promMeta = effTarget?.promoter_metadata || (isTargetSelf ? (userProfile as any)?.promoter_metadata : null) || {};
-                        const resolvedPromId = confirmedPromoterId || (typeof promoterWsRef === 'object' && promoterWsRef?.id) || promMeta?.id || promMeta?.promoter_id || undefined;
-                        const promoterProfileObj = {
-                          id: resolvedPromId || `promoter_${effTarget.id || Date.now()}`,
-                          ...(resolvedPromId ? { promoter_id: resolvedPromId } : {}),
-                          user_id: effTarget?.user_id || effTarget?.id || (isTargetSelf ? userProfile?.id : undefined),
-                          email: effTarget?.email || (isTargetSelf ? userProfile?.email : ''),
-                          name,
-                          agency_name: name,
-                          promoter_agency: name,
-                          promoter_brand: name,
-                          promoter_name: name,
-                          brand_name: name,
-                          entity_name: name,
-                          type: 'promoter',
-                          role: 'Promoter',
-                          portalRole: 'promoter',
-                          workspace_type: 'promoter',
-                          account_type: 'promoter',
-                          isPersonal: false,
-                          isIndustryProPersonal: false,
-                          isPromoterProfile: true,
-                          is_promoter: true,
-                          isYou: Boolean(isTargetSelf),
-                          avatar: logo,
-                          avatar_url: logo,
-                          logo,
-                          logo_url: logo,
-                          promoter_logo: logo,
-                          promoter_metadata: promMeta,
-                          bio: effTarget.promoter_bio || promMeta?.bio || (isTargetSelf ? (userProfile?.promoter_metadata?.bio || userProfile?.promoter_bio) : null) || `Official Promoter & Booking entity for ${name}.`
-                        };
-                        setSelectedUserProfile(promoterProfileObj);
-                      }
-                    });
-                  }
-
-                  // 3. CREATIVE WORKSPACE
-                  const isCurrentProfileCreative = Boolean(
-                    effTarget?.type === 'creative' || 
-                    effTarget?.account_type === 'creative' ||
-                    (targetRole && targetRole.toLowerCase() === 'creative')
-                  );
-
-                  const rawMatchingCreativeProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                    const isCreativeType = p.type === 'creative' || p.role === 'Creative' || p.category === 'creatives' || p.account_type === 'creative';
-                    if (!isCreativeType) return false;
-                    if (effTarget.creative_id && String(effTarget.creative_id) !== String(effTarget.id || '') && (p.id === effTarget.creative_id || p.creative_id === effTarget.creative_id)) return true;
-                    if (effTarget.id && (p.user_id === effTarget.id || p.owner_id === effTarget.id)) return true;
-                    if (typeof creativeWsRef === 'object' && creativeWsRef?.workspace_id && (p.id === creativeWsRef.workspace_id || p.creative_id === creativeWsRef.workspace_id)) return true;
-                    return false;
-                  }) : null;
-                  const matchingCreativeProfile = rawMatchingCreativeProfile && (
-                    isEffTargetMiguel ||
-                    cleanNonMiguelCreativeName(rawMatchingCreativeProfile.creative_name || rawMatchingCreativeProfile.creative_business_name || rawMatchingCreativeProfile.business_name || rawMatchingCreativeProfile.name) !== ''
-                  ) ? rawMatchingCreativeProfile : null;
-
-                  const confirmedCreativeId = effTarget.creative_id && String(effTarget.creative_id) !== String(effTarget.id || '') ? effTarget.creative_id : null;
-                  const rawCreativeName = 
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.creative_name) || 
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.creative_business_name) || 
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.business_name) || 
-                    cleanNonMiguelCreativeName(effTarget.creative_name) || 
-                    cleanNonMiguelCreativeName(effTarget.creative_business_name) || 
-                    cleanNonMiguelCreativeName(effTarget.business_name) || 
-                    cleanNonMiguelCreativeName(effTarget.creative_metadata?.business_name) ||
-                    cleanNonMiguelCreativeName(effTarget.creative_metadata?.creative_name) ||
-                    (isTargetSelf ? (cleanNonMiguelCreativeName(userProfile?.creative_business_name) || cleanNonMiguelCreativeName(userProfile?.creative_name) || cleanNonMiguelCreativeName(userProfile?.creative_metadata?.business_name)) : '') ||
-                    (typeof creativeWsRef === 'object' && creativeWsRef?.name ? cleanNonMiguelCreativeName(creativeWsRef.name) : '') || 
-                    cleanNonMiguelCreativeName(matchingCreativeProfile?.name) ||
-                    (isEffTargetMiguel ? 'Vortex Graphics' : '');
-                  const hasCreativeWorkspace = (
-                    isEffTargetMiguel ||
-                    Boolean(matchingCreativeProfile) ||
-                    (!isTargetFanAccount && (
-                      hasWorkspaceType('creative') ||
-                      Boolean(confirmedCreativeId) ||
-                      Boolean(cleanNonMiguelCreativeName(effTarget.business_name || effTarget.creative_name || effTarget.creative_business_name || effTarget.creative_metadata?.business_name)) ||
-                      (isTargetSelf && Boolean((userProfile?.creative_id && String(userProfile.creative_id) !== String(userProfile?.id || '')) || cleanNonMiguelCreativeName(userProfile?.creative_name || userProfile?.creative_business_name)))
-                    ))
-                  ) && Boolean(rawCreativeName) && String(rawCreativeName).trim() !== '';
-
-                  const hasCreative = !isCurrentProfileCreative && hasCreativeWorkspace;
-
-                  if (hasCreative) {
-                    const name = String(rawCreativeName).trim();
-                    const logo = 
-                      (isTargetSelf && typeof window !== 'undefined' ? localStorage.getItem('nexus_creative_avatar') : null) || 
-                      matchingCreativeProfile?.creative_avatar || 
-                      effTarget?.creative_avatar || 
-                      (isTargetSelf ? userProfile?.creative_avatar : null) || 
-                      resolveCreativeLogo(effTarget);
-                    const subtitle = effTarget.primary_specialty || effTarget.specialty || 'Creative Media & Sound Design';
-
-                    entities.push({
-                      key: 'creative',
-                      icon: '🎨',
-                      badgeClass: 'bg-amber-950/80 border border-amber-500/50 text-amber-300',
-                      borderHoverClass: 'hover:border-amber-400/80',
-                      typeLabel: 'Creative',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const creativeBanner = matchingCreativeProfile?.creative_banner || (isTargetSelf && typeof window !== 'undefined' ? (localStorage.getItem('nexus_creative_banner') || localStorage.getItem('nexus_creative_cover')) : null) || effTarget?.creative_banner || (isTargetSelf ? userProfile?.creative_banner : null) || VORTEX_GRAPHICS_DEFAULT_COVER;
-                        const creativeHandle = matchingCreativeProfile?.creative_handle || matchingCreativeProfile?.console_handle || matchingCreativeProfile?.handle || effTarget?.creative_handle || (isTargetSelf ? userProfile?.creative_handle : null) || (isEffTargetMiguel ? 'vortexgraphics' : name.toLowerCase().replace(/[^a-z0-9]/g, ''));
-                        const creativeName = name;
-
-                        const creativeProfileObj = {
-                          ...(matchingCreativeProfile || {}),
-                          ...(!matchingCreativeProfile ? effTarget : {}),
-                          id: matchingCreativeProfile?.id || confirmedCreativeId || (typeof creativeWsRef === 'object' && creativeWsRef?.id) || (isEffTargetMiguel ? 'c-vortex' : `creative_${effTarget.id || Date.now()}`),
-                          name: creativeName,
-                          business_name: creativeName,
-                          creative_name: creativeName,
-                          creative_business_name: creativeName,
-                          type: 'creative',
-                          role: 'Creative',
-                          portalRole: 'creative',
-                          account_type: 'creative',
-                          isPersonal: false,
-                          isIndustryProPersonal: false,
-                          isCreativeProfile: true,
-                          avatar: logo,
-                          avatar_url: logo,
-                          logo,
-                          logo_url: logo,
-                          creative_avatar: logo,
-                          creative_banner: creativeBanner,
-                          banner: creativeBanner,
-                          banner_url: creativeBanner,
-                          cover_url: creativeBanner,
-                          creative_handle: creativeHandle,
-                          console_handle: creativeHandle,
-                          handle: creativeHandle,
-                          specialty: subtitle,
-                          bio: matchingCreativeProfile?.bio || effTarget.bio || `Official Creative Specialist Profile for ${creativeName}.`
-                        };
-                        setSelectedUserProfile(creativeProfileObj);
-                      }
-                    });
-                  }
-
-                  // 4. RECORD LABEL WORKSPACE
-                  const isCurrentProfileLabel = Boolean(
-                    effTarget?.type === 'label' || 
-                    effTarget?.account_type === 'label' ||
-                    (targetRole && targetRole.toLowerCase() === 'label')
-                  );
-
-                  const matchingLabelProfile = Array.isArray(allProfiles) ? allProfiles.find((p: any) => {
-                    const isLabelType = p.type === 'label' || p.role === 'Label' || p.category === 'labels' || p.account_type === 'label';
-                    if (!isLabelType) return false;
-                    if (effTarget.label_id && String(effTarget.label_id) !== String(effTarget.id || '') && (p.id === effTarget.label_id || p.label_id === effTarget.label_id)) return true;
-                    if (effTarget.id && (p.user_id === effTarget.id || p.owner_id === effTarget.id)) return true;
-                    if (typeof labelWsRef === 'object' && labelWsRef?.workspace_id && (p.id === labelWsRef.workspace_id || p.label_id === labelWsRef.workspace_id)) return true;
-                    return false;
-                  }) : null;
-
-                  const confirmedLabelId = effTarget.label_id && String(effTarget.label_id) !== String(effTarget.id || '') ? effTarget.label_id : null;
-                  const rawLabelName = 
-                    matchingLabelProfile?.label_company_name || 
-                    matchingLabelProfile?.label_name || 
-                    matchingLabelProfile?.labelName || 
-                    effTarget.label_company_name || 
-                    effTarget.label_name || 
-                    effTarget.labelName || 
-                    effTarget.label_metadata?.label_name ||
-                    (isTargetSelf ? userProfile?.label_company_name : null) ||
-                    matchingLabelProfile?.name || 
-                    (typeof labelWsRef === 'object' && labelWsRef?.name ? labelWsRef.name : null) || 
-                    null;
-                  const hasLabelWorkspace = (
-                    Boolean(matchingLabelProfile) ||
-                    (!isTargetFanAccount && (
-                      Boolean(effTarget?.label_name) ||
-                      Boolean(effTarget?.labelName) ||
-                      Boolean(effTarget?.label_company_name) ||
-                      Boolean(effTarget?.label_metadata?.label_name) ||
-                      Boolean(confirmedLabelId) ||
-                      (typeof labelWsRef === 'object' && Boolean(labelWsRef?.name)) ||
-                      (isTargetSelf && Boolean((userProfile?.label_id && String(userProfile.label_id) !== String(userProfile?.id || '')) || userProfile?.label_company_name))
-                    ))
-                  ) && Boolean(rawLabelName) && String(rawLabelName).trim() !== '';
-
-                  const hasLabel = !isCurrentProfileLabel && hasLabelWorkspace;
-
-                  if (hasLabel) {
-                    const name = String(rawLabelName).trim();
-                    const logo = matchingLabelProfile?.label_avatar || effTarget?.label_avatar || (isTargetSelf ? (userProfile as any)?.label_avatar : null) || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300';
-                    const subtitle = effTarget.label_region || effTarget.location || 'Independent Label Group';
-
-                    entities.push({
-                      key: 'label',
-                      icon: '🏷️',
-                      badgeClass: 'bg-fuchsia-950/80 border border-fuchsia-500/50 text-fuchsia-300',
-                      borderHoverClass: 'hover:border-fuchsia-400/80',
-                      typeLabel: 'Record Label',
-                      name,
-                      logo,
-                      subtitle,
-                      onClick: () => {
-                        const rawLabelObj = typeof labelWsRef === 'object' ? labelWsRef : null;
-                        const labelId =
-                          matchingLabelProfile?.id ||
-                          confirmedLabelId ||
-                          rawLabelObj?.id ||
-                          `label_${effTarget.id || Date.now()}`;
-                        const labelSlugRaw =
-                          matchingLabelProfile?.slug ||
-                          matchingLabelProfile?.label_url_slug ||
-                          effTarget?.label_url_slug ||
-                          effTarget?.label_metadata?.label_url_slug ||
-                          (isTargetSelf ? userProfile?.label_url_slug : null) ||
-                          name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
-                          'record-label';
-                        const labelSlug = String(labelSlugRaw).replace(/^@+/, '').trim();
-                        const labelHandle = `@${labelSlug}`;
-                        const labelBanner =
-                          matchingLabelProfile?.banner_url ||
-                          matchingLabelProfile?.label_banner ||
-                          effTarget?.label_banner ||
-                          effTarget?.label_metadata?.banner_url ||
-                          (isTargetSelf ? userProfile?.label_banner : null) ||
-                          null;
-                        const labelBio =
-                          matchingLabelProfile?.bio ||
-                          effTarget?.label_bio ||
-                          effTarget?.label_metadata?.bio ||
-                          (isTargetSelf ? (userProfile as any)?.label_bio || (userProfile as any)?.label_metadata?.bio : null) ||
-                          `Official Record Label Profile for ${name}.`;
-                        const labelProfileObj = {
-                          id: labelId,
-                          label_id: labelId,
-                          owner_user_id: effTarget?.id || undefined,
-                          name,
-                          label_company_name: name,
-                          label_name: name,
-                          labelName: name,
-                          handle: labelHandle,
-                          console_handle: labelHandle,
-                          slug: labelSlug,
-                          label_url_slug: labelSlug,
-                          type: 'label',
-                          role: 'Record Label',
-                          portalRole: 'label',
-                          workspace_type: 'label',
-                          account_type: 'label',
-                          isLabelProfile: true,
-                          isPersonal: false,
-                          isBandProfile: false,
-                          isYou: isTargetSelf,
-                          avatar: logo,
-                          avatar_url: logo,
-                          logo_url: logo,
-                          label_avatar: logo,
-                          banner: labelBanner,
-                          banner_url: labelBanner,
-                          cover_url: labelBanner,
-                          label_banner: labelBanner,
-                          location: subtitle,
-                          headquarters: subtitle,
-                          founded_year: effTarget?.label_founded_year || effTarget?.label_metadata?.founded_year,
-                          genres: effTarget?.label_genres || effTarget?.label_metadata?.genres || [],
-                          bio: labelBio,
-                        };
-                        setSelectedUserProfile(labelProfileObj);
-                      }
-                    });
-                  }
-
-                  if (entities.length === 0) return null;
-
-                  return (
-                    <div className="mt-4 text-left">
-                      <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
-                        <span className="text-[10px] font-mono font-black text-purple-300 uppercase tracking-widest flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse shadow-[0_0_8px_rgba(168,85,247,0.8)]" />
-                          Associated Entities
-                        </span>
-                        <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-semibold">
-                          {entities.length} {entities.length === 1 ? 'Workspace' : 'Workspaces'}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-                        {entities.map((item, idx) => (
-                          <div
-                            key={`assoc-${item.key}-${idx}`}
-                            onClick={item.onClick}
-                            className={`p-1.5 sm:p-2 bg-gradient-to-r from-zinc-900/90 to-zinc-950 border border-zinc-800 ${item.borderHoverClass} rounded-lg sm:rounded-xl transition-all cursor-pointer group relative overflow-hidden flex items-center gap-1.5 sm:gap-2.5 shadow-md hover:shadow-purple-950/30 hover:scale-[1.01]`}
-                          >
-                            {/* Logo */}
-                            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-md sm:rounded-lg bg-zinc-950 border border-zinc-700/60 overflow-hidden shrink-0 group-hover:border-purple-400/80 transition-colors shadow-inner flex items-center justify-center">
-                              <img
-                                src={item.logo}
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-
-                            {/* Info */}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1">
-                                <span className={`text-[7px] sm:text-[8px] font-mono font-black uppercase px-1 sm:px-1.5 py-0.2 rounded ${item.badgeClass}`}>
-                                  {item.icon} {item.typeLabel}
-                                </span>
-                              </div>
-                              <h5 className="text-[10px] sm:text-xs font-black text-white group-hover:text-purple-300 truncate tracking-tight mt-0.5 font-display">
-                                {item.name}
-                              </h5>
-                              <p className="text-[7.5px] sm:text-[9px] font-mono text-zinc-400 truncate leading-tight">
-                                {item.subtitle}
-                              </p>
-                            </div>
-
-                            {/* Arrow */}
-                            <div className="shrink-0 pr-0.5 sm:pr-1 text-zinc-500 group-hover:text-purple-300 transition-colors text-[10px] sm:text-xs font-bold hidden xs:block sm:block">
-                              →
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-
-                {/* Custom badges */}
-                {selectedUserProfile.customBadges && selectedUserProfile.customBadges.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {selectedUserProfile.customBadges
-                      .filter((badge: string) => {
-                        const bLower = badge.toLowerCase();
-                        if ((selectedUserProfile?.role || '').toLowerCase().includes('label')) {
-                          return !bLower.includes('overlord') && !bLower.includes('founder');
-                        }
-                        if (
-                          bLower.includes('fan') ||
-                          bLower.includes('supporter') ||
-                          bLower.includes('industry') ||
-                          bLower.includes('pro') ||
-                          bLower.includes('member') ||
-                          bLower === 'fan_only' ||
-                          bLower === 'fan only' ||
-                          bLower === 'listener' ||
-                          bLower === 'operator' ||
-                          bLower === selectedUserProfile.role?.toLowerCase()
-                        ) {
-                          return false;
-                        }
-                        return true;
-                      })
-                      .map((badge: string, idx: number) => (
-                        <span key={`creative-secbadge-${badge}-${idx}`} className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-full uppercase tracking-widest ${
-                          (selectedUserProfile?.role || '').toLowerCase().includes('label') 
-                            ? 'bg-orange-500/5 text-orange-400 border border-orange-950' 
-                            : 'bg-rose-500/5 text-rose-400 border border-rose-950'
-                        }`}>
-                          {badge}
-                        </span>
-                      ))}
-                  </div>
-                )}
-
-                {/* Positioned directly under Associated Entities */}
-                                   {/* Glowing Scrolling Marquee Text Box for Live Updates */}
-                  <div className="mt-3.5 space-y-1">
-                    <div className="flex items-center justify-between px-0.5">
-                      <span className="text-[10px] font-bold text-cyan-400 font-mono tracking-wider uppercase flex items-center gap-1.5">
-                        <span className="relative flex h-2 w-2 shrink-0">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500"></span>
-                        </span>
-                        📢 LIVE UPDATE
-                      </span>
-                      {selectedUserProfile.isYou && !isEditingTicker && (
+                  {/* Action Row + Stats Strip */}
+                  <div className="mt-4 space-y-2.5 w-full">
+                    <div className="flex items-center gap-2">
+                      {!isTargetSelf ? (
                         <button
                           type="button"
-                          onClick={() => setIsEditingTicker(true)}
-                          title="Edit Marquee Update"
-                          className="px-2 py-0.5 bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-800/60 text-cyan-300 hover:text-white rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold group"
+                          onClick={handleFollowAction}
+                          className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${
+                            isFollowingCreative
+                              ? cardTheme.followedCtaClass
+                              : cardTheme.primaryCtaClass
+                          }`}
                         >
-                          <Pencil className="w-3 h-3 text-cyan-400 group-hover:text-cyan-300" /> Edit Update
+                          {isFollowingCreative ? (
+                            <>
+                              <UserCheck className="w-4 h-4" />
+                              <span>Following</span>
+                            </>
+                          ) : (
+                            <>
+                              <UserPlus className="w-4 h-4" />
+                              <span>Follow</span>
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUserProfile(null);
+                            setLeftDrawerOpen?.(true);
+                            setDrawerCurrentView?.('profile');
+                          }}
+                          className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${cardTheme.primaryCtaClass}`}
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span>Edit Profile</span>
+                        </button>
+                      )}
+
+                      {!isTargetSelf && (
+                        <button
+                          type="button"
+                          onClick={handleOpenDirectMessage}
+                          className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors uppercase font-mono tracking-wide cursor-pointer active:scale-[0.98] ${cardTheme.utilityBtnClass}`}
+                          title="Direct Message"
+                        >
+                          <MessageSquare className={`w-3.5 h-3.5 ${cardTheme.accentIconClass}`} />
+                          <span>Message</span>
                         </button>
                       )}
                     </div>
 
-                    {isEditingTicker ? (
-                      <div className="bg-zinc-950/90 border border-cyan-500/50 rounded-xl p-3 space-y-2 shadow-[0_0_15px_rgba(6,182,212,0.15)] relative">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[9.5px] font-mono text-cyan-400 font-bold uppercase tracking-wider flex items-center gap-1">
-                            ✍️ EDIT TICKER
+                    <ProfileStatsStrip
+                      theme={cardTheme}
+                      items={[
+                        {
+                          label: 'Followers',
+                          value: followersDisplayCount,
+                          onClick: () => {
+                            setViewingFollowersOrFollowing?.('followers');
+                            setInternalFollowsModal('followers');
+                          },
+                        },
+                        {
+                          label: 'Following',
+                          value: followingDisplayCount,
+                          onClick: () => {
+                            setViewingFollowersOrFollowing?.('following');
+                            setInternalFollowsModal('following');
+                          },
+                        },
+                      ]}
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Creative Specialty Badges */}
+              {specialtyBadges.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {specialtyBadges.map((b, idx) => (
+                    <span
+                      key={`creative-badge-${b.label}-${idx}`}
+                      className={`inline-flex items-center gap-1 text-[9px] font-mono font-black px-2.5 py-0.5 rounded uppercase tracking-wider ${b.classes}`}
+                    >
+                      {b.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Associated Verified Workspaces */}
+              {associatedWorkspaces.length > 0 && (
+                <div className="mt-3.5 text-left">
+                  <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
+                    <span className="text-[10px] font-mono font-black text-pink-300 uppercase tracking-widest flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-pink-400" />
+                      Associated Workspaces
+                    </span>
+                    <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-semibold">
+                      {associatedWorkspaces.length}{' '}
+                      {associatedWorkspaces.length === 1 ? 'Workspace' : 'Workspaces'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {associatedWorkspaces.map((item) => (
+                      <button
+                        type="button"
+                        key={`assoc-${item.key}`}
+                        onClick={item.onClick}
+                        className="p-2 bg-zinc-950/90 border border-zinc-800 hover:border-pink-500/45 rounded-xl transition-all cursor-pointer group flex items-center gap-2 text-left"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-[#090a0f] border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                          <img
+                            src={item.logo}
+                            alt={item.name}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[8px] font-mono font-black uppercase text-pink-400 block">
+                            {item.typeLabel}
                           </span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[9px] font-mono text-zinc-400 font-bold">
-                              {tickerUpdateText.length}/200
+                          <span className="text-xs font-black text-white group-hover:text-pink-300 truncate block">
+                            {item.name}
+                          </span>
+                          <span className="text-[9px] font-mono text-zinc-500 truncate block">
+                            {item.subtitle}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Live Update Marquee Ticker (collapsed when empty for visitors; compact single-line for owner) */}
+              {(hasLiveTickerUpdate || isTargetSelf || isEditingTicker) && (
+                <div className="mt-3 space-y-1">
+                  {isEditingTicker ? (
+                    <div className="bg-zinc-950 border border-pink-500/40 rounded-xl p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[9.5px] font-mono text-pink-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                          <span className="inline-flex rounded-full h-2 w-2 bg-emerald-400 shrink-0" />
+                          Edit Live Update
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9px] font-mono text-zinc-500 font-bold tabular-nums">
+                            {tickerUpdateText.length}/200
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveTickerUpdate(tickerUpdateText)}
+                            className="px-2.5 py-1 bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white text-[9.5px] font-mono font-black rounded-lg flex items-center gap-1 transition-all cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" /> Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingTicker(false)}
+                            className="px-2 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 text-[9.5px] font-mono font-bold rounded-lg transition-all cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                      <textarea
+                        maxLength={200}
+                        value={
+                          tickerUpdateText.trim().toLowerCase() === 'no updates posted yet'
+                            ? ''
+                            : tickerUpdateText
+                        }
+                        onChange={(e) => setTickerUpdateText(e.target.value.slice(0, 200))}
+                        placeholder="Post a quick booking status, slot opening, or studio announcement (max 200 chars)..."
+                        className="w-full bg-[#090a0f] border border-zinc-800 focus:border-pink-500 rounded-lg p-2.5 text-xs text-zinc-100 font-mono tracking-wide focus:outline-none resize-none"
+                        rows={2}
+                        autoFocus
+                      />
+                    </div>
+                  ) : hasLiveTickerUpdate ? (
+                    <>
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="text-[10px] font-bold text-pink-400 font-mono tracking-wider uppercase flex items-center gap-1.5">
+                          <span className="inline-flex rounded-full h-2 w-2 bg-emerald-400 shrink-0" />
+                          LIVE UPDATE
+                        </span>
+                        {isTargetSelf && (
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingTicker(true)}
+                            title="Edit Live Update"
+                            className="px-2 py-0.5 bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 text-zinc-300 hover:text-pink-300 rounded-md transition-all cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit Update
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center border rounded-xl overflow-hidden bg-zinc-950/90 border-pink-500/30 py-2 px-1 relative group/marquee cursor-default">
+                        <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#090a0f] to-transparent z-[5] pointer-events-none" />
+                        <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#090a0f] to-transparent z-[5] pointer-events-none" />
+                        <div className="w-full relative flex items-center overflow-hidden">
+                          <div className="flex whitespace-nowrap animate-[marquee_28s_linear_infinite] group-hover/marquee:[animation-play-state:paused] items-center">
+                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-pink-200 px-6 flex items-center gap-2">
+                              {normalizedTickerText}
                             </span>
+                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-pink-200 px-6 flex items-center gap-2">
+                              {normalizedTickerText}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#0e1017] border border-zinc-800/80">
+                      <span className="text-[10px] font-mono text-zinc-400 flex items-center gap-1.5 min-w-0 truncate">
+                        <span className="inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400 shrink-0" />
+                        <span className="truncate">No live update posted</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingTicker(true)}
+                        title="Post Live Update"
+                        className="px-2 py-0.5 bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 text-zinc-300 hover:text-pink-300 rounded-md transition-all cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold shrink-0"
+                      >
+                        <Pencil className="w-2.5 h-2.5" /> Add Update
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Bio Section */}
+              {isTargetSelf && isEditingBio ? (
+                <div className="mt-3 bg-zinc-950 border border-pink-500/35 rounded-xl p-3 relative">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-[10px] uppercase font-bold text-pink-400 font-mono tracking-wider">
+                      Edit Bio
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[9px] font-mono text-zinc-500 font-bold tabular-nums">
+                        {creativeBioDraft.length}/500
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          persistCreativeBioToSupabase(creativeBioDraft);
+                          setIsEditingBio(false);
+                          triggerNotification?.('Creative studio bio updated.');
+                        }}
+                        className="px-2.5 py-0.5 bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white text-[9.5px] font-mono font-black rounded flex items-center gap-1 transition-all cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" /> Save Bio
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingBio(false)}
+                        className="px-2 py-0.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 text-[9.5px] font-mono font-bold rounded transition-all cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    maxLength={500}
+                    value={creativeBioDraft}
+                    onChange={(e) => setCreativeBioDraft(e.target.value.slice(0, 500))}
+                    placeholder="Creative studio, visual art, merch production, and audio engineering."
+                    className="w-full bg-[#090a0f] border border-zinc-800 focus:border-pink-500 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none font-mono italic"
+                    rows={3}
+                    autoFocus
+                  />
+                </div>
+              ) : hasBioContent ? (
+                <div className="mt-3 space-y-1">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-[10px] font-bold text-zinc-400 font-mono tracking-wider uppercase">
+                      Bio
+                    </span>
+                    {isTargetSelf && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreativeBioDraft(resolvedBio);
+                          setIsEditingBio(true);
+                        }}
+                        title="Edit Bio"
+                        className="px-2 py-0.5 bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 text-zinc-300 hover:text-pink-300 rounded-md transition-all cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
+                      >
+                        <Pencil className="w-3 h-3" /> Edit Bio
+                      </button>
+                    )}
+                  </div>
+                  <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-xl p-3 text-xs text-zinc-300 leading-relaxed italic">
+                    "{resolvedBio.trim()}"
+                  </div>
+                </div>
+              ) : isTargetSelf ? (
+                <div className="mt-2.5 flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#0e1017] border border-zinc-800/80">
+                  <span className="text-[10px] font-mono text-zinc-500 italic truncate">
+                    Add a short studio bio
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreativeBioDraft(resolvedBio);
+                      setIsEditingBio(true);
+                    }}
+                    title="Edit Bio"
+                    className="px-2 py-0.5 bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 text-zinc-300 hover:text-pink-300 rounded-md transition-all cursor-pointer flex items-center gap-1 text-[10px] font-mono font-semibold shrink-0"
+                  >
+                    <Pencil className="w-2.5 h-2.5" /> Add Bio
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Creative Scene Specialties & Micro-Genres */}
+              {genreSections && (
+                <div className="mt-3 bg-zinc-950/80 border border-zinc-800/90 rounded-xl p-3">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono mb-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-pink-400" />
+                      <span>Scene Specialties &amp; Micro-Genres</span>
+                    </span>
+                    <span className="text-[9px] text-zinc-500 font-mono font-medium tabular-nums">
+                      {genreSections.allGenres.length}{' '}
+                      {genreSections.allGenres.length === 1 ? 'Tag' : 'Tags'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 max-h-52 overflow-y-auto custom-scrollbar p-0.5">
+                    {Object.entries(genreSections.clusterMap).map(([clusterName, tags], idx) => (
+                      <div
+                        key={`${clusterName}-${idx}`}
+                        className="bg-[#090a0f] border border-zinc-800/80 rounded-lg p-2"
+                      >
+                        <div className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-pink-400 mb-1.5 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-pink-400/80" />
+                          {clusterName}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {tags.map((genre, gIdx) => (
+                            <span
+                              key={`creative-tag-${clusterName}-${genre}-${gIdx}`}
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] leading-tight font-mono font-bold tracking-tight border bg-pink-950/40 border-pink-500/30 text-pink-200"
+                            >
+                              #{genre}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+
+                    {genreSections.unassignedGenres.length > 0 && (
+                      <div className="bg-[#090a0f] border border-zinc-800/80 rounded-lg p-2">
+                        <div className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
+                          Underground Micro-Genres
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {genreSections.unassignedGenres.map((genre, uIdx) => (
+                            <span
+                              key={`creative-unassigned-${genre}-${uIdx}`}
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] leading-tight font-mono font-bold tracking-tight border bg-zinc-900/70 border-zinc-800 text-zinc-300"
+                            >
+                              #{genre}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Highlight Track Player */}
+              <div className="mt-4 mb-2 flex flex-col relative transition-all">
+                <ProfileAnthemHeader
+                  theme={cardTheme}
+                  label="CURRENT HIGHLIGHT TRACK"
+                  trackTitle={songTitle || undefined}
+                  songUrl={songUrl || undefined}
+                  isActive={Boolean(embedUrl || songUrl)}
+                />
+
+                {(songUrl && songUrl.includes('bandcamp.com')) ||
+                (embedUrl && embedUrl.includes('bandcamp.com')) ? (
+                  <div className="w-full my-1 max-w-full overflow-hidden">
+                    <BandcampEmbedCard
+                      embedUrl={embedUrl || songUrl}
+                      pageUrl={songUrl}
+                      trackTitle={songTitle}
+                      artist={effTarget?.top_song_artist || cardDisplayName}
+                      compact={true}
+                      variant="profile"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-full flex justify-center items-center my-1">
+                    <CrtTvFrame>
+                      <div className="w-full bg-black h-full overflow-hidden">
+                        {embedUrl ? (
+                          embedUrl.includes('spotify.com') ? (
+                            <iframe
+                              src={embedUrl}
+                              width="100%"
+                              height="100%"
+                              frameBorder="0"
+                              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                              loading="lazy"
+                              className="w-full h-full"
+                            />
+                          ) : embedUrl.includes('soundcloud.com') ? (
+                            <iframe
+                              width="100%"
+                              height="100%"
+                              scrolling="no"
+                              frameBorder="no"
+                              allow="autoplay"
+                              src={embedUrl}
+                              className="w-full h-full"
+                            />
+                          ) : (
+                            <iframe
+                              src={embedUrl}
+                              width="100%"
+                              height="100%"
+                              frameBorder="0"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                              allowFullScreen
+                              className="w-full h-full"
+                            />
+                          )
+                        ) : (
+                          <div className="flex items-center gap-3 p-2 h-full bg-zinc-950/90">
+                            <Disc className="w-8 h-8 text-pink-400 shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[9px] font-mono uppercase text-zinc-500 tracking-wider">
+                                AUDIO MATRIX READY
+                              </div>
+                              <div className="text-xs font-bold text-white truncate">
+                                {songTitle ||
+                                  (isTargetSelf
+                                    ? 'No Highlight Track Selected (Click Edit Highlight Track)'
+                                    : 'No Highlight Track Selected')}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </CrtTvFrame>
+                  </div>
+                )}
+
+                {songTitle && (
+                  <div className="w-full overflow-hidden bg-zinc-950/70 border border-zinc-800/80 rounded px-2 py-1 mb-1">
+                    <MarqueeText
+                      text={`CURRENT TRACK: ${songTitle}`}
+                      className="text-[9.5px] font-mono text-zinc-300 font-bold uppercase tracking-wide"
+                    />
+                  </div>
+                )}
+
+                {isTargetSelf && (
+                  <div className="mt-2 pt-2 border-t border-zinc-800/80 text-left relative">
+                    {!isEditingTopSong ? (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingTopSong(true)}
+                          className="px-2 py-1 bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-pink-500/40 text-zinc-300 hover:text-pink-300 rounded-md transition-all cursor-pointer flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-widest"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit Highlight Track
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2 bg-zinc-950 border border-pink-500/35 rounded-xl p-3">
+                        <div className="flex justify-between items-center mb-1 gap-2">
+                          <span className="text-[9px] text-pink-400 font-mono uppercase tracking-widest font-bold">
+                            Update Highlight Track
+                          </span>
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleSaveTickerUpdate(tickerUpdateText)}
-                              className="px-2.5 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-300 hover:text-cyan-200 text-[9.5px] font-mono font-bold rounded-lg flex items-center gap-1 transition-all cursor-pointer"
+                              onClick={() => {
+                                persistHighlightTrackToSupabase(creativeAnthem);
+                                setIsEditingTopSong(false);
+                                triggerNotification?.('Creative highlight track updated.');
+                              }}
+                              className="px-2.5 py-0.5 bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white text-[9.5px] font-mono font-black rounded flex items-center gap-1 transition-all cursor-pointer"
                             >
-                              <Check className="w-3 h-3" /> Save
+                              <Check className="w-3 h-3" /> Save Track
                             </button>
                             <button
                               type="button"
-                              onClick={() => setIsEditingTicker(false)}
-                              className="px-2 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 text-[9.5px] font-mono font-bold rounded-lg transition-all cursor-pointer"
+                              onClick={() => {
+                                setCreativeAnthem(resolveAtomicCreativeAnthem());
+                                setIsEditingTopSong(false);
+                              }}
+                              className="px-2 py-0.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 text-[9.5px] font-mono font-bold rounded transition-all cursor-pointer"
                             >
                               Cancel
                             </button>
                           </div>
                         </div>
-                        <textarea
-                          maxLength={200}
-                          value={tickerUpdateText}
-                          onChange={(e) => setTickerUpdateText(e.target.value.slice(0, 200))}
-                          placeholder="Post a quick live update, gig news, tape drop, or announcement (max 200 chars)..."
-                          className="w-full bg-black/80 border border-zinc-800 focus:border-cyan-400 rounded-lg p-2.5 text-xs text-cyan-200 font-mono tracking-wide focus:outline-none focus:ring-1 focus:ring-cyan-400/30 resize-none"
-                          rows={2.5}
-                          autoFocus
-                        />
-                      </div>
-                    ) : (
-                      <div className="flex items-center border rounded-xl overflow-hidden bg-cyan-950/20 border-cyan-500/40 shadow-[0_0_15px_rgba(6,182,212,0.15)] py-2.5 px-1 relative group/marquee cursor-default">
-                        <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
-                        <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
-                        <div className="w-full relative flex items-center overflow-hidden">
-                          <div className="flex whitespace-nowrap animate-[marquee_28s_linear_infinite] group-hover/marquee:[animation-play-state:paused] items-center">
-                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-cyan-300 px-6 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)] flex items-center gap-2">
-                              ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
-                            </span>
-                            <span className="text-[10.5px] font-mono font-bold tracking-widest uppercase text-cyan-300 px-6 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)] flex items-center gap-2">
-                              ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-
-                {/* Label action buttons: Message and Submit EPK */}
-                {(selectedUserProfile?.role || '').toLowerCase().includes('label') && (
-                  <div className="mt-4 grid grid-cols-2 gap-2 w-full">
-                    <button
-                      onClick={() => {
-                        const targetUser = selectedUserProfile;
-                        setSelectedUserProfile(null);
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
-                      }}
-                      className="flex items-center justify-center gap-1.5 py-2 px-3 bg-orange-600/10 hover:bg-orange-600/20 border border-orange-500/30 hover:border-orange-500/60 text-orange-400 text-[10px] font-black rounded-xl uppercase tracking-wider font-mono transition-all cursor-pointer shadow-sm"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" /> Message Label
-                    </button>
-                    <button
-                      onClick={() => {
-                        setShowSubmitEpkModal?.(true);
-                      }}
-                      className="flex items-center justify-center gap-1.5 py-2 px-3 bg-emerald-600/10 hover:bg-emerald-600/20 border border-emerald-500/30 hover:border-emerald-500/60 text-emerald-400 text-[10px] font-black rounded-xl uppercase tracking-wider font-mono transition-all cursor-pointer shadow-sm"
-                    >
-                      <FileUp className="w-3.5 h-3.5" /> Submit EPK
-                    </button>
-                  </div>
-                )}
-
-                 {/* ACTIVE PIT/RITUAL PORTAL STATE OR SCROLLING BANNER */}
-                 {selectedUserProfile.isYou && isEditingBio ? (
-                   <div className="mt-3 bg-zinc-950/20 border border-zinc-900 rounded-xl p-3 relative">
-                     <div className="flex items-center justify-between mb-1.5">
-                       <label className="text-[10px] uppercase font-bold text-[#39ff14] font-mono tracking-wider flex items-center gap-1">
-                         ✍️ EDIT BIO
-                       </label>
-                       <div className="flex items-center gap-2">
-                         <span className="text-[9px] font-mono text-zinc-500 font-bold">{(profileBlurb || '').length}/500</span>
-                         <button
-                           onClick={() => {
-                             saveProfileData(true);
-                             setIsEditingBio(false);
-                             const supabase = getSupabase();
-                             if (supabase) {
-                               const targetRoleStr = (selectedUserProfile?.role || selectedUserProfile?.portalRole || selectedUserProfile?.account_type || '').toLowerCase();
-                               if (targetRoleStr.includes('creative') || selectedUserProfile?.isCreativeProfile || selectedUserProfile?.workspace_type === 'creative') {
-                                 const creativeIdToUse = (selectedUserProfile as any)?.creative_id || (userProfile as any)?.creative_id || selectedUserProfile?.id || userProfile?.id;
-                                 const validUUID = extractUUID(creativeIdToUse);
-                                 if (validUUID) {
-                                   supabase.from('creatives').update({ bio: profileBlurb, biography: profileBlurb }).or(`id.eq.${validUUID},creator_id.eq.${validUUID},user_id.eq.${validUUID}`).then();
-                                 }
-                                 setFetchedCreativeData((prev: any) => prev ? { ...prev, bio: profileBlurb, biography: profileBlurb } : { bio: profileBlurb });
-                               }
-                             }
-                           }}
-                           className="px-2 py-0.5 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 border border-[#39ff14]/40 text-[#39ff14] text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
-                         >
-                           <Check className="w-3 h-3" /> Save Bio
-                         </button>
-                       </div>
-                     </div>
-                     <textarea
-                       maxLength={500}
-                       value={profileBlurb}
-                       onChange={(e) => {
-                         const val = e.target.value.slice(0, 500);
-                         setProfileBlurb(val);
-                         setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, creative_bio: val, profileBlurb: val } : null);
-                         if (setUserProfile) {
-                           queueMicrotask(() => {
-                             setUserProfile((pPrev: any) => pPrev ? {
-                               ...pPrev,
-                               creative_bio: val,
-                               creative_metadata: {
-                                 ...(pPrev.creative_metadata || {}),
-                                 bio: val
-                               }
-                             } : null);
-                           });
-                         }
-                         try {
-                           localStorage.setItem('nexus_creative_bio', val);
-                         } catch(err){}
-                       }}
-                       onBlur={() => {
-                         saveProfileData(true);
-                         const supabase = getSupabase();
-                         if (supabase) {
-                           const targetRoleStr = (selectedUserProfile?.role || selectedUserProfile?.portalRole || selectedUserProfile?.account_type || '').toLowerCase();
-                           if (targetRoleStr.includes('creative') || selectedUserProfile?.isCreativeProfile || selectedUserProfile?.workspace_type === 'creative') {
-                             const creativeIdToUse = (selectedUserProfile as any)?.creative_id || (userProfile as any)?.creative_id || selectedUserProfile?.id || userProfile?.id;
-                             const validUUID = extractUUID(creativeIdToUse);
-                             if (validUUID) {
-                               supabase.from('creatives').update({ bio: profileBlurb, biography: profileBlurb }).or(`id.eq.${validUUID},creator_id.eq.${validUUID},user_id.eq.${validUUID}`).then();
-                             }
-                             setFetchedCreativeData((prev: any) => prev ? { ...prev, bio: profileBlurb, biography: profileBlurb } : { bio: profileBlurb });
-                           }
-                         }
-                       }}
-                       placeholder={(selectedUserProfile?.role || '').toLowerCase().includes('label') ? "We are a record label navigating the Nexus." : (selectedUserProfile?.role || '').toLowerCase().includes('creative') ? "Creative studio, visual art, merch production, and audio engineering." : "Currently navigating the Nexus."}
-                       className="w-full bg-black/60 border border-zinc-850 hover:border-[#39ff14]/30 focus:border-[#39ff14]/60 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#39ff14]/20 font-mono italic"
-                       rows={3}
-                       autoFocus
-                     />
-                   </div>
-                 ) : (
-                   <div className="mt-3 space-y-1">
-                     <div className="flex items-center justify-between px-0.5">
-                       <span className="text-[10px] font-bold text-zinc-400 font-mono tracking-wider uppercase flex items-center gap-1">
-                         📖 BIO
-                       </span>
-                       {selectedUserProfile.isYou && (
-                         <button
-                           onClick={() => setIsEditingBio(true)}
-                           title="Edit Bio"
-                           className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-300 hover:text-[#39ff14] rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
-                         >
-                           <Pencil className="w-3 h-3 text-zinc-400 group-hover:text-[#39ff14]" /> Edit Bio
-                         </button>
-                       )}
-                     </div>
-                     <div className="bg-zinc-950/40 border border-zinc-900/60 rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed italic relative">
-                       {(() => {
-                         const isOwner = Boolean(
-                           selectedUserProfile?.isYou ||
-                           effTarget?.isYou ||
-                           baseTarget?.isYou ||
-                           (userProfile?.id && (selectedUserProfile?.id === userProfile.id || effTarget?.id === userProfile.id || baseTarget?.id === userProfile.id))
-                         );
-                         if (isOwner) {
-                           const b = (effTarget?.bio || profileBlurb || (userProfile as any)?.bio || '').trim();
-                           return b ? `"${b}"` : '"Click edit to add your bio."';
-                         } else {
-                           const b = (fetchedCreativeData?.bio || fetchedCreativeData?.biography || fetchedProfileData?.bio || effTarget?.bio || baseTarget?.bio || '').trim();
-                           return b ? `"${b}"` : '"no bio written yet"';
-                         }
-                       })()}
-                     </div>
-                   </div>
-                 )}
-
-                  {/* Stats are surfaced in the machined hero ProfileStatsStrip above */}
-
-                {/* Unlimited "My Favorite Genres" Badge Section for Fan Only and Industry Pro Profiles */}
-                {(() => {
-                  const targetRoleStr = (effTarget?.portalRole || effTarget?.role || effTarget?.account_type || '').toLowerCase();
-                  const isTargetBand = !!(
-                    effTarget?.isBandProfile ||
-                    effTarget?.type === 'band' ||
-                    ((targetRoleStr.includes('artist') || targetRoleStr.includes('band')) && !effTarget?.isPersonal && effTarget?.type !== 'user' && !targetRoleStr.includes('industry') && !targetRoleStr.includes('creative') && !targetRoleStr.includes('pro'))
-                  );
-
-                  // Band profiles do NOT render 'My Favorite Genres' badge block here
-                  if (isTargetBand) return null;
-
-                  let rawList: string[] = [];
-
-                  if (effTarget?.isYou) {
-                    rawList = [
-                      ...(profileMicroGenres || []),
-                      ...(profilePrimaryGenres || []),
-                      ...(profileGenres || []),
-                      ...(userProfile?.fan_genres || []),
-                      ...(effTarget?.genres || []),
-                      ...(effTarget?.genre_tags || []),
-                      ...(effTarget?.micro_genres || []),
-                      ...(fetchedCreativeData?.micro_genres || []),
-                      ...(fetchedCreativeData?.genre_tags || []),
-                    ];
-                  }
-                  if (rawList.length === 0 && effTarget?.micro_genres && Array.isArray(effTarget.micro_genres)) {
-                    rawList = [...effTarget.micro_genres];
-                  }
-                  if (rawList.length === 0 && effTarget?.fan_genres && Array.isArray(effTarget.fan_genres)) {
-                    rawList = [...effTarget.fan_genres];
-                  }
-                  if (rawList.length === 0 && effTarget?.genres && Array.isArray(effTarget.genres)) {
-                    rawList = [...effTarget.genres];
-                  }
-                  if (rawList.length === 0 && effTarget?.genre_tags && Array.isArray(effTarget.genre_tags)) {
-                    rawList = [...effTarget.genre_tags];
-                  }
-                  if (rawList.length === 0 && effTarget?.genre) {
-                    if (typeof effTarget.genre === 'string') {
-                      rawList = effTarget.genre.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean);
-                    } else if (Array.isArray(effTarget.genre)) {
-                      rawList = effTarget.genre;
-                    }
-                  }
-                  if (rawList.length === 0 && effTarget?.profileMicroGenres && Array.isArray(effTarget.profileMicroGenres)) {
-                    rawList = [...rawList, ...effTarget.profileMicroGenres];
-                  }
-                  if (rawList.length === 0 && effTarget?.profilePrimaryGenres && Array.isArray(effTarget.profilePrimaryGenres)) {
-                    rawList = [...rawList, ...effTarget.profilePrimaryGenres];
-                  }
-
-                  const allGenres = Array.from(new Set(rawList.map(g => typeof g === 'string' ? g.trim() : '').filter(Boolean)));
-                  if (allGenres.length === 0) return null;
-
-                  const isFanOnly = (targetRoleStr.includes('fan') || targetRoleStr.includes('listener') || effTarget?.name === 'Fan Listener') && !effTarget?.isBandProfile && !isTargetBand;
-                  const isCreative = targetRoleStr.includes('creative') || effTarget?.account_type === 'creative';
-
-                  // Group genres by MASTER_GENRES taxonomy
-                  const clusterMap: Record<string, string[]> = {};
-                  const unassignedGenres: string[] = [];
-
-                  allGenres.forEach((g) => {
-                    const normalized = g.toLowerCase().replace(/[\s_-]+/g, '');
-                    let matchedCluster: string | null = null;
-
-                    for (const cluster of MASTER_GENRES) {
-                      const tagMatch = cluster.tags.some(t => {
-                        const tNorm = t.label.toLowerCase().replace(/[\s_-]+/g, '');
-                        const idNorm = t.id.toLowerCase().replace(/[\s_-]+/g, '');
-                        return normalized === tNorm || normalized === idNorm || normalized.includes(tNorm) || tNorm.includes(normalized);
-                      });
-                      if (tagMatch) {
-                        matchedCluster = cluster.name;
-                        break;
-                      }
-                    }
-
-                    if (matchedCluster) {
-                      if (!clusterMap[matchedCluster]) clusterMap[matchedCluster] = [];
-                      clusterMap[matchedCluster].push(g);
-                    } else {
-                      unassignedGenres.push(g);
-                    }
-                  });
-
-                  const clusterColorMap: Record<string, { bg: string; border: string; text: string; header: string }> = {
-                    'Extreme Metal': { bg: 'bg-red-950/40', border: 'border-red-800/40', text: 'text-red-300', header: 'text-red-400' },
-                    'Rock/Heavy Metal': { bg: 'bg-purple-950/40', border: 'border-purple-800/40', text: 'text-purple-300', header: 'text-purple-400' },
-                    'Hardcore': { bg: 'bg-amber-950/40', border: 'border-amber-800/40', text: 'text-amber-300', header: 'text-amber-400' },
-                    'Punk/Alternative': { bg: 'bg-rose-950/40', border: 'border-rose-800/40', text: 'text-rose-300', header: 'text-rose-400' },
-                    'Industrial/EDM': { bg: 'bg-cyan-950/40', border: 'border-cyan-800/40', text: 'text-cyan-300', header: 'text-cyan-400' },
-                    'Hip Hop/Rap': { bg: 'bg-emerald-950/40', border: 'border-emerald-800/40', text: 'text-emerald-300', header: 'text-emerald-400' },
-                    'Jazz': { bg: 'bg-indigo-950/40', border: 'border-indigo-800/40', text: 'text-indigo-300', header: 'text-indigo-400' },
-                  };
-
-                  return (
-                    <div className="mt-3 bg-zinc-950/80 border border-zinc-900 rounded-xl p-3">
-                      <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono mb-2 flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <Tag className={`w-3.5 h-3.5 ${isCreative ? 'text-fuchsia-400' : isFanOnly ? 'text-blue-400' : 'text-violet-400'}`} />
-                          <span>{isCreative ? "Creative Scene Specialties & Micro-Genres" : "My Genres"}</span>
-                        </span>
-                        <span className="text-[9px] text-zinc-500 font-mono font-medium">
-                          {allGenres.length} {allGenres.length === 1 ? 'Tag' : 'Tags'}
-                        </span>
-                      </div>
-
-                      <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar p-0.5">
-                        {Object.entries(clusterMap).map(([clusterName, tags], idx) => {
-                          const theme = clusterColorMap[clusterName] || { bg: 'bg-violet-950/40', border: 'border-violet-800/40', text: 'text-violet-300', header: 'text-violet-400' };
-                          return (
-                            <div key={`${clusterName}-${idx}`} className="bg-black/40 border border-zinc-900/90 rounded-lg p-2">
-                              <div className={`text-[8.5px] font-mono font-bold uppercase tracking-wider ${theme.header} mb-1.5 flex items-center gap-1`}>
-                                <span className="w-1.5 h-1.5 rounded-full bg-current opacity-80" />
-                                {clusterName}
-                              </div>
-                              <div className="flex flex-wrap gap-1">
-                                {tags.map((genre, idx) => (
-                                  <span
-                                    key={`creative-tag-${clusterName}-${genre}-${idx}`}
-                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] leading-tight font-mono font-bold tracking-tight border transition-all shadow-sm ${theme.bg} ${theme.border} ${theme.text}`}
-                                  >
-                                    #{genre}
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-
-                        {unassignedGenres.length > 0 && (
-                          <div className="bg-black/40 border border-zinc-900/90 rounded-lg p-2">
-                            <div className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5 flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
-                              Underground Micro-Genres
-                            </div>
-                            <div className="flex flex-wrap gap-1">
-                              {unassignedGenres.map((genre, idx) => (
-                                <span
-                                  key={`creative-unassigned-${genre}-${idx}`}
-                                  className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] leading-tight font-mono font-bold tracking-tight border bg-zinc-900/60 border-zinc-800 text-zinc-300"
-                                >
-                                  #{genre}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-
-
-              {/* Ever-Present Embedded Player Card */}
-              {(() => {
-                const r = (selectedUserProfile?.role || '').toLowerCase();
-                const isArtist = r.includes('artist') || r.includes('band');
-                const isLabel = r.includes('label');
-                const isPromoter = r.includes('promoter');
-                const isCreative = r.includes('creative');
-
-                let playerTitle = 'CURRENT TOP SONG / ANTHEM';
-                let badgeTheme = 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20';
-                let cardBorder = 'border-cyan-500/30 hover:border-cyan-500/60';
-                let glowEffect = 'shadow-[0_0_15px_rgba(6,182,212,0.12)]';
-
-                if (isArtist) {
-                  playerTitle = 'NEWEST VIDEO / HIGHLIGHTED TRACK';
-                  badgeTheme = 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-                  cardBorder = 'border-emerald-500/30 hover:border-emerald-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(16,185,129,0.12)]';
-                } else if (isLabel) {
-                  playerTitle = 'FEATURED RELEASE / HIGHLIGHTED VIDEO';
-                  badgeTheme = 'bg-orange-500/10 text-orange-400 border-orange-500/20';
-                  cardBorder = 'border-orange-500/30 hover:border-orange-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(249,115,22,0.12)]';
-                } else if (isCreative) {
-                  playerTitle = 'CURRENT HIGHLIGHT TRACK';
-                  badgeTheme = 'bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20';
-                  cardBorder = 'border-fuchsia-500/30 hover:border-fuchsia-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(217,70,239,0.12)]';
-                } else if (isPromoter) {
-                  playerTitle = 'FEATURED PROMO TRACK / TEASER';
-                  badgeTheme = 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20';
-                  cardBorder = 'border-yellow-500/30 hover:border-yellow-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(234,179,8,0.12)]';
-                }
-
-                const isBandTypeCard = selectedUserProfile?.isBandProfile || effTarget?.isBandProfile || effTarget?.type === 'band' || isArtistOrBand;
-
-                const songUrl = isBandTypeCard
-                  ? (effTarget?.featured_youtube_url || effTarget?.streaming_url || effTarget?.top_song_url || '')
-                  : (effTarget?.top_song_url || (effTarget?.isYou ? ((selectedUserProfile as any)?.top_song_url || (userProfile as any)?.top_song_url || '') : ''));
-                const embedUrl = getEmbedUrl(songUrl);
-                
-                let songTitle = '';
-                if (effTarget?.top_song_artist && effTarget?.top_song_title) {
-                  songTitle = `${effTarget.top_song_artist} - ${effTarget.top_song_title}`;
-                } else if (effTarget?.top_song_title) {
-                  songTitle = effTarget.top_song_title;
-                } else if (effTarget?.favoriteSong && effTarget.favoriteSong !== 'None Selected') {
-                  songTitle = effTarget.favoriteSong;
-                } else if (isBandTypeCard) {
-                  songTitle = effTarget?.name ? `${effTarget.name} - Featured Track` : 'Featured Release Video';
-                } else if ((selectedUserProfile?.isYou || effTarget?.isYou) && profileTopSongArtist && profileTopSongTitle) {
-                  songTitle = `${profileTopSongArtist} - ${profileTopSongTitle}`;
-                } else {
-                  songTitle = '';
-                }
-
-                return (
-                  <div className="mt-4 mb-2 flex flex-col relative transition-all">
-                    <ProfileAnthemHeader
-                      theme={cardTheme}
-                      label={playerTitle}
-                      trackTitle={songTitle || undefined}
-                      songUrl={songUrl || undefined}
-                      isActive={Boolean(embedUrl || songUrl)}
-                    />
-
-                    {((songUrl && songUrl.includes('bandcamp.com')) || (embedUrl && embedUrl.includes('bandcamp.com'))) ? (
-                      <div className="w-full my-1 max-w-full overflow-hidden">
-                        <BandcampEmbedCard
-                          embedUrl={embedUrl || songUrl}
-                          pageUrl={songUrl}
-                          trackTitle={songTitle}
-                          artist={effTarget?.top_song_artist || effTarget?.name || selectedUserProfile?.name}
-                          compact={true}
-                          variant="profile"
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-full flex justify-center items-center my-1">
-                        <CrtTvFrame>
-                          <div className="w-full bg-black h-full overflow-hidden">
-                            {embedUrl ? (
-                              embedUrl.includes('spotify.com') ? (
-                                <iframe
-                                  src={embedUrl}
-                                  width="100%"
-                                  height="100%"
-                                  frameBorder="0"
-                                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                                  loading="lazy"
-                                  className="w-full h-full"
-                                />
-                              ) : embedUrl.includes('soundcloud.com') ? (
-                                <iframe
-                                  width="100%"
-                                  height="100%"
-                                  scrolling="no"
-                                  frameBorder="no"
-                                  allow="autoplay"
-                                  src={embedUrl}
-                                  className="w-full h-full"
-                                />
-                              ) : (
-                                <iframe
-                                  src={embedUrl}
-                                  width="100%"
-                                  height="100%"
-                                  frameBorder="0"
-                                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                                  allowFullScreen
-                                  className="w-full h-full"
-                                />
-                              )
-                            ) : (
-                              <div className="flex items-center gap-3 p-2 h-full bg-zinc-950/80">
-                                <Disc className="w-8 h-8 text-emerald-400 animate-spin-slow shrink-0" />
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-[9px] font-mono uppercase text-zinc-500 tracking-wider">AUDIO MATRIX READY</div>
-                                  <div className="text-xs font-bold text-white truncate">{songTitle || ((selectedUserProfile?.isYou || effTarget?.isYou) ? (isCreative ? "No Highlight Track Selected (Click Edit Track to add your showcase song)" : "No Anthem Selected (Click Edit Anthem to add your top song)") : (isCreative ? "No Highlight Track Selected" : "No Anthem Selected"))}</div>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </CrtTvFrame>
-                      </div>
-                    )}
-
-                    {songTitle && (
-                      <div className="w-full overflow-hidden bg-zinc-950/60 border border-zinc-900/80 rounded px-2 py-1 mb-1">
-                        <MarqueeText
-                          text={`CURRENT TRACK: ${songTitle}`}
-                          className="text-[9.5px] font-mono text-zinc-300 font-bold uppercase tracking-wide"
-                        />
-                      </div>
-                    )}
-
-                    {selectedUserProfile.isYou && (
-                      <div className="mt-2 pt-2 border-t border-zinc-900/80 text-left relative">
-                        {!isEditingTopSong ? (
-                          <div className="flex justify-end">
-                            <button
-                              onClick={() => setIsEditingTopSong(true)}
-                              className="px-2 py-1 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-400 hover:text-[#39ff14] rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-widest"
-                              title={isCreative ? "Edit Highlight Track" : "Edit Anthem"}
-                            >
-                              <Pencil className="w-3 h-3" /> {isCreative ? "Edit Highlight Track" : isArtist ? "Edit Newest Track" : "Edit Anthem"}
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-center mb-1">
-                              <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-widest">
-                                {isCreative ? "Update Highlight Track / Media" : "Update Anthem Matrix"}
-                              </span>
-                              <button
-                                onClick={() => {
-                                  saveProfileData(true);
-                                  setIsEditingTopSong(false);
-                                  const supabase = getSupabase();
-                                  if (supabase && isCreative) {
-                                    const creativeIdToUse = (selectedUserProfile as any)?.creative_id || (userProfile as any)?.creative_id || selectedUserProfile?.id || userProfile?.id;
-                                    const validUUID = extractUUID(creativeIdToUse);
-                                    const songUrlVal = effTarget?.top_song_url || effTarget?.featured_youtube_url || (selectedUserProfile as any)?.top_song_url || '';
-                                    if (validUUID) {
-                                      supabase.from('creatives').update({
-                                        top_song_title: profileTopSongTitle,
-                                        top_song_artist: profileTopSongArtist,
-                                        top_song_url: songUrlVal,
-                                        highlight_track_title: profileTopSongTitle,
-                                        highlight_track_artist: profileTopSongArtist,
-                                        highlight_track_url: songUrlVal,
-                                        featured_youtube_url: songUrlVal
-                                      }).or(`id.eq.${validUUID},creator_id.eq.${validUUID},user_id.eq.${validUUID}`).then();
-                                    }
-                                    setFetchedCreativeData((prev: any) => prev ? {
-                                      ...prev,
-                                      top_song_title: profileTopSongTitle,
-                                      top_song_artist: profileTopSongArtist,
-                                      top_song_url: songUrlVal,
-                                      highlight_track_title: profileTopSongTitle,
-                                      highlight_track_artist: profileTopSongArtist,
-                                      highlight_track_url: songUrlVal
-                                    } : null);
-                                  }
-                                }}
-                                className="px-2 py-0.5 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 border border-[#39ff14]/40 text-[#39ff14] text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer"
-                              >
-                                <Check className="w-3 h-3" /> Save {isCreative ? "Track" : "Anthem"}
-                              </button>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <div>
-                            <div className="text-[9px] text-zinc-500 font-mono uppercase tracking-widest mb-1">
-                              {isCreative ? "🎸 Artist / Band / Creator" : "🎸 Band / Artist Name"}
+                            <div className="text-[9px] text-zinc-400 font-mono uppercase tracking-widest mb-1">
+                              Artist / Band / Creator
                             </div>
                             <input
                               type="text"
-                              value={profileTopSongArtist}
-                              onChange={(e) => {
-                                const artist = e.target.value;
-                                if (setProfileTopSongArtist) setProfileTopSongArtist(artist);
-                                const fullTitle = artist && profileTopSongTitle ? `${artist} - ${profileTopSongTitle}` : (artist || profileTopSongTitle || 'None Selected');
-                                setProfileFavoriteSong(fullTitle);
-                                setSelectedUserProfile((prev: any) => prev ? { ...prev, favoriteSong: fullTitle, top_song_artist: artist, top_song_title: profileTopSongTitle || fullTitle, highlight_track_artist: artist } : null);
-                                if (!isBandTypeCard && setUserProfile) { 
-                                  queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, favoriteSong: fullTitle, top_song_artist: artist, top_song_title: profileTopSongTitle || fullTitle, highlight_track_artist: artist } : null); }); 
-                                }
-                                try {
-                                  if (!isBandTypeCard) localStorage.setItem('nexus_favorite_song', fullTitle);
-                                } catch(err){}
-                              }}
-                              onBlur={() => {
-                                saveProfileData(true);
-                                const supabase = getSupabase();
-                                if (supabase && isCreative) {
-                                  const creativeIdToUse = (selectedUserProfile as any)?.creative_id || (userProfile as any)?.creative_id || selectedUserProfile?.id || userProfile?.id;
-                                  const validUUID = extractUUID(creativeIdToUse);
-                                  if (validUUID) {
-                                    supabase.from('creatives').update({
-                                      top_song_artist: profileTopSongArtist,
-                                      highlight_track_artist: profileTopSongArtist
-                                    }).or(`id.eq.${validUUID},creator_id.eq.${validUUID},user_id.eq.${validUUID}`).then();
-                                  }
-                                }
-                              }}
-                              placeholder={isCreative ? "e.g. Gorgasm" : "e.g. Dying Fetus"}
-                              className="w-full bg-black/80 border border-zinc-800 focus:border-emerald-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
+                              value={creativeAnthem.artist}
+                              onChange={(e) =>
+                                setCreativeAnthem((prev) => ({
+                                  ...prev,
+                                  artist: e.target.value,
+                                }))
+                              }
+                              placeholder="Artist or band name"
+                              className="w-full bg-[#090a0f] border border-zinc-800 focus:border-pink-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
                             />
                           </div>
 
                           <div>
-                            <div className="text-[9px] text-zinc-500 font-mono uppercase tracking-widest mb-1">
-                              {isCreative ? "🎵 Highlight Track Title" : "🎵 Song / Track Name"}
+                            <div className="text-[9px] text-zinc-400 font-mono uppercase tracking-widest mb-1">
+                              Highlight Track Title
                             </div>
                             <input
                               type="text"
-                              value={profileTopSongTitle}
-                              onChange={(e) => {
-                                const title = e.target.value;
-                                if (setProfileTopSongTitle) setProfileTopSongTitle(title);
-                                const fullTitle = profileTopSongArtist && title ? `${profileTopSongArtist} - ${title}` : (profileTopSongArtist || title || 'None Selected');
-                                setProfileFavoriteSong(fullTitle);
-                                setSelectedUserProfile((prev: any) => prev ? { ...prev, favoriteSong: fullTitle, top_song_artist: profileTopSongArtist, top_song_title: title, highlight_track_title: title } : null);
-                                if (!isBandTypeCard && setUserProfile) { 
-                                  queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, favoriteSong: fullTitle, top_song_artist: profileTopSongArtist, top_song_title: title, highlight_track_title: title } : null); }); 
-                                }
-                                try {
-                                  if (!isBandTypeCard) localStorage.setItem('nexus_favorite_song', fullTitle);
-                                } catch(err){}
-                              }}
-                              onBlur={() => {
-                                saveProfileData(true);
-                                const supabase = getSupabase();
-                                if (supabase && isCreative) {
-                                  const creativeIdToUse = (selectedUserProfile as any)?.creative_id || (userProfile as any)?.creative_id || selectedUserProfile?.id || userProfile?.id;
-                                  const validUUID = extractUUID(creativeIdToUse);
-                                  if (validUUID) {
-                                    supabase.from('creatives').update({
-                                      top_song_title: profileTopSongTitle,
-                                      highlight_track_title: profileTopSongTitle
-                                    }).or(`id.eq.${validUUID},creator_id.eq.${validUUID},user_id.eq.${validUUID}`).then();
-                                  }
-                                }
-                              }}
-                              placeholder={isCreative ? "e.g. Bleeding Profusely" : "e.g. Liege of Inveracity"}
-                              className="w-full bg-black/80 border border-zinc-800 focus:border-emerald-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
+                              value={creativeAnthem.title}
+                              onChange={(e) =>
+                                setCreativeAnthem((prev) => ({
+                                  ...prev,
+                                  title: e.target.value,
+                                }))
+                              }
+                              placeholder="Track or reel title"
+                              className="w-full bg-[#090a0f] border border-zinc-800 focus:border-pink-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
                             />
                           </div>
                         </div>
 
                         <div>
-                          <div className="text-[9px] text-zinc-500 font-mono uppercase tracking-widest mb-1">
-                            🔗 Media Embed URL (YouTube / Spotify / SoundCloud)
+                          <div className="text-[9px] text-zinc-400 font-mono uppercase tracking-widest mb-1">
+                            Media Embed URL (YouTube / Spotify / SoundCloud / Bandcamp)
                           </div>
                           <input
                             type="text"
-                            value={effTarget?.top_song_url || effTarget?.featured_youtube_url || (selectedUserProfile as any)?.top_song_url || ''}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setSelectedUserProfile((prev: any) => prev ? { ...prev, top_song_url: val, featured_youtube_url: isBandTypeCard ? val : prev?.featured_youtube_url, highlight_track_url: val } : null);
-                              if (isBandTypeCard) {
-                                if (setFetchedBandData) setFetchedBandData((prev: any) => ({ ...prev, featured_youtube_url: val, top_song_url: val }));
-                              } else {
-                                if (setProfileTopSongUrl) setProfileTopSongUrl(val);
-                                if (setUserProfile) { 
-                                  queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, top_song_url: val, highlight_track_url: val } : null); }); 
-                                }
-                              }
-                            }}
-                            onBlur={() => {
-                              saveProfileData(true);
-                              const supabase = getSupabase();
-                              if (supabase && isCreative) {
-                                const creativeIdToUse = (selectedUserProfile as any)?.creative_id || (userProfile as any)?.creative_id || selectedUserProfile?.id || userProfile?.id;
-                                const validUUID = extractUUID(creativeIdToUse);
-                                const songUrlVal = effTarget?.top_song_url || effTarget?.featured_youtube_url || (selectedUserProfile as any)?.top_song_url || '';
-                                if (validUUID) {
-                                  supabase.from('creatives').update({
-                                    top_song_url: songUrlVal,
-                                    highlight_track_url: songUrlVal,
-                                    featured_youtube_url: songUrlVal
-                                  }).or(`id.eq.${validUUID},creator_id.eq.${validUUID},user_id.eq.${validUUID}`).then();
-                                }
-                              }
-                            }}
+                            value={creativeAnthem.url}
+                            onChange={(e) =>
+                              setCreativeAnthem((prev) => ({
+                                ...prev,
+                                url: e.target.value,
+                              }))
+                            }
                             placeholder="https://www.youtube.com/watch?v=... or Spotify / SoundCloud link"
-                            className="w-full bg-black/80 border border-zinc-800 focus:border-emerald-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
+                            className="w-full bg-[#090a0f] border border-zinc-800 focus:border-pink-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
                           />
                         </div>
                       </div>
-                        )}
-                      </div>
                     )}
                   </div>
-                );
-              })()}
+                )}
+              </div>
 
-              {/* Label specific: Upcoming Tours/Shows */}
-              {(selectedUserProfile?.role || '').toLowerCase().includes('label') && (
-                <div className="mt-4">
-                  <h3 className="text-[10px] font-black uppercase tracking-widest text-zinc-500 font-mono mb-2 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-orange-400" /> Upcoming Roster Tours
-                  </h3>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">European Annihilation Tour</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Devourment, Gorgasm & Putrid Pile</p>
-                      </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">AUG 2026</span>
+              {/* Commission & Booking Availability Card */}
+              <div className="mt-3.5 bg-[#090a0f] border border-pink-500/25 rounded-2xl p-4 shadow-xl relative overflow-hidden">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`p-2 rounded-xl border shrink-0 ${
+                        isWaitlistFull
+                          ? 'bg-amber-950/50 border-amber-500/35 text-amber-400'
+                          : 'bg-pink-950/55 border-pink-500/35 text-pink-400'
+                      }`}
+                    >
+                      <Clock className="w-4 h-4" />
                     </div>
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">East Coast Deathfest Showcase</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Putrid Pile, Cephalotripsy & Lust of Decay</p>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-white font-mono">
+                          Commission &amp; Booking
+                        </h3>
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-mono font-black uppercase border ${
+                            isWaitlistFull
+                              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                              : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full inline-block ${
+                              isWaitlistFull ? 'bg-amber-400' : 'bg-emerald-400'
+                            }`}
+                          />
+                          {isWaitlistFull
+                            ? `WAITLIST • EST. ${turnaroundEst}`
+                            : `${openSlots}/${maxSlots} OPEN • ${turnaroundEst}`}
+                        </span>
                       </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">SEP 2026</span>
+                      <p className="text-[11px] text-zinc-400 font-sans mt-0.5">
+                        {isWaitlistFull
+                          ? `All ${maxSlots} active studio slots are booked. Submit an inquiry for the priority waitlist.`
+                          : `Live capacity: ${activeCount} active project${
+                              activeCount === 1 ? '' : 's'
+                            } • Est. turnaround ${turnaroundEst}.`}
+                      </p>
                     </div>
-                    <div className="flex items-center justify-between bg-zinc-950/60 border border-zinc-900 rounded-lg p-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-white">Asian Sickness Campaign</p>
-                        <p className="text-[10px] text-zinc-500 font-mono uppercase mt-0.5">feat. Devourment & Virulent Excision</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenCustomCommissionModal}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white rounded-xl text-xs font-black font-mono uppercase tracking-wider shadow-[0_0_18px_rgba(236,72,153,0.35)] transition-all cursor-pointer shrink-0"
+                  >
+                    <Zap className="w-3.5 h-3.5 fill-current" />
+                    {isWaitlistFull ? 'Join Waitlist' : 'Request Quote'}
+                  </button>
+                </div>
+
+                {/* Compact Active Service Packages Preview */}
+                {activePackages.length > 0 && (
+                  <div className="mt-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9.5px] font-mono font-black uppercase tracking-wider text-pink-300 flex items-center gap-1.5">
+                        <Package className="w-3 h-3 text-pink-400" />
+                        Fixed-Scope Packages
+                      </span>
+                      <span className="text-[9px] font-mono text-zinc-500 tabular-nums">
+                        {activePackages.length} active
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {activePackages.slice(0, 3).map((pkg: any) => {
+                        const pkgCurrency = normalizeCurrencyCode(
+                          pkg?.currency || profileCurrency,
+                          profileCurrency
+                        );
+                        const pkgPrice = formatMinorCurrency(
+                          Number(pkg?.price_cents || 0),
+                          pkgCurrency
+                        );
+                        const days = Number(pkg?.turnaround_days || 0);
+                        return (
+                          <button
+                            key={pkg.id}
+                            type="button"
+                            onClick={() => handleOpenPackageBooking(pkg)}
+                            className="w-full text-left px-3 py-2 rounded-xl bg-[#0e1017] hover:bg-pink-950/20 border border-zinc-800/90 hover:border-pink-500/40 transition-all flex items-center justify-between gap-2.5 group cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11.5px] font-bold text-white group-hover:text-pink-200 truncate">
+                                {pkg.title}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[9.5px] font-mono text-zinc-400 mt-0.5">
+                                <span>{days > 0 ? `${days}d turnaround` : turnaroundEst}</span>
+                                {pkg.category && (
+                                  <>
+                                    <span className="text-zinc-600">·</span>
+                                    <span className="truncate">{pkg.category}</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-xs font-black font-mono text-pink-300 tabular-nums">
+                                {pkgPrice}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-pink-500/15 border border-pink-500/35 text-[9px] font-mono font-black uppercase text-pink-200 group-hover:bg-pink-500 group-hover:text-white transition-colors">
+                                Book
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Compact Deliverables & Escrow Strip */}
+                <div className="mt-3 pt-2.5 border-t border-zinc-800/70 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[10px] font-mono">
+                  <span className="text-zinc-400 flex items-center gap-1.5">
+                    <Layers className="w-3 h-3 text-pink-400 shrink-0" />
+                    <span>Print / Master Ready · {turnaroundEst}</span>
+                  </span>
+                  <span className="text-emerald-400 font-bold flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3 shrink-0" /> Escrow Protected
+                  </span>
+                </div>
+              </div>
+
+              {/* Verified Client Endorsements Summary (omitted when empty so profile tabs sit higher on mobile) */}
+              {publicReviewsList.length > 0 && currentTestimonial && (
+                <div className="mt-3 bg-[#090a0f] border border-zinc-800/90 rounded-2xl p-3.5 shadow-xl relative overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-800/80">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="p-1.5 bg-pink-950/50 border border-pink-500/30 rounded-lg text-pink-400 shrink-0">
+                        <Quote className="w-3.5 h-3.5" />
                       </div>
-                      <span className="text-[10px] text-orange-400 font-bold bg-orange-950/30 px-2 py-1 rounded">OCT 2026</span>
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <h3 className="text-[11px] font-black uppercase tracking-wider text-white font-mono truncate">
+                          Client Endorsements
+                        </h3>
+                        {averageRating && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase bg-pink-500/10 border border-pink-500/30 text-pink-300 tabular-nums">
+                            ★ {averageRating} ({publicReviewsList.length})
+                          </span>
+                        )}
+                      </div>
                     </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {publicReviewsList.length > 1 && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTestimonialIndex(
+                                (prev) =>
+                                  (prev - 1 + publicReviewsList.length) % publicReviewsList.length
+                              )
+                            }
+                            className="p-1 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                            title="Previous Endorsement"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-[9.5px] font-mono font-bold text-zinc-400 px-0.5 tabular-nums">
+                            {(testimonialIndex % publicReviewsList.length) + 1}/
+                            {publicReviewsList.length}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTestimonialIndex((prev) => (prev + 1) % publicReviewsList.length)
+                            }
+                            className="p-1 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                            title="Next Endorsement"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setProfileActiveTab('reviews')}
+                        className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-pink-400 hover:text-pink-300 flex items-center gap-0.5 cursor-pointer transition-colors"
+                      >
+                        All <ArrowUpRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 bg-zinc-950/90 border border-zinc-800/80 rounded-xl p-3">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-full bg-pink-950/80 border border-pink-500/40 text-pink-200 flex items-center justify-center text-[10px] font-black font-mono shrink-0">
+                          {currentTestimonial.author
+                            ? currentTestimonial.author.charAt(0).toUpperCase()
+                            : 'C'}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-white truncate">
+                            {currentTestimonial.author}
+                            {currentTestimonial.group && (
+                              <span className="text-[10px] text-zinc-400 font-normal">
+                                {' '}
+                                • {currentTestimonial.group}
+                              </span>
+                            )}
+                          </h4>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 text-pink-400 shrink-0">
+                        {Array.from({ length: currentTestimonial.rating || 5 }).map((_, i) => (
+                          <Star
+                            key={`testim-star-${currentTestimonial.id || 'cur'}-${i}`}
+                            className="w-3 h-3 fill-pink-400"
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-zinc-300 font-sans italic leading-relaxed pl-2 border-l-2 border-pink-500/50 line-clamp-2">
+                      "{currentTestimonial.text}"
+                    </p>
                   </div>
                 </div>
               )}
 
-              {/* 1. Creative Specific: Commission & Booking Availability Radar */}
-              {(() => {
-                const r = (effTarget?.portalRole || effTarget?.role || effTarget?.account_type || selectedUserProfile?.role || selectedUserProfile?.portalRole || '').toLowerCase();
-                const isCreative = r.includes('creative') || effTarget?.isCreative || selectedUserProfile?.isCreative || effTarget?.isCreativeProfile || selectedUserProfile?.isCreativeProfile;
-                if (!isCreative) return null;
+              {/* Full-Bleed Creative Profile Tabs */}
+              <div className="mt-4 -mx-5">
+                <ProfileTabBar
+                  theme={cardTheme}
+                  fullBleed
+                  tabs={creativeTabs}
+                  activeTab={activeCreativeTab}
+                  onSelectTab={setProfileActiveTab}
+                  layoutGroupId="creative-profile-tabs"
+                />
 
-                const meta = effTarget?.creative_metadata || selectedUserProfile?.creative_metadata || {};
-                const maxSlotsRaw = Number(
-                  fetchedCreativeData?.max_active_slots ??
-                  meta?.max_active_slots ??
-                  effTarget?.max_active_slots ??
-                  3
-                );
-                const maxSlots = Number.isFinite(maxSlotsRaw) && maxSlotsRaw > 0 ? Math.min(20, Math.round(maxSlotsRaw)) : 3;
-                const activeCountRaw = Number(
-                  meta?.active_accepted_count ??
-                  effTarget?.active_accepted_count ??
-                  0
-                );
-                const activeCount = Number.isFinite(activeCountRaw) && activeCountRaw >= 0 ? activeCountRaw : 0;
-                const openSlots = Math.max(0, maxSlots - activeCount);
-                const isWaitlistFull = openSlots <= 0;
-                const turnaroundEst =
-                  fetchedCreativeData?.turnaround_estimate ||
-                  meta?.turnaround_estimate ||
-                  effTarget?.turnaround_estimate ||
-                  '3–7 Days';
-
-                return (
-                  <div className="mt-5 bg-gradient-to-b from-zinc-900/90 to-zinc-950/90 border border-fuchsia-500/25 rounded-2xl p-4 sm:p-5 shadow-xl relative overflow-hidden backdrop-blur-md">
-                    {/* Background Accent */}
-                    <div className="absolute -top-16 -right-16 w-36 h-36 bg-fuchsia-500/10 rounded-full blur-3xl pointer-events-none" />
-                    <div className="absolute -bottom-16 -left-16 w-36 h-36 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
-
-                    {/* Header with Live Slot Capacity Beacon & Quick CTA */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-zinc-800/80">
-                      <div className="flex items-center gap-2.5">
-                        <div className={`p-2 rounded-xl shadow-inner border ${isWaitlistFull ? 'bg-amber-950/60 border-amber-500/35 text-amber-400' : 'bg-fuchsia-950/60 border-fuchsia-500/35 text-fuchsia-400'}`}>
-                          <Clock className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-xs font-black uppercase tracking-wider text-white font-mono flex items-center gap-1.5">
-                              Commission &amp; Booking Availability
-                            </h3>
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase border ${
-                              isWaitlistFull
-                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                                : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
-                            }`}>
-                              <span className={`w-1.5 h-1.5 rounded-full inline-block ${isWaitlistFull ? 'bg-amber-400' : 'bg-emerald-400 animate-ping'}`} />
-                              {isWaitlistFull
-                                ? `WAITLIST / FULL • EST. ${turnaroundEst}`
-                                : `${openSlots} / ${maxSlots} SLOTS OPEN • EST. ${turnaroundEst}`}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-zinc-400 font-sans mt-0.5">
-                            {isWaitlistFull
-                              ? `All ${maxSlots} active studio slots are currently booked. Submit an inquiry to join the priority waitlist.`
-                              : `Live capacity: ${activeCount} active project${activeCount === 1 ? '' : 's'} • Est. turnaround ${turnaroundEst}.`}
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => setShowCommissionModal(true)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-fuchsia-600 hover:bg-fuchsia-500 text-white rounded-xl text-xs font-black font-mono uppercase tracking-wider shadow-lg shadow-fuchsia-950/50 transition-all cursor-pointer shrink-0"
-                      >
-                        <Zap className="w-3.5 h-3.5 fill-current" />
-                        {isWaitlistFull ? 'Join Waitlist' : 'Request Quote'}
-                      </button>
-                    </div>
-
-                    {/* 3-Column Turnaround & Specs Grid */}
-                    <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
-                      {/* Col 1: Turnaround Times */}
-                      <div className="bg-zinc-950/70 border border-zinc-800/70 rounded-xl p-3 flex flex-col justify-between">
-                        <div className="flex items-center justify-between border-b border-zinc-800/60 pb-2 mb-2">
-                          <span className="text-[10px] font-mono font-black uppercase tracking-wider text-zinc-400 flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-emerald-400" /> Turnaround Matrix
-                          </span>
-                          <span className="text-[9px] font-mono text-emerald-400 font-bold bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-800/30">
-                            Q3 / Q4 2026
-                          </span>
-                        </div>
-                        <div className="space-y-2 text-[11px]">
-                          <div className="flex items-center justify-between text-zinc-300">
-                            <span className="text-zinc-400 font-mono text-[10px]">Album Art & Gatefold</span>
-                            <span className="font-mono font-bold text-white">7–10 Days</span>
-                          </div>
-                          <div className="flex items-center justify-between text-zinc-300">
-                            <span className="text-zinc-400 font-mono text-[10px]">Merch Screenprints</span>
-                            <span className="font-mono font-bold text-white">3–5 Days</span>
-                          </div>
-                          <div className="flex items-center justify-between text-zinc-300">
-                            <span className="text-zinc-400 font-mono text-[10px]">Band Logo & Vector</span>
-                            <span className="font-mono font-bold text-white">48 Hours</span>
-                          </div>
-                          <div className="flex items-center justify-between text-zinc-300">
-                            <span className="text-zinc-400 font-mono text-[10px]">Live Pit Photo Stills</span>
-                            <span className="font-mono font-bold text-emerald-400">24h Express</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Col 2: Deliverable Tech Specs */}
-                      <div className="bg-zinc-950/70 border border-zinc-800/70 rounded-xl p-3 flex flex-col justify-between">
-                        <div className="flex items-center justify-between border-b border-zinc-800/60 pb-2 mb-2">
-                          <span className="text-[10px] font-mono font-black uppercase tracking-wider text-zinc-400 flex items-center gap-1">
-                            <Layers className="w-3 h-3 text-purple-400" /> Master Deliverables
-                          </span>
-                          <span className="text-[9px] font-mono text-purple-400 font-bold bg-purple-950/40 px-1.5 py-0.5 rounded border border-purple-800/30">
-                            Industry Ready
-                          </span>
-                        </div>
-                        <div className="space-y-1.5 text-[11px] text-zinc-300 font-sans">
-                          <div className="flex items-center gap-1.5">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span>300+ DPI CMYK / Pantone mechanicals</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span>Layered PSD, Illustrator AI & SVG vectors</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span>Spotify Canvas 9:16 motion visuals</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span>Full commercial exploitation license</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Col 3: Commercial Terms & Policies */}
-                      <div className="bg-zinc-950/70 border border-zinc-800/70 rounded-xl p-3 flex flex-col justify-between">
-                        <div className="flex items-center justify-between border-b border-zinc-800/60 pb-2 mb-2">
-                          <span className="text-[10px] font-mono font-black uppercase tracking-wider text-zinc-400 flex items-center gap-1">
-                            <ShieldCheck className="w-3 h-3 text-cyan-400" /> Client Terms
-                          </span>
-                          <span className="text-[9px] font-mono text-cyan-400 font-bold bg-cyan-950/40 px-1.5 py-0.5 rounded border border-cyan-800/30">
-                            Verified
-                          </span>
-                        </div>
-                        <div className="space-y-2 text-[11px] text-zinc-300">
-                          <div className="flex items-center justify-between">
-                            <span className="text-zinc-400 font-mono text-[10px]">Payment Schedule</span>
-                            <span className="font-mono text-zinc-200">50% Deposit / 50% Final</span>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-zinc-400 font-mono text-[10px]">Included Revisions</span>
-                            <span className="font-mono text-zinc-200">2 Milestone Rounds</span>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-zinc-400 font-mono text-[10px]">Rush Fee (48h)</span>
-                            <span className="font-mono text-amber-400">+25% Baseline</span>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-zinc-400 font-mono text-[10px]">Contracts</span>
-                            <span className="font-mono text-emerald-400">NDA & Work-For-Hire</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* 2. Creative Specific: Verified Endorsements & Testimonials */}
-              {(() => {
-                const r = (effTarget?.portalRole || effTarget?.role || effTarget?.account_type || selectedUserProfile?.role || selectedUserProfile?.portalRole || '').toLowerCase();
-                const isCreative = r.includes('creative') || effTarget?.isCreative || selectedUserProfile?.isCreative;
-                if (!isCreative) return null;
-
-                const currentTestimonial = publicReviewsList[testimonialIndex % (publicReviewsList.length || 1)] || publicReviewsList[0];
-
-                return (
-                  <div className="mt-4 bg-gradient-to-b from-zinc-900/90 to-zinc-950/90 border border-fuchsia-500/20 rounded-2xl p-4 sm:p-5 shadow-xl relative overflow-hidden backdrop-blur-md">
-                    {/* Subtle glowing accent */}
-                    <div className="absolute -top-16 -right-16 w-36 h-36 bg-fuchsia-500/10 rounded-full blur-3xl pointer-events-none" />
-
-                    {/* Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
-                      <div className="flex items-center gap-2.5">
-                        <div className="p-2 bg-fuchsia-950/60 border border-fuchsia-500/30 rounded-xl text-fuchsia-400 shadow-inner">
-                          <Quote className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-xs font-black uppercase tracking-wider text-white font-mono flex items-center gap-1.5">
-                              Verified Client Endorsements
-                            </h3>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-black uppercase bg-fuchsia-500/10 border border-fuchsia-500/30 text-fuchsia-300">
-                              ★ 5.0 Rating ({publicReviewsList.length} Verified Reviews)
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-zinc-400 font-sans mt-0.5">
-                            Direct feedback and verified testimonials from bands, record labels, and festival promoters.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {publicReviewsList.length > 1 && (
-                          <div className="flex items-center gap-1 mr-1">
-                            <button
-                              onClick={() => setTestimonialIndex(prev => (prev - 1 + publicReviewsList.length) % publicReviewsList.length)}
-                              className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700 transition-colors cursor-pointer"
-                              title="Previous Endorsement"
-                            >
-                              <ChevronLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <span className="text-[10px] font-mono font-bold text-zinc-400 px-1.5">
-                              {(testimonialIndex % publicReviewsList.length) + 1}/{publicReviewsList.length}
-                            </span>
-                            <button
-                              onClick={() => setTestimonialIndex(prev => (prev + 1) % publicReviewsList.length)}
-                              className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700 transition-colors cursor-pointer"
-                              title="Next Endorsement"
-                            >
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
-
-                        <button
-                          onClick={() => setIsAddingPublicReview(true)}
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-fuchsia-950/70 hover:bg-fuchsia-900 border border-fuchsia-500/40 hover:border-fuchsia-400 text-fuchsia-200 rounded-xl text-xs font-mono font-black uppercase tracking-wider transition-all cursor-pointer shrink-0"
-                        >
-                          <Plus className="w-3.5 h-3.5 text-fuchsia-400" />
-                          Write Review
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Featured Testimonial Card */}
-                    {currentTestimonial ? (
-                      <div className="mt-3.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl p-4 relative">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
-                          <div className="flex items-center gap-2">
-                            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-fuchsia-600 to-purple-800 text-white flex items-center justify-center text-xs font-black font-mono">
-                              {currentTestimonial.name ? currentTestimonial.name.charAt(0).toUpperCase() : 'C'}
-                            </div>
-                            <div>
-                              <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
-                                {currentTestimonial.name}
-                                {currentTestimonial.group && (
-                                  <span className="text-[10px] text-zinc-400 font-normal">
-                                    • {currentTestimonial.group}
-                                  </span>
-                                )}
-                              </h4>
-                              <div className="flex items-center gap-1.5 mt-0.5">
-                                <span className="text-[9px] font-mono font-bold uppercase text-fuchsia-400 bg-fuchsia-950/40 px-1.5 py-0.5 rounded border border-fuchsia-800/30">
-                                  {currentTestimonial.role || 'Verified Client'}
-                                </span>
-                                <span className="text-[9px] font-mono text-zinc-500">
-                                  {currentTestimonial.date}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1 text-amber-400">
-                            {Array.from({ length: currentTestimonial.score || 5 }).map((_, i) => (
-                              <Star key={`testim-star-${currentTestimonial.author || "current"}-${i}`} className="w-3.5 h-3.5 fill-amber-400" />
-                            ))}
-                          </div>
-                        </div>
-
-                        <p className="text-xs text-zinc-300 font-sans italic leading-relaxed pl-2 border-l-2 border-fuchsia-500/50 my-2">
-                          "{currentTestimonial.text}"
-                        </p>
-
-                        {currentTestimonial.creativeResponse && (
-                          <div className="mt-2.5 pt-2 border-t border-zinc-900 pl-3 bg-zinc-900/40 rounded-lg p-2">
-                            <p className="text-[10px] font-mono font-bold text-fuchsia-400 flex items-center gap-1 mb-0.5">
-                              <CheckCircle2 className="w-3 h-3" /> Response from {effTarget?.name || selectedUserProfile?.name || 'Creative'}:
-                            </p>
-                            <p className="text-[11px] text-zinc-400 italic">
-                              "{currentTestimonial.creativeResponse}"
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="mt-3.5 text-center py-6 border border-dashed border-zinc-800 rounded-xl text-zinc-500 text-xs font-mono">
-                        No endorsements yet. Be the first band or label to leave a verified review!
-                      </div>
-                    )}
-
-                    {/* Quick View All in Reviews Tab */}
-                    <div className="mt-3 flex items-center justify-between pt-2 border-t border-zinc-800/60 text-[10px] font-mono text-zinc-400">
-                      <span>Displaying {publicReviewsList.length} client feedback endorsements</span>
-                      <button
-                        onClick={() => setProfileActiveTab('reviews')}
-                        className="text-fuchsia-400 hover:text-fuchsia-300 font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        View Full Reviews Tab <ArrowUpRight className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Full-Bleed Profile Tabs & Content Section (edge-to-edge up to card border) */}
-              <div className="mt-5 -mx-5">
-                {(() => {
-                  const r = (selectedUserProfile?.role || '').toLowerCase();
-                  const isArtist = r.includes('artist') || r.includes('band');
-                  const isLabel = r.includes('label');
-                  const isPromoter = r.includes('promoter');
-                  const isCreative = r.includes('creative');
-
-                  let tabButtons = [];
-                  if (isArtist || isLabel) {
-                    tabButtons = [
-                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'music', label: 'MUSIC', icon: <Disc className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'shop', label: 'MERCH', icon: <ShoppingCart className="w-3.5 h-3.5 shrink-0" /> }
-                    ];
-                  } else if (isPromoter) {
-                    tabButtons = [
-                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'tickets', label: 'TICKETS', icon: <Ticket className="w-3.5 h-3.5 shrink-0" /> }
-                    ];
-                  } else if (isCreative) {
-                    tabButtons = [
-                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'portfolio', label: 'PORTFOLIO', icon: <Briefcase className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'reviews', label: 'REVIEWS', icon: <Star className="w-3.5 h-3.5 shrink-0 text-fuchsia-400" /> },
-                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> }
-                    ];
-                  } else {
-                    tabButtons = [
-                      { id: 'timeline', label: 'TIMELINE', icon: <Activity className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'gallery', label: 'PHOTO PIT', icon: <Camera className="w-3.5 h-3.5 shrink-0" /> },
-                      { id: 'collection', label: 'MY COLLECTIONS', icon: <ShoppingBag className="w-3.5 h-3.5 shrink-0" /> }
-                    ];
-                  }
-
-                  return (
-                    <ProfileTabBar
-                      theme={cardTheme}
-                      fullBleed
-                      tabs={tabButtons}
-                      activeTab={profileActiveTab}
-                      onSelectTab={setProfileActiveTab}
-                      layoutGroupId="creative-profile-tabs"
-                    />
-                  );
-                })()}
-
-                {/* Profile Tabs Content */}
-                <div className="mt-3 px-1.5 sm:px-2 min-h-[200px]">
-                {profileActiveTab === 'portfolio' && (() => {
-                  const todayIso = new Date().toISOString().slice(0, 10);
-                  const rawGallery = Array.isArray(fetchedCreativeData?.gallery_items)
-                    ? fetchedCreativeData.gallery_items
-                    : Array.isArray(effTarget?.creative_metadata?.gallery_items)
-                    ? effTarget.creative_metadata.gallery_items
-                    : Array.isArray(selectedUserProfile?.creative_metadata?.gallery_items)
-                    ? selectedUserProfile.creative_metadata.gallery_items
-                    : [];
-                  const rawPortfolio = Array.isArray(fetchedCreativeData?.portfolio_items)
-                    ? fetchedCreativeData.portfolio_items
-                    : Array.isArray(effTarget?.creative_metadata?.portfolio_items)
-                    ? effTarget.creative_metadata.portfolio_items
-                    : Array.isArray(selectedUserProfile?.creative_metadata?.portfolio_items)
-                    ? selectedUserProfile.creative_metadata.portfolio_items
-                    : [];
-
-                  // Strictly hide any portfolio item with a future embargo_until date on the public ProfileCard
-                  const publicGallery = rawGallery.filter((item: any) => {
-                    const emb = item?.embargo_until ? String(item.embargo_until).trim().slice(0, 10) : '';
-                    return !emb || emb <= todayIso;
-                  });
-                  const publicPortfolio = rawPortfolio.filter((item: any) => {
-                    const emb = item?.embargo_until ? String(item.embargo_until).trim().slice(0, 10) : '';
-                    return !emb || emb <= todayIso;
-                  });
-
-                  const combinedPublicItems = [
-                    ...publicGallery.map((g: any) => ({
-                      id: g.id || g.title,
-                      title: g.title || 'Verified Showcase Piece',
-                      client: g.client || g.subtitle || 'Verified Client',
-                      category: g.genre || g.category || 'Verified Showcase',
-                      year: g.year || String(new Date().getFullYear()),
-                      status: g.verified_order_id ? 'Verified Order' : 'Verified Showcase',
-                      image: g.imageUrl || g.image_url || '',
-                      link: g.externalUrl || g.imageUrl || '',
-                      desc: g.subtitle || g.description || 'Verified studio work published from Creative Workspace.',
-                    })),
-                    ...publicPortfolio.map((p: any) => ({
-                      id: p.id || p.title,
-                      title: p.title || 'Completed Project',
-                      client: p.client || 'Verified Client',
-                      category: 'Verified Project Link',
-                      year: p.year || String(new Date().getFullYear()),
-                      status: p.completed ? 'Verified & Delivered' : 'Active Showcase',
-                      image: p.imageUrl || '',
-                      link: p.link || '',
-                      desc: p.link ? `External portfolio case study: ${p.link}` : 'Verified completed client project.',
-                    })),
-                  ];
-
-                  return (
+                <div className="mt-3 px-4 sm:px-5 min-h-[200px]">
+                  {activeCreativeTab === 'portfolio' && (
                     <div className="space-y-4 text-left">
-                      <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
-                        <div>
-                          <h3 className="text-xs font-mono font-black uppercase text-fuchsia-400 tracking-wider flex items-center gap-2">
-                            <Briefcase className="w-4 h-4 text-fuchsia-500" /> Client Portfolio Showcase
+                      <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2 gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-xs font-mono font-black uppercase text-pink-400 tracking-wider flex items-center gap-2">
+                            <Briefcase className="w-4 h-4 text-pink-500 shrink-0" /> Client
+                            Portfolio Showcase
                           </h3>
                           <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
-                            Verified &amp; publicly cleared client projects for artists, labels, and venues.
+                            Publicly cleared client works for artists, labels, and promoters.
                           </p>
                         </div>
-                        <span className="px-2 py-0.5 bg-zinc-950 border border-zinc-800 text-zinc-400 rounded text-[9px] font-mono uppercase">
-                          {combinedPublicItems.length} Public {combinedPublicItems.length === 1 ? 'Work' : 'Works'}
+                        <span className="px-2 py-0.5 bg-zinc-950 border border-zinc-800 text-zinc-400 rounded text-[9px] font-mono uppercase shrink-0 tabular-nums">
+                          {combinedPublicItems.length}{' '}
+                          {combinedPublicItems.length === 1 ? 'Work' : 'Works'}
                         </span>
                       </div>
 
@@ -3514,18 +3370,27 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           <p className="text-xs font-mono font-bold uppercase text-zinc-400">
                             No public portfolio pieces published yet
                           </p>
-                          <p className="text-[10px] text-zinc-600 font-sans">
-                            Completed works published from the Creative Workspace (and not under release embargo) appear here automatically.
+                          <p className="text-[10px] text-zinc-500 font-sans">
+                            Completed works published from the Creative Workspace (and not under
+                            release embargo) appear here automatically.
                           </p>
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 gap-3.5">
                           {combinedPublicItems.map((project: any, idx: number) => (
-                            <div key={`proj-${project.id}-${idx}`} className="bg-zinc-950 border border-zinc-900 hover:border-fuchsia-500/40 rounded-xl overflow-hidden transition-all group">
+                            <div
+                              key={`proj-${project.id}-${idx}`}
+                              className="bg-zinc-950 border border-zinc-800/90 hover:border-pink-500/40 rounded-xl overflow-hidden transition-all group"
+                            >
                               {project.image && (
                                 <div className="relative h-36 overflow-hidden bg-black">
-                                  <img src={project.image} alt={project.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-85 group-hover:opacity-100" referrerPolicy="no-referrer" />
-                                  <div className="absolute top-2 right-2 px-2 py-0.5 bg-black/80 border border-fuchsia-500/40 text-fuchsia-400 rounded text-[8px] font-mono font-bold uppercase">
+                                  <img
+                                    src={project.image}
+                                    alt={project.title}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-90 group-hover:opacity-100"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <div className="absolute top-2 right-2 px-2 py-0.5 bg-black/80 border border-pink-500/40 text-pink-300 rounded text-[8px] font-mono font-bold uppercase">
                                     {project.status}
                                   </div>
                                   <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/80 border border-zinc-800 text-zinc-300 rounded text-[8px] font-mono">
@@ -3535,21 +3400,27 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               )}
                               <div className="p-3">
                                 <div className="flex items-center justify-between gap-2">
-                                  <div className="text-xs font-bold text-white group-hover:text-fuchsia-400 transition-colors truncate">{project.title}</div>
+                                  <div className="text-xs font-bold text-white group-hover:text-pink-300 transition-colors truncate">
+                                    {project.title}
+                                  </div>
                                   {!project.image && (
-                                    <span className="px-2 py-0.5 bg-fuchsia-950/50 border border-fuchsia-500/35 text-fuchsia-300 rounded text-[8px] font-mono font-bold uppercase shrink-0">
+                                    <span className="px-2 py-0.5 bg-pink-950/50 border border-pink-500/35 text-pink-300 rounded text-[8px] font-mono font-bold uppercase shrink-0">
                                       {project.status}
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[10px] text-fuchsia-400/80 font-mono mt-0.5">Client: {project.client} ({project.year})</div>
-                                <p className="text-[10px] text-zinc-400 mt-1.5 line-clamp-2">{project.desc}</p>
+                                <div className="text-[10px] text-pink-400/80 font-mono mt-0.5">
+                                  Client: {project.client} ({project.year})
+                                </div>
+                                <p className="text-[10px] text-zinc-400 mt-1.5 line-clamp-2">
+                                  {project.desc}
+                                </p>
                                 {project.link && /^https?:\/\//i.test(project.link) && (
                                   <a
                                     href={project.link}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 mt-2 text-[9.5px] font-mono font-bold text-fuchsia-300 hover:text-white uppercase"
+                                    className="inline-flex items-center gap-1 mt-2 text-[9.5px] font-mono font-bold text-pink-300 hover:text-white uppercase"
                                   >
                                     View Asset <ExternalLink className="w-3 h-3" />
                                   </a>
@@ -3560,952 +3431,323 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         </div>
                       )}
                     </div>
-                  );
-                })()}
+                  )}
 
-                {profileActiveTab === 'reviews' && (
-                  <div className="space-y-4 text-left">
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-zinc-900 pb-3 gap-3">
-                      <div>
-                        <h3 className="text-xs font-mono font-black uppercase text-fuchsia-400 tracking-wider flex items-center gap-2">
-                          <Star className="w-4 h-4 text-fuchsia-500 fill-fuchsia-500" /> Client Reviews & Endorsements
-                        </h3>
-                        <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
-                          Verified feedback, tour experiences, and project ratings from artists, labels, and production teams.
-                        </p>
+                  {activeCreativeTab === 'reviews' && (
+                    <div className="space-y-4 text-left">
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-zinc-800/80 pb-3 gap-3">
+                        <div>
+                          <h3 className="text-xs font-mono font-black uppercase text-pink-400 tracking-wider flex items-center gap-2">
+                            <Star className="w-4 h-4 text-pink-500 fill-pink-500" /> Client
+                            Reviews &amp; Endorsements
+                          </h3>
+                          <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
+                            Verified feedback and project ratings from clients and collaborators.
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingPublicReview(!isAddingPublicReview)}
+                          className="px-3 py-1.5 bg-pink-500/15 hover:bg-pink-500/25 text-pink-300 border border-pink-500/35 rounded-xl text-[10px] font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          {isAddingPublicReview ? 'Close Form' : 'Leave Review'}
+                        </button>
                       </div>
-                      
-                      <button
-                        type="button"
-                        onClick={() => setIsAddingPublicReview(!isAddingPublicReview)}
-                        className="px-3 py-1.5 bg-fuchsia-600/20 hover:bg-fuchsia-600/30 text-fuchsia-400 border border-fuchsia-500/30 rounded-xl text-[10px] font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        {isAddingPublicReview ? 'Close Review Form' : 'Leave Client Review'}
-                      </button>
-                    </div>
 
-                    {/* CLIENT REVIEW SUBMISSION FORM */}
-                    {isAddingPublicReview && (
-                      <form onSubmit={handleClientSubmitReview} className="bg-zinc-950 border border-fuchsia-500/30 rounded-2xl p-4 sm:p-5 space-y-4 font-mono shadow-xl animate-fade-in">
-                        <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
-                          <span className="text-[10px] uppercase font-bold text-fuchsia-400 tracking-wider">
-                            Submit a Verified Client Review
-                          </span>
-                          <span className="text-[9px] text-zinc-500">Public Experience Feedback</span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Your Name / Organization</label>
-                            <input
-                              type="text"
-                              required
-                              className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
-                              placeholder="e.g. Marcus Thorne"
-                              value={publicReviewName}
-                              onChange={(e) => setPublicReviewName(e.target.value)}
-                            />
+                      {isAddingPublicReview && (
+                        <form
+                          onSubmit={handleClientSubmitReview}
+                          className="bg-zinc-950 border border-pink-500/30 rounded-2xl p-4 space-y-4 font-mono"
+                        >
+                          <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+                            <span className="text-[10px] uppercase font-bold text-pink-400 tracking-wider">
+                              Submit a Client Review
+                            </span>
+                            <span className="text-[9px] text-zinc-500">Public Feedback</span>
                           </div>
 
-                          <div className="space-y-1">
-                            <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Role / Agency / Band Name</label>
-                            <input
-                              type="text"
-                              required
-                              className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs"
-                              placeholder="e.g. Tour Manager, Relapse Records"
-                              value={publicReviewGroup}
-                              onChange={(e) => setPublicReviewGroup(e.target.value)}
-                            />
-                          </div>
-                        </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                                Your Name / Organization
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                className="w-full bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-pink-500 text-xs"
+                                placeholder="Your name or studio"
+                                value={publicReviewName}
+                                onChange={(e) => setPublicReviewName(e.target.value)}
+                              />
+                            </div>
 
-                        <div className="space-y-1">
-                          <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Your Experience / Testimonial</label>
-                          <textarea
-                            rows={3}
-                            required
-                            className="w-full bg-[#090b0e] border border-zinc-900 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-fuchsia-500 text-xs font-sans leading-relaxed"
-                            placeholder="Describe project delivery, communication, craft quality, and turnaround speed..."
-                            value={publicReviewText}
-                            onChange={(e) => setPublicReviewText(e.target.value)}
-                          />
-                        </div>
-
-                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pt-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">Rating Score:</span>
-                            <div className="flex items-center gap-1 bg-[#090b0e] border border-zinc-900 p-1.5 rounded-xl">
-                              {[1, 2, 3, 4, 5].map((val, idx) => (
-                                <button
-                                  key={`${val}-${idx}`}
-                                  type="button"
-                                  onClick={() => setPublicReviewScore(val)}
-                                  className="p-0.5 cursor-pointer hover:scale-110 transition-transform"
-                                >
-                                  <Star className={`w-4 h-4 ${publicReviewScore >= val ? 'fill-fuchsia-400 text-fuchsia-400' : 'text-zinc-700'}`} />
-                                </button>
-                              ))}
+                            <div className="space-y-1">
+                              <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                                Role / Band / Label
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                className="w-full bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-pink-500 text-xs"
+                                placeholder="e.g. Band Member or Label Manager"
+                                value={publicReviewGroup}
+                                onChange={(e) => setPublicReviewGroup(e.target.value)}
+                              />
                             </div>
                           </div>
 
-                          <button
-                            type="submit"
-                            className="w-full sm:w-auto px-5 py-2 bg-fuchsia-500 hover:bg-fuchsia-400 text-black font-black uppercase text-[10px] tracking-wider rounded-xl transition-all shadow-md shadow-fuchsia-500/20 cursor-pointer"
-                          >
-                            Post Client Review
-                          </button>
-                        </div>
-                      </form>
-                    )}
+                          <div className="space-y-1">
+                            <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                              Your Experience / Testimonial
+                            </label>
+                            <textarea
+                              rows={3}
+                              required
+                              className="w-full bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2 rounded-xl focus:outline-none focus:border-pink-500 text-xs font-sans leading-relaxed"
+                              placeholder="Describe delivery quality, communication, and turnaround..."
+                              value={publicReviewText}
+                              onChange={(e) => setPublicReviewText(e.target.value)}
+                            />
+                          </div>
 
-                    {/* REVIEWS LIST */}
-                    <div className="space-y-3 pt-1">
-                      {publicReviewsList.map((rev, idx) => (
-                        <div key={`${rev.id}-${idx}`} className="bg-zinc-950 border border-zinc-900 hover:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3 transition-all">
-                          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                            <div className="flex items-center gap-2.5 flex-wrap">
-                              <div className="w-7 h-7 rounded-full bg-fuchsia-950/50 border border-fuchsia-500/30 text-fuchsia-300 font-mono text-xs font-black flex items-center justify-center">
-                                {rev.name ? rev.name.slice(0, 2).toUpperCase() : 'CL'}
-                              </div>
-                              <div>
-                                <h4 className="text-xs font-black text-white font-mono">{rev.name}</h4>
-                                <span className="text-[10px] text-zinc-500 font-mono">{rev.group}</span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="flex gap-0.5">
-                                {Array.from({ length: rev.score || 5 }).map((_, i) => (
-                                  <Star key={`rev-star-${rev.id || idx}-${i}`} className="w-3.5 h-3.5 fill-fuchsia-400 text-fuchsia-400" />
+                          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold">
+                                Rating:
+                              </span>
+                              <div className="flex items-center gap-1 bg-[#090a0f] border border-zinc-800 p-1.5 rounded-xl">
+                                {[1, 2, 3, 4, 5].map((val) => (
+                                  <button
+                                    key={`score-${val}`}
+                                    type="button"
+                                    onClick={() => setPublicReviewScore(val)}
+                                    className="p-0.5 cursor-pointer hover:scale-110 transition-transform"
+                                  >
+                                    <Star
+                                      className={`w-4 h-4 ${
+                                        publicReviewScore >= val
+                                          ? 'fill-pink-400 text-pink-400'
+                                          : 'text-zinc-700'
+                                      }`}
+                                    />
+                                  </button>
                                 ))}
                               </div>
-                              {rev.date && (
-                                <span className="text-[9px] text-zinc-600 font-mono pl-1 border-l border-zinc-900">{rev.date}</span>
-                              )}
                             </div>
-                          </div>
 
-                          <p className="text-[11.5px] text-zinc-300 font-sans leading-relaxed italic">
-                            "{rev.text}"
-                          </p>
-
-                          {/* CREATIVE'S RESPONSE (IF PRESENT) */}
-                          {rev.creativeResponse && (
-                            <div className="bg-fuchsia-950/20 border-l-2 border-fuchsia-500 rounded-r-xl p-3 mt-2 space-y-1 font-mono">
-                              <div className="flex items-center gap-1.5 text-[9px] font-bold text-fuchsia-400 uppercase tracking-wider">
-                                <MessageCircle className="w-3 h-3" />
-                                <span>Response from Creative</span>
-                                {rev.responseDate && <span className="text-zinc-500 font-normal">({rev.responseDate})</span>}
-                              </div>
-                              <p className="text-[11px] text-zinc-300 font-sans leading-relaxed">
-                                {rev.creativeResponse}
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-
-                      {publicReviewsList.length === 0 && (
-                        <div className="text-center py-10 bg-zinc-950/40 border border-zinc-900 rounded-2xl p-6 space-y-2 font-mono">
-                          <Star className="w-6 h-6 text-zinc-700 mx-auto" />
-                          <p className="text-xs text-zinc-400">No client reviews submitted yet.</p>
-                          <p className="text-[10px] text-zinc-600 font-sans">
-                            Be the first client or collaborator to leave feedback for this creative!
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {profileActiveTab === 'tickets' && (
-                  <div className="space-y-4 text-left">
-                    <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
-                      <div>
-                        <h3 className="text-xs font-mono font-black uppercase text-yellow-400 tracking-wider flex items-center gap-2">
-                          <Ticket className="w-4 h-4 text-yellow-500" /> Confirmed Shows & Event Passes
-                        </h3>
-                        <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
-                          Get official presale tickets, general admission, and VIP pass packages.
-                        </p>
-                      </div>
-                      {selectedUserProfile.isYou && (
-                        <button
-                          onClick={() => {}}
-                          className="px-2.5 py-1 bg-yellow-600/20 hover:bg-yellow-600/30 text-yellow-400 border border-yellow-500/30 rounded text-[10px] font-mono font-bold transition-colors flex items-center gap-1"
-                        >
-                          <Plus className="w-3 h-3" /> List Event Tickets
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="space-y-3">
-                      {[
-                        {
-                          title: "Brutal Deathfest IX 2026",
-                          lineup: "Devourment, Gorgasm, Cephalotripsy, Putrid Pile",
-                          venue: "The Palladium, Worcester MA",
-                          date: "OCT 24, 2026 • 6:00 PM",
-                          price: 45,
-                          currency: profileCurrency,
-                          status: "Selling Fast",
-                          thumbnail: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&q=80&w=200"
-                        }
-                      ].map((event, idx) => (
-                        <div key={`ticket-${event.title}-${idx}`} className="bg-zinc-950 border border-zinc-900 hover:border-yellow-500/40 rounded-xl p-3.5 flex flex-col sm:flex-row items-center gap-4 transition-all">
-                          <img src={event.thumbnail} alt={event.title} className="w-20 h-20 rounded-lg object-cover border border-zinc-800 shrink-0" />
-                          <div className="flex-1 min-w-0 text-left">
-                            <div className="flex items-center gap-2">
-                              <span className="px-1.5 py-0.5 bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 rounded text-[8px] font-mono font-bold uppercase">{event.status}</span>
-                              <span className="text-[10px] font-mono text-zinc-500">{event.date}</span>
-                            </div>
-                            <h4 className="text-sm font-bold text-white uppercase tracking-wider mt-1 truncate">{event.title}</h4>
-                            <div className="text-[11px] text-zinc-300 font-mono mt-0.5 truncate">{event.lineup}</div>
-                            <div className="text-[10px] text-zinc-500 font-mono mt-0.5 flex items-center gap-1">
-                              <MapPin className="w-3 h-3 text-yellow-500" /> {event.venue}
-                            </div>
-                          </div>
-                          <div className="flex flex-col items-center sm:items-end justify-between w-full sm:w-auto border-t sm:border-t-0 border-zinc-900 pt-2 sm:pt-0">
-                            <span className="text-sm font-mono font-black text-yellow-400">
-                              {formatCurrency(event.price, event.currency)}
-                            </span>
                             <button
-                              onClick={() => {
-                                const eventId = (event as any).id;
-                                openCheckout?.('ticket', { id: eventId, showId: eventId, name: event.title, price: event.price, currency: event.currency, venue: event.venue, date: event.date });
-                              }}
-                              className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg"
+                              type="submit"
+                              className="w-full sm:w-auto px-5 py-2 bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white font-black uppercase text-[10px] tracking-wider rounded-xl transition-all cursor-pointer"
                             >
-                              Buy Tickets
+                              Post Review
                             </button>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {profileActiveTab === 'collection' && (
-                  <div className="space-y-4 text-left">
-                    <div className="mx-0 my-4 p-1.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl grid grid-cols-3 gap-1.5 shadow-inner">
-                      <button
-                        type="button"
-                        onClick={() => setCollectionTab('tickets')}
-                        className={`flex items-center justify-center space-x-2 py-2 text-xs font-semibold rounded-lg transition-all ${
-                          collectionTab === 'tickets'
-                            ? 'bg-zinc-800 text-white shadow-md border border-zinc-700/50'
-                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                        }`}
-                      >
-                        <Ticket className={collectionTab === 'tickets' ? 'text-cyan-400' : 'text-zinc-500'} size={14}/>
-                        <span>Tickets</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCollectionTab('music')}
-                        className={`flex items-center justify-center space-x-2 py-2 text-xs font-semibold rounded-lg transition-all ${
-                          collectionTab === 'music'
-                            ? 'bg-zinc-800 text-white shadow-md border border-zinc-700/50'
-                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                        }`}
-                      >
-                        <Disc className={collectionTab === 'music' ? 'text-cyan-400' : 'text-zinc-500'} size={14}/>
-                        <span>Music</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCollectionTab('merch')}
-                        className={`flex items-center justify-center space-x-2 py-2 text-xs font-semibold rounded-lg transition-all ${
-                          collectionTab === 'merch'
-                            ? 'bg-purple-950/50 text-purple-300 border border-purple-800/60 shadow-md'
-                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50'
-                        }`}
-                      >
-                        <Shirt className={collectionTab === 'merch' ? 'text-purple-400' : 'text-zinc-500'} size={14}/>
-                        <span>Merch</span>
-                      </button>
-                    </div>
-
-                    <div className="space-y-3 pt-2">
-                      {collectionTab === 'music' ? (
-                        (() => {
-                          const musicItems = myCollections.filter(item => item.type === 'music');
-                          if (musicItems.length === 0) {
-                            return (
-                              <div className="text-center py-8 text-zinc-500 text-sm font-mono uppercase">
-                                No music in your collection yet.
-                              </div>
-                            );
-                          }
-
-                          const activeMusicItem = musicItems.find(item => item.id === collPlayerActiveId) || musicItems[0];
-
-                          return (
-                            <div className="space-y-4">
-                              <div className="bg-zinc-950 border border-zinc-900 p-4 rounded-2xl space-y-3">
-                                <div className="text-center">
-                                  <div className="text-[9px] font-mono text-zinc-500">NOW PLAYING</div>
-                                  <div className="text-sm font-bold text-white mt-1 truncate">{activeMusicItem.data.title || activeMusicItem.data.name}</div>
-                                  <div className="text-xs text-zinc-400 truncate">{activeMusicItem.data.band || activeMusicItem.data.artist || 'NEXUS'}</div>
-                                </div>
-                                <div className="flex justify-center">
-                                  <button
-                                    onClick={() => setCollPlayerIsPlaying(!collPlayerIsPlaying)}
-                                    className="p-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-full transition-all"
-                                  >
-                                    {collPlayerIsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-                                  </button>
-                                </div>
-                              </div>
-                              <div className="space-y-2">
-                                {musicItems.map((item, mIdx) => (
-                                  <div
-                                    key={item.id ? `music-${item.id}-${mIdx}` : `music-${mIdx}`}
-                                    onClick={() => {
-                                      setCollPlayerActiveId(item.id);
-                                      setCollPlayerActiveTrackId(`${item.id}_t1`);
-                                      setCollPlayerIsPlaying(true);
-                                    }}
-                                    className={`p-3 bg-zinc-950 rounded-xl border flex items-center gap-3 cursor-pointer ${item.id === activeMusicItem.id ? 'border-cyan-500/50' : 'border-zinc-900'}`}
-                                  >
-                                    <img src={item.data.thumbnail} className="w-10 h-10 rounded object-cover" alt="" />
-                                    <div className="flex-1 min-w-0">
-                                      <div className="text-xs font-bold text-white truncate">{item.data.title || item.data.name}</div>
-                                      <div className="text-[10px] text-zinc-500 truncate">{item.data.band || item.data.artist}</div>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })()
-                      ) : (
-                        (() => {
-                          const filteredItems = myCollections.filter(item => {
-                            if (collectionTab === 'tickets') return item.type === 'ticket';
-                            return item.type === 'merch';
-                          });
-
-                          return (
-                            <div className="space-y-4">
-                              {filteredItems.length === 0 ? (
-                                <div className="text-center py-10 bg-zinc-950/40 border border-zinc-900/50 rounded-xl">
-                                  <div className="flex justify-center mb-3 opacity-50">
-                                    {collectionTab === 'tickets' ? <Ticket size={32} className="text-zinc-500" /> : <Tag size={32} className="text-zinc-500" />}
-                                  </div>
-                                  <div className="text-zinc-400 text-sm font-bold uppercase tracking-wider mb-1">
-                                    No {collectionTab.replace('_', ' ')} yet
-                                  </div>
-                                  <div className="text-zinc-600 text-xs px-6">
-                                    Items you collect will appear here.
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-2">
-                                  {filteredItems.map((item, fIdx) => (
-                                    <div key={item.id ? `item-${item.id}-${fIdx}` : `item-${fIdx}`} className="p-3 bg-zinc-950/60 border border-zinc-900 hover:border-zinc-700 transition-colors rounded-xl flex items-center gap-3 cursor-pointer">
-                                      <img src={item.data.thumbnail || item.data.coverUrl || "https://placehold.co/150x150/18181b/ffffff?text=MERCH"} className="w-12 h-12 rounded-lg object-cover shrink-0 border border-zinc-800" alt="" />
-                                      <div className="flex-1 min-w-0 text-left">
-                                        <div className="text-xs font-black text-zinc-100 truncate uppercase tracking-wider">{item.data.name || item.data.title || 'Nexus Item'}</div>
-                                        <div className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{item.data.bandName || item.data.band || item.data.venue || 'Nexus HQ'}</div>
-                                      </div>
-                                      <div className="flex flex-col items-end gap-1">
-                                        <span className="text-[9px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded shadow-sm">x{item.quantity}</span>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()
+                        </form>
                       )}
-                    </div>
-                  </div>
-                )}
 
-                {profileActiveTab === 'timeline' && (
-                  <TimelineTab
-                    profileId={selectedUserProfile?.creative_id || selectedUserProfile?.id}
-                    userId={selectedUserProfile?.creative_id || selectedUserProfile?.id}
-                    profileName={selectedUserProfile?.name}
-                    isYou={selectedUserProfile?.isYou}
-                    selectedUserProfile={selectedUserProfile}
-                    targetProfile={targetProfile}
-                    workspaceType="creative"
-                    portalRole="creative"
-                    triggerPictureViewer={triggerPictureViewer}
-                    triggerNotification={triggerNotification}
-                    feed={feed}
-                  />
-                )}
-
-                {profileActiveTab === 'gallery' && (
-                  <GalleryTab 
-                    workspaceType="creative"
-                    portalRole="creative"
-                    profileId={selectedUserProfile?.id || selectedUserProfile?.creative_id || selectedUserProfile?.creator_id}
-                    profileName={selectedUserProfile?.name || selectedUserProfile?.business_name}
-                    isYou={Boolean(selectedUserProfile?.isYou)}
-                    selectedUserProfile={selectedUserProfile}
-                    userProfile={userProfile}
-                    triggerPictureViewer={triggerPictureViewer}
-                    setSelectedGalleryItem={setSelectedGalleryItem}
-                    feed={feed}
-                  />
-                )}
-
-                {profileActiveTab === 'tour' && (
-                  <div className="bg-zinc-950/60 border border-zinc-900 rounded-xl p-4 text-center">
-                    <MapPin className="w-8 h-8 text-emerald-500 mx-auto mb-3 opacity-50" />
-                    <h4 className="text-zinc-300 font-mono text-sm uppercase tracking-widest font-black mb-1">Live Itinerary</h4>
-                    <p className="text-zinc-500 text-[10px] uppercase font-mono max-w-[200px] mx-auto">Routing schedules and confirmed dates are managed via the professional backend.</p>
-                  </div>
-                )}
-
-                {profileActiveTab === 'shop' && (
-                  <ProfileMarketplaceTab 
-                    selectedUserProfile={selectedUserProfile} 
-                    openCheckout={openCheckout} 
-                    triggerNotification={triggerNotification} 
-                  />
-                )}
-
-                {profileActiveTab === 'music' && (
-                  (selectedUserProfile?.role || '').toLowerCase().includes('label') ? (
-                    <div className="border border-orange-500/20 rounded-2xl bg-[#050507]/90 p-4">
-                      <div className="flex items-center justify-between mb-3 border-b border-zinc-900/40 pb-2">
-                        <span className="text-[10px] font-black uppercase text-orange-400 tracking-wider flex items-center gap-1.5 font-display">
-                          <Disc className="w-3.5 h-3.5 text-orange-500 animate-spin-slow" /> Roster Audio Player
-                        </span>
-                        <select
-                          value={selectedLabelBand}
-                          onChange={(e) => {
-                            setSelectedLabelBand(e.target.value);
-                          }}
-                          className="bg-zinc-950 text-orange-400 text-[11px] font-black font-mono px-2 py-1 rounded-lg border border-orange-950/50 outline-none focus:border-orange-500/50 cursor-pointer"
-                        >
-                          {selectedUserProfile.associatedProfiles?.map((ap: any, apIdx: number) => (
-                            <option key={ap?.name ? `ap-${ap.name}-${apIdx}` : `ap-${apIdx}`} value={ap?.name}>{ap?.name}</option>
-                          ))}
-                          {(!selectedUserProfile.associatedProfiles || selectedUserProfile.associatedProfiles.length === 0) && (
-                             <option value="None">No Active Roster</option>
-                          )}
-                        </select>
-                      </div>
-
-                      {(() => {
-                        const catalogs: Record<string, any> = ROSTER_CATALOGS || {};
-                        const currentAlbum = catalogs[selectedLabelBand] || catalogs.Devourment;
-                        if (!currentAlbum) return null;
-
-                        return (
-                          <div className="space-y-4 animate-in fade-in duration-300">
-                            <div className="flex items-center gap-5 p-2 bg-zinc-950/45 border border-zinc-900 rounded-xl">
-                              <div className="relative w-24 h-24 shrink-0 group/cover">
-                                <div className="absolute right-[-12px] top-2 bottom-2 w-full bg-zinc-950 rounded-full border border-zinc-850 shadow-inner flex items-center justify-center translate-x-1 group-hover/cover:translate-x-3 transition-transform duration-500 overflow-hidden z-0">
-                                  <div className="w-8 h-8 rounded-full border border-zinc-900 flex items-center justify-center bg-zinc-950">
-                                    <div className="w-3.5 h-3.5 rounded-full bg-orange-600/30" />
-                                  </div>
+                      <div className="space-y-3 pt-1">
+                        {publicReviewsList.map((rev, idx) => (
+                          <div
+                            key={`${rev.id}-${idx}`}
+                            className="bg-zinc-950 border border-zinc-800/90 rounded-2xl p-4 space-y-3"
+                          >
+                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                              <div className="flex items-center gap-2.5 flex-wrap">
+                                <div className="w-7 h-7 rounded-full bg-pink-950/60 border border-pink-500/35 text-pink-300 font-mono text-xs font-black flex items-center justify-center">
+                                  {rev.author ? rev.author.slice(0, 2).toUpperCase() : 'CL'}
                                 </div>
-                                <div className="absolute inset-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden shadow-lg z-10">
-                                  <img src={currentAlbum.coverUrl} alt={currentAlbum.albumName} className="w-full h-full object-cover" />
-                                </div>
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <h4 className="text-sm md:text-base font-black text-white hover:text-orange-400 transition-colors truncate">
-                                  {currentAlbum.albumName}
-                                </h4>
-                                <p className="text-xs text-orange-500 font-extrabold tracking-widest uppercase truncate mt-0.5">
-                                  {selectedLabelBand}
-                                </p>
-                                <p className="text-[10px] text-zinc-500 font-mono mt-1">
-                                  Release Year: {currentAlbum.releaseYear}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="bg-black/60 border border-zinc-900/60 rounded-xl p-3.5 font-mono text-xs">
-                              <div className="text-[9px] font-black uppercase tracking-widest text-zinc-500 mb-2 px-1 flex items-center justify-between">
-                                <span>TRACKLIST PREVIEW</span>
-                                <span className="text-orange-550 font-bold animate-pulse">● STEREO HIGH-BITRATE</span>
-                              </div>
-                              <div className="space-y-1.5 max-h-80 overflow-y-auto no-scrollbar pr-1">
-                                {currentAlbum.tracks?.map((track: any, trackIdx: number) => (
-                                  <div
-                                    key={`creative-track-${track.id || track.title || trackIdx}-${trackIdx}`}
-                                    onClick={() => {}}
-                                    className="flex items-center justify-between py-2 px-3 hover:bg-zinc-900/60 rounded-md cursor-pointer group/track transition-all"
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <span className="text-xs text-zinc-500 w-4 text-right">
-                                        {String(trackIdx + 1).padStart(2, '0')}
-                                      </span>
-                                      <PlayCircle className="w-4 h-4 text-zinc-500 group-hover/track:text-orange-500 transition-colors shrink-0" />
-                                      <span className="text-zinc-200 text-xs font-medium group-hover/track:text-white transition-colors truncate">
-                                        {track.title}
-                                      </span>
-                                    </div>
-                                    <span className="text-xs text-zinc-500 group-hover/track:text-zinc-400 transition-colors">
-                                      {track.duration}
+                                <div>
+                                  <h4 className="text-xs font-black text-white font-mono">
+                                    {rev.author}
+                                  </h4>
+                                  {rev.group && (
+                                    <span className="text-[10px] text-zinc-500 font-mono">
+                                      {rev.group}
                                     </span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  ) : (
-                    selectedUserProfile.musicCatalog && selectedUserProfile.musicCatalog.length > 0 ? (
-                      <div className="space-y-6">
-                        {selectedUserProfile.musicCatalog.map((release: any, rIdx: number) => {
-                          const coverSrc = getReleaseCoverUrl(release);
-                          const relUniqueId = String(release.id || `crt-rel-${rIdx}-${(release.title || 'album').replace(/[^a-zA-Z0-9]/g, '_')}`);
-                          const rawTracks = Array.isArray(release.tracks) ? release.tracks : [];
-                          const releaseTracks = (rawTracks.length > 0
-                            ? rawTracks
-                            : (release.title ? [{ title: `${release.title} (Full Audio)`, duration: '3:45' }] : [])
-                          ).map((t: any, tIdx: number) => {
-                            const tTitle = typeof t === 'string' ? t : (t.title || t.name || `Track ${tIdx + 1}`);
-                            const tDuration = (typeof t === 'object' && (t.duration || t.length)) ? (t.duration || t.length) : '3:30';
-                            const rawId = typeof t === 'object' && t.id ? t.id : `trk-${tIdx + 1}`;
-                            const uId = `${relUniqueId}_${rawId}`;
-                            return {
-                              ...(typeof t === 'object' ? t : {}),
-                              id: uId,
-                              originalId: rawId,
-                              title: tTitle,
-                              duration: tDuration,
-                              trackNumber: (typeof t === 'object' && t.number) ? t.number : tIdx + 1
-                            };
-                          });
-
-                          const isPlayingRelease = Boolean(
-                            profileActivePlaybackTrackId &&
-                            releaseTracks.some((t: any) => t.id === profileActivePlaybackTrackId)
-                          );
-                          const activeTrackObj = isPlayingRelease
-                            ? (releaseTracks.find((t: any) => t.id === profileActivePlaybackTrackId) || releaseTracks[0])
-                            : releaseTracks[0];
-                          
-                          return (
-                            <div key={release.id ? `rel-${release.id}-${rIdx}` : `rel-${rIdx}`} className="bg-[#0c0e12] border border-zinc-800/80 rounded-2xl overflow-hidden shadow-2xl relative flex flex-col">
-                              <div className="flex items-center justify-between p-3 border-b border-zinc-800/80 bg-black/40">
-                                <div className="flex items-center gap-2">
-                                  <span className="px-1.5 py-0.5 rounded bg-[#FF9900]/10 text-[#FF9900] border border-[#FF9900]/20 text-[8px] font-mono font-black uppercase tracking-widest">{release.format || release.type || 'Release'}</span>
-                                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">{release.title}</h4>
-                                </div>
-                                <button className="flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-[4px] text-[10px] font-black uppercase tracking-wider transition-colors shadow-lg">
-                                  <ShoppingCart className="w-3 h-3" />
-                                  <span>
-                                    Buy • {formatCurrency(Number(release.price ?? 9.99), release.currency || profileCurrency)}
-                                  </span>
-                                </button>
-                              </div>
-
-                              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-4 items-center bg-zinc-950">
-                                <div className="md:col-span-4 flex justify-center">
-                                  <div className="relative w-36 h-36 rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-800 shadow-2xl flex items-center justify-center group shrink-0">
-                                    {coverSrc ? (
-                                      <img 
-                                        src={coverSrc} 
-                                        alt={release.title || 'Album Cover'} 
-                                        className="w-full h-full object-cover transition-all duration-500 group-hover:scale-105" 
-                                        referrerPolicy="no-referrer"
-                                        onError={(e) => {
-                                          (e.target as HTMLElement).style.display = 'none';
-                                        }}
-                                      />
-                                    ) : (
-                                      <div className="flex flex-col items-center justify-center p-3 text-center">
-                                        <Disc className="w-10 h-10 text-zinc-600 mb-1" />
-                                        <span className="text-[9px] font-mono text-zinc-500 uppercase">No Cover</span>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="md:col-span-8 flex flex-col items-center space-y-3 w-full">
-                                  <div className="w-full flex flex-col items-center">
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <span className="text-[7.5px] font-mono text-zinc-500 uppercase tracking-widest font-black">ACTIVE STEREO STREAM</span>
-                                      <span className={`px-1.5 py-0.5 rounded-[2px] text-[7.5px] font-mono uppercase font-black tracking-widest flex items-center gap-1 ${isPlayingRelease && profileIsPlaying ? 'bg-[#FF9900]/10 text-[#FF9900] border border-[#FF9900]/30 animate-pulse' : 'bg-zinc-900 text-zinc-500 border border-zinc-850'}`}>
-                                        <span className={`w-1 h-1 rounded-full ${isPlayingRelease && profileIsPlaying ? 'bg-[#FF9900] animate-ping' : 'bg-zinc-700'}`} />
-                                        {isPlayingRelease && profileIsPlaying ? 'PLAYING' : 'PAUSED'}
-                                      </span>
-                                    </div>
-
-                                    <div className="w-full h-8 flex items-center justify-center bg-black/40 px-3 rounded-lg border border-zinc-900 max-w-md mx-auto mb-2">
-                                      <span className="font-mono font-black text-xs uppercase tracking-wider text-[#FF9900] text-center truncate">
-                                        {activeTrackObj ? (
-                                          isPlayingRelease && profileIsPlaying 
-                                            ? `▶ ${activeTrackObj.trackNumber ? `${activeTrackObj.trackNumber}. ` : ''}${activeTrackObj.title}` 
-                                            : `${activeTrackObj.trackNumber ? `${activeTrackObj.trackNumber}. ` : ''}${activeTrackObj.title}`
-                                        ) : 'NO DISC LOADED'}
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center justify-center gap-3">
-                                    <button 
-                                      className="p-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 rounded-lg transition-colors active:scale-95 cursor-pointer"
-                                      onClick={() => {
-                                        if (releaseTracks.length > 0) {
-                                          const currentIdx = releaseTracks.findIndex((t: any) => t.id === profileActivePlaybackTrackId);
-                                          const prevIdx = currentIdx > 0 ? currentIdx - 1 : releaseTracks.length - 1;
-                                          setProfileActivePlaybackTrackId(releaseTracks[prevIdx]?.id || null);
-                                          setProfileIsPlaying(true);
-                                        }
-                                      }}
-                                    >
-                                      <SkipBack className="w-4 h-4" />
-                                    </button>
-                                    <button 
-                                      onClick={() => {
-                                        if (isPlayingRelease) {
-                                          setProfileIsPlaying(!profileIsPlaying);
-                                        } else if (releaseTracks.length > 0) {
-                                          setProfileActivePlaybackTrackId(releaseTracks[0].id);
-                                          setProfileIsPlaying(true);
-                                        }
-                                      }} 
-                                      className="p-3.5 bg-[#FF9900]/10 hover:bg-[#FF9900]/20 border border-[#FF9900]/30 text-[#FF9900] rounded-full transition-colors active:scale-95 shadow-md flex items-center justify-center cursor-pointer"
-                                    >
-                                      {isPlayingRelease && profileIsPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-                                    </button>
-                                    <button 
-                                      onClick={() => { 
-                                        if (isPlayingRelease) {
-                                          setProfileIsPlaying(false); 
-                                          setProfilePlaybackProgress(0); 
-                                          setProfileActivePlaybackTrackId(null); 
-                                        }
-                                      }} 
-                                      className="p-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 rounded-lg transition-colors active:scale-95 cursor-pointer"
-                                    >
-                                      <Square className="w-4 h-4" />
-                                    </button>
-                                    <button 
-                                      className="p-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 rounded-lg transition-colors active:scale-95 cursor-pointer"
-                                      onClick={() => {
-                                        if (releaseTracks.length > 0) {
-                                          const currentIdx = releaseTracks.findIndex((t: any) => t.id === profileActivePlaybackTrackId);
-                                          const nextIdx = (currentIdx >= 0 && currentIdx < releaseTracks.length - 1) ? currentIdx + 1 : 0;
-                                          setProfileActivePlaybackTrackId(releaseTracks[nextIdx]?.id || null);
-                                          setProfileIsPlaying(true);
-                                        }
-                                      }}
-                                    >
-                                      <SkipForward className="w-4 h-4" />
-                                    </button>
-                                  </div>
-
-                                  {releaseTracks.length > 0 && (
-                                    <div className="w-full mt-2 pt-2 border-t border-zinc-900/80">
-                                      <div className="text-[8px] font-mono font-black uppercase text-zinc-500 tracking-wider mb-1.5 flex items-center justify-between px-1">
-                                        <span>TRACKLIST ({releaseTracks.length})</span>
-                                        <span className="text-[7.5px] text-zinc-600">CLICK TO PLAY</span>
-                                      </div>
-                                      <div className="space-y-1 max-h-32 overflow-y-auto no-scrollbar pr-0.5">
-                                        {releaseTracks.map((trk: any, tIdx: number) => {
-                                          const isCurrentTrack = profileActivePlaybackTrackId === trk.id;
-                                          const isCurrentPlaying = isCurrentTrack && profileIsPlaying;
-                                          return (
-                                            <div
-                                              key={trk.id || `track-${tIdx}`}
-                                              onClick={() => {
-                                                if (isCurrentPlaying) {
-                                                  setProfileIsPlaying(false);
-                                                } else {
-                                                  setProfileActivePlaybackTrackId(trk.id);
-                                                  setProfileIsPlaying(true);
-                                                }
-                                              }}
-                                              className={`flex items-center justify-between py-1 px-2 rounded-md cursor-pointer transition-all text-[11px] font-mono ${
-                                                isCurrentTrack
-                                                  ? 'bg-[#FF9900]/15 text-[#FF9900] border border-[#FF9900]/30 font-bold'
-                                                  : 'bg-black/30 hover:bg-zinc-900 text-zinc-300 hover:text-white border border-transparent'
-                                              }`}
-                                            >
-                                              <div className="flex items-center gap-2 min-w-0">
-                                                <span className="text-[9px] text-zinc-500 w-4 shrink-0 text-right">
-                                                  {String(trk.trackNumber || tIdx + 1).padStart(2, '0')}
-                                                </span>
-                                                {isCurrentPlaying ? (
-                                                  <Pause className="w-3 h-3 text-[#FF9900] shrink-0 animate-pulse" />
-                                                ) : (
-                                                  <Play className="w-3 h-3 text-zinc-500 group-hover:text-[#FF9900] shrink-0" />
-                                                )}
-                                                <span className="truncate">{trk.title}</span>
-                                              </div>
-                                              {trk.duration && (
-                                                <span className="text-[9px] text-zinc-500 shrink-0 ml-2">{trk.duration}</span>
-                                              )}
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
                                   )}
                                 </div>
                               </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <div className="flex gap-0.5">
+                                  {Array.from({ length: rev.rating || 5 }).map((_, i) => (
+                                    <Star
+                                      key={`rev-star-${rev.id || idx}-${i}`}
+                                      className="w-3.5 h-3.5 fill-pink-400 text-pink-400"
+                                    />
+                                  ))}
+                                </div>
+                                {rev.date && (
+                                  <span className="text-[9px] text-zinc-500 font-mono pl-1.5 border-l border-zinc-800">
+                                    {rev.date}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="bg-[#0c0e12] border border-orange-500/20 rounded-2xl p-8 text-center space-y-3">
-                        <Disc className="w-12 h-12 text-orange-500/80 animate-spin-slow mx-auto" />
-                        <h4 className="text-sm font-bold font-mono text-white uppercase tracking-wider">No Catalog Releases Published</h4>
-                        <p className="text-xs text-zinc-500 font-mono max-w-sm mx-auto">
-                          Official digital downloads and physical merch releases will be listed here. Use the highlight player on the profile header to stream featured audio.
-                        </p>
-                        {selectedUserProfile.isYou && (
-                          <button
-                            onClick={() => {}}
-                            className="px-3 py-1.5 bg-orange-600 hover:bg-orange-500 text-white rounded text-xs font-mono font-bold transition-colors inline-flex items-center gap-1.5"
-                          >
-                            <Plus className="w-3.5 h-3.5" /> Upload Release Catalog
-                          </button>
+
+                            <p className="text-[11.5px] text-zinc-300 font-sans leading-relaxed italic">
+                              "{rev.text}"
+                            </p>
+
+                            {rev.creativeResponse && (
+                              <div className="bg-pink-950/20 border-l-2 border-pink-500 rounded-r-xl p-3 mt-2 space-y-1 font-mono">
+                                <div className="flex items-center gap-1.5 text-[9px] font-bold text-pink-400 uppercase tracking-wider">
+                                  <MessageCircle className="w-3 h-3" />
+                                  <span>Response from Creative</span>
+                                  {rev.responseDate && (
+                                    <span className="text-zinc-500 font-normal">
+                                      ({rev.responseDate})
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-zinc-300 font-sans leading-relaxed">
+                                  {rev.creativeResponse}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+
+                        {publicReviewsList.length === 0 && (
+                          <div className="text-center py-10 bg-zinc-950/60 border border-dashed border-zinc-800 rounded-2xl p-6 space-y-2 font-mono">
+                            <Star className="w-6 h-6 text-zinc-700 mx-auto" />
+                            <p className="text-xs text-zinc-400">No client reviews submitted yet.</p>
+                            <p className="text-[10px] text-zinc-500 font-sans">
+                              Be the first client or collaborator to leave feedback for this
+                              creative.
+                            </p>
+                          </div>
                         )}
                       </div>
-                    )
-                  )
-                )}
+                    </div>
+                  )}
+
+                  {activeCreativeTab === 'timeline' && (
+                    <TimelineTab
+                      profileId={selectedUserProfile?.creative_id || selectedUserProfile?.id}
+                      userId={selectedUserProfile?.creative_id || selectedUserProfile?.id}
+                      profileName={cardDisplayName}
+                      isYou={isTargetSelf}
+                      selectedUserProfile={selectedUserProfile}
+                      targetProfile={targetProfile}
+                      workspaceType="creative"
+                      portalRole="creative"
+                      triggerPictureViewer={triggerPictureViewer}
+                      triggerNotification={triggerNotification}
+                      feed={feed}
+                    />
+                  )}
+
+                  {activeCreativeTab === 'gallery' && (
+                    <GalleryTab
+                      workspaceType="creative"
+                      portalRole="creative"
+                      profileId={
+                        selectedUserProfile?.id ||
+                        selectedUserProfile?.creative_id ||
+                        selectedUserProfile?.creator_id
+                      }
+                      profileName={cardDisplayName}
+                      isYou={isTargetSelf}
+                      selectedUserProfile={selectedUserProfile}
+                      userProfile={userProfile}
+                      triggerPictureViewer={triggerPictureViewer}
+                      setSelectedGalleryItem={setSelectedGalleryItem}
+                      feed={feed}
+                    />
+                  )}
                 </div>
               </div>
 
-              {/* Centered Report Button at bottom of card */}
-              {!selectedUserProfile.isYou && (
-                <div className="mt-8 pt-4 border-t border-zinc-900/60 flex justify-center">
+              {/* Report Profile Button */}
+              {!isTargetSelf && (
+                <div className="mt-8 pt-4 border-t border-zinc-800/80 flex justify-center">
                   <button
+                    type="button"
                     onClick={() => setShowReportModal?.(true)}
-                    className="px-4 py-2 bg-zinc-950 hover:bg-rose-950/20 border border-zinc-900 hover:border-rose-500/30 text-zinc-500 hover:text-rose-400 rounded-full text-[10px] font-mono uppercase tracking-widest transition-all duration-300 flex items-center gap-1.5 group"
+                    className="px-4 py-2 bg-zinc-950 hover:bg-rose-950/20 border border-zinc-800 hover:border-rose-500/30 text-zinc-500 hover:text-rose-400 rounded-full text-[10px] font-mono uppercase tracking-widest transition-all flex items-center gap-1.5 group cursor-pointer"
                   >
-                    <AlertTriangle className="w-3.5 h-3.5 text-zinc-500 group-hover:text-rose-400" /> Report Profile
+                    <AlertTriangle className="w-3.5 h-3.5 text-zinc-500 group-hover:text-rose-400" />{' '}
+                    Report Profile
                   </button>
                 </div>
               )}
             </div>
           </motion.div>
 
-          {/* FULL WIDTH DIGITAL MUSIC PLAYER (rendered only for labels) */}
-          {(selectedUserProfile?.role || '').toLowerCase().includes('label') && (() => {
-            const catalogs: Record<string, any> = ROSTER_CATALOGS || {};
-            const currentAlbum = catalogs[selectedLabelBand] || catalogs.Devourment;
-            if (!currentAlbum) return null;
-            const isPlayingRelease = (currentAlbum?.tracks || []).some((t: any) => t.id === profileActivePlaybackTrackId);
-            const activeTrackObj = isPlayingRelease ? currentAlbum.tracks.find((t: any) => t.id === profileActivePlaybackTrackId) : currentAlbum.tracks[0];
-            const formatOptions = currentAlbum.purchaseLinks || [];
-
-            return (
-              <motion.div
-                initial={{ scale: 0.95, y: 15, opacity: 0 }}
-                animate={{ scale: 1, y: 0, opacity: 1 }}
-                exit={{ scale: 0.95, y: 15, opacity: 0 }}
-                transition={{ type: "spring", damping: 25, stiffness: 350, delay: 0.1 }}
-                onClick={(e) => e.stopPropagation()}
-                className="relative w-full max-w-lg lg:max-w-xl xl:max-w-2xl shrink-0 bg-[#070709] rounded-[24px] border border-red-500/20 shadow-[0_0_50px_rgba(255,51,0,0.1)] p-5 md:p-6 font-mono overflow-hidden"
-              >
-                <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,153,0,0.02)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,153,0,0.02)_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none" />
-                <div className="absolute inset-2 rounded-[16px] border border-red-500/10 pointer-events-none" />
-
-                <div className="flex flex-col items-center gap-4 mb-5 relative z-10">
-                  <h2 className="text-white text-[13px] sm:text-sm font-bold tracking-[0.2em] flex items-center gap-2 whitespace-nowrap">
-                    <Volume2 className="w-3.5 h-3.5 text-orange-500 animate-pulse shrink-0" />
-                    DIGITAL MUSIC PLAYER
-                  </h2>
-                  
-                  <div className="flex items-center justify-center gap-3 sm:gap-4 shrink-0 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[9px] text-zinc-500 uppercase tracking-widest hidden sm:inline">Band:</span>
-                      <div className="relative flex items-center">
-                        <select
-                          value={selectedLabelBand}
-                          onChange={(e) => {
-                            setSelectedLabelBand(e.target.value);
-                            const firstTrack = (ROSTER_CATALOGS as any)[e.target.value]?.tracks?.[0]?.id || null;
-                            setProfileActivePlaybackTrackId(firstTrack);
-                            setProfileIsPlaying(true);
-                            setProfilePlaybackProgress(0);
-                          }}
-                          className="bg-black border border-orange-500/30 text-orange-400 text-[10px] uppercase font-bold tracking-widest pl-3 pr-7 py-1.5 rounded-full outline-none cursor-pointer appearance-none min-w-[120px] text-center shadow-[0_0_10px_rgba(255,153,0,0.1)]"
-                        >
-                          <option value="Devourment">Devourment</option>
-                          <option value="Gorgasm">Gorgasm</option>
-                          <option value="Lust of Decay">Lust of Decay</option>
-                          <option value="Putrid Pile">Putrid Pile</option>
-                          <option value="Cephalotripsy">Cephalotripsy</option>
-                          <option value="Virulent Excision">Virulent Excision</option>
-                        </select>
-                        <ChevronDown className="w-3.5 h-3.5 text-orange-500 absolute right-2.5 pointer-events-none" />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex justify-center mb-5 relative z-10">
-                  <div className="relative w-40 h-40 sm:w-48 sm:h-48">
-                    <div className="absolute inset-0 bg-black rounded-3xl border border-zinc-800 shadow-[0_20px_40px_rgba(0,0,0,0.8)] overflow-hidden flex items-center justify-center group">
-                      {/* Glow Behind */}
-                      <div 
-                        className="absolute inset-0 bg-orange-500/10 rounded-3xl blur-xl transition-opacity duration-500" 
-                        style={{ opacity: profileIsPlaying && isPlayingRelease ? 0.7 : 0.2 }} 
-                      />
-
-                      {currentAlbum?.coverUrl ? (
-                        <img 
-                          src={currentAlbum.coverUrl} 
-                          alt={currentAlbum.albumName} 
-                          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : (
-                        <div className="flex flex-col items-center justify-center p-3 text-center">
-                          <Disc className="w-12 h-12 text-orange-500 mb-2 opacity-80" />
-                          <span className="text-[10px] font-mono font-bold text-zinc-300 uppercase">OFFICIAL COVER ART</span>
-                        </div>
-                      )}
-
-                      {/* Gradient Overlay */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-60 pointer-events-none" />
-
-                      {/* Bottom Badges */}
-                      <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
-                        <span className="px-2 py-0.5 rounded bg-black/80 backdrop-blur-md border border-zinc-800 text-[8px] font-mono text-orange-400 uppercase tracking-widest font-bold truncate max-w-[120px]">
-                          {selectedLabelBand}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-black/80 backdrop-blur-md border border-zinc-800 text-[7.5px] font-mono text-zinc-400 uppercase font-bold">
-                          {currentAlbum.releaseYear || 'HI-FI'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-center space-y-3 mb-5 relative z-10">
-                  <div className="flex justify-center">
-                    <span className={`px-3 py-1 rounded-full text-[8px] sm:text-[9px] uppercase font-bold tracking-widest flex items-center gap-1.5 ${isPlayingRelease && profileIsPlaying ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : 'bg-zinc-900/50 text-zinc-400 border border-zinc-800'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${isPlayingRelease && profileIsPlaying ? 'bg-orange-500 animate-pulse' : 'bg-zinc-500'}`} />
-                      {isPlayingRelease && profileIsPlaying ? 'PLAYING' : 'PAUSED'}
-                    </span>
-                  </div>
-
-                  <div className="bg-black border border-zinc-900/80 rounded-xl py-2.5 px-4 mx-auto max-w-md text-orange-500 shadow-inner">
-                    <h3 className="text-xs sm:text-sm font-bold tracking-wider truncate">
-                      {activeTrackObj?.title?.toUpperCase()}
-                    </h3>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-center gap-3 sm:gap-4 mb-5 relative z-10">
-                  <button className="w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center border border-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-colors"><SkipBack className="w-4 h-4" /></button>
-                  <button 
-                    onClick={() => {
-                      if (profileIsPlaying && isPlayingRelease) {
-                        setProfileIsPlaying(false);
-                      } else {
-                        if (!profileActivePlaybackTrackId || !isPlayingRelease) {
-                          setProfileActivePlaybackTrackId(activeTrackObj?.id);
-                        }
-                        setProfileIsPlaying(true);
-                      }
-                    }}
-                    className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center border border-orange-500/40 rounded-full text-orange-400 hover:bg-orange-500/10 transition-colors"
-                  >
-                    {isPlayingRelease && profileIsPlaying ? <Pause className="w-5 h-5 sm:w-6 sm:h-6" /> : <Play className="w-5 h-5 sm:w-6 sm:h-6 ml-1" />}
-                  </button>
-                  <button 
-                    onClick={() => {
-                      setProfileIsPlaying(false);
-                      setProfilePlaybackProgress(0);
-                      setProfileActivePlaybackTrackId(null);
-                    }}
-                    className="w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center border border-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-colors"
-                  >
-                    <Square className="w-3.5 h-3.5" />
-                  </button>
-                  <button className="w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center border border-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-colors"><SkipForward className="w-4 h-4" /></button>
-                </div>
-
-                <div className="border-t border-zinc-900 mt-5 pt-5 relative z-10">
-                  <div className="text-[10px] font-black uppercase tracking-[0.15em] text-zinc-500 mb-4 font-mono">
-                    ORDER FORMATS
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                    {formatOptions.map((link: any, idx: number) => (
-                      <button
-                        key={`format-${link.format || idx}`}
-                        onClick={() => {
-                          openCheckout?.('merch', {
-                            name: `${selectedLabelBand} - ${currentAlbum.albumName} (${link.format})`,
-                            price: parseFloat(String(link.price || '0').replace(/[^0-9.]/g, '')) || 0,
-                            currency: (currentAlbum as any)?.currency || profileCurrency,
-                            thumbnail: currentAlbum.coverUrl,
-                            sizes: [],
-                            bandName: selectedLabelBand
-                          });
-                        }}
-                        className="flex flex-col items-center justify-center p-3 rounded-xl border border-zinc-800 hover:border-orange-500/40 bg-zinc-950 hover:bg-orange-950/20 text-center transition-all cursor-pointer group/btn shadow-inner"
-                      >
-                        <span className="text-[10px] sm:text-xs font-black uppercase tracking-widest flex items-center gap-1.5 text-zinc-400 group-hover/btn:text-orange-400 transition-colors">
-                          {link.format === 'Vinyl' ? (
-                            <Disc className="w-4 h-4 text-orange-500" />
-                          ) : link.format === 'CD' ? (
-                            <Music className="w-4 h-4 text-orange-500" />
-                          ) : (
-                            <Download className="w-4 h-4 text-orange-500" />
-                          )}
-                          {link.format}
-                        </span>
-                        <span className="text-[11px] sm:text-xs font-mono font-black text-zinc-500 group-hover/btn:text-white mt-1.5 transition-colors">
-                          {link.price}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </motion.div>
-            );
-          })()}
-
           {/* Commission Quote Inquiry Modal */}
           {showCommissionModal && (
-            <div className="fixed inset-0 z-[1000005] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+            <div
+              className="fixed inset-0 z-[1000005] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md"
+              onClick={() => {
+                setShowCommissionModal(false);
+                setSelectedBookingPackage(null);
+              }}
+            >
               <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 10 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                className="bg-zinc-950 border border-emerald-500/40 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl relative overflow-hidden font-mono"
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[#090a0f] border border-pink-500/35 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl relative overflow-hidden font-mono"
               >
-                <div className="flex items-center justify-between border-b border-zinc-900 pb-3 mb-4">
-                  <div className="flex items-center gap-2">
-                    <div className="p-2 bg-emerald-950/70 border border-emerald-500/30 rounded-xl text-emerald-400">
-                      <Zap className="w-4 h-4" />
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-3 mb-4 gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-2 bg-pink-950/60 border border-pink-500/35 rounded-xl text-pink-400 shrink-0">
+                      {selectedBookingPackage ? (
+                        <Package className="w-4 h-4" />
+                      ) : (
+                        <Zap className="w-4 h-4" />
+                      )}
                     </div>
-                    <div>
-                      <h3 className="text-sm font-black uppercase tracking-wider text-white">
-                        Request Commission Quote
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-black uppercase tracking-wider text-white truncate">
+                        {selectedBookingPackage
+                          ? 'Book Service Package'
+                          : 'Request Commission Quote'}
                       </h3>
-                      <p className="text-[10px] text-zinc-400 font-sans">
-                        Inquire with {effTarget?.name || selectedUserProfile?.name || 'Creative'}
+                      <p className="text-[10px] text-zinc-400 font-sans truncate">
+                        Inquire with {cardDisplayName}
                       </p>
                     </div>
                   </div>
 
                   <button
-                    onClick={() => setShowCommissionModal(false)}
-                    className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700 transition-colors"
+                    type="button"
+                    onClick={() => {
+                      setShowCommissionModal(false);
+                      setSelectedBookingPackage(null);
+                    }}
+                    className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+
+                {selectedBookingPackage && (
+                  <div className="mb-4 p-3 rounded-xl bg-pink-950/20 border border-pink-500/30 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-white truncate">
+                        {selectedBookingPackage.title}
+                      </span>
+                      <span className="text-xs font-black text-pink-300 tabular-nums shrink-0">
+                        {selectedBookingPackage.formattedPrice}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400">
+                      <span>
+                        {selectedBookingPackage.turnaroundLabel} ·{' '}
+                        {selectedBookingPackage.revisionsCount} rev
+                        {selectedBookingPackage.revisionsCount === 1 ? '' : 's'}
+                      </span>
+                      <span className="text-emerald-400 font-bold inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3" /> Escrow Protected
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 <form onSubmit={handleSendCommissionInquiry} className="space-y-4">
                   <div>
@@ -4515,15 +3757,35 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     <select
                       value={commissionService}
                       onChange={(e) => setCommissionService(e.target.value)}
-                      className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs px-3 py-2.5 rounded-xl focus:border-emerald-500 focus:outline-none"
+                      className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs px-3 py-2.5 rounded-xl focus:border-pink-500 focus:outline-none"
                     >
-                      <option value="Album Art & Gatefold Vinyl">🎨 Album Art & Gatefold Vinyl Layout (300 DPI)</option>
-                      <option value="Merch Design & Screenprint Separations">👕 Merch Design & Screenprint Color Separations</option>
-                      <option value="Band Logo & Vector Branding">📐 Band Logo & Vector Typographic Identity</option>
-                      <option value="Tour Poster & Promo Graphics">🎟️ Tour Poster & Gig Promotional Graphics</option>
-                      <option value="Live Pit Photography Coverage">📷 Live Pit Show Photography (Express 24h)</option>
-                      <option value="Spotify Canvas Video Motion Loops">🎬 Spotify Canvas 9:16 Video Loops</option>
-                      <option value="Custom Creative Package">✨ Custom Creative Suite Package</option>
+                      {selectedBookingPackage && (
+                        <option value={selectedBookingPackage.title}>
+                          {selectedBookingPackage.title} ({selectedBookingPackage.formattedPrice})
+                        </option>
+                      )}
+                      <option value="Album Art & Gatefold Vinyl">
+                        Album Art &amp; Gatefold Vinyl Layout (300 DPI)
+                      </option>
+                      <option value="Merch Design & Screenprint Separations">
+                        Merch Design &amp; Screenprint Color Separations
+                      </option>
+                      <option value="Band Logo & Vector Branding">
+                        Band Logo &amp; Vector Typographic Identity
+                      </option>
+                      <option value="Tour Poster & Promo Graphics">
+                        Tour Poster &amp; Gig Promotional Graphics
+                      </option>
+                      <option value="Live Pit Photography Coverage">
+                        Live Pit Show Photography
+                      </option>
+                      <option value="Audio Mixing & Mastering">
+                        Audio Mixing &amp; Mastering
+                      </option>
+                      <option value="Video Production & Motion Visuals">
+                        Video Production &amp; Motion Loops
+                      </option>
+                      <option value="Custom Creative Package">Custom Creative Package</option>
                     </select>
                   </div>
 
@@ -4535,24 +3797,34 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       <select
                         value={commissionTimeline}
                         onChange={(e) => setCommissionTimeline(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs px-3 py-2.5 rounded-xl focus:border-emerald-500 focus:outline-none"
+                        className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs px-3 py-2.5 rounded-xl focus:border-pink-500 focus:outline-none"
                       >
+                        {selectedBookingPackage && (
+                          <option value={selectedBookingPackage.turnaroundLabel}>
+                            {selectedBookingPackage.turnaroundLabel}
+                          </option>
+                        )}
                         <option value="Standard (7–10 Days)">Standard (7–10 Days)</option>
-                        <option value="Express Rush (48–72h)">⚡ Express Rush (48–72h)</option>
-                        <option value="Same-Day / 24h Pit Stills">📷 24h Pit Stills Delivery</option>
+                        <option value="Express Rush (48–72h)">Express Rush (48–72h)</option>
+                        <option value="Same-Day / 24h Turnaround">Same-Day / 24h Delivery</option>
                         <option value="Flexible / Pre-Production">Flexible / Pre-Production</option>
                       </select>
                     </div>
 
                     <div>
                       <label className="text-[10px] font-bold uppercase text-zinc-400 tracking-wider block mb-1.5">
-                        Estimated Budget
+                        {selectedBookingPackage ? 'Package Price' : 'Estimated Budget'}
                       </label>
                       <select
                         value={commissionBudget}
                         onChange={(e) => setCommissionBudget(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs px-3 py-2.5 rounded-xl focus:border-emerald-500 focus:outline-none"
+                        className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs px-3 py-2.5 rounded-xl focus:border-pink-500 focus:outline-none"
                       >
+                        {selectedBookingPackage && (
+                          <option value={selectedBookingPackage.formattedPrice}>
+                            {selectedBookingPackage.formattedPrice} (Fixed Scope)
+                          </option>
+                        )}
                         {commissionBudgetOptions.map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
@@ -4564,30 +3836,34 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                   <div>
                     <label className="text-[10px] font-bold uppercase text-zinc-400 tracking-wider block mb-1.5">
-                      Project Brief & Specific Requests
+                      Project Brief &amp; Specific Requests
                     </label>
                     <textarea
                       rows={3}
                       value={commissionBrief}
                       onChange={(e) => setCommissionBrief(e.target.value)}
-                      placeholder="Briefly describe your vision, band/label name, deadline, and required dimensions..."
-                      className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs p-3 rounded-xl focus:border-emerald-500 focus:outline-none font-sans"
+                      placeholder="Briefly describe your vision, band/label name, deadline, and required deliverables..."
+                      className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs p-3 rounded-xl focus:border-pink-500 focus:outline-none font-sans"
                     />
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-900">
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
                     <button
                       type="button"
-                      onClick={() => setShowCommissionModal(false)}
-                      className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 rounded-xl text-xs font-bold transition-colors"
+                      onClick={() => {
+                        setShowCommissionModal(false);
+                        setSelectedBookingPackage(null);
+                      }}
+                      className="px-4 py-2 bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-emerald-950 transition-all cursor-pointer"
+                      className="px-4 py-2 bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_18px_rgba(236,72,153,0.35)] transition-all cursor-pointer"
                     >
-                      <Send className="w-3.5 h-3.5" /> Send Commission Inquiry
+                      <Send className="w-3.5 h-3.5" />{' '}
+                      {selectedBookingPackage ? 'Send Booking Request' : 'Send Inquiry'}
                     </button>
                   </div>
                 </form>
@@ -4612,7 +3888,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               triggerNotification={triggerNotification}
               getProfileForUser={getProfileForUser || ((u: any) => u)}
               normalizeLoadedProfile={normalizeLoadedProfile || ((p: any) => p)}
-              handleFollowProfile={handleFollowProfile ? async (u, a) => { await Promise.resolve(handleFollowProfile(u, a)); } : undefined}
+              handleFollowProfile={
+                handleFollowProfile
+                  ? async (u, a) => {
+                      await Promise.resolve(handleFollowProfile(u, a));
+                    }
+                  : undefined
+              }
             />
           )}
         </motion.div>

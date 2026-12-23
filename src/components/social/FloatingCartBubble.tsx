@@ -13,8 +13,9 @@ const BUBBLE_SIZE = 56;
 const EDGE_MARGIN = 14;
 const TOP_SAFE_MARGIN = 76;
 const DEFAULT_BOTTOM_CLEARANCE = 128; // Clears Scene Radio bar (~76px) + safe area + breathing room
-const DRAG_THRESHOLD_PX = 6;
+const DRAG_THRESHOLD_PX = 10;
 const EDGE_SNAP_DISTANCE = 84;
+const POST_DRAG_CLICK_SUPPRESS_MS = 400;
 
 export interface FloatingCartBubbleProps {
   itemCount: number;
@@ -112,6 +113,9 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isSnapping, setIsSnapping] = useState(false);
 
+  const userIdRef = useRef<string | null | undefined>(userId);
+  userIdRef.current = userId;
+
   const dragRef = useRef<{
     pointerId: number | null;
     startClientX: number;
@@ -128,11 +132,23 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
     hasMoved: false,
   });
 
+  const suppressNextClickRef = useRef(false);
+  const lastDragEndTimeRef = useRef(0);
+  const cleanupListenersRef = useRef<(() => void) | null>(null);
+
   // Re-hydrate position if signed-in user changes
   useEffect(() => {
     const saved = readPersistedPosition(userId);
     setPosition(saved || getDefaultPosition());
   }, [userId]);
+
+  // Ensure window pointer listeners are removed if bubble unmounts mid-gesture
+  useEffect(() => {
+    return () => {
+      cleanupListenersRef.current?.();
+      cleanupListenersRef.current = null;
+    };
+  }, []);
 
   // Keep bubble clamped inside viewport on orientation / resize / mobile keyboard shifts
   useEffect(() => {
@@ -150,12 +166,16 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      // Ignore right-click or clicks on dismiss button
+      // Ignore secondary clicks or interactions on the dismiss button
       if (e.button === 2) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-cart-dismiss="true"]')) return;
 
-      e.currentTarget.setPointerCapture(e.pointerId);
+      // Clean up any stale listeners from an interrupted gesture
+      cleanupListenersRef.current?.();
+      cleanupListenersRef.current = null;
+
+      suppressNextClickRef.current = false;
       dragRef.current = {
         pointerId: e.pointerId,
         startClientX: e.clientX,
@@ -165,75 +185,103 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
         hasMoved: false,
       };
       setIsSnapping(false);
-      setIsDragging(true);
+
+      const handleWindowPointerMove = (moveEvent: PointerEvent) => {
+        const state = dragRef.current;
+        if (state.pointerId !== moveEvent.pointerId) return;
+
+        const dx = moveEvent.clientX - state.startClientX;
+        const dy = moveEvent.clientY - state.startClientY;
+
+        if (!state.hasMoved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+          state.hasMoved = true;
+          setIsDragging(true);
+        }
+
+        if (state.hasMoved) {
+          const next = clampPosition({
+            x: state.originX + dx,
+            y: state.originY + dy,
+          });
+          setPosition(next);
+        }
+      };
+
+      const finishGesture = (endEvent: PointerEvent) => {
+        const state = dragRef.current;
+        if (state.pointerId !== endEvent.pointerId) return;
+
+        cleanupListenersRef.current?.();
+        cleanupListenersRef.current = null;
+
+        const moved = state.hasMoved;
+        const finalRaw = clampPosition({
+          x: state.originX + (endEvent.clientX - state.startClientX),
+          y: state.originY + (endEvent.clientY - state.startClientY),
+        });
+
+        dragRef.current.pointerId = null;
+        dragRef.current.hasMoved = false;
+        setIsDragging(false);
+
+        // Let the browser's native click event open the cart on a clean tap so
+        // CartDrawer's backdrop doesn't mount before the synthesized click fires.
+        if (!moved) {
+          suppressNextClickRef.current = false;
+          return;
+        }
+
+        suppressNextClickRef.current = true;
+        lastDragEndTimeRef.current = Date.now();
+
+        // Subtle horizontal edge-snapping when parked near left or right side
+        const { width } = getViewportSize();
+        const maxX = Math.max(EDGE_MARGIN, width - BUBBLE_SIZE - EDGE_MARGIN);
+        let snappedX = finalRaw.x;
+        if (finalRaw.x <= EDGE_MARGIN + EDGE_SNAP_DISTANCE) {
+          snappedX = EDGE_MARGIN;
+        } else if (finalRaw.x >= maxX - EDGE_SNAP_DISTANCE) {
+          snappedX = maxX;
+        }
+
+        const finalPos = clampPosition({ x: snappedX, y: finalRaw.y });
+        setIsSnapping(snappedX !== finalRaw.x);
+        setPosition(finalPos);
+        persistPosition(finalPos, userIdRef.current);
+      };
+
+      window.addEventListener('pointermove', handleWindowPointerMove);
+      window.addEventListener('pointerup', finishGesture);
+      window.addEventListener('pointercancel', finishGesture);
+
+      cleanupListenersRef.current = () => {
+        window.removeEventListener('pointermove', handleWindowPointerMove);
+        window.removeEventListener('pointerup', finishGesture);
+        window.removeEventListener('pointercancel', finishGesture);
+      };
     },
     [position.x, position.y]
   );
 
-  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const state = dragRef.current;
-    if (state.pointerId !== e.pointerId) return;
+  const handleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-cart-dismiss="true"]')) return;
 
-    const dx = e.clientX - state.startClientX;
-    const dy = e.clientY - state.startClientY;
+      e.stopPropagation();
 
-    if (!state.hasMoved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
-      state.hasMoved = true;
-    }
-
-    if (state.hasMoved) {
-      const next = clampPosition({
-        x: state.originX + dx,
-        y: state.originY + dy,
-      });
-      setPosition(next);
-    }
-  }, []);
-
-  const finishPointerInteraction = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
-      const state = dragRef.current;
-      if (state.pointerId !== e.pointerId) return;
-
-      try {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // ignore release error
-      }
-
-      const moved = state.hasMoved;
-      const finalRaw = clampPosition({
-        x: state.originX + (e.clientX - state.startClientX),
-        y: state.originY + (e.clientY - state.startClientY),
-      });
-
-      dragRef.current.pointerId = null;
-      dragRef.current.hasMoved = false;
-      setIsDragging(false);
-
-      if (!moved && !cancelled) {
-        onOpenCart();
+      if (
+        suppressNextClickRef.current &&
+        Date.now() - lastDragEndTimeRef.current < POST_DRAG_CLICK_SUPPRESS_MS
+      ) {
+        suppressNextClickRef.current = false;
         return;
       }
 
-      // Subtle horizontal edge-snapping when parked near left or right side
-      const { width } = getViewportSize();
-      const maxX = Math.max(EDGE_MARGIN, width - BUBBLE_SIZE - EDGE_MARGIN);
-      let snappedX = finalRaw.x;
-      if (finalRaw.x <= EDGE_MARGIN + EDGE_SNAP_DISTANCE) {
-        snappedX = EDGE_MARGIN;
-      } else if (finalRaw.x >= maxX - EDGE_SNAP_DISTANCE) {
-        snappedX = maxX;
-      }
-
-      const finalPos = clampPosition({ x: snappedX, y: finalRaw.y });
-      setIsSnapping(snappedX !== finalRaw.x);
-      setPosition(finalPos);
-      persistPosition(finalPos, userId);
+      suppressNextClickRef.current = false;
+      onOpenCart();
     },
-    [onOpenCart, userId]
+    [onOpenCart]
   );
 
   // Only render when cart has active items (or saved items if desired? show when active items > 0) and not dismissed/open
@@ -246,9 +294,7 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
       aria-label={`Open shopping cart (${itemCount} item${itemCount === 1 ? '' : 's'})`}
       title="Drag to move • Tap to open cart"
       onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={(e) => finishPointerInteraction(e, false)}
-      onPointerCancel={(e) => finishPointerInteraction(e, true)}
+      onClick={handleClick}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

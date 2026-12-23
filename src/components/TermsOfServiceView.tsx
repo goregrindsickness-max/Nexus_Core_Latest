@@ -29,6 +29,7 @@ interface TermsOfServiceViewProps {
   onAgreeAndAccept?: () => void;
   onDeclineAndExit?: () => void;
   isEmbedded?: boolean;
+  defaultSectionsCollapsed?: boolean;
 }
 
 export default function TermsOfServiceView({ 
@@ -38,11 +39,15 @@ export default function TermsOfServiceView({
   onAgreeAndAccept,
   onDeclineAndExit,
   isEmbedded = false,
+  defaultSectionsCollapsed,
 }: TermsOfServiceViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'terms' | 'privacy'>('terms');
   
   // Accordion state
+  const collapseByDefault = defaultSectionsCollapsed ?? isEmbedded;
   const [expandedSection, setExpandedSection] = useState<number | null>(null);
+  const isSectionOpen = (id: number) =>
+    collapseByDefault ? expandedSection === id : (expandedSection === id || expandedSection === null);
 
   // Full Terms Modal Simulator
   const [showFullContract, setShowFullContract] = useState(false);
@@ -98,12 +103,12 @@ export default function TermsOfServiceView({
       </div>
 
       {/* Styled Brand Hero Banner */}
-      <div className="relative px-5 py-8 bg-gradient-to-b from-[#11131a] to-[#07090e] border-b border-zinc-900 overflow-hidden text-center">
+      <div className={`relative ${isEmbedded ? 'px-3.5 py-5' : 'px-5 py-8'} bg-gradient-to-b from-[#11131a] to-[#07090e] border-b border-zinc-900 overflow-hidden text-center`}>
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-48 h-48 bg-emerald-500/10 blur-[85px] pointer-events-none rounded-full"></div>
         
-        <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full mb-3">
-          <Shield className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-          <span className="text-[10px] font-mono uppercase tracking-widest font-bold text-emerald-300">Updated Compliance & Security Standard</span>
+        <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full mb-2.5">
+          <Shield className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="text-[10px] font-mono uppercase tracking-widest font-bold text-emerald-300">Updated Compliance &amp; Security Standard</span>
         </div>
 
         <h1 className="text-3xl font-display font-black text-emerald-400 tracking-normal">
@@ -140,7 +145,7 @@ export default function TermsOfServiceView({
       </div>
 
       {/* Main Legal Content Container */}
-      <div className="flex-grow p-5 space-y-6 max-w-3xl mx-auto w-full">
+      <div className={`flex-grow ${isEmbedded ? 'p-3 sm:p-5 space-y-4' : 'p-5 space-y-6'} max-w-3xl mx-auto w-full`}>
         
         {activeSubTab === 'terms' ? (
           <div className="space-y-4">
@@ -175,7 +180,7 @@ export default function TermsOfServiceView({
                 </button>
 
                 <AnimatePresence initial={false}>
-                  {(expandedSection === 1 || expandedSection === null) && (
+                  {isSectionOpen(1) && (
                     <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
@@ -221,7 +226,7 @@ export default function TermsOfServiceView({
                 </button>
 
                 <AnimatePresence initial={false}>
-                  {(expandedSection === 2 || expandedSection === null) && (
+                  {isSectionOpen(2) && (
                     <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
@@ -274,7 +279,7 @@ export default function TermsOfServiceView({
                 </button>
 
                 <AnimatePresence initial={false}>
-                  {(expandedSection === 3 || expandedSection === null) && (
+                  {isSectionOpen(3) && (
                     <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
@@ -320,7 +325,7 @@ export default function TermsOfServiceView({
                 </button>
 
                 <AnimatePresence initial={false}>
-                  {(expandedSection === 4 || expandedSection === null) && (
+                  {isSectionOpen(4) && (
                     <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
@@ -366,7 +371,7 @@ export default function TermsOfServiceView({
                 </button>
 
                 <AnimatePresence initial={false}>
-                  {(expandedSection === 5 || expandedSection === null) && (
+                  {isSectionOpen(5) && (
                     <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
@@ -396,39 +401,40 @@ export default function TermsOfServiceView({
             </div>
 
             {/* Quick Interactive Agreement Card */}
-            <div className="bg-gradient-to-br from-[#12151c] to-[#0c0e13] border-2 border-emerald-500/20 rounded-2xl p-4 mt-2 space-y-3 shadow-md">
+            <div className="bg-gradient-to-br from-[#12151c] to-[#0c0e13] border border-emerald-500/25 rounded-2xl p-3.5 sm:p-4 mt-2 space-y-3 shadow-md overflow-hidden">
               <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase tracking-widest block mb-2">Consent Checklist</span>
               
               <button 
+                type="button"
                 onClick={handleAgreeToggle}
-                className="flex items-start gap-3 w-full p-2.5 bg-zinc-950/50 hover:bg-zinc-950/80 rounded-xl transition-all border border-zinc-850 cursor-pointer text-left"
+                className="flex items-start gap-3 w-full p-2.5 bg-zinc-950/50 hover:bg-zinc-950/80 rounded-xl transition-all border border-zinc-800 cursor-pointer text-left"
               >
-                <div className={`w-5 h-5 rounded border mt-0.5 flex items-center justify-center transition-all ${
+                <div className={`w-5 h-5 rounded border mt-0.5 flex items-center justify-center shrink-0 transition-all ${
                   hasAgreed 
                     ? 'bg-emerald-400 border-emerald-400 text-black' 
                     : 'border-zinc-700 bg-transparent'
                 }`}>
                   {hasAgreed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                 </div>
-                <div>
-                  <span className="text-xs text-zinc-200 font-bold block">I accept the Terms of Service & Platform Guidelines</span>
-                  <p className="text-[10px] text-zinc-500 mt-0.5">Includes acceptance of the 7.77% platform fee for completed creative projects, media copyright rules, multi-portal workspace conduct, and local storage sync.</p>
+                <div className="min-w-0">
+                  <span className="text-xs text-zinc-200 font-bold block">I accept the Terms of Service &amp; Platform Guidelines</span>
+                  <p className="text-[10px] text-zinc-500 mt-0.5 leading-snug">Includes acceptance of the 7.77% platform fee for completed creative projects, media copyright rules, multi-portal workspace conduct, and local storage sync.</p>
                 </div>
               </button>
 
               <form onSubmit={handleSaveSignature} className="space-y-2 pt-1.5 border-t border-zinc-900">
                 <label className="block text-[9px] font-mono text-zinc-400 uppercase">Manager / Member Digital Signature</label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0">
                   <input 
                     type="text"
                     value={signature}
                     onChange={(e) => setSignature(e.target.value)}
-                    placeholder="e.g. touring_manager_signature"
-                    className="flex-grow bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-700 font-mono focus:outline-none focus:border-emerald-400"
+                    placeholder="e.g. studio_operator_signature"
+                    className="w-full min-w-0 sm:flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-white placeholder-zinc-600 font-mono focus:outline-none focus:border-emerald-400"
                   />
                   <button 
                     type="submit"
-                    className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-mono px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase transition-all active:scale-95 cursor-pointer"
+                    className="w-full sm:w-auto shrink-0 whitespace-nowrap bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-mono px-4 py-2 rounded-lg text-[10px] font-bold uppercase transition-all active:scale-95 cursor-pointer"
                   >
                     Bind
                   </button>

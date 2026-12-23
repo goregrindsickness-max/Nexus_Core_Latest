@@ -12,6 +12,32 @@ import {
   toCreativeContractDbPayload,
   fromCreativeContractDbRow,
 } from '../utils/creativesHubHelpers';
+import {
+  parseTurnaroundDays,
+  computeDefaultDueDate,
+  getDeadlineUrgency,
+  deriveContractPipelineStage,
+  mapDbPitchStatus,
+  expandDateRangeIso,
+} from '../components/portals/Creative/CreativeJobsWorkflow';
+import {
+  CREATIVE_PACKAGE_PUBLISH_CATEGORIES,
+  CREATIVE_PACKAGE_STARTER_PRESETS,
+  buildCreativePackageShareUrl,
+} from '../components/creatives/CreativeServicePackagesView';
+import {
+  calculateSplitPayoutAmount,
+  sanitizeHandleSearchToken,
+  parseBudgetAmount,
+} from '../components/portals/Creative/CreativeAlliancesView';
+import {
+  CREATIVE_BILLING_MATRIX,
+  CREATIVE_GEAR_PRESETS,
+  resolveCreativePlanTier,
+  getCreativeTierButtonAction,
+} from '../components/portals/Creative/CreativeSettingsTab';
+import { computeSettingsSectionNumbers } from '../components/SettingsView';
+import { CREATIVE_HELP_TOPIC_IDS } from '../components/HelpDeskView';
 
 describe('Creatives Hub Band Scoping & Helpers', () => {
   it('namespaces all localStorage keys strictly per activeBandId', () => {
@@ -128,5 +154,167 @@ describe('Creatives Hub Band Scoping & Helpers', () => {
     expect(hydrated.isRental).toBe(false);
     expect(hydrated.fee).toBe(450);
     expect(hydrated.milestones).toHaveLength(2);
+  });
+
+  it('computes turnaround default due dates, 48h deadline warnings, pipeline stages, and pitch statuses accurately', () => {
+    expect(parseTurnaroundDays('3–7 Days')).toBe(7);
+    expect(parseTurnaroundDays('2 Weeks')).toBe(14);
+    expect(parseTurnaroundDays('48 Hours')).toBe(2);
+
+    const anchor = new Date(2026, 11, 20, 12, 0, 0); // Dec 20, 2026
+    expect(computeDefaultDueDate('5 Days', anchor)).toBe('2026-12-25');
+
+    // Due tomorrow (<48h) triggers warning
+    const dueTomorrow = getDeadlineUrgency('2026-12-21', false, anchor);
+    expect(dueTomorrow.isDueSoon).toBe(true);
+    expect(dueTomorrow.isOverdue).toBe(false);
+
+    // Due in 6 days does not trigger warning
+    const dueLater = getDeadlineUrgency('2026-12-26', false, anchor);
+    expect(dueLater.isDueSoon).toBe(false);
+    expect(dueLater.isOverdue).toBe(false);
+
+    // Past due triggers overdue warning unless already delivered
+    const overdue = getDeadlineUrgency('2026-12-18', false, anchor);
+    expect(overdue.isDueSoon).toBe(true);
+    expect(overdue.isOverdue).toBe(true);
+    expect(getDeadlineUrgency('2026-12-18', true, anchor).isDueSoon).toBe(false);
+
+    // Pipeline stage derivation
+    expect(deriveContractPipelineStage(undefined, false, false)).toBe('awaiting_deposit');
+    expect(deriveContractPipelineStage(undefined, true, false)).toBe('in_progress');
+    expect(deriveContractPipelineStage(undefined, true, true)).toBe('final_delivered');
+    expect(
+      deriveContractPipelineStage(
+        {
+          currentRound: 'Round 1',
+          proofs: [],
+          finalApproved: false,
+          techPresets: [],
+          techCheckedItems: {},
+          pipelineStage: 'revisions',
+        },
+        true,
+        false
+      )
+    ).toBe('revisions');
+
+    // Pitch status normalization
+    expect(mapDbPitchStatus('submitted')).toBe('sent');
+    expect(mapDbPitchStatus('viewed')).toBe('viewed');
+    expect(mapDbPitchStatus('shortlisted')).toBe('shortlisted');
+    expect(mapDbPitchStatus('rejected')).toBe('declined');
+  });
+
+  it('expands single-day and multi-day availability lockout ranges safely across month boundaries', () => {
+    expect(expandDateRangeIso('2026-12-23')).toEqual(['2026-12-23']);
+    expect(expandDateRangeIso('2026-12-23', '')).toEqual(['2026-12-23']);
+    // End date before start date safely falls back to single day
+    expect(expandDateRangeIso('2026-12-23', '2026-12-20')).toEqual(['2026-12-23']);
+    // Multi-day range across year boundary
+    expect(expandDateRangeIso('2026-12-30', '2027-01-02')).toEqual([
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-02',
+    ]);
+    // Respects maxDays cap
+    expect(expandDateRangeIso('2026-01-01', '2026-04-01', 5)).toHaveLength(5);
+    expect(expandDateRangeIso('invalid')).toEqual([]);
+  });
+
+  it('provides valid Creative Package starter presets and clean shareable package links', () => {
+    expect(CREATIVE_PACKAGE_STARTER_PRESETS.length).toBeGreaterThanOrEqual(3);
+    for (const preset of CREATIVE_PACKAGE_STARTER_PRESETS) {
+      expect(CREATIVE_PACKAGE_PUBLISH_CATEGORIES).toContain(preset.category);
+      expect(preset.title.trim().length).toBeGreaterThan(3);
+      expect(preset.turnaroundDays).toBeGreaterThanOrEqual(1);
+      expect(preset.revisionsIncluded).toBeGreaterThanOrEqual(0);
+      expect(preset.description.trim().length).toBeGreaterThan(10);
+    }
+
+    expect(buildCreativePackageShareUrl({ id: 'pkg-123' }, '@vortexgraphics')).toBe(
+      'https://nexus-core.app/vortexgraphics?package=pkg-123'
+    );
+    expect(buildCreativePackageShareUrl({ id: 'pkg-123' }, '')).toBe(
+      'https://nexus-core.app/creatives?package=pkg-123'
+    );
+  });
+
+  it('calculates collaborator dollar payouts, sanitizes handle searches, and parses fee strings cleanly', () => {
+    expect(calculateSplitPayoutAmount(500, 60)).toBe(300);
+    expect(calculateSplitPayoutAmount(500, 40)).toBe(200);
+    expect(calculateSplitPayoutAmount(333.33, 33.33)).toBe(111.1);
+    expect(calculateSplitPayoutAmount(0, 50)).toBe(0);
+    expect(calculateSplitPayoutAmount(-100, 50)).toBe(0);
+
+    expect(sanitizeHandleSearchToken('@@vortex_art')).toBe('vortex_art');
+    expect(sanitizeHandleSearchToken('test,or(id.eq.1)%*')).toBe('testorid.eq.1');
+
+    expect(parseBudgetAmount('$1,250.50')).toBe(1250.5);
+    expect(parseBudgetAmount(450)).toBe(450);
+    expect(parseBudgetAmount('TBD')).toBe(0);
+  });
+
+  it('normalizes Creative seat license tiers, computes sequential settings section numbers, and scopes Creative Help & Gear presets', () => {
+    // Non-creative or unknown sub_tier must fall back to crew_syndicate (5 seats), preventing 1/1 FULL CAPACITY bug
+    expect(resolveCreativePlanTier('pro')).toBe('crew_syndicate');
+    expect(resolveCreativePlanTier('free')).toBe('crew_syndicate');
+    expect(resolveCreativePlanTier(undefined)).toBe('crew_syndicate');
+    expect(resolveCreativePlanTier('freelance_specialist')).toBe('freelance_specialist');
+    expect(resolveCreativePlanTier('sovereign_creative')).toBe('sovereign_creative');
+    expect(CREATIVE_BILLING_MATRIX.tiers[resolveCreativePlanTier('pro')].adminSeatLimit).toBe(5);
+
+    // Tier CTA labels distinguish CURRENT PLAN, UPGRADE, and SWITCH
+    expect(getCreativeTierButtonAction('crew_syndicate', 'crew_syndicate')).toEqual({
+      isCurrent: true,
+      label: 'CURRENT PLAN',
+    });
+    expect(getCreativeTierButtonAction('sovereign_creative', 'crew_syndicate')).toEqual({
+      isCurrent: false,
+      label: 'UPGRADE',
+    });
+    expect(getCreativeTierButtonAction('freelance_specialist', 'crew_syndicate')).toEqual({
+      isCurrent: false,
+      label: 'SWITCH',
+    });
+
+    // Sequential numbering in SettingsView when Processors and POS Tools are hidden in Creative Workspace
+    expect(
+      computeSettingsSectionNumbers({ hideSectionProcessors: true, hideSectionTools: true })
+    ).toEqual({
+      processors: null,
+      notifications: 1,
+      preferences: 2,
+      security: 3,
+      tools: null,
+      advanced: 4,
+      dangerZone: 5,
+    });
+    // Full Band/Label numbering stays 1..7
+    expect(
+      computeSettingsSectionNumbers({ hideSectionProcessors: false, hideSectionTools: false })
+    ).toEqual({
+      processors: 1,
+      notifications: 2,
+      preferences: 3,
+      security: 4,
+      tools: 5,
+      advanced: 6,
+      dangerZone: 7,
+    });
+
+    // Quick-add studio/rig gear presets & Creative Help Desk modules
+    expect(CREATIVE_GEAR_PRESETS).toEqual([
+      'Photoshop',
+      'Vector / Illustrator',
+      'Pen Display',
+      'CMYK Print',
+      'X32 / Sub-Mix',
+    ]);
+    expect(CREATIVE_HELP_TOPIC_IDS).toContain('creative-jobs');
+    expect(CREATIVE_HELP_TOPIC_IDS).toContain('creative-bookings');
+    expect(CREATIVE_HELP_TOPIC_IDS).toContain('creative-packages');
+    expect(CREATIVE_HELP_TOPIC_IDS).not.toContain('cash-drawer');
   });
 });

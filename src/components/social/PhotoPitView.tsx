@@ -50,6 +50,9 @@ import {
   resolvePhotoPitScope,
   isPostInPhotoPitVault,
   getDeletedFoldersStorageKey,
+  readDeletedPhotoPitFolders,
+  recordDeletedPhotoPitFolder,
+  unrecordDeletedPhotoPitFolder,
 } from './utils/photoPitAlbums';
 import { GENERAL_IMAGE_MAX_DIMENSION, guardAndPrepareUpload, isUploadSizeLimitError } from '../../lib/uploadGuard';
 import { PHOTO_PIT_FALLBACK_SVG, SILHOUETTE_USER_SVG } from '../../utils/imageFallbacks';
@@ -362,33 +365,44 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     setBrokenImageUrls(new Set());
   }, [scopeKey]);
 
-  // Merge newly hydrated cloud photo_folders without resetting current folder selection
+  // Merge newly hydrated cloud photo_folders without resurrecting deleted folders
   useEffect(() => {
+    const deletedSet = new Set(readDeletedPhotoPitFolders(scopeKey, currentUserId));
     const hydrated = loadSavedFolders(userProfile, portalRole, activeBand);
     setFoldersList((prev) => {
-      const merged = [...prev];
-      let changed = false;
+      const filteredPrev = prev.filter(
+        (f) => !deletedSet.has(normalizeFolderName(f).toLowerCase())
+      );
+      const merged = [...filteredPrev];
+      let changed = filteredPrev.length !== prev.length;
       hydrated.forEach((f) => {
-        if (!merged.some((existing) => existing.toLowerCase() === f.toLowerCase())) {
+        const lower = normalizeFolderName(f).toLowerCase();
+        if (deletedSet.has(lower)) return;
+        if (!merged.some((existing) => normalizeFolderName(existing).toLowerCase() === lower)) {
           merged.push(f);
           changed = true;
         }
       });
       return changed ? merged : prev;
     });
-  }, [syncedProfileFoldersKey, scopeKey]);
+  }, [syncedProfileFoldersKey, scopeKey, currentUserId]);
 
   // Helper to persist folder modifications scoped to current workspace/band and surface any sync error
-  const saveFolders = async (updatedList: string[]) => {
+  const saveFolders = async (updatedList: string[]): Promise<{ folders: string[]; syncError: string | null }> => {
+    let capturedSyncError: string | null = null;
     const finalFolders = await persistPhotoPitFolders(
       updatedList,
       userProfile,
       portalRole,
       setUserProfile,
       activeBand,
-      (errMsg) => triggerNotification?.(`⚠️ ${errMsg}`)
+      (errMsg) => {
+        capturedSyncError = errMsg;
+        triggerNotification?.(`⚠️ ${errMsg}`);
+      }
     );
     setFoldersList(finalFolders);
+    return { folders: finalFolders, syncError: capturedSyncError };
   };
 
   // Verify post belongs to the active workspace / band vault without cross-band or personal bleed
@@ -637,14 +651,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   // Sync folders dynamically from user's own items (scoped to active workspace/band)
   useEffect(() => {
     if (allUserPosts && allUserPosts.length > 0) {
-      let deletedFolders: string[] = [];
-      try {
-        const deletedKey = getDeletedFoldersStorageKey(scopeKey);
-        const parsedDeleted = JSON.parse(localStorage.getItem(deletedKey) || '[]');
-        if (Array.isArray(parsedDeleted)) {
-          deletedFolders = parsedDeleted.map((d: string) => String(d).toLowerCase());
-        }
-      } catch (_) {}
+      const deletedSet = new Set(readDeletedPhotoPitFolders(scopeKey, currentUserId));
 
       const feedFolders = allUserPosts
         .map((item: any) => normalizeFolderName(item.gallery_folder || item.folder))
@@ -652,7 +659,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
           if (!f || typeof f !== 'string' || !f.trim()) return false;
           const lower = f.toLowerCase();
           if (MOCK_FOLDERS_TO_REMOVE.has(lower)) return false;
-          if (deletedFolders.includes(lower)) return false;
+          if (deletedSet.has(lower)) return false;
           return true;
         });
 
@@ -670,7 +677,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
         }
       }
     }
-  }, [allUserPosts, foldersList, scopeKey]);
+  }, [allUserPosts, foldersList, scopeKey, currentUserId]);
 
   // Upload drawer state (supports single batch uploads + optional Band / Venue / Event tags)
   const [pendingPhotos, setPendingPhotos] = useState<string[]>([]);
@@ -1304,31 +1311,90 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     }
   };
 
-  // Delete folder function
-  const handleDeleteFolder = (folderName: string) => {
-    if (folderName === 'All Photos') {
+  // Delete folder function (tombstone-first, persists removal to Supabase, clears orphaned tags, surfaces errors)
+  const handleDeleteFolder = async (folderName: string) => {
+    const normalizedTarget = normalizeFolderName(folderName);
+    if (!normalizedTarget || normalizedTarget.toLowerCase() === 'all photos') {
       triggerNotification?.("⚠️ 'All Photos' is the global vault and cannot be deleted.");
       setFolderToDelete(null);
       return;
     }
 
-    const updated = foldersList.filter((f) => f !== folderName);
-    saveFolders(updated);
+    const targetLower = normalizedTarget.toLowerCase();
 
-    try {
-      const deletedKey = getDeletedFoldersStorageKey(scopeKey);
-      const existingDeleted = JSON.parse(localStorage.getItem(deletedKey) || '[]');
-      if (!existingDeleted.includes(folderName)) {
-        existingDeleted.push(folderName);
-        localStorage.setItem(deletedKey, JSON.stringify(existingDeleted));
-      }
-    } catch (_) {}
+    // 1. Record tombstone FIRST across scoped + legacy keys so no effect can resurrect this folder mid-flight
+    recordDeletedPhotoPitFolder(scopeKey, normalizedTarget, currentUserId);
 
-    if (selectedFolder === folderName) {
+    // 2. Optimistically remove from local state and close dialog
+    const updated = foldersList.filter(
+      (f) => normalizeFolderName(f).toLowerCase() !== targetLower
+    );
+    setFoldersList(updated);
+    if (normalizeFolderName(selectedFolder).toLowerCase() === targetLower) {
       setSelectedFolder('All Photos');
     }
-
     setFolderToDelete(null);
+
+    // 3. Reassign any posts still tagged with this deleted folder back to 'All Photos' so they cannot resurrect it
+    const matchingPosts = allUserPosts.filter(
+      (p: any) => normalizeFolderName(p.gallery_folder || p.folder).toLowerCase() === targetLower
+    );
+
+    if (matchingPosts.length > 0) {
+      const matchingIds = new Set(matchingPosts.map((p: any) => String(p.id)));
+      setDbUserPosts((prev) => {
+        const next = prev.map((p) =>
+          matchingIds.has(String(p.id))
+            ? { ...p, gallery_folder: 'All Photos', folder: 'All Photos' }
+            : p
+        );
+        try {
+          localStorage.setItem(`nexus_dbUserPosts_${scopeKey}`, JSON.stringify(next));
+        } catch (_) {}
+        return next;
+      });
+      if (setFeed) {
+        setFeed((prev) =>
+          prev.map((p) =>
+            matchingIds.has(String(p.id))
+              ? { ...p, gallery_folder: 'All Photos', folder: 'All Photos' }
+              : p
+          )
+        );
+      }
+
+      const supabase = getSupabase();
+      if (supabase && currentUserId) {
+        for (const mp of matchingPosts) {
+          if (!mp?.id || String(mp.id).startsWith('profile_') || String(mp.id).startsWith('idb_')) continue;
+          const ownerId =
+            mp.profile_id && activeBandId && mp.profile_id === activeBandId
+              ? activeBandId
+              : mp.profile_id || currentUserId;
+          const nextData = {
+            ...(mp.data && typeof mp.data === 'object' ? mp.data : mp),
+            gallery_folder: 'All Photos',
+            folder: 'All Photos',
+          };
+          try {
+            const { error: postUpdErr } = await supabase
+              .from('nexus_posts')
+              .update({ data: nextData })
+              .eq('id', mp.id)
+              .eq('profile_id', ownerId);
+            if (postUpdErr) {
+              console.warn('[handleDeleteFolder] Could not reassign post folder in Supabase:', postUpdErr);
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    // 4. Persist updated folder list to Supabase + localStorage + IndexedDB and surface any error toast
+    const { syncError } = await saveFolders(updated);
+    if (!syncError) {
+      triggerNotification?.(`Deleted folder "${normalizedTarget}".`);
+    }
   };
 
   // Delete individual photo function (ownership enforced + Supabase Storage cleanup)
@@ -1897,19 +1963,20 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   };
 
   // Add custom folder
-  const handleCreateFolderSubmit = (e: React.FormEvent) => {
+  const handleCreateFolderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = newFolderName.trim();
+    const trimmed = normalizeFolderName(newFolderName);
     if (!trimmed) return;
-    if ((foldersList || []).some((f) => f.toLowerCase() === trimmed.toLowerCase())) {
+    if ((foldersList || []).some((f) => normalizeFolderName(f).toLowerCase() === trimmed.toLowerCase())) {
       triggerNotification?.('⚠️ This folder already exists!');
       return;
     }
+    unrecordDeletedPhotoPitFolder(scopeKey, trimmed, currentUserId);
     const updated = [...foldersList, trimmed];
-    saveFolders(updated);
     setSelectedFolder(trimmed);
     setNewFolderName('');
     setShowFolderCreator(false);
+    await saveFolders(updated);
   };
 
   // Full re-sync of Photo Pit & Profile Card gallery with Supabase database

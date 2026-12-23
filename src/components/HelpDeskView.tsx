@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { HelpCircle, ChevronLeft, Bug, Lightbulb, MessageSquare, Book, DollarSign, Package, Calendar, Route, Send, Mail, Coins, QrCode, Plane, Music, Lock, Shield, Users, CheckCircle2, ClipboardCheck } from 'lucide-react';
+import { HelpCircle, ChevronLeft, ChevronDown, ChevronUp, Bug, Lightbulb, MessageSquare, Book, DollarSign, Package, Calendar, Route, Send, Mail, Coins, QrCode, Plane, Music, Lock, Shield, Users, CheckCircle2, ClipboardCheck, Briefcase, Image } from 'lucide-react';
 import { authFetch } from '../utils/apiConfig';
 
 interface HelpDeskViewProps {
@@ -9,6 +9,144 @@ interface HelpDeskViewProps {
   portalType?: 'band' | 'label' | 'promoter' | 'creative';
   isEmbedded?: boolean;
 }
+
+export const CREATIVE_HELP_TOPIC_IDS = [
+  'creative-jobs',
+  'creative-bookings',
+  'creative-packages',
+  'creative-teams',
+  'creative-portfolio',
+  'creative-payouts',
+] as const;
+
+const CREATIVE_TOPICS = [
+  {
+    id: 'creative-jobs',
+    title: 'Jobs, Pitches & Active Work Queue',
+    icon: Briefcase,
+    color: 'text-pink-400',
+    content: (
+      <div className="space-y-3 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Creative Freelance Workflow</p>
+        <div className="space-y-2">
+          <div>
+            <strong className="text-pink-400 font-bold block mb-0.5">Open Leads &amp; Quick Pitching</strong>
+            <p>Filter open band, venue, and label gigs by category and submit pitches with your rate, turnaround, and saved gear specs.</p>
+          </div>
+          <div>
+            <strong className="text-pink-400 font-bold block mb-0.5">Active Work &amp; Proof Handoff</strong>
+            <p>Track accepted projects from Awaiting Deposit through Proof Sent, Revisions, and Final Delivered with editable due dates and deliverable links.</p>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: 'creative-bookings',
+    title: 'Availability Calendar & Booking Requests',
+    icon: Calendar,
+    color: 'text-fuchsia-400',
+    content: (
+      <div className="space-y-3 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Creative Scheduling</p>
+        <div className="space-y-2">
+          <div>
+            <strong className="text-fuchsia-400 font-bold block mb-0.5">Date Lockouts &amp; Active Deadlines</strong>
+            <p>Block studio days or offline commitments with one-tap presets. Active Work due dates surface automatically on your calendar planner.</p>
+          </div>
+          <div>
+            <strong className="text-fuchsia-400 font-bold block mb-0.5">Booking Enquiries &amp; Share Link</strong>
+            <p>Copy your direct booking link from the Bookings header and convert accepted enquiries directly into Active Work jobs.</p>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: 'creative-packages',
+    title: 'Service Packages & Fixed-Scope Orders',
+    icon: Package,
+    color: 'text-pink-300',
+    content: (
+      <div className="space-y-3 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Productized Services</p>
+        <div className="space-y-2">
+          <div>
+            <strong className="text-pink-300 font-bold block mb-0.5">Starter Presets &amp; Portfolio Samples</strong>
+            <p>Launch fixed-scope offerings (logos, flyers, album layouts) using starter presets, attach portfolio samples, and cap max active orders.</p>
+          </div>
+          <div>
+            <strong className="text-pink-300 font-bold block mb-0.5">Escrow Delivery &amp; Paused Controls</strong>
+            <p>Pause any package when booked out, share direct checkout links, and track buyer orders under Orders &amp; Delivery.</p>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: 'creative-teams',
+    title: 'Collaborative Teams & Split Routing',
+    icon: Users,
+    color: 'text-fuchsia-300',
+    content: (
+      <div className="space-y-3 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Crew Alliances</p>
+        <div className="space-y-2">
+          <div>
+            <strong className="text-fuchsia-300 font-bold block mb-0.5">Verified Handle Search &amp; Splits</strong>
+            <p>Search verified collaborators by @handle, assign percentage shares totaling 100%, and preview live dollar payouts from your project budget.</p>
+          </div>
+          <div>
+            <strong className="text-fuchsia-300 font-bold block mb-0.5">Link to Active Jobs</strong>
+            <p>Tie a crew alliance directly to an Active Work job so everyone sees deliverables and payout percentages in one place.</p>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: 'creative-portfolio',
+    title: 'Portfolio Slides & Photo Pit Imports',
+    icon: Image,
+    color: 'text-pink-400',
+    content: (
+      <div className="space-y-3 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Showcase &amp; Media</p>
+        <div className="space-y-2">
+          <div>
+            <strong className="text-pink-400 font-bold block mb-0.5">Import from Photo Pit</strong>
+            <p>Duplicate existing images from your Creative or Industry Pro Photo Pit albums straight into your Portfolio without re-uploading files.</p>
+          </div>
+          <div>
+            <strong className="text-pink-400 font-bold block mb-0.5">Public Profile Highlight</strong>
+            <p>Tag your portfolio items with client credits, categories, and media links so they appear cleanly on your Creative public card.</p>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: 'creative-payouts',
+    title: 'Rates, Gear Specs & Payout Routing',
+    icon: Coins,
+    color: 'text-emerald-400',
+    content: (
+      <div className="space-y-3 text-xs font-mono text-zinc-400">
+        <p className="text-zinc-500 uppercase text-[9px] font-bold tracking-wider border-b border-zinc-800 pb-1.5">Financials &amp; Settings</p>
+        <div className="space-y-2">
+          <div>
+            <strong className="text-emerald-400 font-bold block mb-0.5">92.23% Direct Split Payouts</strong>
+            <p>Connect Stripe Connect Express, PayPal, or your direct bank/wallet inside Rates &amp; Payouts to settle completed creative contracts automatically.</p>
+          </div>
+          <div>
+            <strong className="text-emerald-400 font-bold block mb-0.5">Hardware &amp; Software Rig List</strong>
+            <p>Keep your design suites, print tools, and live production rigs updated in Gear &amp; Inventory so clients see your capabilities upfront.</p>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+];
 
 const PROMOTER_TOPICS = [
   {
@@ -627,6 +765,7 @@ const TOPICS = [
 export default function HelpDeskView({ onBack, triggerNotification, portalType, isEmbedded = false }: HelpDeskViewProps) {
   const [activeTab, setActiveTab] = useState<'guide' | 'contact'>('guide');
   const [expandedTopic, setExpandedTopic] = useState<string | null>(null);
+  const [isGuideListExpanded, setIsGuideListExpanded] = useState(!(isEmbedded && portalType === 'creative'));
 
   // Contact form state
   const [ticketType, setTicketType] = useState<'question' | 'feature' | 'bug'>('question');
@@ -635,11 +774,14 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
   const [submitStatus, setSubmitStatus] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const isPromoter = portalType === 'promoter';
+  const isCreative = portalType === 'creative';
   const topicsList = portalType === 'label'
     ? LABEL_TOPICS
     : isPromoter
       ? PROMOTER_TOPICS
-      : TOPICS;
+      : isCreative
+        ? CREATIVE_TOPICS
+        : TOPICS;
 
   const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -709,21 +851,23 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
       )}
 
       {/* Header */}
-      <div className={`relative border-b border-zinc-800 pb-6 pt-6 flex flex-col items-center justify-center text-center bg-[#111116] ${isEmbedded ? '' : 'sticky top-0 z-40'} gap-4`}>
+      <div className={`relative border-b border-zinc-800 ${isEmbedded ? 'py-4 px-3.5' : 'pb-6 pt-6'} flex flex-col items-center justify-center text-center bg-[#0d0e15] ${isEmbedded ? '' : 'sticky top-0 z-40'} gap-2.5`}>
         
         {/* Centered Title Lockup */}
-        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-4">
+        <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2">
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
             className="flex flex-col items-center"
           >
             <h1 
-              className="text-3xl md:text-5xl font-display font-medium tracking-tight text-white uppercase text-center select-text leading-none"
-              style={{
+              className={`${isEmbedded ? 'text-lg sm:text-xl' : 'text-3xl md:text-5xl'} font-display font-black tracking-wider text-white uppercase text-center select-text leading-none`}
+              style={isEmbedded ? undefined : {
                 textShadow: isPromoter
                   ? '0 0 12px rgba(245, 158, 11, 0.4), 0 0 25px rgba(234, 179, 8, 0.25)'
-                  : '0 0 12px rgba(79, 70, 229, 0.4), 0 0 25px rgba(67, 56, 202, 0.35), 0 0 50px rgba(129, 140, 248, 0.2)',
+                  : isCreative
+                    ? '0 0 12px rgba(236, 72, 153, 0.35), 0 0 25px rgba(217, 70, 239, 0.2)'
+                    : '0 0 12px rgba(79, 70, 229, 0.4), 0 0 25px rgba(67, 56, 202, 0.35), 0 0 50px rgba(129, 140, 248, 0.2)',
                 letterSpacing: '0.1em',
                 fontWeight: 950,
                 fontSize: '26px',
@@ -731,31 +875,30 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                 marginTop: '0px'
               }}
             >
-              {isPromoter ? 'Promoter Help Desk' : 'Help Desk'}
+              {isPromoter ? 'Promoter Help Desk' : isCreative ? 'Creative Help Desk' : 'Help Desk'}
             </h1>
           </motion.div>
-          <p 
-            className="text-xs md:text-sm text-zinc-400 font-mono tracking-wide max-w-xl leading-relaxed text-center"
-            style={{ marginTop: '-6px', fontSize: '11px' }}
-          >
+          <p className="text-[11px] text-zinc-400 font-mono tracking-wide max-w-xl leading-relaxed text-center">
             {portalType === 'label'
               ? 'Troubleshoot signed acts, manage catalog distribution registries, consult corporate balance ledgers, and interface with platform developers.'
               : isPromoter
                 ? 'Walkthroughs for routing offers, calendar holds, show advancing, international settlements, Door Mode box office, and direct platform support.'
-                : 'Troubleshoot remote systems, access offline protocols, consult database schemas, and interface with tour support services.'}
+                : isCreative
+                  ? 'Guides for freelance jobs, availability locks, service packages, crew splits, portfolio imports, and direct payout routing.'
+                  : 'Troubleshoot remote systems, access offline protocols, consult database schemas, and interface with tour support services.'}
           </p>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="px-5 pt-5 pb-2 shrink-0">
-        <div className="flex bg-black rounded border border-zinc-800 p-1">
+      <div className={`${isEmbedded ? 'px-3 pt-3 pb-2' : 'px-5 pt-5 pb-2'} shrink-0`}>
+        <div className="flex bg-[#090a0f] rounded-lg border border-zinc-800 p-1">
           <button
             type="button"
             onClick={() => setActiveTab('guide')}
             className={`flex-1 py-2 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'guide' 
-                ? 'bg-amber-500/20 text-amber-400' 
+                ? (isCreative ? 'bg-pink-500/20 text-pink-300 border border-pink-500/40' : 'bg-amber-500/20 text-amber-400')
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
@@ -767,7 +910,7 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
             onClick={() => setActiveTab('contact')}
             className={`flex-1 py-2 rounded text-[10px] font-bold uppercase tracking-wider font-mono transition-colors flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'contact' 
-                ? 'bg-amber-500/20 text-amber-400' 
+                ? (isCreative ? 'bg-pink-500/20 text-pink-300 border border-pink-500/40' : 'bg-amber-500/20 text-amber-400')
                 : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
@@ -778,58 +921,122 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
       </div>
 
       {/* Content Area */}
-      <div className="flex-1 overflow-y-auto px-5 pb-5 mt-2">
+      <div className={`flex-1 overflow-y-auto ${isEmbedded ? 'px-3 pb-4' : 'px-5 pb-5'} mt-1.5`}>
         {activeTab === 'guide' ? (
-          <div className="space-y-3 pb-8">
-            <p className="text-xs text-zinc-400 font-mono mb-4 text-center sm:text-left">
-              {portalType === 'label'
-                ? 'Select a module below to understand how it operates and fits into your record label operations.'
-                : isPromoter
-                  ? 'Select a Promoter module below for step-by-step booking, advancing, settlement, and Door Mode guides.'
-                  : 'Select a module below to understand how it operates and fits into your tour workflow.'}
-            </p>
-            {topicsList.map((topic, tIdx) => (
-              <div 
-                key={`${topic.id}-${tIdx}`}
-                className="bg-black/60 border border-zinc-800 rounded-xl overflow-hidden transition-all hover:border-zinc-700"
-              >
+          <div className={`space-y-2.5 ${isEmbedded ? 'pb-2' : 'pb-8'}`}>
+            {isEmbedded && isCreative ? (
+              <div className="rounded-xl border border-zinc-800/90 bg-[#090a0f] overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => setExpandedTopic(expandedTopic === topic.id ? null : topic.id)}
-                  className="w-full flex items-center justify-between p-4 cursor-pointer"
+                  onClick={() => setIsGuideListExpanded((prev) => !prev)}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left hover:bg-zinc-900/40 transition-colors cursor-pointer"
                 >
-                  <div className="flex items-center gap-3">
-                    <topic.icon className={`w-5 h-5 ${topic.color}`} />
-                    <h3 className="font-display font-bold text-sm text-zinc-200 uppercase tracking-widest text-left">
-                      {topic.title}
-                    </h3>
+                  <div className="min-w-0">
+                    <div className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-100">
+                      Creative Workspace Guides ({topicsList.length} Modules)
+                    </div>
+                    <p className="text-[10.5px] text-zinc-400 font-sans mt-0.5">
+                      {isGuideListExpanded
+                        ? 'Select any workflow guide below to expand step-by-step instructions.'
+                        : 'Tap to browse Jobs, Bookings, Packages, Teams, Portfolio & Payouts guides.'}
+                    </p>
                   </div>
-                  {expandedTopic === topic.id ? (
-                    <ChevronLeft className="w-4 h-4 text-zinc-500 -rotate-90 transition-transform" />
+                  {isGuideListExpanded ? (
+                    <ChevronUp className="w-4 h-4 text-pink-400 shrink-0" />
                   ) : (
-                    <ChevronLeft className="w-4 h-4 text-zinc-500 rotate-180 transition-transform" />
+                    <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
                   )}
                 </button>
-                {expandedTopic === topic.id && (
-                  <div className="px-4 pb-4 pt-1 bg-black/40 border-t border-zinc-900/50">
-                    {topic.content}
+
+                {isGuideListExpanded && (
+                  <div className="p-2.5 pt-0 space-y-2 border-t border-zinc-900">
+                    {topicsList.map((topic, tIdx) => (
+                      <div
+                        key={`${topic.id}-${tIdx}`}
+                        className="bg-black/50 border border-zinc-800/80 rounded-xl overflow-hidden transition-all hover:border-pink-500/30"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setExpandedTopic(expandedTopic === topic.id ? null : topic.id)}
+                          className="w-full flex items-center justify-between gap-2.5 p-3 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <topic.icon className={`w-4 h-4 shrink-0 ${topic.color}`} />
+                            <h3 className="font-mono font-bold text-xs text-zinc-200 uppercase tracking-wider text-left truncate">
+                              {topic.title}
+                            </h3>
+                          </div>
+                          {expandedTopic === topic.id ? (
+                            <ChevronUp className="w-4 h-4 text-pink-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
+                          )}
+                        </button>
+                        {expandedTopic === topic.id && (
+                          <div className="px-3.5 pb-3.5 pt-2 bg-black/40 border-t border-zinc-900/60">
+                            {topic.content}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
-            ))}
+            ) : (
+              <>
+                <p className="text-xs text-zinc-400 font-mono mb-3 text-center sm:text-left">
+                  {portalType === 'label'
+                    ? 'Select a module below to understand how it operates and fits into your record label operations.'
+                    : isPromoter
+                      ? 'Select a Promoter module below for step-by-step booking, advancing, settlement, and Door Mode guides.'
+                      : isCreative
+                        ? 'Select a Creative module below for step-by-step guides across Jobs, Bookings, Packages, Teams, and Payouts.'
+                        : 'Select a module below to understand how it operates and fits into your tour workflow.'}
+                </p>
+                {topicsList.map((topic, tIdx) => (
+                  <div 
+                    key={`${topic.id}-${tIdx}`}
+                    className="bg-black/60 border border-zinc-800 rounded-xl overflow-hidden transition-all hover:border-zinc-700"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setExpandedTopic(expandedTopic === topic.id ? null : topic.id)}
+                      className="w-full flex items-center justify-between p-4 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <topic.icon className={`w-5 h-5 shrink-0 ${topic.color}`} />
+                        <h3 className="font-display font-bold text-sm text-zinc-200 uppercase tracking-widest text-left">
+                          {topic.title}
+                        </h3>
+                      </div>
+                      {expandedTopic === topic.id ? (
+                        <ChevronLeft className="w-4 h-4 text-zinc-500 -rotate-90 transition-transform shrink-0" />
+                      ) : (
+                        <ChevronLeft className="w-4 h-4 text-zinc-500 rotate-180 transition-transform shrink-0" />
+                      )}
+                    </button>
+                    {expandedTopic === topic.id && (
+                      <div className="px-4 pb-4 pt-1 bg-black/40 border-t border-zinc-900/50">
+                        {topic.content}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
           </div>
         ) : (
-          <div className="h-full flex flex-col justify-center max-w-md mx-auto py-6">
-            <div className="bg-[#090a0f] border border-zinc-800 rounded-2xl p-6 shadow-xl relative overflow-hidden">
+          <div className={`h-full flex flex-col justify-center max-w-md mx-auto ${isEmbedded ? 'py-3' : 'py-6'}`}>
+            <div className="bg-[#090a0f] border border-zinc-800 rounded-2xl p-4 sm:p-6 shadow-xl relative overflow-hidden">
               {/* Background accent */}
-              <div className={`absolute top-0 left-0 w-full h-1 opacity-70 ${isPromoter ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600' : 'bg-gradient-to-r from-purple-500 via-pink-500 to-amber-500'}`} />
+              <div className={`absolute top-0 left-0 w-full h-1 opacity-80 ${isPromoter ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600' : isCreative ? 'bg-gradient-to-r from-pink-500 via-fuchsia-500 to-pink-600' : 'bg-gradient-to-r from-purple-500 via-pink-500 to-amber-500'}`} />
               
-              <div className="text-center mb-6 mt-2">
-                <h3 className="font-display font-bold text-lg text-white tracking-widest uppercase">
+              <div className="text-center mb-5 mt-1">
+                <h3 className="font-display font-bold text-base sm:text-lg text-white tracking-widest uppercase">
                   Contact Support
                 </h3>
-                <p className="text-[11px] text-zinc-400 font-mono mt-2 leading-relaxed">
-                  Have a question, found a bug, or need a feature for your {isPromoter ? 'booking and venue' : 'tour'} workflow? Submit an in-app dispatch below.
+                <p className="text-[11px] text-zinc-400 font-mono mt-1.5 leading-relaxed">
+                  Have a question, found a bug, or need a feature for your {isPromoter ? 'booking and venue' : isCreative ? 'creative studio and freelance' : 'tour'} workflow? Submit an in-app dispatch below.
                 </p>
               </div>
 
@@ -840,7 +1047,7 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {[
-                      { id: 'question' as const, label: 'Question', icon: HelpCircle, color: isPromoter ? 'text-amber-400' : 'text-blue-400' },
+                      { id: 'question' as const, label: 'Question', icon: HelpCircle, color: isPromoter ? 'text-amber-400' : isCreative ? 'text-pink-400' : 'text-blue-400' },
                       { id: 'feature' as const, label: 'Feature', icon: Lightbulb, color: 'text-yellow-400' },
                       { id: 'bug' as const, label: 'Bug Report', icon: Bug, color: 'text-red-400' },
                     ].map((type, idx) => (
@@ -850,7 +1057,7 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                         onClick={() => setTicketType(type.id)}
                         className={`flex flex-col items-center justify-center gap-1.5 p-2 rounded-lg border transition-colors cursor-pointer ${
                           ticketType === type.id 
-                            ? (isPromoter ? 'bg-amber-500/10 border-amber-500/50 text-amber-200' : 'bg-zinc-900 border-zinc-600')
+                            ? (isPromoter ? 'bg-amber-500/10 border-amber-500/50 text-amber-200' : isCreative ? 'bg-pink-500/10 border-pink-500/50 text-pink-200' : 'bg-zinc-900 border-zinc-600')
                             : 'bg-black border-zinc-800 opacity-60 hover:opacity-100 hover:bg-zinc-900/50'
                         }`}
                       >
@@ -861,7 +1068,7 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-2">
+                <div className="space-y-2 pt-1">
                   <label className="text-[10px] text-zinc-500 uppercase tracking-widest font-mono font-bold block">
                     Your Message
                   </label>
@@ -869,7 +1076,7 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                     value={ticketMessage}
                     onChange={(e) => setTicketMessage(e.target.value)}
                     placeholder="Describe your request, issue, or question in detail..."
-                    className={`w-full h-32 bg-black border border-zinc-800 rounded-lg p-3 text-sm font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-none resize-none ${isPromoter ? 'focus:border-amber-500/60' : 'focus:border-purple-500/50'}`}
+                    className={`w-full h-28 sm:h-32 bg-black border border-zinc-800 rounded-lg p-3 text-sm font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-none resize-none ${isPromoter ? 'focus:border-amber-500/60' : isCreative ? 'focus:border-pink-500/60' : 'focus:border-purple-500/50'}`}
                     required
                   />
                 </div>
@@ -877,10 +1084,10 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                 {submitStatus && (
                   <div className={`p-3 rounded-lg border text-[11px] font-mono flex items-start gap-2 ${
                     submitStatus.kind === 'success'
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
                       : 'bg-red-950/30 border-red-500/40 text-red-300'
                   }`}>
-                    {submitStatus.kind === 'success' && <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />}
+                    {submitStatus.kind === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />}
                     <span>{submitStatus.text}</span>
                   </div>
                 )}
@@ -888,14 +1095,16 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                 <button
                   type="submit"
                   disabled={isSubmitting || !ticketMessage.trim()}
-                  className={`w-full py-3 mt-4 rounded-lg uppercase tracking-widest text-[11px] font-bold font-mono transition-all flex items-center justify-center gap-2 ${
+                  className={`w-full py-3 mt-2 rounded-lg uppercase tracking-widest text-[11px] font-bold font-mono transition-all flex items-center justify-center gap-2 ${
                     isSubmitting 
                       ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
                       : !ticketMessage.trim()
                         ? 'bg-zinc-900 text-zinc-600 cursor-not-allowed border border-zinc-800'
                         : isPromoter
                           ? 'bg-amber-500 hover:bg-amber-400 text-black cursor-pointer shadow-[0_0_15px_rgba(245,158,11,0.25)] font-black'
-                          : 'bg-purple-600 hover:bg-purple-500 text-white cursor-pointer shadow-[0_0_15px_rgba(168,85,247,0.3)]'
+                          : isCreative
+                            ? 'bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white cursor-pointer shadow-[0_0_15px_rgba(236,72,153,0.25)] font-black'
+                            : 'bg-purple-600 hover:bg-purple-500 text-white cursor-pointer shadow-[0_0_15px_rgba(168,85,247,0.3)]'
                   }`}
                 >
                   {isSubmitting ? (
@@ -908,10 +1117,10 @@ export default function HelpDeskView({ onBack, triggerNotification, portalType, 
                   )}
                 </button>
               </form>
-              <div className="mt-6 border-t border-zinc-800/50 pt-4 text-center">
+              <div className="mt-5 border-t border-zinc-800/50 pt-4 text-center">
                 <a
                   href={`mailto:contact@thenexuscoreapp.com?subject=${encodeURIComponent(`[${(portalType || 'Nexus').toUpperCase()} Support] ${ticketType}`)}${ticketMessage.trim() ? `&body=${encodeURIComponent(ticketMessage.trim())}` : ''}`}
-                  className={`text-[10px] font-mono text-zinc-500 transition-colors uppercase tracking-widest flex items-center justify-center gap-1.5 focus:outline-none ${isPromoter ? 'hover:text-amber-400' : 'hover:text-purple-400'}`}
+                  className={`text-[10px] font-mono text-zinc-500 transition-colors uppercase tracking-widest flex items-center justify-center gap-1.5 focus:outline-none ${isPromoter ? 'hover:text-amber-400' : isCreative ? 'hover:text-pink-400' : 'hover:text-purple-400'}`}
                 >
                   <Mail className="w-3 h-3" />
                   Or email contact@thenexuscoreapp.com

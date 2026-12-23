@@ -73,12 +73,17 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
   portalRole = 'band',
   userProfile,
 }) => {
-  const activeWorkspace = (userProfile?.active_workspace || portalRole || '').toLowerCase();
-  const isBand = activeWorkspace === 'band' || portalRole === 'band';
-  const isPromoter = activeWorkspace === 'promoter' || portalRole === 'promoter';
-  const isLabel = activeWorkspace === 'label' || portalRole === 'label';
-  const isFan = activeWorkspace === 'fan_only' || activeWorkspace === 'fan' || portalRole === 'fan_only' || portalRole === 'fan';
-  const isIndustryPro = activeWorkspace === 'industry_pro' || activeWorkspace === 'pro' || portalRole === 'industry_pro' || portalRole === 'pro' || (!isBand && !isPromoter && !isFan && !isLabel);
+  const activeWorkspace = (
+    portalRole && !['industry_pro', ''].includes(portalRole.toLowerCase())
+      ? portalRole
+      : userProfile?.active_workspace || portalRole || ''
+  ).toLowerCase();
+  const isBand = activeWorkspace === 'band';
+  const isPromoter = activeWorkspace === 'promoter';
+  const isLabel = activeWorkspace === 'label';
+  const isCreative = activeWorkspace === 'creative';
+  const isFan = activeWorkspace === 'fan_only' || activeWorkspace === 'fan';
+  const isIndustryPro = !isBand && !isPromoter && !isFan && !isLabel && !isCreative;
 
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const isHoveredRef = React.useRef(false);
@@ -231,8 +236,14 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
   }, [isLiveTonightOpen, filteredGigs.length]);
 
   return (
-    <div className="w-full bg-black/60 border-b border-zinc-900">
-      <div className="py-2.5 pl-1 sm:pl-0 border-t border-zinc-900/60">
+    <div className={`w-full border-b ${
+      isCreative
+        ? 'bg-[#090a0f]/95 border-pink-500/20'
+        : 'bg-black/60 border-zinc-900'
+    }`}>
+      <div className={`py-2.5 pl-1 sm:pl-0 border-t ${
+        isCreative ? 'border-pink-500/15' : 'border-zinc-900/60'
+      }`}>
         <div
           className="px-4 mb-2 flex items-center justify-between gap-2 cursor-pointer select-none"
           onClick={() => setIsLiveTonightOpen(!isLiveTonightOpen)}
@@ -247,6 +258,8 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                     ? 'bg-yellow-400 animate-pulse'
                     : isLabel
                     ? 'bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.85)] animate-pulse'
+                    : isCreative
+                    ? 'bg-pink-500 shadow-[0_0_8px_rgba(236,72,153,0.9)] animate-pulse'
                     : isFan
                     ? 'bg-cyan-400 animate-pulse'
                     : 'bg-purple-400 shadow-[0_0_8px_rgba(168,85,247,0.8)] animate-pulse'
@@ -262,6 +275,8 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                     ? 'text-yellow-400'
                     : isLabel
                     ? 'text-orange-400'
+                    : isCreative
+                    ? 'text-pink-400'
                     : isFan
                     ? 'text-cyan-400'
                     : 'text-purple-400'
@@ -283,6 +298,8 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                 className={`inline-flex items-center gap-0.5 text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
                   isLabel || isPromoter
                     ? 'text-amber-400/90 hover:text-amber-300'
+                    : isCreative
+                    ? 'text-pink-400/90 hover:text-pink-300'
                     : 'text-cyan-400/85 hover:text-cyan-300'
                 }`}
                 title="Explore all upcoming events, single shows, multi-city tours, and scene archives"
@@ -423,11 +440,13 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                   return (
                     <div
                       key={`gig-${gig.id}-${idx}`}
-                      className={`w-[258px] sm:w-[274px] max-w-[274px] shrink-0 bg-[#0a0c10] border rounded-xl px-2.5 py-2 flex items-center gap-3 shadow-lg shadow-black/50 transition-all group cursor-pointer relative overflow-hidden ${
+                      className={`w-[258px] sm:w-[274px] max-w-[274px] shrink-0 bg-[#090a0f] border rounded-xl px-2.5 py-2 flex items-center gap-3 shadow-lg shadow-black/50 transition-all group cursor-pointer relative overflow-hidden ${
                         isBand
                           ? 'border-[#39ff14]/60 hover:border-[#39ff14] bg-gradient-to-r from-[#39ff14]/10 to-[#0a0c10] shadow-[0_0_12px_rgba(57,255,20,0.15)]'
                           : isLabel
                           ? 'border-orange-500/60 hover:border-amber-400 bg-gradient-to-r from-orange-950/30 to-[#0a0c10] shadow-[0_0_14px_rgba(249,115,22,0.18)]'
+                          : isCreative
+                          ? 'border-pink-500/65 hover:border-fuchsia-400 bg-gradient-to-r from-pink-950/35 via-[#180715] to-[#090a0f] shadow-[0_0_14px_rgba(236,72,153,0.22)]'
                           : isIndustryPro
                           ? 'border-purple-500/70 hover:border-purple-400 bg-gradient-to-r from-purple-950/40 via-[#130826] to-[#0a0c10] shadow-[0_0_14px_rgba(168,85,247,0.25)]'
                           : isPromoter
@@ -465,7 +484,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                       <div className="flex-1 space-y-0.5 min-w-0 overflow-hidden pl-0.5 relative z-10">
                         <div className="flex items-center gap-1 min-w-0 flex-wrap">
                           <div className={`text-xs font-black text-white uppercase tracking-wide ${
-                            isBand ? 'group-hover:text-[#39ff14]' : isLabel ? 'group-hover:text-orange-300' : isIndustryPro ? 'group-hover:text-purple-300' : 'group-hover:text-rose-400'
+                            isBand ? 'group-hover:text-[#39ff14]' : isLabel ? 'group-hover:text-orange-300' : isCreative ? 'group-hover:text-pink-300' : isIndustryPro ? 'group-hover:text-purple-300' : 'group-hover:text-rose-400'
                           } transition-colors truncate max-w-full`}>
                             {gig.headliner}
                           </div>
@@ -493,7 +512,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                               isMultiDayShow(gig)
                                 ? 'bg-amber-950/70 border-amber-500/50 text-amber-300'
                                 : isTonight 
-                                ? isBand ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300 animate-pulse' : isIndustryPro ? 'bg-purple-950/80 border-purple-500/60 text-purple-200 animate-pulse' : 'bg-rose-950/70 border-rose-500/50 text-rose-300 animate-pulse' 
+                                ? isBand ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300 animate-pulse' : isCreative ? 'bg-pink-950/80 border-pink-500/60 text-pink-200 animate-pulse' : isIndustryPro ? 'bg-purple-950/80 border-purple-500/60 text-purple-200 animate-pulse' : 'bg-rose-950/70 border-rose-500/50 text-rose-300 animate-pulse' 
                                 : isTomorrow
                                 ? 'bg-amber-950/60 border-amber-500/50 text-amber-300'
                                 : 'bg-zinc-900 border-zinc-800 text-zinc-300'
@@ -515,7 +534,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                         )}
 
                         <div className="text-[9px] text-zinc-400 flex items-center gap-1 font-mono min-w-0">
-                          <MapPin className={`w-2.5 h-2.5 ${isBand ? 'text-[#39ff14]' : isLabel ? 'text-orange-400' : isIndustryPro ? 'text-purple-400' : 'text-rose-500'} shrink-0`} /> 
+                          <MapPin className={`w-2.5 h-2.5 ${isBand ? 'text-[#39ff14]' : isLabel ? 'text-orange-400' : isCreative ? 'text-pink-400' : isIndustryPro ? 'text-purple-400' : 'text-rose-500'} shrink-0`} /> 
                           <span className="truncate flex-1 min-w-0">{gig.venue}{gig.city ? ` • ${gig.city}` : ''}</span>
                           {gig.distance && (
                             <span className={`${isLabel ? 'text-amber-300' : 'text-[#00ffcc]'} shrink-0 whitespace-nowrap`}>({gig.distance})</span>

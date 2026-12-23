@@ -20,6 +20,8 @@ import {
   Send,
   Link2,
   Globe,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { authFetch } from '../utils/apiConfig';
@@ -56,8 +58,9 @@ export interface StripeConnectPayoutSectionProps {
   userProfile: any;
   setUserProfile?: (updater: any) => void;
   portalLabel?: string;
-  accentColor?: 'emerald' | 'purple' | 'amber' | 'sky' | 'rose';
+  accentColor?: 'emerald' | 'purple' | 'amber' | 'sky' | 'rose' | 'pink';
   compact?: boolean;
+  collapsiblePanels?: boolean;
   onNotify?: (title: string, message: string, type?: string) => void;
   triggerNotification?: (msg: any, subtitle?: string, icon?: string) => void;
   showLocalToast?: (msg: string) => void;
@@ -144,10 +147,17 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
   portalLabel = 'Creator & Seller',
   accentColor = 'emerald',
   compact = false,
+  collapsiblePanels = false,
   onNotify,
   triggerNotification,
   showLocalToast,
+  role,
+  theme,
 }) => {
+  const isCreativePink = accentColor === 'pink' || theme === 'pink' || role === 'creative';
+  const resolvedAccentColor = isCreativePink ? 'pink' : accentColor;
+  const [isWalletHubOpen, setIsWalletHubOpen] = useState(!collapsiblePanels);
+  const [isLedgerOpen, setIsLedgerOpen] = useState(!collapsiblePanels);
   const notifyUser = useCallback(
     (title: string, message: string, type?: string) => {
       if (onNotify) {
@@ -640,7 +650,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
       if (count > 0) {
         notifyUser(
           'Payouts Disbursed',
-          `Transferred ${formattedTotal} across ${count} settled entry${count === 1 ? '' : 'ies'}.`,
+          `Transferred ${formattedTotal} across ${count} settled ${count === 1 ? 'entry' : 'entries'}.`,
           'success'
         );
       } else if (res.skipped && res.skipped.length > 0) {
@@ -874,28 +884,51 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
       button: 'bg-[#00ffcc] hover:bg-[#00e6b8] text-black font-black',
       border: 'border-zinc-800',
       icon: 'text-[#00ffcc]',
+      focus: 'focus:border-[#00ffcc]',
+      selectedCard: 'bg-[#18181b] border-[#00ffcc] ring-1 ring-[#00ffcc]/30',
+      tag: 'text-[#00ffcc]',
     },
     purple: {
       button: 'bg-[#A855F7] hover:bg-purple-500 text-white font-black',
       border: 'border-zinc-800',
       icon: 'text-[#A855F7]',
+      focus: 'focus:border-[#A855F7]',
+      selectedCard: 'bg-[#18181b] border-[#A855F7] ring-1 ring-[#A855F7]/30',
+      tag: 'text-[#A855F7]',
+    },
+    pink: {
+      button: 'bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white font-black',
+      border: 'border-zinc-800/90',
+      icon: 'text-pink-400',
+      focus: 'focus:border-pink-500',
+      selectedCard: 'bg-pink-500/10 border-pink-500/70 ring-1 ring-pink-500/25',
+      tag: 'text-pink-400',
     },
     amber: {
       button: 'bg-amber-500 hover:bg-amber-400 text-black font-black',
       border: 'border-zinc-800',
       icon: 'text-amber-400',
+      focus: 'focus:border-amber-500',
+      selectedCard: 'bg-[#18181b] border-amber-500 ring-1 ring-amber-500/30',
+      tag: 'text-amber-400',
     },
     sky: {
       button: 'bg-sky-500 hover:bg-sky-400 text-black font-black',
       border: 'border-zinc-800',
       icon: 'text-sky-400',
+      focus: 'focus:border-sky-500',
+      selectedCard: 'bg-[#18181b] border-sky-500 ring-1 ring-sky-500/30',
+      tag: 'text-sky-400',
     },
     rose: {
       button: 'bg-[#E11D48] hover:bg-rose-600 text-white font-black',
       border: 'border-zinc-800',
       icon: 'text-[#E11D48]',
+      focus: 'focus:border-[#E11D48]',
+      selectedCard: 'bg-[#18181b] border-[#E11D48] ring-1 ring-[#E11D48]/30',
+      tag: 'text-[#E11D48]',
     },
-  }[accentColor];
+  }[resolvedAccentColor];
 
   const methodTabs: Array<{
     id: PayoutMethodType;
@@ -917,242 +950,287 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
 
   return (
     <div
-      className={`rounded-xl bg-[#121216] border ${accentClasses.border} ${
-        compact ? 'p-4' : 'p-5 sm:p-6'
-      } space-y-5`}
+      className={
+        collapsiblePanels
+          ? 'space-y-3 min-w-0'
+          : `rounded-xl bg-[#121216] border ${accentClasses.border} ${
+              compact ? 'p-4' : 'p-4 sm:p-6'
+            } space-y-5 min-w-0`
+      }
     >
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-center shrink-0">
-            <Landmark className={`w-5 h-5 ${accentClasses.icon}`} />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h3 className="text-sm sm:text-base font-black text-white uppercase tracking-tight">
-                Wallet &amp; Payouts Hub
-              </h3>
-              <span className="text-[11px] font-mono uppercase tracking-wider text-[#00ffcc] flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                {getPayoutMethodDisplayLabel(activeRoute.preferredMethod)}
-              </span>
-            </div>
-            <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-              Route 92.23% of every merch drop, distro order, show guarantee, or creative milestone directly to your verified Stripe Connect, PayPal, or Wallet payout destination.
-            </p>
-          </div>
-        </div>
-
-        {/* Entity Selector (Configure per Profile, Band, Promoter, Label, or Creative) */}
-        {entityOptions.length > 0 && (
-          <div className="flex flex-col gap-1 shrink-0 min-w-[230px]">
-            <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 flex items-center gap-1">
-              <Users className="w-3 h-3 text-[#A855F7]" /> Payout Entity
-            </label>
-            <select
-              value={selectedEntityIndex}
-              onChange={(e) => setSelectedEntityIndex(Number(e.target.value))}
-              className="bg-[#09090b] border border-zinc-700 hover:border-[#A855F7]/60 rounded-lg px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#A855F7] cursor-pointer"
+      {/* Wallet & Payouts Hub Panel */}
+      <div
+        className={
+          collapsiblePanels
+            ? 'rounded-xl bg-[#090a0f] border border-zinc-800/90 overflow-hidden'
+            : 'space-y-5'
+        }
+      >
+        {/* Top Header */}
+        <div
+          className={
+            collapsiblePanels
+              ? `flex flex-col gap-3 p-3 sm:p-4 ${isWalletHubOpen ? 'border-b border-zinc-800/80' : ''}`
+              : 'flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4'
+          }
+        >
+          <div className="flex items-start justify-between gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => collapsiblePanels && setIsWalletHubOpen((prev) => !prev)}
+              className={`flex items-start gap-3 min-w-0 text-left flex-1 ${
+                collapsiblePanels ? 'cursor-pointer' : 'cursor-default'
+              }`}
             >
-              {entityOptions.map((opt, idx) => (
-                <option key={`${opt.entityType}-${opt.entityId}-${idx}`} value={idx}>
-                  {opt.roleLabel}: {opt.entityName}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-[#11131b] border border-zinc-800 flex items-center justify-center shrink-0">
+                <Landmark className={`w-4 h-4 sm:w-5 sm:h-5 ${accentClasses.icon}`} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-tight">
+                    Wallet &amp; Payouts Hub
+                  </h3>
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 shrink-0" />
+                    {getPayoutMethodDisplayLabel(activeRoute.preferredMethod)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                  {collapsiblePanels && !isWalletHubOpen
+                    ? `Ready: ${formatPayoutCents(ledgerSummary.readyForPayoutCents)} · 92.23% direct split routing`
+                    : 'Route 92.23% of every merch drop, distro order, show guarantee, or creative milestone directly to your verified Stripe Connect, PayPal, or Wallet payout destination.'}
+                </p>
+              </div>
+            </button>
 
-      {/* 3-State Summary Strip */}
-      {!compact && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {/* Card 1: Pending Confirmation */}
-          <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex flex-col justify-between gap-3">
-            <div>
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-amber-400">
-                <span>Pending Confirmation</span>
-                <Clock className="w-3.5 h-3.5" />
-              </div>
-              <div className="text-2xl font-black text-white font-mono tabular-nums mt-1">
-                {formatPayoutCents(ledgerSummary.pendingConfirmationCents)}
-              </div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">
-                {pendingConfirmationEntries.length} entry awaiting show or delivery confirmation
-              </div>
-            </div>
-            {pendingConfirmationEntries.length > 0 && (
+            {collapsiblePanels && (
               <button
                 type="button"
-                disabled={confirmingLedgerId === pendingConfirmationEntries[0].id}
-                onClick={() => handleConfirmEntry(pendingConfirmationEntries[0].id)}
-                className="w-full py-2 px-3 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[11px] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                onClick={() => setIsWalletHubOpen((prev) => !prev)}
+                aria-label={isWalletHubOpen ? 'Collapse Wallet & Payouts Hub' : 'Expand Wallet & Payouts Hub'}
+                className="p-1.5 rounded-lg bg-zinc-900/80 border border-zinc-800 text-zinc-400 hover:text-white shrink-0 cursor-pointer"
               >
-                {confirmingLedgerId === pendingConfirmationEntries[0].id
-                  ? 'Confirming...'
-                  : 'Confirm Show / Delivery Completed'}
+                {isWalletHubOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </button>
             )}
           </div>
 
-          {/* Card 2: Clearing (7-Day Buffer) */}
-          <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex flex-col justify-between gap-3">
-            <div>
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[#A855F7]">
-                <span>Clearing (7-Day Buffer)</span>
-                <ShieldCheck className="w-3.5 h-3.5" />
-              </div>
-              <div className="text-2xl font-black text-white font-mono tabular-nums mt-1">
-                {formatPayoutCents(ledgerSummary.clearingCents)}
-              </div>
-              <div className="text-[11px] text-zinc-400 mt-0.5 font-mono">
-                {clearingEntries.length > 0
-                  ? `Next unlock: ${formatCountdownRemaining(clearingEntries[0].unlocks_at)}`
-                  : 'Dispute-protection settlement window'}
-              </div>
-            </div>
-            <div className="text-[10px] font-mono text-zinc-500 uppercase">
-              Releases automatically after 7 days
-            </div>
-          </div>
-
-          {/* Card 3: Ready for Payout + Paid to Date */}
-          <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex flex-col justify-between gap-3">
-            <div>
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[#00ffcc]">
-                <span>Ready for Payout ({activeCurrency})</span>
-                <DollarSign className="w-3.5 h-3.5" />
-              </div>
-              <div className="flex items-baseline justify-between gap-2 mt-1">
-                <div className="text-2xl font-black text-[#00ffcc] font-mono tabular-nums">
-                  {formatPayoutCents(ledgerSummary.readyForPayoutCents)}
-                </div>
-                <div className="text-xs font-mono text-zinc-400 tabular-nums">
-                  Paid: {formatPayoutCents(ledgerSummary.paidToDateCents)}
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={disbursingLedger || ledgerSummary.readyForPayoutCents <= 0}
-              onClick={() => handleDisburseReady()}
-              className="w-full py-2 px-3 rounded-lg bg-[#00ffcc] hover:bg-[#00e6b8] text-black text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {disbursingLedger ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Disbursing...
-                </>
-              ) : (
-                <>
-                  <Send className="w-3.5 h-3.5" />
-                  Disburse Ready Payouts
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Active Payout Destination Banner */}
-      <div className="p-3.5 rounded-xl bg-[#09090b] border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-[#00ffcc] font-bold flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" /> Active Destination for {activeEntity.entityName}
-          </div>
-          <div className="text-xs sm:text-sm font-bold text-white font-mono">
-            {activeRoute.stripeAccountId && selectedMethod === 'stripe'
-              ? `Stripe Connect (${activeRoute.stripeAccountId})`
-              : activeRoute.destinationLabel}
-          </div>
-        </div>
-        <div className="flex items-center gap-3 text-right font-mono tabular-nums shrink-0">
-          <div className="px-2.5 py-1 rounded-lg bg-[#18181b] border border-zinc-800">
-            <div className="text-[9px] text-zinc-500 uppercase">Seller Share</div>
-            <div className="text-xs font-black text-[#00ffcc]">92.23% + 100% Ship</div>
-          </div>
-          <div className="px-2.5 py-1 rounded-lg bg-[#18181b] border border-zinc-800">
-            <div className="text-[9px] text-zinc-500 uppercase">Platform Fee</div>
-            <div className="text-xs font-bold text-zinc-300">7.77%</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Method Selector Grid */}
-      <div className="space-y-2">
-        <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 font-bold">
-          Preferred Payout Channel for {activeEntity.entityName}
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-          {methodTabs.map((tab) => {
-            const isSelected = selectedMethod === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSelectedMethod(tab.id)}
-                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#18181b] border-[#A855F7] ring-1 ring-[#A855F7]/30'
-                    : 'bg-[#09090b] border-zinc-800 hover:border-zinc-700'
-                }`}
+          {/* Entity Selector (Configure per Profile, Band, Promoter, Label, or Creative) */}
+          {entityOptions.length > 0 && (!collapsiblePanels || isWalletHubOpen) && (
+            <div className="flex flex-col gap-1 w-full sm:w-auto sm:min-w-[220px] min-w-0">
+              <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 flex items-center gap-1">
+                <Users className={`w-3 h-3 shrink-0 ${accentClasses.tag}`} /> Payout Entity
+              </label>
+              <select
+                value={selectedEntityIndex}
+                onChange={(e) => setSelectedEntityIndex(Number(e.target.value))}
+                className={`w-full min-w-0 bg-[#09090b] border border-zinc-700 hover:border-zinc-500 rounded-lg px-2.5 py-2 text-xs font-bold text-white focus:outline-none ${accentClasses.focus} cursor-pointer`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-black text-white truncate">{tab.label}</span>
-                  {activeRoute.preferredMethod === tab.id && (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
-                  )}
-                </div>
-                <div className="text-[10px] text-zinc-400 font-mono truncate mt-0.5">
-                  {tab.sub}
-                </div>
-              </button>
-            );
-          })}
+                {entityOptions.map((opt, idx) => (
+                  <option key={`${opt.entityType}-${opt.entityId}-${idx}`} value={idx}>
+                    {opt.roleLabel}: {opt.entityName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* Method-Specific Configuration Panel */}
-      <div className="p-4 rounded-xl bg-[#09090b] border border-zinc-800 space-y-3">
-        {selectedMethod === 'stripe' && (
-          <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-bold text-white flex flex-wrap items-center gap-2">
-                  <span>Stripe Connect Express Split Payouts</span>
-                  {status?.accountId && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                      {status.accountId}
-                    </span>
-                  )}
-                  {isFullyActive && (
-                    <span className="text-[10px] font-mono text-[#00ffcc]">
-                      VERIFIED · TRANSFERS ENABLED
-                    </span>
+        {(!collapsiblePanels || isWalletHubOpen) && (
+          <div className={collapsiblePanels ? 'p-3 sm:p-4 space-y-4' : 'space-y-5'}>
+            {/* 3-State Summary Strip */}
+            {!compact && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 sm:gap-3">
+                {/* Card 1: Pending Confirmation */}
+                <div className="p-3 sm:p-4 rounded-xl bg-[#12131a] border border-zinc-800/80 flex flex-col justify-between gap-2.5">
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-amber-400">
+                      <span>Pending Confirmation</span>
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black text-white font-mono tabular-nums mt-1">
+                      {formatPayoutCents(ledgerSummary.pendingConfirmationCents)}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">
+                      {pendingConfirmationEntries.length}{' '}
+                      {pendingConfirmationEntries.length === 1 ? 'entry' : 'entries'} awaiting show or delivery confirmation
+                    </div>
+                  </div>
+                  {pendingConfirmationEntries.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={confirmingLedgerId === pendingConfirmationEntries[0].id}
+                      onClick={() => handleConfirmEntry(pendingConfirmationEntries[0].id)}
+                      className="w-full py-2 px-3 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[11px] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                    >
+                      {confirmingLedgerId === pendingConfirmationEntries[0].id
+                        ? 'Confirming...'
+                        : 'Confirm Show / Delivery Completed'}
+                    </button>
                   )}
                 </div>
-                <p className="text-[11px] text-zinc-400 mt-0.5">
-                  Splits checkout payments directly into {activeEntity.entityName}&apos;s verified bank account (IBAN, Sort Code, BSB, Routing) or debit card via Stripe Connect.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="flex items-center gap-1.5 bg-[#121216] border border-zinc-700 rounded-lg px-2.5 py-1.5">
-                  <Globe className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
-                  <select
-                    aria-label="Payout Country"
-                    value={payoutCountry}
-                    onChange={(e) => setPayoutCountry(e.target.value)}
-                    disabled={Boolean(status?.accountId && isFullyActive)}
-                    className="bg-transparent text-xs font-mono font-bold text-white focus:outline-none cursor-pointer disabled:opacity-60"
+
+                {/* Card 2: Clearing (7-Day Buffer) */}
+                <div className="p-3 sm:p-4 rounded-xl bg-[#12131a] border border-zinc-800/80 flex flex-col justify-between gap-2.5">
+                  <div>
+                    <div className={`flex items-center justify-between text-[10px] font-mono uppercase tracking-wider ${accentClasses.tag}`}>
+                      <span>Clearing (7-Day Buffer)</span>
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black text-white font-mono tabular-nums mt-1">
+                      {formatPayoutCents(ledgerSummary.clearingCents)}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5 font-mono">
+                      {clearingEntries.length > 0
+                        ? `Next unlock: ${formatCountdownRemaining(clearingEntries[0].unlocks_at)}`
+                        : 'Dispute-protection settlement window'}
+                    </div>
+                  </div>
+                  <div className="text-[10px] font-mono text-zinc-500 uppercase">
+                    Releases automatically after 7 days
+                  </div>
+                </div>
+
+                {/* Card 3: Ready for Payout + Paid to Date */}
+                <div className="p-3 sm:p-4 rounded-xl bg-[#12131a] border border-zinc-800/80 flex flex-col justify-between gap-2.5">
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-emerald-400">
+                      <span>Ready for Payout ({activeCurrency})</span>
+                      <DollarSign className="w-3.5 h-3.5 shrink-0" />
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 mt-1">
+                      <div className="text-xl sm:text-2xl font-black text-emerald-400 font-mono tabular-nums">
+                        {formatPayoutCents(ledgerSummary.readyForPayoutCents)}
+                      </div>
+                      <div className="text-xs font-mono text-zinc-400 tabular-nums">
+                        Paid: {formatPayoutCents(ledgerSummary.paidToDateCents)}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={disbursingLedger || ledgerSummary.readyForPayoutCents <= 0}
+                    onClick={() => handleDisburseReady()}
+                    className="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    {STRIPE_CONNECT_COUNTRIES.map((c) => (
-                      <option key={c.code} value={c.code} className="bg-[#121216] text-white">
-                        {c.code} — {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    {disbursingLedger ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Disbursing...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" />
+                        Disburse Ready Payouts
+                      </>
+                    )}
+                  </button>
                 </div>
-                {canLinkPrimary && (
+              </div>
+            )}
+
+            {/* Active Payout Destination Banner */}
+            <div className="p-3 rounded-xl bg-[#0c0d14] border border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Active Destination for {activeEntity.entityName}</span>
+                </div>
+                <div className="text-xs sm:text-sm font-bold text-white font-mono break-words">
+                  {activeRoute.stripeAccountId && selectedMethod === 'stripe'
+                    ? `Stripe Connect (${activeRoute.stripeAccountId})`
+                    : activeRoute.destinationLabel}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums shrink-0">
+                <div className="px-2.5 py-1 rounded-lg bg-[#151621] border border-zinc-800">
+                  <div className="text-[9px] text-zinc-500 uppercase">Seller Share</div>
+                  <div className="text-xs font-black text-emerald-400">92.23% + 100% Ship</div>
+                </div>
+                <div className="px-2.5 py-1 rounded-lg bg-[#151621] border border-zinc-800">
+                  <div className="text-[9px] text-zinc-500 uppercase">Platform Fee</div>
+                  <div className="text-xs font-bold text-zinc-300">7.77%</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Method Selector Grid */}
+            <div className="space-y-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 font-bold">
+                Preferred Payout Channel for {activeEntity.entityName}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {methodTabs.map((tab) => {
+                  const isSelected = selectedMethod === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setSelectedMethod(tab.id)}
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer min-w-0 ${
+                        isSelected
+                          ? accentClasses.selectedCard
+                          : 'bg-[#09090b] border-zinc-800 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-1">
+                        <span className="text-[11px] sm:text-xs font-black text-white leading-tight break-words">
+                          {tab.label}
+                        </span>
+                        {activeRoute.preferredMethod === tab.id && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                        )}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 font-mono leading-tight mt-0.5 break-words">
+                        {tab.sub}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Method-Specific Configuration Panel */}
+            <div className={`${collapsiblePanels ? 'pt-3 border-t border-zinc-800/80' : 'p-4 rounded-xl bg-[#09090b] border border-zinc-800'} space-y-3`}>
+              {selectedMethod === 'stripe' && (
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white flex flex-wrap items-center gap-2">
+                        <span>Stripe Connect Express Split Payouts</span>
+                        {status?.accountId && (
+                          <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${isCreativePink ? 'bg-pink-500/15 text-pink-300 border-pink-500/30' : 'bg-purple-500/15 text-purple-300 border-purple-500/30'}`}>
+                            {status.accountId}
+                          </span>
+                        )}
+                        {isFullyActive && (
+                          <span className="text-[10px] font-mono text-emerald-400">
+                            VERIFIED · TRANSFERS ENABLED
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Splits checkout payments directly into {activeEntity.entityName}&apos;s verified bank account (IBAN, Sort Code, BSB, Routing) or debit card via Stripe Connect.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 shrink-0 w-full sm:w-auto">
+                      <div className="flex items-center gap-1.5 bg-[#121216] border border-zinc-700 rounded-lg px-2.5 py-2 w-full sm:w-auto min-w-0">
+                        <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <select
+                          aria-label="Payout Country"
+                          value={payoutCountry}
+                          onChange={(e) => setPayoutCountry(e.target.value)}
+                          disabled={Boolean(status?.accountId && isFullyActive)}
+                          className="w-full min-w-0 bg-transparent text-xs font-mono font-bold text-white focus:outline-none cursor-pointer disabled:opacity-60"
+                        >
+                          {STRIPE_CONNECT_COUNTRIES.map((c) => (
+                            <option key={c.code} value={c.code} className="bg-[#121216] text-white">
+                              {c.code} — {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {canLinkPrimary && (
                   <button
                     type="button"
                     onClick={handleUsePrimaryPayoutAccount}
@@ -1178,7 +1256,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                   type="button"
                   onClick={handleConnectOrResume}
                   disabled={onboardingLoading}
-                  className={`px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 transition-all cursor-pointer ${accentClasses.button} disabled:opacity-50`}
+                  className={`w-full sm:w-auto justify-center px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 transition-all cursor-pointer ${accentClasses.button} disabled:opacity-50`}
                 >
                   {onboardingLoading ? (
                     <>
@@ -1205,7 +1283,7 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
                 <button
                   type="button"
                   onClick={() => handleSavePreferredRoute('stripe')}
-                  className="px-3.5 py-2 rounded-lg bg-[#18181b] hover:bg-zinc-800 text-white border border-zinc-700 text-xs font-bold cursor-pointer transition-colors"
+                  className="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-[#18181b] hover:bg-zinc-800 text-white border border-zinc-700 text-xs font-bold cursor-pointer transition-colors"
                 >
                   Set as Default
                 </button>
@@ -1544,60 +1622,91 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
             </div>
           </div>
         )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Unified Activity Ledger with Direction & Source Module Filters */}
       {!compact && (
-        <div className="p-4 rounded-xl bg-[#09090b] border border-zinc-800 space-y-3">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+        <div className="rounded-xl bg-[#090a0f] border border-zinc-800/90 overflow-hidden">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2.5 p-3 sm:p-4 ${
+              !collapsiblePanels || isLedgerOpen ? 'border-b border-zinc-800/80' : ''
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => collapsiblePanels && setIsLedgerOpen((prev) => !prev)}
+              className={`flex items-center gap-2 text-left min-w-0 ${
+                collapsiblePanels ? 'cursor-pointer' : 'cursor-default'
+              }`}
+            >
               <span className="text-xs font-black uppercase tracking-wider text-white">
                 Activity Ledger
               </span>
-              <span className="text-[11px] font-mono text-zinc-500">
-                ({ledgerEntries.length} records)
+              <span className="text-[11px] font-mono text-zinc-400">
+                ({ledgerEntries.length} {ledgerEntries.length === 1 ? 'entry' : 'entries'})
               </span>
-            </div>
+            </button>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Filter 1: Direction */}
-              <select
-                value={directionFilter}
-                onChange={(e) => setDirectionFilter(e.target.value)}
-                aria-label="Filter ledger by direction"
-                className="bg-[#18181b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white cursor-pointer focus:outline-none focus:border-[#A855F7]"
-              >
-                <option value="all">Direction: All</option>
-                <option value="incoming">Direction: Incoming</option>
-                <option value="outgoing">Direction: Outgoing</option>
-                <option value="pending_confirmation">Direction: Pending Confirmation</option>
-              </select>
+              {(!collapsiblePanels || isLedgerOpen) && (
+                <>
+                  {/* Filter 1: Direction */}
+                  <select
+                    value={directionFilter}
+                    onChange={(e) => setDirectionFilter(e.target.value)}
+                    aria-label="Filter ledger by direction"
+                    className={`bg-[#18181b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white cursor-pointer focus:outline-none ${accentClasses.focus} max-w-full`}
+                  >
+                    <option value="all">Direction: All</option>
+                    <option value="incoming">Direction: Incoming</option>
+                    <option value="outgoing">Direction: Outgoing</option>
+                    <option value="pending_confirmation">Direction: Pending Confirmation</option>
+                  </select>
 
-              {/* Filter 2: Source Module */}
-              <select
-                value={sourceModuleFilter}
-                onChange={(e) => setSourceModuleFilter(e.target.value)}
-                aria-label="Filter ledger by source module"
-                className="bg-[#18181b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white cursor-pointer focus:outline-none focus:border-[#A855F7]"
-              >
-                {Object.entries(SOURCE_MODULE_LABELS).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    Source: {label}
-                  </option>
-                ))}
-              </select>
+                  {/* Filter 2: Source Module */}
+                  <select
+                    value={sourceModuleFilter}
+                    onChange={(e) => setSourceModuleFilter(e.target.value)}
+                    aria-label="Filter ledger by source module"
+                    className={`bg-[#18181b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white cursor-pointer focus:outline-none ${accentClasses.focus} max-w-full`}
+                  >
+                    {Object.entries(SOURCE_MODULE_LABELS).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        Source: {label}
+                      </option>
+                    ))}
+                  </select>
 
-              <button
-                type="button"
-                onClick={loadLedger}
-                disabled={ledgerLoading}
-                className="p-1.5 rounded-lg bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-300 cursor-pointer"
-                title="Refresh Ledger"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${ledgerLoading ? 'animate-spin' : ''}`} />
-              </button>
+                  <button
+                    type="button"
+                    onClick={loadLedger}
+                    disabled={ledgerLoading}
+                    className="p-1.5 rounded-lg bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-300 cursor-pointer"
+                    title="Refresh Ledger"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${ledgerLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </>
+              )}
+
+              {collapsiblePanels && (
+                <button
+                  type="button"
+                  onClick={() => setIsLedgerOpen((prev) => !prev)}
+                  aria-label={isLedgerOpen ? 'Collapse Activity Ledger' : 'Expand Activity Ledger'}
+                  className="p-1.5 rounded-lg bg-zinc-900/80 border border-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  {isLedgerOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </button>
+              )}
             </div>
           </div>
+
+          {(!collapsiblePanels || isLedgerOpen) && (
+            <div className="p-3 sm:p-4">
 
           {ledgerEntries.length === 0 ? (
             <div className="p-6 text-center rounded-lg bg-[#121216] border border-zinc-800/80 text-xs font-mono text-zinc-500">
@@ -1668,10 +1777,12 @@ export const StripeConnectPayoutSection: React.FC<StripeConnectPayoutSectionProp
               })}
             </div>
           )}
+            </div>
+          )}
         </div>
       )}
 
-      {!compact && (
+      {!compact && !collapsiblePanels && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center gap-2.5">
             <DollarSign className="w-4 h-4 text-[#00ffcc] shrink-0" />
