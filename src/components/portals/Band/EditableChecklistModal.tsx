@@ -5,6 +5,7 @@ import {
   FolderPlus, RotateCcw, Search, BookOpen, ListTodo, Star 
 } from 'lucide-react';
 import { ChecklistItem, BankItem } from '../../../types';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 
 interface EditableChecklistModalProps {
   onClose: () => void;
@@ -35,6 +36,7 @@ export default function EditableChecklistModal({
   const [editingActiveText, setEditingActiveText] = useState('');
   const [editingBankId, setEditingBankId] = useState<string | null>(null);
   const [editingBankText, setEditingBankText] = useState('');
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   // Add customized item to the active checklist
   const handleAddActiveItem = (text: string) => {
@@ -166,26 +168,29 @@ export default function EditableChecklistModal({
   };
 
   // Reset active tasks back to the template defaults
+  const executeResetChecklistToDefault = () => {
+    const defaultTasks = bankItems.length > 0 ? bankItems : [
+      { id: 'b_1', text: 'Merch inventory & gear loaded in van' },
+      { id: 'b_2', text: 'Merch cash counted & drawer settled' },
+      { id: 'b_3', text: 'Settlement report sent to tour manager' },
+      { id: 'b_4', text: 'Door guest list sign-offs verified' },
+      { id: 'b_5', text: 'Van locks & master deadbolts check' }
+    ];
+
+    const newActives: ChecklistItem[] = defaultTasks.map((t, idx) => ({
+      id: 'active_reset_' + idx + '_' + Date.now(),
+      text: t.text,
+      completed: false,
+      created_at: new Date().toISOString()
+    }));
+    setActiveItems(newActives);
+    addLog('Reset checklist tasks to defaults');
+    triggerNotification('Checklist reset successfully');
+    setShowResetConfirm(false);
+  };
+
   const handleResetChecklistToDefault = () => {
-    if (window.confirm('Reset the checklist? This replaces active tasks with default template tasks.')) {
-      const defaultTasks = bankItems.length > 0 ? bankItems : [
-        { id: 'b_1', text: 'Merch inventory & gear loaded in van' },
-        { id: 'b_2', text: 'Merch cash counted & drawer settled' },
-        { id: 'b_3', text: 'Settlement report sent to tour manager' },
-        { id: 'b_4', text: 'Door guest list sign-offs verified' },
-        { id: 'b_5', text: 'Van locks & master deadbolts check' }
-      ];
-      
-      const newActives: ChecklistItem[] = defaultTasks.map((t, idx) => ({
-        id: 'active_reset_' + idx + '_' + Date.now(),
-        text: t.text,
-        completed: false,
-        created_at: new Date().toISOString()
-      }));
-      setActiveItems(newActives);
-      addLog('Reset checklist tasks to defaults');
-      triggerNotification('Checklist reset successfully');
-    }
+    setShowResetConfirm(true);
   };
 
   // Filter bank list
@@ -516,6 +521,16 @@ export default function EditableChecklistModal({
           </button>
         </div>
       </motion.div>
+
+      <ConfirmDialog
+        isOpen={showResetConfirm}
+        title="Reset Checklist to Defaults?"
+        description="This replaces your current active checklist tasks with the default template tasks."
+        confirmLabel="Reset Checklist"
+        tone="warning"
+        onCancel={() => setShowResetConfirm(false)}
+        onConfirm={executeResetChecklistToDefault}
+      />
     </div>
   );
 }

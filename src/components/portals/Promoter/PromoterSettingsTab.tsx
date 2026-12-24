@@ -1,17 +1,24 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { UserProfile } from '../../../types';
 import { resolvePromoterLogo, PROMOTER_DEFAULT_AVATAR } from '../../../utils/bandProfileUtils';
 import { 
   Trash2, Globe, Upload, Disc, ChevronLeft, Settings,
-  Palette, Check, Plus
+  Palette, Check, Plus, ExternalLink, Copy, Calendar
 } from 'lucide-react';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
 import SettingsView from '../../SettingsView';
-import HelpDeskView from '../../HelpDeskView';
-import TermsOfServiceView from '../../TermsOfServiceView';
-import PromoterSettings from './PromoterSettings';
 import BillingSettingsView from '../../BillingSettingsView';
-import StripeConnectPayoutSection from '../../StripeConnectPayoutSection';
+import { openSafeExternalUrl } from '../../../utils/financeExport';
+import {
+  SettingsShell,
+  SettingsShellGroup,
+  SharedMediaUploaderGrid,
+  SharedPayoutsBillingPanel,
+  SharedSupportLegalPanel,
+} from '../../settings';
+import { useSessionStore } from '../../../store/useSessionStore';
+import { useShowsStore } from '../../../store/useShowsStore';
+import { useNotificationStore } from '../../../store/useNotificationStore';
 import { getSupabase, uploadBase64ToStorage, executeWithSchemaResilience } from '../../../supabase';
 import { GENRE_CLUSTERS } from '../../auth/authConstants';
 import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntitiesSection';
@@ -154,20 +161,26 @@ interface PromoterSettingsTabProps {
 }
 
 export default function PromoterSettingsTab({ 
-  userProfile, 
-  setUserProfile: externalSetUserProfile, 
-  shows = [],
-  showLocalToast = (msg) => console.log(msg),
+  userProfile: propUserProfile, 
+  setUserProfile: _externalSetUserProfile, 
+  shows: propShows = [],
+  showLocalToast: _externalShowLocalToast,
   onLogout,
   initialExpandedSection = null
 }: PromoterSettingsTabProps) {
-  
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+  const storeShows = useShowsStore((s) => s.workspaceShows);
+  const userProfile = (storeUserProfile || propUserProfile) as UserProfile;
+  const shows = propShows.length > 0 ? propShows : storeShows;
+
   const { preferences: localePrefs, updatePreferences } = useLocalePreferences(null, userProfile);
 
   const setUserProfile = (updatedProfile: any) => {
-    if (externalSetUserProfile) {
-      externalSetUserProfile(updatedProfile);
-    }
+    useSessionStore.getState().patchUserProfile(updatedProfile);
+  };
+
+  const showLocalToast = (msg: string, type: 'info' | 'error' = 'info') => {
+    useNotificationStore.getState().showToast(msg, type);
   };
 
   // Accordion expansion state
@@ -962,38 +975,18 @@ export default function PromoterSettingsTab({
   };
 
   return (
-    <div className="w-full space-y-6 animate-fade-in pb-4 px-4 max-w-5xl mx-auto">
-      
-      {/* HEADER CAPTION */}
-      <div className="flex items-center justify-between border-b border-zinc-900 pb-4 mb-2">
-        <div className="flex items-center gap-2">
-          <Settings className="w-5 h-5 text-amber-400 animate-spin" style={{ animationDuration: '6s' }} />
-          <div>
-            <h2 className="text-sm font-black font-mono tracking-widest text-zinc-100 uppercase">
-              PROMOTER PORTAL SETTINGS & CONTRACTS
-            </h2>
-            <p className="text-[10px] text-zinc-500 font-mono">MANAGE PROMOTER WORKSPACE, VENUE SPECS & PAYOUT CHANNELS</p>
-          </div>
-        </div>
-        
-        {onLogout && (
-          <button
-            type="button"
-            onClick={onLogout}
-            className="flex items-center gap-1 bg-zinc-950 border border-zinc-900 hover:border-red-500 hover:text-red-400 text-zinc-400 px-3 py-1.5 rounded-xl font-mono text-[10px] uppercase font-bold transition-all cursor-pointer"
-          >
-            Sign Out
-          </button>
-        )}
-      </div>
-
+    <SettingsShell
+      workspace="promoter"
+      title="Promoter Portal Settings & Contracts"
+      subtitle="Manage promoter workspace, venue specs & payout channels"
+      onLogout={onLogout}
+    >
       {/* PROFILE SETTINGS GROUP */}
-      <div className="space-y-4">
-        <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-pulse" />
-          <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Profile Settings</h3>
-        </div>
-
+      <SettingsShellGroup
+        workspace="promoter"
+        label="Profile Settings"
+        description="Agency identity, operating model, deal defaults & payouts"
+      >
         <div className="space-y-3">
           {/* 1. ACCORDION TAB: Promoter Profile & Media */}
           <div id="promoter-settings-profile_ab">
@@ -1006,116 +999,43 @@ export default function PromoterSettingsTab({
             <div className="p-5 space-y-8 text-left">
               
               {/* SECTION A: MEDIA ASSETS */}
-              <div className="space-y-4">
-                <h4 className="text-xs uppercase font-mono tracking-widest text-amber-400 font-bold border-b border-zinc-900 pb-2 flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
-                  Section A: Brand &amp; Venue Media
-                </h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-                  {/* Avatar / Logo */}
-                  <div className="space-y-3 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Promoter Emblem / Avatar</span>
-                    <div className="relative group w-24 h-24 rounded-xl overflow-hidden border border-zinc-900 bg-[#090a0f] flex items-center justify-center shadow-md">
-                      {promoterLogo ? (
-                        <>
-                          <img 
-                            src={promoterLogo} 
-                            alt="Logo" 
-                            className="w-full h-full object-cover" 
-                            referrerPolicy="no-referrer"
-                          />
-                          <button 
-                            type="button" 
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setPromoterLogo('');
-                              void handleSavePromoterProfile({ promoter_logo: '' }, { successMessage: '✓ Promoter emblem removed.' });
-                            }}
-                            className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
-                            title="Remove emblem"
-                          >
-                            ×
-                          </button>
-                        </>
-                      ) : (
-                        <Palette className="w-10 h-10 text-zinc-700 animate-pulse" />
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const input = document.getElementById('promoter-avatar-uploader-acc') as HTMLInputElement;
-                        input?.click();
-                      }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-[#090a0f] hover:bg-zinc-900 border border-amber-500/30 rounded text-[10px] font-mono text-amber-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
-                    >
-                      <Upload className="w-3 h-3" />
-                      Upload Emblem (PNG/JPG)
-                    </button>
-                    <input 
-                      id="promoter-avatar-uploader-acc"
-                      type="file" 
-                      accept="image/*" 
-                      className="sr-only" 
-                      onChange={handleLocalImageUpload} 
-                    />
+              <SharedMediaUploaderGrid
+                workspace="promoter"
+                sectionHeading="Section A: Brand & Venue Media"
+                avatarLabel="Promoter Emblem / Avatar"
+                avatarUrl={promoterLogo}
+                avatarAlt="Logo"
+                avatarButtonLabel="Upload Emblem (PNG/JPG)"
+                avatarInputId="promoter-avatar-uploader-acc"
+                avatarPlaceholder={<Palette className="w-10 h-10 text-zinc-700 animate-pulse" />}
+                onAvatarUpload={handleLocalImageUpload}
+                onAvatarRemove={() => {
+                  setPromoterLogo('');
+                  void handleSavePromoterProfile(
+                    { promoter_logo: '' },
+                    { successMessage: '✓ Promoter emblem removed.' }
+                  );
+                }}
+                bannerLabel="Promoter Cover Banner"
+                bannerUrl={promoterCoverImage}
+                bannerAlt="Banner"
+                bannerButtonLabel="Upload Banner (Aspect 16:9)"
+                bannerInputId="promoter-cover-uploader-acc"
+                bannerPlaceholder={
+                  <div className="flex flex-col items-center text-zinc-600 gap-1">
+                    <Disc className="w-8 h-8 opacity-30 animate-spin" style={{ animationDuration: '10s' }} />
+                    <span className="text-[8px] font-mono">[ NO BANNER LOADED ]</span>
                   </div>
-
-                  {/* Cover Picture / Banner */}
-                  <div className="space-y-3 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Promoter Cover Banner</span>
-                    <div className="relative group w-full h-24 rounded-xl overflow-hidden border border-zinc-900 bg-[#090a0f] flex items-center justify-center shadow-md">
-                      {promoterCoverImage ? (
-                        <>
-                          <img 
-                            src={promoterCoverImage} 
-                            alt="Banner" 
-                            className="w-full h-full object-cover" 
-                            referrerPolicy="no-referrer"
-                          />
-                          <button 
-                            type="button" 
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setPromoterCoverImage('');
-                              void handleSavePromoterProfile({ promoter_cover_image: '' }, { successMessage: '✓ Promoter cover banner removed.' });
-                            }}
-                            className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
-                            title="Remove banner"
-                          >
-                            ×
-                          </button>
-                        </>
-                      ) : (
-                        <div className="flex flex-col items-center text-zinc-600 gap-1">
-                          <Disc className="w-8 h-8 opacity-30 animate-spin" style={{ animationDuration: '10s' }} />
-                          <span className="text-[8px] font-mono">[ NO BANNER LOADED ]</span>
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const input = document.getElementById('promoter-cover-uploader-acc') as HTMLInputElement;
-                        input?.click();
-                      }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-[#090a0f] hover:bg-zinc-900 border border-amber-500/30 rounded text-[10px] font-mono text-amber-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
-                    >
-                      <Upload className="w-3 h-3" />
-                      Upload Banner (Aspect 16:9)
-                    </button>
-                    <input 
-                      id="promoter-cover-uploader-acc"
-                      type="file" 
-                      accept="image/*" 
-                      className="sr-only" 
-                      onChange={handleLocalCoverImageUpload} 
-                    />
-                  </div>
-                </div>
-              </div>
+                }
+                onBannerUpload={handleLocalCoverImageUpload}
+                onBannerRemove={() => {
+                  setPromoterCoverImage('');
+                  void handleSavePromoterProfile(
+                    { promoter_cover_image: '' },
+                    { successMessage: '✓ Promoter cover banner removed.' }
+                  );
+                }}
+              />
 
               <hr className="border-zinc-900/60" />
 
@@ -1997,15 +1917,14 @@ export default function PromoterSettingsTab({
             </div>
           </V2ExpandableCard>
         </div>
-      </div>
+      </SettingsShellGroup>
 
       {/* WORKSPACE MANAGEMENT GROUP */}
-      <div className="space-y-4">
-        <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-pulse" />
-          <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Workspace Management</h3>
-        </div>
-
+      <SettingsShellGroup
+        workspace="promoter"
+        label="Workspace Management"
+        description="Team seats, affiliated entities, payouts, ticketing & billing"
+      >
         <div className="space-y-3">
           {/* 5. ACCORDION TAB: Collaborator Team & Roster */}
           <V2ExpandableCard 
@@ -2141,14 +2060,11 @@ export default function PromoterSettingsTab({
             onToggle={() => toggleSection('profile_f')}
           >
             <div className="p-5 space-y-6 text-left">
-              <StripeConnectPayoutSection
-                userProfile={userProfile}
-                setUserProfile={setUserProfile}
-                triggerNotification={(msg) => showLocalToast(msg)}
-                showLocalToast={showLocalToast}
+              <SharedPayoutsBillingPanel
+                workspace="promoter"
                 role="promoter"
                 portalLabel="Promoter"
-                accentColor="amber"
+                userProfile={userProfile}
                 clearanceLevel={5}
               />
             </div>
@@ -2193,11 +2109,10 @@ export default function PromoterSettingsTab({
                 onlyShowSection="tools"
               />
               <div className="pt-2 border-t border-zinc-900">
-                <PromoterSettings 
+                <PromoterStorefrontGatewayPanel
                   shows={shows}
                   triggerNotification={showLocalToast}
                   userProfile={userProfile}
-                  setUserProfile={setUserProfile}
                 />
               </div>
             </div>
@@ -2305,27 +2220,15 @@ export default function PromoterSettingsTab({
             </div>
           </V2ExpandableCard>
 
-          {/* 10. ACCORDION TAB: Help Desk */}
-          <V2ExpandableCard 
-            theme="yellow" 
-            title="Help Desk" 
-            isExpanded={expandedSection === 'help'} 
-            onToggle={() => toggleSection('help')}
-          >
-            <div className="bg-[#090a0f] border-t border-zinc-900/60 p-0">
-              <HelpDeskView onBack={() => {}} triggerNotification={showLocalToast} portalType="promoter" isEmbedded={true} />
-            </div>
-          </V2ExpandableCard>
         </div>
-      </div>
+      </SettingsShellGroup>
 
       {/* UTILITIES GROUP */}
-      <div className="space-y-4">
-        <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.7)] animate-pulse" />
-          <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Utilities</h3>
-        </div>
-
+      <SettingsShellGroup
+        workspace="promoter"
+        label="Utilities & Support"
+        description="House booking rules, help desk & platform legal"
+      >
         <div className="space-y-3">
           {/* 11. ACCORDION TAB: Booking Policies & Venue Rider Notes */}
           <V2ExpandableCard 
@@ -2426,21 +2329,178 @@ export default function PromoterSettingsTab({
             </div>
           </V2ExpandableCard>
 
-          {/* 12. ACCORDION TAB: Terms of Service */}
-          <V2ExpandableCard 
-            theme="yellow" 
-            title="Terms of Service" 
-            isExpanded={expandedSection === 'tos'} 
-            onToggle={() => toggleSection('tos')}
-          >
-            <div className="bg-[#090a0f] border-t border-zinc-900/60 p-0">
-              <TermsOfServiceView onBack={() => {}} triggerNotification={showLocalToast} isEmbedded={true} />
-            </div>
-          </V2ExpandableCard>
+          {/* 12. SHARED SUPPORT & LEGAL PANELS (Help Desk + Terms of Service) */}
+          <SharedSupportLegalPanel
+            workspace="promoter"
+            portalType="promoter"
+            mode="cards"
+            helpExpanded={expandedSection === 'help'}
+            onToggleHelp={() => toggleSection('help')}
+            termsExpanded={expandedSection === 'tos'}
+            onToggleTerms={() => toggleSection('tos')}
+          />
 
         </div>
-      </div>
+      </SettingsShellGroup>
 
+    </SettingsShell>
+  );
+}
+
+interface PromoterStorefrontGatewayPanelProps {
+  shows?: any[];
+  ticketingEventId?: string;
+  triggerNotification?: (msg: string) => void;
+  userProfile?: UserProfile | null;
+}
+
+function PromoterStorefrontGatewayPanel({
+  shows,
+  ticketingEventId,
+  triggerNotification,
+  userProfile = null,
+}: PromoterStorefrontGatewayPanelProps) {
+  const storeShows = useShowsStore((s) => s.workspaceShows);
+  const storeShowToast = useNotificationStore((s) => s.showToast);
+  const notify = triggerNotification ?? storeShowToast;
+  const effectiveShows = useMemo(
+    () => (Array.isArray(shows) && shows.length > 0 ? shows : storeShows),
+    [shows, storeShows]
+  );
+  const { formatDate } = useLocalePreferences(null, userProfile);
+
+  const selectableShows = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return (Array.isArray(effectiveShows) ? effectiveShows : [])
+      .filter(
+        (s) =>
+          s &&
+          s.id &&
+          !s.is_community_show &&
+          !s.isCommunityShow &&
+          String(s.status || '').toLowerCase() !== 'canceled' &&
+          String(s.status || '').toLowerCase() !== 'cancelled'
+      )
+      .sort((a, b) => {
+        const da = String(a.date || a.show_date || '');
+        const db = String(b.date || b.show_date || '');
+        const aUpcoming = da >= todayIso ? 0 : 1;
+        const bUpcoming = db >= todayIso ? 0 : 1;
+        if (aUpcoming !== bUpcoming) return aUpcoming - bUpcoming;
+        return da.localeCompare(db);
+      });
+  }, [effectiveShows]);
+
+  const [selectedShowId, setSelectedShowId] = useState<string>(() => {
+    if (ticketingEventId && ticketingEventId !== 'demo-sandbox') return ticketingEventId;
+    return selectableShows[0]?.id ? String(selectableShows[0].id) : '';
+  });
+
+  useEffect(() => {
+    if (ticketingEventId && ticketingEventId !== 'demo-sandbox') {
+      setSelectedShowId(ticketingEventId);
+      return;
+    }
+    if (selectableShows.length > 0 && !selectableShows.some((s) => String(s.id) === selectedShowId)) {
+      setSelectedShowId(String(selectableShows[0].id));
+    } else if (selectableShows.length === 0 && selectedShowId) {
+      setSelectedShowId('');
+    }
+  }, [selectableShows, ticketingEventId, selectedShowId]);
+
+  const shopLink = selectedShowId
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/pay?show_id=${encodeURIComponent(selectedShowId)}`
+    : '';
+
+  const handleCopyLink = async () => {
+    if (!shopLink) return;
+    try {
+      await navigator.clipboard.writeText(shopLink);
+      notify('✓ POS storefront link copied to clipboard.');
+    } catch {
+      notify('Select and copy the storefront link above.');
+    }
+  };
+
+  return (
+    <div className="space-y-4 p-4 bg-zinc-950/40 border border-zinc-900/60 rounded-xl font-mono text-zinc-300">
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <span className="text-[10px] text-[#facc15] font-bold uppercase tracking-wider block">
+            Public Venue Storefront Gateway URI
+          </span>
+          <p className="text-[11px] text-zinc-400 font-sans leading-normal">
+            Select an active show to generate its direct self-checkout link for flyers, tickets, and QR displays. Configure payout channels under Payout Accounts above.
+          </p>
+        </div>
+
+        {selectableShows.length > 0 ? (
+          <>
+            <div className="space-y-1 text-left">
+              <label className="text-[9px] uppercase tracking-widest text-zinc-400 font-bold block">
+                Active Show / Event
+              </label>
+              <select
+                value={selectedShowId}
+                onChange={(e) => setSelectedShowId(e.target.value)}
+                className="w-full bg-[#090b0e] border border-zinc-800 focus:border-[#facc15] text-zinc-200 px-3 py-2 rounded-lg text-xs font-mono outline-none cursor-pointer"
+              >
+                {selectableShows.map((s) => {
+                  const title = s.title || s.name || s.headliner || s.venue || 'Untitled Show';
+                  const rawDate = s.date || s.show_date || '';
+                  const dateLabel = rawDate ? formatDate(rawDate) : 'TBD';
+                  const venueLabel = s.venue || s.venue_name || '';
+                  return (
+                    <option key={String(s.id)} value={String(s.id)}>
+                      {title}{venueLabel ? ` — ${venueLabel}` : ''} ({dateLabel})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div className="w-full bg-black/80 border border-zinc-900 p-3 rounded-xl overflow-x-auto">
+              <span className="text-xs text-[#facc15]/90 font-mono block whitespace-nowrap leading-none select-all">
+                {shopLink}
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="flex-1 py-2 bg-[#facc15]/10 hover:bg-[#facc15]/20 border border-[#facc15]/35 text-[#facc15] text-[10px] font-mono uppercase font-black rounded-lg tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>COPY POS STOREFRONT LINK</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void openSafeExternalUrl(shopLink, {
+                    triggerNotification: notify,
+                    label: 'storefront gateway URL',
+                  });
+                }}
+                className="flex-1 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white text-[10px] font-mono uppercase font-black rounded-lg tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>VISIT PUBLIC GATEWAY</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="p-4 rounded-xl bg-black/50 border border-zinc-900 text-center space-y-1.5">
+            <Calendar className="w-5 h-5 text-[#facc15]/70 mx-auto" />
+            <p className="text-xs font-bold text-zinc-200">No Active Show Selected Yet</p>
+            <p className="text-[11px] font-sans text-zinc-500">
+              Create or publish a show in your Promoter Workspace to generate a live public POS checkout URL.
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
+

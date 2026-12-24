@@ -4,7 +4,11 @@ import { createPortal } from 'react-dom';
 import { getSupabase, executeWithSchemaResilience, ensureUUID, sanitizeShowForDb } from '../../../supabase';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { motion, AnimatePresence } from 'motion/react';
-import { hasRegisteredWorkspace } from '../../../types';
+import { RoutingBeacon, PromoterSectionMode } from './promoterTypes';
+export type { RoutingBeacon, PromoterSectionMode };
+import { useSessionStore } from '../../../store/useSessionStore';
+import { useShowsStore } from '../../../store/useShowsStore';
+import { useNotificationStore } from '../../../store/useNotificationStore';
 import { resolvePromoterLogo } from '../../../utils/bandProfileUtils';
 import { normalizeScopeId, readScopedStorageItem, scopedKey, writeScopedStorageItem } from '../../../utils/scopedStorage';
 import { communityBandManager } from '../../../lib/communityBands';
@@ -18,11 +22,8 @@ import {
   formatClockTime,
 } from '../../../utils/localePreferences';
 import { COUNTRIES, normalizeCountryCode } from '../../../constants/location';
-const venueBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 import BillingSettingsView from '../../BillingSettingsView';
 import EventWorkspaceView, { WorkspaceSubmitPayload } from './EventWorkspaceView';
-import { UnifiedPortalSwitcher } from '../../navigation/UnifiedPortalSwitcher';
-import { InboxTerminal } from '../../messaging/InboxTerminal';
 import { 
   Radio, 
   Mail, 
@@ -104,7 +105,8 @@ export const genreClusters = MASTER_GENRES.map(g => {
   return { ...g, color };
 });
 
-interface PromoterPortalViewProps { isolatedTab?: string;
+interface PromoterOperationsEngineProps {
+  activeSection: PromoterSectionMode;
   userProfile: UserProfile;
   setUserProfile: React.Dispatch<React.SetStateAction<UserProfile>>;
   onLogout: () => void;
@@ -124,9 +126,6 @@ interface PromoterPortalViewProps { isolatedTab?: string;
   isOfflineSimActive?: boolean;
   setIsOfflineSimActive?: React.Dispatch<React.SetStateAction<boolean>>;
   isOnline?: boolean;
-  showOnlyCalendar?: boolean;
-  showOnlyRoutingAndAvailability?: boolean;
-  showOnlyShowsDrafts?: boolean;
   promoterViewMode?: 'simple' | 'full';
   openCrewTerminalInitially?: boolean;
   onCrewTerminalClose?: () => void;
@@ -149,22 +148,6 @@ interface PromoterPortalViewProps { isolatedTab?: string;
   }) => void;
 }
 
-export interface RoutingBeacon {
-  id: string;
-  band_id?: string;
-  band_name: string;
-  target_region: string;
-  start_date: string;
-  end_date: string;
-  availability_start?: string;
-  availability_end?: string;
-  radius_miles?: number;
-  booking_email: string;
-  contact_local?: string;
-  created_at: string;
-  genre_tags?: string[];
-  is_active?: boolean;
-}
 
 const matchesFrequency = (itemTags: string[], freq: string): boolean => {
   if (freq === 'ALL') return true;
@@ -291,12 +274,12 @@ const OTHER_CREATIVES = [
   { id: 'c-drone', name: "Hyper-Sect Video System", handle: 'hyper_sect', type: 'creative', avatarText: 'HS', color: 'text-pink-400 bg-pink-950/20 border-pink-500/30', bio: 'High-speed action camera systems, live set cutdowns.', location: "New York, NY Market Hub", rate: "$500/day" }
 ];
 
-export default function PromoterPortalView({
-  isolatedTab,
+export default function PromoterOperationsEngine({
+  activeSection,
   userProfile,
   setUserProfile,
   onLogout,
-  triggerNotification,
+  triggerNotification: propTriggerNotification,
   addLog, onUpgradeToPro,
   bands = [],
   offers = [],
@@ -312,9 +295,6 @@ export default function PromoterPortalView({
   isOfflineSimActive,
   setIsOfflineSimActive,
   isOnline,
-  showOnlyCalendar,
-  showOnlyRoutingAndAvailability,
-  showOnlyShowsDrafts = false,
   promoterViewMode = 'full',
   openCrewTerminalInitially = false,
   onCrewTerminalClose,
@@ -327,39 +307,28 @@ export default function PromoterPortalView({
   onClearPendingWorkspaceEvent,
   onOpenWorkspaceEvent,
   onLaunchStreetTeamRun
-}: PromoterPortalViewProps) {
-  const isBandAllowed = hasRegisteredWorkspace(userProfile, 'band');
-  const isCreativeAllowed = hasRegisteredWorkspace(userProfile, 'creative');
-  const isPromoterAllowed = hasRegisteredWorkspace(userProfile, 'promoter');
-  const isLabelAllowed = hasRegisteredWorkspace(userProfile, 'label');
+}: PromoterOperationsEngineProps) {
+  const storeShowToast = useNotificationStore((s) => s.showToast);
+  const triggerNotification = propTriggerNotification ?? storeShowToast;
+  const showsRevision = useShowsStore((s) => s.showsRevision);
+  const showOnlyCalendar = activeSection === 'calendar';
+  const showOnlyShowsDrafts = activeSection === 'shows';
+  const showOnlyRoutingAndAvailability = activeSection === 'regional';
+  const sectionTab: 'routing' | 'workspace' | 'offers' | 'sales' =
+    activeSection === 'workspace'
+      ? 'workspace'
+      : activeSection === 'offers'
+        ? 'offers'
+        : activeSection === 'sales'
+          ? 'sales'
+          : 'routing';
   const activeScopeId = normalizeScopeId(userProfile?.id);
   const activePromoterRealtimeId = normalizeScopeId(
     userProfile?.promoter_id || userProfile?.registered_promoter_id || userProfile?.id
   );
 
-  // Real-time Direct Mail / Coordinator Inbox states
-  const [isInboxOpen, setIsInboxOpen] = useState(false);
-  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
-  const [inboxSubTab, setInboxSubTab] = useState<'conversations' | 'chat'>('conversations');
-  const [inboxMessages, setInboxMessages] = useState<Record<string, { id: string; sender: 'me' | 'promoter'; text: string; timestamp: string }[]>>({});
-  const [activeInboxChatId, setActiveInboxChatId] = useState<string>('tour-coordinator');
-  const [inboxReplyDraft, setInboxReplyDraft] = useState('');
-
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [beacons, setBeacons] = useState<RoutingBeacon[]>([]);
 
-  const confirmDeleteAccount = () => {
-    localStorage.removeItem('nexus_core_user_profile');
-    localStorage.removeItem('tour_operator_password');
-    triggerNotification?.("Account permanently deleted.");
-    addLog?.("Promoter account has been deleted from this terminal.");
-    
-    // Attempt full session wipe of related elements
-    localStorage.removeItem('nexus_core_offers_offline');
-    
-    setShowDeleteConfirm(false);
-    onLogout();
-  };
   const { prefs: localePrefs } = useLocalePreferences();
   const defaultPromoterCurrency = normalizeCurrencyCode(
     userProfile?.promoter_metadata?.currency || userProfile?.preferred_currency || localePrefs.currency
@@ -406,7 +375,10 @@ export default function PromoterPortalView({
 
   // Tab control in Promoter View: 'routing' (Routing Dock) | 'workspace' (Immersive Event Builder Workspace) | 'offers' (In-App offers Hub) | 'sales' (Live Ticket Sales Tracker) | 'social' (Alliance Social Network)
   const [currentStep, setCurrentStep] = useState(1);
-  const [activePortalTab, setActivePortalTab] = useState<'routing' | 'workspace' | 'offers' | 'sales'>(isolatedTab as any || 'routing');
+  const [activePortalTab, setActivePortalTab] = useState<'routing' | 'workspace' | 'offers' | 'sales'>(sectionTab);
+  useEffect(() => {
+    setActivePortalTab(sectionTab);
+  }, [sectionTab]);
 
   // Track deleted & archived shows across all tabs/instances (scoped per user, refusing 'default')
   const readHiddenAndDeletedShowIds = React.useCallback((scopeId: string | null) => {
@@ -515,13 +487,11 @@ export default function PromoterPortalView({
       void fetchPromoterCloudShows();
     };
     syncShowFlags();
-    window.addEventListener('nexus_promoter_shows_changed', syncShowFlags);
     window.addEventListener('storage', syncShowFlags);
     return () => {
-      window.removeEventListener('nexus_promoter_shows_changed', syncShowFlags);
       window.removeEventListener('storage', syncShowFlags);
     };
-  }, [activeScopeId, readHiddenAndDeletedShowIds, fetchPromoterCloudShows]);
+  }, [activeScopeId, showsRevision, readHiddenAndDeletedShowIds, fetchPromoterCloudShows]);
 
   // Memoized list of promoter-specific offers (excluding deleted/archived records)
   const promoterOffers = React.useMemo(() => {
@@ -572,184 +542,6 @@ export default function PromoterPortalView({
       window.removeEventListener('storage', reloadLocalSales);
     };
   }, [activePortalTab]);
-
-  const [INBOX_CHANNELS, setInboxChannels] = useState([
-    {
-      id: 'tour-coordinator',
-      name: 'Touring Band Representative',
-      category: 'In-Route Booking Coordinator',
-      avatarText: 'TB',
-      badgeColor: 'border-emerald-500 text-emerald-450 bg-emerald-950/20'
-    },
-    {
-      id: 'sound-contractor',
-      name: 'Vivid Audio Contractors',
-      category: 'Day-of-Show FOH Crew Lead',
-      avatarText: 'VA',
-      badgeColor: 'border-rose-500 text-rose-455 bg-rose-950/20'
-    },
-    {
-      id: 'graphic-studio',
-      name: 'Decay Art & Print Shop',
-      category: 'Show poster design studio',
-      avatarText: 'DP',
-      badgeColor: 'border-violet-500 text-violet-400 bg-violet-950/20'
-    }
-  ]);
-
-  const getThreadMessages = () => {
-    const msgs = inboxMessages[activeInboxChatId] || [];
-    if (msgs.length === 0) {
-      if (activeInboxChatId === 'tour-coordinator') {
-        return [
-          {
-            id: 't-init',
-            sender: 'me' as const,
-            text: "Hi! We are routing our Southern Tour and have an open day next month on Oct 24. Is your main stage open for a metal package?",
-            timestamp: 'Yesterday, 4:12 PM'
-          }
-        ];
-      }
-      if (activeInboxChatId === 'sound-contractor') {
-        return [
-          {
-            id: 's-init',
-            sender: 'me' as const,
-            text: "Yo! We checked the venue spec. We'll need two extra subwoofers for the extreme metal show on Friday. Can you authorize the rider budget?",
-            timestamp: '2 days ago'
-          }
-        ];
-      }
-      if (activeInboxChatId === 'graphic-studio') {
-        return [
-          {
-            id: 'g-init',
-            sender: 'me' as const,
-            text: "Hello. The draft poster design is finished. Ready for the print approve. Let me know if we can press the initial batch.",
-            timestamp: '3 days ago'
-          }
-        ];
-      }
-    }
-    return msgs;
-  };
-
-  const handleSendInboxReply = (textToSubmit?: string) => {
-    const rawTxt = textToSubmit || inboxReplyDraft;
-    if (!rawTxt.trim()) return;
-
-    const myId = activeInboxChatId;
-    const currentList = inboxMessages[myId] || [];
-    const finalCurrentList = currentList.length === 0 ? getThreadMessages() : currentList;
-
-    const newMsg = {
-      id: `promoter-${Date.now()}`,
-      sender: 'promoter' as const,
-      text: rawTxt,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-
-    const updatedList = [...finalCurrentList, newMsg];
-    const updatedMessages = {
-      ...inboxMessages,
-      [myId]: updatedList
-    };
-
-    setInboxMessages(updatedMessages);
-    writeScopedStorageItem('nexus_promoter_chat_messages', activeScopeId, JSON.stringify(updatedMessages));
-    setInboxReplyDraft('');
-
-    triggerNotification?.("✉️ Message sent successfully.");
-    addLog?.(`Sent message to "${myId}": "${rawTxt.slice(0, 30)}..."`);
-
-    setTimeout(() => {
-      let replyText = "Received! Our team is processing this. We'll follow up shortly.";
-      if (myId === 'tour-coordinator') {
-        const replies = [
-          "That date works great for us. Let's draft the offer sheet with a $1,200 guarantee vs 60%.",
-          "Excellent! We have 4 high-draw support bands ready. We'll finalize the flyer drafts tomorrow.",
-          "Perfect. I'll pass the ticket links to our promo team. Let's get the presale live ASAP.",
-          "Great! Let's lock in the hotel buyouts and we'll sign the guarantee contract tonight."
-        ];
-        replyText = replies[Math.floor(Math.random() * replies.length)];
-      } else if (myId === 'sound-contractor') {
-        const replies = [
-          "Perfect, the subwoofers are added to the stage plan. We'll load in at 3 PM Friday.",
-          "Awesome. I'll make sure the stage monitor mixers are synced properly.",
-          "Thanks! We will arrive with our own vocal microphones and snake lines.",
-          "Understood. FOH engineer confirmed. Soundcheck is scheduled for exactly 5 PM."
-        ];
-        replyText = replies[Math.floor(Math.random() * replies.length)];
-      } else if (myId === 'graphic-studio') {
-        const replies = [
-          "Perfect! We will start printing the initial 150 holographic posters tomorrow.",
-          "Great, we will deliver the direct print files to the local venue office.",
-          "Excellent. The design invoice is fully updated. See you at the door on show night!",
-          "Posters are approved! We'll post the web banner options for Instagram stories next."
-        ];
-        replyText = replies[Math.floor(Math.random() * replies.length)];
-      }
-
-      const savedLatest = readScopedStorageItem('nexus_promoter_chat_messages', activeScopeId);
-      const parsedLatest = savedLatest ? JSON.parse(savedLatest) : {};
-      const currentLatestList = parsedLatest[myId] || [];
-      const parentList = currentLatestList.length === 0 ? getThreadMessages() : currentLatestList;
-
-      const replyMsg = {
-        id: `me-${Date.now()}`,
-        sender: 'me' as const,
-        text: replyText,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
-
-      const finalMessages = {
-        ...parsedLatest,
-        [myId]: [...parentList, replyMsg]
-      };
-
-      setInboxMessages(finalMessages);
-      writeScopedStorageItem('nexus_promoter_chat_messages', activeScopeId, JSON.stringify(finalMessages));
-      
-      const channelObj = INBOX_CHANNELS.find(c => c.id === myId);
-      triggerNotification?.(`📬 New inbox message from ${replyMsg.sender === 'me' ? (channelObj?.name || 'Contact') : 'FOH Crew'}!`);
-    }, 2000);
-  };
-
-  // Synchronize inbox messages with scoped localStorage
-  useEffect(() => {
-    const loadInboxMessages = () => {
-      try {
-        const saved = readScopedStorageItem('nexus_promoter_chat_messages', activeScopeId);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          setInboxMessages(parsed);
-        } else {
-          setInboxMessages({});
-        }
-      } catch (e) {
-        console.warn('Failed to load promoter inbox messages:', e);
-      }
-    };
-
-    loadInboxMessages();
-    const expectedChatKey = scopedKey('nexus_promoter_chat_messages', activeScopeId);
-    const handleStorage = (e: StorageEvent) => {
-      if (!e.key || (expectedChatKey && e.key === expectedChatKey)) loadInboxMessages();
-    };
-    window.addEventListener('storage', handleStorage);
-
-    let interval: any;
-    if (isInboxOpen) {
-      interval = setInterval(() => {
-        if (typeof document === 'undefined' || !document.hidden) loadInboxMessages();
-      }, 15000);
-    }
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      if (interval) clearInterval(interval);
-    };
-  }, [isInboxOpen, activeScopeId]);
-
   // Synchronized creative contract desk lists
   const [creativeContracts, setCreativeContracts] = useState<any[]>(() => {
     try {
@@ -1022,19 +814,9 @@ export default function PromoterPortalView({
       }
     }));
 
-    try {
-      const saved = localStorage.getItem('nexus_core_user_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        localStorage.setItem('nexus_core_user_profile', JSON.stringify({
-          ...parsed,
-          creative_metadata: {
-            ...(parsed?.creative_metadata || optimisticMeta),
-            events: updatedLineups
-          }
-        }));
-      }
-    } catch (_) {}
+    useSessionStore.getState().patchUserProfile({
+      creative_metadata: optimisticMeta,
+    });
 
     if (userProfile?.id) {
       const supabase = getSupabase();
@@ -1117,7 +899,7 @@ export default function PromoterPortalView({
       }
     }
 
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
     triggerNotification?.(isArchiving ? `"${ev.name}" cancelled & archived.` : `"${ev.name}" restored from archive.`);
     setOpenShowMenu(null);
   };
@@ -1208,7 +990,7 @@ export default function PromoterPortalView({
       console.error("Local storage delete write error:", err);
     }
 
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
 
     if (typeof playLocalBeep === 'function') {
       playLocalBeep(180, 'sawtooth', 0.12);
@@ -1360,7 +1142,6 @@ export default function PromoterPortalView({
   }, [activePortalTab]);
 
   // Collapsible view states for specs and date profile lists
-  const [propertySpecExpanded, setPropertySpecExpanded] = useState(false);
   const [dateProfileExpanded, setDateProfileExpanded] = useState(false);
 
   // States for interactive show / festival planner launched from clicking any date
@@ -1643,7 +1424,7 @@ export default function PromoterPortalView({
         invalidateSupabaseQueryCache('shows:');
       }
 
-      window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+      useShowsStore.getState().invalidateShows('promoter');
       playLocalBeep(760, 'sine', 0.04);
       triggerNotification?.(`🔒 ${holdTier} placed on ${isoDate} for ${displayAgent}.`);
       setHoldBandAgent('');
@@ -1717,7 +1498,7 @@ export default function PromoterPortalView({
       invalidateSupabaseQueryCache('shows:');
     }
 
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
     playLocalBeep(360, 'square', 0.04);
     triggerNotification?.(`🔓 Hold released for ${ev.dateString || 'selected date'}.`);
   };
@@ -1871,7 +1652,7 @@ export default function PromoterPortalView({
       invalidateSupabaseQueryCache('shows:');
     }
 
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
   };
 
   const handlePublishShowNow = async (ev: any) => {
@@ -1971,7 +1752,7 @@ export default function PromoterPortalView({
       setLineups(updated);
       await persistLineupsToSupabase(updated);
     }
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
   };
 
   const handleSettlementSaved = async (eventId: string, record: ShowSettlementRecord) => {
@@ -1984,7 +1765,7 @@ export default function PromoterPortalView({
       setLineups(updated);
       await persistLineupsToSupabase(updated);
     }
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
   };
 
   const handleGuestListSaved = async (eventId: string, record: ShowGuestListRecord) => {
@@ -1997,7 +1778,7 @@ export default function PromoterPortalView({
       setLineups(updated);
       await persistLineupsToSupabase(updated);
     }
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
   };
 
   const handleAdvancingSaved = async (eventId: string, record: ShowAdvancingRecord) => {
@@ -2010,7 +1791,7 @@ export default function PromoterPortalView({
       setLineups(updated);
       await persistLineupsToSupabase(updated);
     }
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
   };
 
   const handleCalendarPlannerSubmit = async (e: React.FormEvent, payload?: WorkspaceSubmitPayload) => {
@@ -2298,7 +2079,7 @@ export default function PromoterPortalView({
       dispatchedOfferCount += 1;
     });
 
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
 
     // Clear states
     setEditingWorkspaceEventId(null);
@@ -2311,7 +2092,7 @@ export default function PromoterPortalView({
     setPlannerNotes('');
     setPlannerLineup([]);
 
-    if (isolatedTab && onNavigateParentTab) {
+    if (onNavigateParentTab) {
       onNavigateParentTab('ROUTING');
     } else {
       setActivePortalTab('routing');
@@ -2912,7 +2693,7 @@ export default function PromoterPortalView({
     setPlannerLineup([]);
     setPlannerNotes('');
     playLocalBeep(650, 'sine', 0.03);
-    if (isolatedTab && onNavigateParentTab) {
+    if (onNavigateParentTab) {
       onNavigateParentTab('WORKSPACE');
     } else {
       setActivePortalTab('workspace');
@@ -3051,12 +2832,12 @@ export default function PromoterPortalView({
   const handleOpenShowInWorkspace = (ev: any) => {
     setOpenShowMenu(null);
     playLocalBeep(650, 'sine', 0.03);
-    if (isolatedTab && onOpenWorkspaceEvent) {
+    if (onOpenWorkspaceEvent) {
       onOpenWorkspaceEvent(ev);
       return;
     }
     hydrateWorkspaceFromEvent(ev);
-    if (isolatedTab && onNavigateParentTab) {
+    if (onNavigateParentTab) {
       onNavigateParentTab('WORKSPACE');
     } else {
       setActivePortalTab('workspace');
@@ -3667,7 +3448,7 @@ export default function PromoterPortalView({
         },
         () => {
           invalidateSupabaseQueryCache('shows:');
-          window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+          useShowsStore.getState().invalidateShows('promoter');
         }
       )
       .on(
@@ -3679,7 +3460,7 @@ export default function PromoterPortalView({
           filter: `promoter_id=eq.${activePromoterRealtimeId}`,
         },
         () => {
-          window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+          useShowsStore.getState().invalidateShows('promoter');
         }
       )
       .on(
@@ -3916,7 +3697,7 @@ export default function PromoterPortalView({
     setShowCustomContractWizard(true);
     setCurrentStep(1);
 
-    if (isolatedTab && onNavigateParentTab) {
+    if (onNavigateParentTab) {
       onNavigateParentTab('OFFERS');
     } else {
       setActivePortalTab('offers');
@@ -3985,7 +3766,7 @@ export default function PromoterPortalView({
     const updatedLineups = [...lineups, newEvent];
     setLineups(updatedLineups);
     await persistLineupsToSupabase(updatedLineups);
-    window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+    useShowsStore.getState().invalidateShows('promoter');
 
     setNewLineupName('');
     setNewLineupDate('');
@@ -4394,210 +4175,10 @@ export default function PromoterPortalView({
     triggerNotification?.(`New counter-guarantee of $${counterProposalAmount} sent back to band!`);
   };
 
-  const roleTheme = {
-    fan: { bgClass: 'bg-violet-950/40', borderClass: 'border-violet-500/30', hoverBorderClass: 'hover:border-violet-500/50', textClass: 'text-violet-400' },
-    fan_only: { bgClass: 'bg-blue-950/40', borderClass: 'border-blue-500/30', hoverBorderClass: 'hover:border-blue-500/50', textClass: 'text-blue-400' },
-    band: { bgClass: 'bg-emerald-950/40', borderClass: 'border-emerald-500/30', hoverBorderClass: 'hover:border-emerald-500/50', textClass: 'text-emerald-400' },
-    promoter: { bgClass: 'bg-yellow-950/40', borderClass: 'border-yellow-500/30', hoverBorderClass: 'hover:border-yellow-500/50', textClass: 'text-yellow-400' },
-    creative: { bgClass: 'bg-fuchsia-950/40', borderClass: 'border-fuchsia-500/30', hoverBorderClass: 'hover:border-fuchsia-500/50', textClass: 'text-fuchsia-400' },
-    label: { bgClass: 'bg-orange-950/40', borderClass: 'border-orange-500/30', hoverBorderClass: 'hover:border-orange-500/50', textClass: 'text-orange-400' }
-  };
-
-  const portalHeader = (
-    <div className="w-full px-5 py-3 flex items-center justify-between border-b border-[#1b1e25] bg-[#0c0e12] relative z-50 shrink-0 select-none">
-      <div className="flex items-center gap-4">
-        <div className="flex items-center select-none shrink-0 transition-all">
-          <img 
-            src="https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Nexus%20Core%20Long%20Logo%20copy.png" 
-            alt="Nexus Core" 
-            className="object-contain"
-            style={{ width: '154.791px', height: '57.9957px' }}
-            referrerPolicy="no-referrer"
-          />
-        </div>
-      </div>
-      
-      {/* Top right: quick info / workspace badge & subscription tier */}
-      <div className="flex items-center gap-3">
-        {(() => {
-          const norm = (userProfile.sub_tier || 'free_for_life').toLowerCase();
-          let label = 'LIFETIME FREE';
-          let colorClass = 'bg-zinc-950 border-zinc-800 text-zinc-400';
-
-          if (norm === 'power_user_pro' || norm === 'power_user') {
-            label = 'POWER USER PRO';
-            colorClass = 'bg-[#00ffcc]/10 border-[#00ffcc]/30 text-[#00ffcc] shadow-[0_0_8px_rgba(0,255,204,0.1)]';
-          } else if (norm === 'apex_enterprise' || norm === 'apex') {
-            label = 'APEX ENTERPRISE';
-            colorClass = 'bg-pink-950/40 border-pink-500/30 text-pink-300 shadow-[0_0_8px_rgba(236,72,153,0.15)]';
-          } else if (norm === 'distro') {
-            label = 'DISTRO ACTIVE';
-            colorClass = 'bg-violet-950/40 border-violet-500/30 text-violet-300 shadow-[0_0_8px_rgba(139,92,246,0.15)]';
-          } else if (norm === 'syndicate') {
-            label = 'SYNDICATE ACTIVE';
-            colorClass = 'bg-emerald-950/40 border-emerald-550/30 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.15)]';
-          } else {
-            label = norm.replace(/_/g, ' ').toUpperCase();
-          }
-
-          return (
-            <span className={`px-2.5 py-1 border text-[9px] rounded-lg font-mono font-black uppercase tracking-widest ${colorClass}`}>
-              {label}
-            </span>
-          );
-        })()}
-        <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest hidden sm:inline">
-          PROMOTER PORTAL • <span className="text-yellow-400">{userProfile?.name}</span>
-        </span>
-
-        {/* Profile Avatar Trigger Button */}
-        <div className="relative">
-          <button 
-            type="button"
-            onClick={() => setRoleMenuOpen(!roleMenuOpen)}
-            className="w-10 h-10 rounded-full bg-yellow-950/40 border border-yellow-500/50 flex items-center justify-center font-black text-yellow-400 focus:outline-none focus:ring-2 focus:ring-yellow-500 transition-all active:scale-95 overflow-hidden shadow-md cursor-pointer hover:border-yellow-400 shrink-0"
-            title="Switch Workspace or active profile context"
-          >
-            {resolvePromoterLogo(userProfile) ? (
-              <img src={resolvePromoterLogo(userProfile)} className="w-full h-full object-cover animate-in fade-in" alt="" referrerPolicy="no-referrer" />
-            ) : (
-              userProfile?.name?.charAt(0).toUpperCase() || 'U'
-            )}
-          </button>
-
-          <AnimatePresence>
-            {roleMenuOpen && (
-              <>
-                {/* Click outside backdrop with full coverage */}
-                
-        <motion.div key="modal-backdrop-promoterportalview-1" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]" onClick={() => setRoleMenuOpen(false)} />
-                
-                {/* Switcher Dropdown popup */}
-                <div className="fixed top-[calc(5.5rem+env(safe-area-inset-top))] right-4 sm:right-6 w-80 max-w-[calc(100vw-24px)] max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
-                  <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
-                    {resolvePromoterLogo(userProfile) ? (
-                      <img src={resolvePromoterLogo(userProfile)} className="w-10 h-10 rounded-full object-cover border border-yellow-500/40 shrink-0" alt="" referrerPolicy="no-referrer" />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full bg-yellow-950/40 border border-yellow-500/40 flex items-center justify-center font-black text-yellow-400 shrink-0">
-                        {userProfile?.name?.charAt(0).toUpperCase() || 'U'}
-                      </div>
-                    )}
-                    <div className="overflow-hidden flex-1">
-                      <h4 className="text-sm font-black text-white truncate">
-                        {userProfile?.name || 'Guest'}
-                      </h4>
-                      <p className="text-[9px] text-zinc-400 font-mono uppercase truncate mt-0.5">
-                        {userProfile?.role || 'Manager'} • PROMOTER PORTAL
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* ACTIVE BAND SWITCHER (PRO/ULTRA) */}
-                  {(() => {
-                    const normTier = (userProfile.sub_tier || 'free_for_life').toLowerCase();
-                    let bandLimit = 1;
-                    let tierName = 'Free Plan';
-                    if (normTier === 'touring_pro') {
-                      bandLimit = 2;
-                      tierName = 'Touring Pro Plan';
-                    } else if (normTier === 'touring_pro_plus') {
-                      bandLimit = 5;
-                      tierName = 'Touring Pro Ultra Plan';
-                    } else if (normTier === 'enterprise_circuit') {
-                      bandLimit = 999;
-                      tierName = 'Enterprise Circuit Plan';
-                    } else if (normTier === 'power_user_pro') {
-                      bandLimit = 2;
-                      tierName = 'Power User Pro';
-                    }
-
-                    const switchableBands = bands.slice(0, bandLimit);
-
-                    return (
-                      <div className="space-y-2 py-3 border-b border-zinc-800/80">
-                        <div className="flex justify-between items-center">
-                          <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase">ACTIVE BAND CONTEXT</span>
-                          <span className="text-[7px] font-mono font-bold bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-[#00ffcc] px-1.5 py-0.5 rounded uppercase">
-                            {tierName} ({switchableBands.length}/{bandLimit === 999 ? '∞' : bandLimit})
-                          </span>
-                        </div>
-
-                        <div className="space-y-1">
-                          {switchableBands.map((b, bIdx) => {
-                            const isSelected = activeBandId === b.id || (!activeBandId && bands[0]?.id === b.id);
-                            return (
-                              <button
-                                key={`switch-band-${b.id}-${bIdx}`}
-                                type="button"
-                                onClick={() => {
-                                  if (setActiveBandId) {
-                                    setActiveBandId(b.id);
-                                  }
-                                }}
-                                className={`w-full flex items-center justify-between p-2 rounded-xl border text-left transition-all duration-200 cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-emerald-950/20 border-emerald-500/40 text-emerald-400 font-bold shadow-[0_0_10px_rgba(16,185,129,0.15)]'
-                                    : 'bg-zinc-950 hover:bg-zinc-900 border-zinc-900 text-zinc-400 hover:text-white'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 overflow-hidden">
-                                  {b.logo_url ? (
-                                    <img src={b.logo_url} className="w-6 h-6 rounded-full object-cover border border-zinc-800 shrink-0" alt="" referrerPolicy="no-referrer" />
-                                  ) : (
-                                    <div className="w-6 h-6 rounded-full bg-zinc-850 border border-zinc-800 flex items-center justify-center text-[10px] text-zinc-400 shrink-0 font-bold">
-                                      {b.name?.charAt(0).toUpperCase() || 'B'}
-                                    </div>
-                                  )}
-                                  <div className="overflow-hidden">
-                                    <p className="text-[10px] font-black uppercase tracking-wider truncate leading-tight">{b.name}</p>
-                                    <p className="text-[8px] opacity-75 font-mono truncate">{b.genre || 'Assorted'}</p>
-                                  </div>
-                                </div>
-                                {isSelected && (
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981] animate-pulse shrink-0" />
-                                )}
-                              </button>
-                            );
-                          })}
-
-                          {bands.length > bandLimit && (
-                            <div className="text-[8px] text-zinc-500 font-mono text-center pt-1 uppercase">
-                              + {bands.length - bandLimit} more profiles locked. Upgrade subscription.
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {/* SWITCH ACTIVE PORTAL SECTION */}
-                  <div className="pt-3">
-                    <UnifiedPortalSwitcher
-                      userProfile={userProfile}
-                      setUserProfile={setUserProfile}
-                      portalRole="promoter"
-                      setActiveTab={setPortalActiveTab}
-                      activeBand={activeBand}
-                      activeBandId={activeBandId}
-                      setActiveBandId={setActiveBandId}
-                      bands={bands}
-                      onClose={() => setRoleMenuOpen(false)}
-                      onTriggerNotification={triggerNotification}
-                    />
-                  </div>
-                </div>
-              </>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-    </div>
-  );
 
   if (showSubscriptionTiersModal) {
     return (
       <div className="w-full min-h-screen bg-[#0c0e12] flex flex-col">
-        {!isolatedTab && portalHeader}
         <div className="flex-1">
           <BillingSettingsView 
             userProfile={userProfile}
@@ -4613,7 +4194,6 @@ export default function PromoterPortalView({
   if (userProfile?.role === 'Door Staff / Box Office') {
     return (
       <div className="w-full min-h-screen bg-[#0c0e12] flex flex-col">
-        {!isolatedTab && portalHeader}
         <div className="flex-1 w-full h-full p-4 sm:p-6 flex flex-col justify-center items-center">
           <CrewTerminal
             ticketingEventId={ticketingEventId}
@@ -5075,8 +4655,7 @@ export default function PromoterPortalView({
     };
 
     return (
-      <div className={isolatedTab ? "w-full flex flex-col" : "w-full min-h-screen bg-[#0c0e12] flex flex-col"}>
-        {!isolatedTab && portalHeader}
+      <div className="w-full flex flex-col">
 
         <div className="flex-1">
           <EventWorkspaceView
@@ -5095,7 +4674,7 @@ export default function PromoterPortalView({
             setPlannerLineup={setPlannerLineup}
             bands={bands}
             onClose={() => {
-              if (isolatedTab && onNavigateParentTab) {
+              if (onNavigateParentTab) {
                 onNavigateParentTab('ROUTING');
               } else {
                 setActivePortalTab('routing');
@@ -5132,7 +4711,7 @@ export default function PromoterPortalView({
             onOpenAdvancing={(snap) => setAdvancingEvent(buildWorkspaceSnapshotEvent(snap))}
             onOpenPromoKit={(snap) => setPromoKitEvent(buildWorkspaceSnapshotEvent(snap))}
             onNavigateToTab={(tab) => {
-              if (isolatedTab && onNavigateParentTab) {
+              if (onNavigateParentTab) {
                 onNavigateParentTab(tab.toUpperCase() as any);
               } else {
                 setActivePortalTab(tab);
@@ -5147,770 +4726,14 @@ export default function PromoterPortalView({
   }
 
   return (
-    <div className={(isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability || showOnlyShowsDrafts) ? "w-full flex flex-col" : "w-full min-h-screen bg-[#0c0e12] flex flex-col"}>
-      {!isolatedTab && !showOnlyCalendar && !showOnlyRoutingAndAvailability && !showOnlyShowsDrafts && portalHeader}
+    <div className="w-full flex flex-col">
       <div 
         id="promoter-portal" 
-        className={`w-full min-w-0 text-[#fef08a] font-mono flex flex-col space-y-2 relative overflow-x-hidden flex-1 ${
-          (isolatedTab || showOnlyCalendar || showOnlyRoutingAndAvailability || showOnlyShowsDrafts) ? 'p-0 pb-0' : 'p-1.5 sm:p-3.5 pb-0'
-        }`}
+        className="w-full min-w-0 text-[#fef08a] font-mono flex flex-col space-y-2 relative overflow-x-hidden flex-1 p-0 pb-0"
       >
-      {/* High-End Venue background image with fine overlays */}
-      {!isolatedTab && !showOnlyCalendar && !showOnlyRoutingAndAvailability && (
-        <>
-          <div 
-            className="fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none transition-transform duration-1000 scale-105 select-none"
-            style={{ 
-              backgroundImage: `url(${venueBg})`,
-              zIndex: 0
-            }}
-            role="presentation"
-          />
-          {/* Industrial amber / metallic dark style gradient blend over image */}
-          <div className="fixed inset-0 bg-gradient-to-br from-[#0e0d0a]/98 via-[#0b0a08]/96 to-[#020202]/99 pointer-events-none z-0" />
-          
-          {/* Reticle / scanline decorative styling */}
-          <div className="fixed inset-0 bg-[linear-gradient(rgba(18,16,16,0)_50%,rgba(0,0,0,0.25)_50%),linear-gradient(90deg,rgba(255,234,0,0.03),rgba(0,255,0,0.01),rgba(255,200,0,0.03))] bg-[size:100%_4px,3px_100%] pointer-events-none opacity-20 z-10" />
-        </>
-      )}
 
       {/* Content wrapper to force elements relative over background */}
       <div className="relative z-10 flex flex-col space-y-2 w-full max-w-full">
-        {!isolatedTab && !showOnlyCalendar && !showOnlyRoutingAndAvailability && (
-        <>
-        {activePortalTab === 'routing' && (
-        <div className="block lg:hidden yellow-chase-border-mobile pulse-glow-yellow w-full shadow-2xl">
-          <div className="backdrop-blur-md rounded-[calc(1rem-2px)] bg-[#090b0e]/95 flex flex-col items-center sm:items-stretch justify-between gap-5 relative overflow-hidden p-5 sm:p-6 w-full shadow-2xl border border-zinc-800/10" id="promoter-profile-card-mobile">
-            {/* Optional Cover Image in Top Third */}
-            {(userProfile?.promoter_cover_image || userProfile?.banner_url) && (
-              <div className="absolute top-0 left-0 right-0 h-1/3 overflow-hidden pointer-events-none z-0">
-                <img 
-                  src={userProfile?.promoter_cover_image || userProfile?.banner_url} 
-                  alt="Cover Profile" 
-                  className="w-full h-full object-cover opacity-35"
-                  referrerPolicy="no-referrer"
-                />
-                <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#090b0e]/60 to-[#090b0e]" />
-              </div>
-            )}
-            {/* Decorative Grid & Metallic Glows */}
-            <div className="absolute inset-0 bg-[radial-gradient(#eab30807_1.5px,transparent_1.5px)] [background-size:12px_12px] opacity-75 pointer-events-none" />
-            <div className="absolute top-0 right-1/4 w-[300px] h-[300px] rounded-full bg-[#eab308]/5 blur-[90px] pointer-events-none" />
- 
-            {/* Action buttons - Upper Left & Right Corners */}
-            <div className="absolute top-4 left-4 flex items-center gap-2 z-20">
-              <button
-                type="button"
-                onClick={() => {
-                  setPropertySpecExpanded(!propertySpecExpanded);
-                  playLocalBeep(520, 'sine', 0.02);
-                }}
-                className={`bg-zinc-950/60 hover:bg-zinc-850 border ${propertySpecExpanded ? 'border-emerald-500 text-[#00ffcc] shadow-[0_0_10px_rgba(16,185,129,0.25)]' : 'border-zinc-800 text-zinc-400'} hover:border-zinc-500 p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black`}
-                title="Toggle Venue Property Specs"
-              >
-                <Building className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="absolute top-4 right-4 flex flex-col items-end gap-1 z-20"><button
-                type="button"
-                onClick={() => setIsEditingProfile(true)}
-                className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-150 hover:border-zinc-500 text-zinc-400 hover:text-white p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black"
-                title="Edit Promoter Console Details"
-              >
-                <Settings className="w-4 h-4 text-zinc-400 hover:rotate-90 transition-transform duration-300" />
-              </button>
-              <span className="text-[8px] font-mono text-zinc-550 border border-zinc-900 bg-black/45 px-1.5 py-0.5 rounded animate-pulse">
-                v1.24.P
-              </span>
-            </div>
- 
-            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 text-center sm:text-left relative z-10 w-full mb-1">
-              {/* Profile Picture */}
-              <div 
-                onClick={() => setIsEditingProfile(true)}
-                className="relative group shrink-0 cursor-pointer mx-auto sm:mx-0"
-                title="Click to edit profile specifications & picture"
-              >
-                <div className="absolute -inset-0.5 bg-gradient-to-r from-[#eab308] via-[#facc15] to-[#fef08a] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 yellow-pulse-glow" />
-                <div id="promoter-avatar-frame-mob" className="relative w-32 h-32 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/80 flex items-center justify-center shadow-lg group-hover:border-[#eab308] transition-colors yellow-pulse-glow">
-                  {resolvePromoterLogo(userProfile) ? (
-                    <img 
-                      src={resolvePromoterLogo(userProfile)} 
-                      alt={userProfile?.name} 
-                      className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300" 
-                      referrerPolicy="no-referrer" 
-                    />
-                  ) : (
-                    <span className="text-5xl font-bold font-mono text-[#facc15] tracking-wider">
-                      {(userProfile?.name || 'P').charAt(0).toUpperCase()}
-                    </span>
-                  )}
-                </div>
-              </div>
- 
-              {/* Profile Specifications Info */}
-              <div className="min-w-0 flex-1 space-y-1">
-                <h1 className="text-xl sm:text-2xl font-black font-mono uppercase tracking-tight text-white flex items-center justify-center sm:justify-start gap-2">
-                  <span>{userProfile?.promoter_metadata?.brand_name || userProfile?.promoter_metadata?.agency_name || userProfile?.promoter_agency || userProfile?.promoter_brand || userProfile?.promoter_name || 'Nexus Live Productions'}</span>
-                </h1>
-                
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[10px] sm:text-xs text-zinc-400 font-mono leading-relaxed">
-                  <span className="text-[#facc15] uppercase tracking-wider font-extrabold flex items-center gap-1">
-                    <Building className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
-                    Live Event Booking &amp; Concert Promotions
-                  </span>
-                  <span className="text-zinc-750">•</span>
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-yellow-500" /> {userProfile?.target_region || 'Texas Region'}
-                  </span>
-                  <span className="text-zinc-755">•</span>
-                  <span className="text-[#00ffcc] font-black flex items-center gap-1.5 uppercase tracking-wide animate-pulse">
-                    <span className="relative flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ffcc] opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ffcc]"></span>
-                    </span>
-                    ONLINE
-                  </span>
-                </div>
-
-                {/* Active Operator info */}
-                <div className="pt-2 flex justify-center sm:justify-start">
-                  <div className="inline-flex items-center gap-1.5 text-zinc-450 bg-black/40 border border-yellow-500/20 px-2.5 py-1 rounded-lg font-mono text-[9px] uppercase tracking-wider">
-                    <span className="text-zinc-550">Active Operator:</span>
-                    <span className="text-white font-bold">({userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'Guest'})</span>
-                    <span className="text-yellow-400 font-bold">/ {userProfile?.promoter_metadata?.title || userProfile?.role || 'Lead Talent Buyer & Production Director'}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
- 
-            {/* Real-time Notification Center Link Button */}
-            {onOpenNotifications && (
-              <button
-                type="button"
-                onClick={onOpenNotifications}
-                className="w-full mt-2 py-3 px-4 rounded-xl border border-yellow-500/25 hover:border-yellow-500/50 bg-yellow-950/15 hover:bg-yellow-950/30 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group focus:outline-none cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5">
-                  <Bell className="w-4 h-4 text-yellow-400 group-hover:scale-110 group-hover:rotate-12 transition-transform duration-250 animate-pulse" />
-                  <div>
-                    <span className="block font-black text-white text-[10px] tracking-wider uppercase">NOTIFICATION CENTER</span>
-                    <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">📡 Access all your current notifications and system alerts</span>
-                  </div>
-                </div>
-                {notifications && (
-                  <span className={`px-2.5 py-1 rounded text-[10px] uppercase font-black tracking-wider transition-all shadow-md ${
-                    (notifications || []).some(n => !n.is_read)
-                      ? 'bg-rose-950/80 text-rose-400 border border-rose-500/40 animate-pulse'
-                      : 'bg-zinc-900/95 text-zinc-555 border border-zinc-800'
-                  }`}>
-                    {notifications.filter(n => !n.is_read).length} DIRECTIVES
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* Real-time Message Center / Inbox Button (Mobile) */}
-            <button
-              type="button"
-              onClick={() => {
-                setIsInboxOpen(true);
-                setInboxSubTab('conversations');
-              }}
-              className="w-full mt-1.5 py-3 px-4 rounded-xl border border-yellow-500/25 hover:border-yellow-500/50 bg-yellow-950/15 hover:bg-yellow-950/30 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group focus:outline-none cursor-pointer"
-            >
-              <div className="flex items-center gap-2.5">
-                <MessageSquare className="w-4 h-4 text-yellow-400 group-hover:scale-110 group-hover:rotate-12 transition-transform duration-250 animate-pulse" />
-                <div>
-                  <span className="block font-black text-white text-[10px] tracking-wider uppercase">BOOKING MESSAGE CENTER</span>
-                  <span className="text-[8.5px] text-zinc-500 block uppercase font-bold mt-0.5">💬 Access direct booking inquiries with bands &amp; talent</span>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded text-[9px] uppercase font-black tracking-wider transition-all shadow-md bg-zinc-900/95 text-yellow-400 border border-yellow-950">
-                ACTIVE
-              </span>
-            </button>
-
-            {/* Merge Property Profile spec card inside main profile card */}
-            {propertySpecExpanded && activeAllVenues[selectedVenueIndex] && (
-              <div className="w-full max-w-2xl mx-auto mt-2 p-4 border border-emerald-500/30 bg-zinc-950/90 rounded-xl font-mono text-xs text-left text-zinc-300 animate-slide-down relative z-10 shadow-lg shadow-black/80">
-                <div className="absolute top-0 right-0 p-1 px-2 text-[8px] text-[#00ffcc] font-black uppercase tracking-widest bg-emerald-950/40 border-l border-b border-emerald-900/40 rounded-bl rounded-tr-xl">
-                  {activeAllVenues[selectedVenueIndex].isHome ? '🏠 HOME BASE' : '🏬 PORTFOLIO'}
-                </div>
-                <div className="text-[9px] font-black text-[#00ffcc] tracking-widest uppercase mb-2 flex items-center gap-1.5">
-                  <Building className="w-3.5 h-3.5" />
-                  <span>Active Venue Specs: {activeAllVenues[selectedVenueIndex].name}</span>
-                </div>
-                <div className="grid grid-cols-1 gap-2.5 text-[10px] leading-relaxed uppercase">
-                  <div className="flex justify-between border-b border-zinc-900 pb-1">
-                    <span className="text-zinc-550">Address:</span>
-                    <strong className="text-zinc-200 truncate max-w-[150px]">{activeAllVenues[selectedVenueIndex].address || 'No Address'}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-zinc-900 pb-1">
-                    <span className="text-zinc-555">Location:</span>
-                    <strong className="text-zinc-200">{activeAllVenues[selectedVenueIndex].city}, {activeAllVenues[selectedVenueIndex].state}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-zinc-900 pb-1">
-                    <span className="text-zinc-555">Technical Specs:</span>
-                    <strong className="text-purple-400 font-bold">Cap: {activeAllVenues[selectedVenueIndex].capacity} • Min Age: {activeAllVenues[selectedVenueIndex].age_restriction}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-555">Curfew:</span>
-                    <strong className="text-red-400 font-bold">Curfew {activeAllVenues[selectedVenueIndex].curfew_time || '23:30'}</strong>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Switcher & Log out row for Mobile */}
-            <div className="flex flex-col items-center justify-center gap-4 pt-4 pb-1 relative z-10 w-full border-t border-zinc-850/40">
-              <div className="grid grid-cols-2 bg-black/60 border border-zinc-800/80 rounded-2xl p-1.5 gap-1.5 shadow-inner w-full max-w-sm mt-1 mb-1">
-                {/* BAND PORTAL */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isBandAllowed) {
-                      triggerNotification?.('Band Workspace is locked. Please register to unlock.');
-                      window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', { detail: { target: 'band' } }));
-                      return;
-                    }
-                    const updated = { ...userProfile, active_workspace: 'band', account_type: 'industry_pro' };
-                    if (setUserProfile) setUserProfile(updated);
-                    localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                  }}
-                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                    isBandAllowed 
-                      ? 'hover:bg-emerald-950/30 border border-transparent hover:border-emerald-500/30 text-emerald-300 hover:text-white cursor-pointer active:scale-95' 
-                      : 'bg-amber-950/20 border border-amber-500/30 text-amber-300 hover:border-amber-500/60 cursor-pointer'
-                  }`}
-                  title={isBandAllowed ? "Switch to active Band / Artist Workspace" : "Locked • Tap to Register"}
-                >
-                  <Home className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>BAND {!isBandAllowed && <Lock className="w-2.5 h-2.5 text-amber-400 inline ml-0.5" />}</span>
-                </button>
-
-                {/* CREATIVE SPACE */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isCreativeAllowed) {
-                      triggerNotification?.('Creative Hub is locked. Please register to unlock.');
-                      window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', { detail: { target: 'creative' } }));
-                      return;
-                    }
-                    const updated = { 
-                      ...userProfile, 
-                      active_workspace: 'creative',
-                      account_type: 'industry_pro',
-                      creative_metadata: userProfile?.creative_metadata || {
-                        business_name: (userProfile?.name || 'Pro') + ' Studio',
-                        booking_email: userProfile?.email,
-                        base_location: userProfile?.target_region || userProfile?.city || '',
-                        portfolio_link: '',
-                        bio: 'Creative visual artist, designer, or audio tech.',
-                        day_rate: `${getCurrencySymbol(defaultPromoterCurrency)}350 / Day`,
-                        pricing_notes: 'Rates available upon request',
-                        gear: ['Digital Audio Desk', 'Photoshop CC'],
-                        skills: ['Art Direction', 'Audio Post'],
-                        primary_category: 'Artist/Designer'
-                      }
-                    };
-                    if (setUserProfile) setUserProfile(updated);
-                    localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                  }}
-                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                    isCreativeAllowed 
-                      ? 'hover:bg-violet-950/35 border border-transparent hover:border-violet-500/30 text-violet-305 hover:text-white cursor-pointer active:scale-95' 
-                      : 'bg-amber-950/20 border border-amber-500/30 text-amber-300 hover:border-amber-500/60 cursor-pointer'
-                  }`}
-                  title={isCreativeAllowed ? "Switch to Active Creative & Crew Workspace" : "Locked • Tap to Register"}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                  <span>CREATIVE {!isCreativeAllowed && <Lock className="w-2.5 h-2.5 text-amber-400 inline ml-0.5" />}</span>
-                </button>
-
-                {/* PROMOTER PORTAL (ACTIVE) */}
-                <button
-                  type="button"
-                  disabled
-                  className="text-[9px] font-mono font-black uppercase tracking-wider px-2 py-2 rounded-lg border border-yellow-500/55 bg-yellow-950/20 text-yellow-300 flex items-center justify-center gap-1.5"
-                >
-                  <Layers className="w-3.5 h-3.5 text-yellow-400 animate-pulse" />
-                  <span>PROMOTER</span>
-                </button>
-
-                {/* RECORD LABEL PORTAL */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isLabelAllowed) {
-                      triggerNotification?.('Record Label Terminal is locked. Please register to unlock.');
-                      window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', { detail: { target: 'label' } }));
-                      return;
-                    }
-                    const updated = { ...userProfile, active_workspace: 'label', account_type: 'industry_pro' };
-                    if (setUserProfile) setUserProfile(updated);
-                    localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                  }}
-                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                    isLabelAllowed
-                      ? 'hover:bg-amber-955/35 border border-transparent hover:border-amber-500/30 text-amber-500 hover:text-white cursor-pointer active:scale-95'
-                      : 'bg-amber-950/20 border border-amber-500/30 text-amber-300 hover:border-amber-500/60 cursor-pointer'
-                  }`}
-                  title={isLabelAllowed ? "Switch to Record Label Headquarters" : "Locked • Tap to Register"}
-                >
-                  <Globe className="w-3.5 h-3.5 text-amber-500" />
-                  <span>LABEL {!isLabelAllowed && <Lock className="w-2.5 h-2.5 text-amber-400 inline ml-0.5" />}</span>
-                </button>
-
-                {/* FAN PORTAL (Locked for Industry Pro) */}
-                <button
-                  type="button"
-                  disabled
-                  onClick={() => {
-                    triggerNotification?.('⚡ Downgrade not possible for Industry Pro accounts.');
-                  }}
-                  className="col-span-2 text-[9px] font-mono font-black uppercase tracking-wider px-2 py-2 rounded-lg border border-zinc-900/40 bg-zinc-950/20 text-zinc-500 opacity-40 select-none cursor-not-allowed flex items-center justify-center gap-1.5"
-                  title="Downgrade not possible for Industry Pro accounts"
-                >
-                  <Lock className="w-3 h-3 text-zinc-600" />
-                  <span>FAN ONLY • LOCKED</span>
-                </button>
-              </div>
-
-              {/* Red pill style SIGN OUT button */}
-              <button 
-                onClick={onLogout}
-                className="px-6 py-2 rounded-full border border-red-500/40 bg-red-950/40 hover:bg-red-600 hover:text-white text-red-400 font-mono text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer shadow-[0_0_12px_rgba(239,68,68,0.35)] flex items-center gap-2 active:scale-95 mt-1"
-                title="Disconnect active console session"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>SIGN OUT</span>
-              </button>
-            </div>
-          </div>
-        </div>
-        )}
-
-        {/* DESKTOP ONLY PROFILE HEADER */}
-        {activePortalTab === 'routing' && (
-        <div className="hidden lg:block yellow-chase-border pulse-glow-yellow w-full shadow-2xl">
-          <div className="backdrop-blur-md rounded-[calc(1.5rem-2.2px)] bg-[#090b0e]/95 flex flex-col items-center justify-between gap-6 relative overflow-hidden p-8 w-full" id="promoter-profile-card-desktop">
-            {/* Optional Cover Image in Top Third */}
-            {(userProfile?.promoter_cover_image || userProfile?.banner_url) && (
-              <div className="absolute top-0 left-0 right-0 h-1/3 overflow-hidden pointer-events-none z-0">
-                <img 
-                  src={userProfile?.promoter_cover_image || userProfile?.banner_url} 
-                  alt="Cover Profile" 
-                  className="w-full h-full object-cover opacity-35"
-                  referrerPolicy="no-referrer"
-                />
-                <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#090b0e]/60 to-[#090b0e]" />
-              </div>
-            )}
-            {/* Decorative Grid & Metallic Glows */}
-            <div className="absolute inset-0 bg-[radial-gradient(#eab30807_1.5px,transparent_1.5px)] [background-size:12px_12px] opacity-75 pointer-events-none" />
-            <div className="absolute top-0 right-1/4 w-[300px] h-[300px] rounded-full bg-[#eab308]/5 blur-[90px] pointer-events-none" />
-
-            {/* Action buttons - Upper Left & Right Corners */}
-            <div className="absolute top-4 left-4 flex items-center gap-2 z-20">
-              <button
-                type="button"
-                onClick={() => {
-                  setPropertySpecExpanded(!propertySpecExpanded);
-                  playLocalBeep(520, 'sine', 0.02);
-                }}
-                className={`bg-zinc-950/60 hover:bg-zinc-850 border ${propertySpecExpanded ? 'border-emerald-500 text-[#00ffcc] shadow-[0_0_10px_rgba(16,185,129,0.25)]' : 'border-zinc-800 text-zinc-400'} hover:border-zinc-500 p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black`}
-                title="Toggle Venue Property Specs"
-              >
-                <Building className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="absolute top-4 right-4 flex flex-col items-end gap-1 z-20">
-              <button
-                type="button"
-                onClick={() => setIsEditingProfile(true)}
-                className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-150 hover:border-yellow-500 text-zinc-400 hover:text-white p-2 text-zinc-400 hover:rotate-90 hover:text-white p-2 rounded-xl transition-all cursor-pointer z-20 flex items-center justify-center shadow-md shadow-black"
-                title="Edit Promoter Console Details"
-              >
-                <Settings className="w-4 h-4 text-zinc-400 hover:rotate-90 transition-transform duration-300" />
-              </button>
-              <span className="text-[8px] font-mono text-zinc-550 border border-zinc-900 bg-black/45 px-1.5 py-0.5 rounded animate-pulse">
-                v1.24.P
-              </span>
-            </div>
-
-            {/* Center Column Content */}
-            <div className="flex max-w-7xl flex-col items-center gap-5 text-center relative z-10 w-full animate-fade-in">
-              {/* Centered Profile Picture */}
-              <div 
-                onClick={() => setIsEditingProfile(true)}
-                className="relative group shrink-0 cursor-pointer animate-fade-in mx-auto"
-                title="Click to edit profile specifications & picture"
-              >
-                <div className="absolute -inset-0.5 bg-gradient-to-r from-[#eab308] via-[#facc15] to-[#fef08a] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 yellow-pulse-glow" />
-                <div className="relative w-48 h-48 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/85 flex items-center justify-center shadow-lg group-hover:border-[#eab308] transition-colors yellow-pulse-glow">
-                  {resolvePromoterLogo(userProfile) ? (
-                    <img 
-                      src={resolvePromoterLogo(userProfile)} 
-                      alt={userProfile?.name} 
-                      className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-350" 
-                      referrerPolicy="no-referrer" 
-                    />
-                  ) : (
-                    <span className="text-8xl font-bold font-mono text-[#facc15] tracking-wider animate-pulse">
-                      {(userProfile?.name || 'P').charAt(0).toUpperCase()}
-                    </span>
-                  )}
-                  {/* Visual hover edit overlay */}
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <span className="text-[8px] font-mono font-bold text-white uppercase bg-black/80 px-1 py-0.5 rounded border border-yellow-500/30">Edit</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Profile Info Details Stacked Center */}
-              <div className="flex flex-col items-center text-center space-y-3 w-full">
-                {/* Promoter Name: Centered in one single line */}
-                <h1 className="text-2xl sm:text-3xl font-black font-mono uppercase tracking-tight text-white flex items-center justify-center gap-2">
-                  <span>{userProfile?.promoter_metadata?.brand_name || userProfile?.promoter_metadata?.agency_name || userProfile?.promoter_agency || userProfile?.promoter_brand || userProfile?.promoter_name || 'Nexus Live Productions'}</span>
-                </h1>
-
-                {/* Team / Agency, location, and status under that on the same level */}
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs font-mono w-full">
-                  {/* Agency Brand Name Badge */}
-                  <div className="text-sm text-zinc-350 font-mono flex items-center justify-center gap-1.5 p-1.5 px-3 bg-[#101319]/80 border border-zinc-900/80 rounded-xl shrink-0">
-                    <span className="text-yellow-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
-                      <Building className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
-                      Live Event Booking &amp; Concert Promotions
-                    </span>
-                  </div>
-
-                  <span className="hidden sm:inline text-zinc-700 font-black">•</span>
-
-                  {/* Location Badge */}
-                  <div className="flex items-center gap-1.5 text-zinc-400 bg-zinc-950/40 px-3 py-1.5 rounded-xl border border-zinc-900/50 font-mono">
-                    <MapPin className="w-3.5 h-3.5 text-yellow-400" /> 
-                    <span className="text-zinc-350 font-bold">{userProfile?.target_region || 'Texas Region'}</span>
-                  </div>
-
-                  <span className="hidden sm:inline text-zinc-700 font-black">•</span>
-
-                  {/* Synced Online Status Indicator */}
-                  <div className="flex items-center gap-1.5 text-zinc-400 bg-zinc-950/40 px-3 py-1.5 rounded-xl border border-zinc-900/50">
-                    <span className="text-[#00ffcc] font-black flex items-center gap-1.5 uppercase tracking-wide animate-pulse">
-                      <span className="relative flex h-2 w-2">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ffcc] opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ffcc]"></span>
-                      </span>
-                      ONLINE
-                    </span>
-                  </div>
-
-                  <span className="hidden sm:inline text-zinc-700 font-black">•</span>
-
-                  {/* Active Operator info */}
-                  <div className="flex items-center gap-1.5 text-zinc-400 bg-black border border-yellow-500/25 px-3 py-1.5 rounded-xl font-mono text-[10px] uppercase shadow-[0_2px_10px_rgba(234,179,8,0.1)]">
-                    <span className="text-zinc-550">Active Operator:</span>
-                    <span className="text-white font-black">({userProfile?.full_name || userProfile?.legal_name || userProfile?.name || 'Guest'})</span>
-                    <span className="text-yellow-400 font-bold">/ {userProfile?.promoter_metadata?.title || userProfile?.role || 'Lead Talent Buyer & Production Director'}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Real-time Notification Center Link Button */}
-            {onOpenNotifications && (
-              <button
-                type="button"
-                onClick={onOpenNotifications}
-                className="w-full max-w-2xl mx-auto mt-4 py-3.5 px-5 rounded-2xl border border-yellow-500/20 hover:border-yellow-500/50 bg-yellow-950/15 hover:bg-yellow-950/30 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5">
-                  <Bell className="w-5 h-5 text-yellow-400 group-hover:scale-110 group-hover:rotate-12 transition-transform duration-250 animate-pulse" />
-                  <div>
-                    <span className="block font-black text-white text-[11px] tracking-wider uppercase">NOTIFICATION CENTER SYSTEM LINK</span>
-                    <span className="text-[9px] text-[#eab308] block uppercase font-bold mt-0.5">📡 Access all your current notifications and system alerts</span>
-                  </div>
-                </div>
-                {notifications && (
-                  <span className={`px-3 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider transition-all shadow-md ${
-                    (notifications || []).some(n => !n.is_read)
-                      ? 'bg-rose-950/80 text-rose-400 border border-rose-500/40 animate-pulse'
-                      : 'bg-zinc-900/95 text-zinc-555 border border-zinc-800'
-                  }`}>
-                    {notifications.filter(n => !n.is_read).length} DIRECTIVES
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* Real-time Message Center / Inbox Button (Desktop) */}
-            <button
-              type="button"
-              onClick={() => {
-                setIsInboxOpen(true);
-                setInboxSubTab('conversations');
-              }}
-              className="w-full max-w-2xl mx-auto mt-2 py-3.5 px-5 rounded-2xl border border-yellow-500/20 hover:border-yellow-500/50 bg-yellow-950/15 hover:bg-yellow-950/30 flex items-center justify-between text-left font-mono text-xs text-zinc-300 active:scale-98 transition-all relative z-10 select-none group cursor-pointer focus:outline-none"
-            >
-              <div className="flex items-center gap-3.5">
-                <MessageSquare className="w-5 h-5 text-yellow-400 group-hover:scale-110 group-hover:rotate-12 transition-transform duration-250 animate-pulse" />
-                <div>
-                  <span className="block font-black text-white text-[11px] tracking-wider uppercase">BOOKING MESSAGE CENTER</span>
-                  <span className="text-[9px] text-[#eab308] block uppercase font-bold mt-0.5">💬 Access direct booking inquiries with bands &amp; talent</span>
-                </div>
-              </div>
-              <span className="px-3 py-1.5 rounded-lg text-[10px] uppercase font-black tracking-wider transition-all shadow-md bg-zinc-900/95 text-yellow-400 border border-yellow-950">
-                ACTIVE
-              </span>
-            </button>
-
-            {/* Merge Property Profile spec card inside main profile card */}
-            {propertySpecExpanded && activeAllVenues[selectedVenueIndex] && (
-              <div className="w-full max-w-2xl mx-auto mt-2 p-4 border border-emerald-500/30 bg-zinc-950/90 rounded-xl font-mono text-xs text-left text-zinc-300 animate-slide-down relative z-10 shadow-lg shadow-black/80">
-                <div className="absolute top-0 right-0 p-1 px-2 text-[8px] text-[#00ffcc] font-black uppercase tracking-widest bg-emerald-950/40 border-l border-b border-emerald-900/40 rounded-bl rounded-tr-xl">
-                  {activeAllVenues[selectedVenueIndex].isHome ? '🏠 HOME BASE' : '🏬 PORTFOLIO'}
-                </div>
-                <div className="text-[9px] font-black text-[#00ffcc] tracking-widest uppercase mb-2 flex items-center gap-1.5">
-                  <Building className="w-3.5 h-3.5" />
-                  <span>Active Venue Specs: {activeAllVenues[selectedVenueIndex].name}</span>
-                </div>
-                <div className="grid grid-cols-1 gap-2.5 text-[10px] leading-relaxed uppercase">
-                  <div className="flex justify-between border-b border-zinc-900 pb-1">
-                    <span className="text-zinc-550">Address:</span>
-                    <strong className="text-zinc-200 truncate max-w-[150px]">{activeAllVenues[selectedVenueIndex].address || 'No Address'}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-zinc-900 pb-1">
-                    <span className="text-zinc-550">Location:</span>
-                    <strong className="text-zinc-200">{activeAllVenues[selectedVenueIndex].city}, {activeAllVenues[selectedVenueIndex].state}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-zinc-900 pb-1">
-                    <span className="text-zinc-550">Technical Specs:</span>
-                    <strong className="text-purple-400 font-bold">Cap: {activeAllVenues[selectedVenueIndex].capacity} • Min Age: {activeAllVenues[selectedVenueIndex].age_restriction}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-555">Curfew:</span>
-                    <strong className="text-red-400 font-bold">Curfew {activeAllVenues[selectedVenueIndex].curfew_time || '23:30'}</strong>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Switcher & Log out row for Desktop */}
-            <div className="flex flex-col items-center justify-center gap-5 pt-5 w-full relative z-10 border-t border-zinc-850/40">
-              {/* OMNI-CLEARANCE WORKSPACE SWITCHER - formatted in a 2x2 grid */}
-              <div className="grid grid-cols-2 bg-black/60 border border-zinc-800/80 rounded-2xl p-2 gap-2 shadow-inner w-full max-w-sm mx-auto my-3 scale-110">
-                {/* BAND PORTAL */}
-                <button
-                  type="button"
-                  disabled={!isBandAllowed}
-                  onClick={() => {
-                    setUserProfile(prev => ({ ...prev, active_workspace: 'band', account_type: 'industry_pro' }));
-                  }}
-                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl transition-all flex items-center justify-center gap-1.5 ${
-                    isBandAllowed 
-                      ? 'hover:bg-emerald-950/30 border border-transparent hover:border-emerald-500/30 text-emerald-300 hover:text-white cursor-pointer active:scale-95' 
-                      : 'opacity-40 border border-transparent text-zinc-650 cursor-not-allowed'
-                  }`}
-                  title={isBandAllowed ? "Switch to active Band / Artist Workspace" : "Access Restricted: Register multi-role clearance to unlock"}
-                >
-                  <Home className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>BAND</span>
-                </button>
-
-                {/* CREATIVE SPACE */}
-                <button
-                  type="button"
-                  disabled={!isCreativeAllowed}
-                  onClick={() => {
-                    setUserProfile(prev => ({ 
-                      ...prev, 
-                      active_workspace: 'creative',
-                      account_type: 'industry_pro',
-                      creative_metadata: prev.creative_metadata || {
-                        business_name: prev.name + ' Studio',
-                        booking_email: prev.email,
-                        base_location: prev.target_region || prev.city || '',
-                        portfolio_link: '',
-                        bio: 'Creative visual artist, designer, or audio tech.',
-                        day_rate: `${getCurrencySymbol(defaultPromoterCurrency)}350 / Day`,
-                        pricing_notes: 'Rates available upon request',
-                        gear: ['Digital Audio Desk', 'Photoshop CC'],
-                        skills: ['Art Direction', 'Audio Post'],
-                        primary_category: 'Artist/Designer'
-                      }
-                    }));
-                  }}
-                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl transition-all flex items-center justify-center gap-1.5 ${
-                    isCreativeAllowed 
-                      ? 'hover:bg-violet-950/35 border border-transparent hover:border-violet-500/30 text-violet-355 hover:text-white cursor-pointer active:scale-95' 
-                      : 'opacity-40 border border-transparent text-zinc-650 cursor-not-allowed'
-                  }`}
-                  title={isCreativeAllowed ? "Switch to Active Creative & Crew Workspace" : "Access Restricted: Register multi-role clearance to unlock"}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                  <span>CREATIVE {!isCreativeAllowed && <Lock className="w-2.5 h-2.5 text-amber-400 inline ml-0.5" />}</span>
-                </button>
-
-                {/* PROMOTER PORTAL (ACTIVE) */}
-                <button
-                  type="button"
-                  disabled
-                  className="text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl border border-purple-500/55 bg-purple-950/20 text-purple-300 flex items-center justify-center gap-1.5 font-bold shadow-[0_0_8px_rgba(168,85,247,0.15)]"
-                >
-                  <Radio className="w-3.5 h-3.5 text-purple-450 animate-pulse" />
-                  <span>PROMOTER</span>
-                </button>
-
-                {/* RECORD LABEL PORTAL */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isLabelAllowed) {
-                      triggerNotification?.('Record Label Terminal is locked. Please register to unlock.');
-                      try { localStorage.setItem('nexus_target_register_workspace', 'LABEL'); } catch {}
-                      window.dispatchEvent(new CustomEvent('nexus_target_register_workspace', { detail: { target: 'label' } }));
-                      return;
-                    }
-                    const updated = { ...userProfile, active_workspace: 'label', account_type: 'industry_pro' };
-                    setUserProfile(updated as any);
-                    try { localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated)); } catch {}
-                    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-                  }}
-                  className={`text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                    isLabelAllowed
-                      ? 'hover:bg-amber-955/35 border border-transparent hover:border-amber-500/30 text-amber-500 hover:text-white active:scale-95'
-                      : 'bg-amber-950/20 border border-amber-500/30 text-amber-300 hover:border-amber-500/60'
-                  }`}
-                  title={isLabelAllowed ? "Switch to Record Label Headquarters" : "Locked • Tap to Register Record Label"}
-                >
-                  <Globe className="w-3.5 h-3.5 text-amber-500" />
-                  <span>LABEL {!isLabelAllowed && <Lock className="w-2.5 h-2.5 text-amber-400 inline ml-0.5" />}</span>
-                </button>
-
-                {/* FAN PORTAL (Locked for Industry Pro) */}
-                <button
-                  type="button"
-                  disabled
-                  onClick={() => {
-                    triggerNotification?.('⚡ Downgrade not possible for Industry Pro accounts.');
-                  }}
-                  className="col-span-2 text-[9px] font-mono font-black uppercase tracking-wider px-2.5 py-2 rounded-xl border border-zinc-900/40 bg-zinc-950/20 text-zinc-500 opacity-40 select-none cursor-not-allowed flex items-center justify-center gap-1.5"
-                  title="Downgrade not possible for Industry Pro accounts"
-                >
-                  <Lock className="w-3 h-3 text-zinc-600" />
-                  <span>FAN ONLY • LOCKED</span>
-                </button>
-              </div>
-
-              {/* Red pill style SIGN OUT button */}
-              <button 
-                onClick={onLogout}
-                className="px-8 py-2.5 rounded-full border border-red-500/40 bg-red-950/40 hover:bg-red-600 hover:text-white text-red-400 font-mono text-[10px] uppercase font-black tracking-widest transition-all cursor-pointer shadow-[0_0_12px_rgba(239,68,68,0.35)] flex items-center gap-2 active:scale-95 mt-2"
-                title="Disconnect active console session"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>SIGN OUT</span>
-              </button>
-            </div>
-          </div>
-        </div>
-        )}
-
-        {/* Tab Selection separated into its own styled card */}
-        <div className="border-2 border-white/20 p-[2.2px] bg-black/60 shadow-2xl relative shrink-0 rounded-[1.5rem] overflow-hidden">
-          <div className="slate-stone-card p-4 sm:p-5 relative overflow-hidden z-10 text-left">
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2.5 p-1.5 bg-black/45 rounded-xl border border-yellow-950/40" id="promoter-navigation-tabs">
-              <button
-                type="button"
-                onClick={() => { setActivePortalTab('routing'); playLocalBeep(520, 'sine', 0.015); }}
-                className={`px-4 py-3 rounded-lg text-[11.5px] uppercase font-black tracking-widest transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer border ${
-                  activePortalTab === 'routing'
-                    ? 'bg-gradient-to-r from-zinc-950 via-yellow-950/35 to-zinc-950 border-yellow-500/60 text-yellow-400 shadow-[0_0_15px_rgba(234,179,8,0.2)] font-bold'
-                    : 'border-transparent text-zinc-400 hover:text-yellow-400 hover:bg-yellow-950/10'
-                }`}
-              >
-                <span className={activePortalTab === 'routing' ? 'animate-pulse text-yellow-400' : 'text-zinc-650'}>📅</span>
-                Calendar & Beacons
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setActivePortalTab('workspace'); playLocalBeep(580, 'sine', 0.015); }}
-                className={`px-4 py-3 rounded-lg text-[11.5px] uppercase font-black tracking-widest transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer border ${
-                  false /* activePortalTab === 'workspace' */
-                    ? 'bg-gradient-to-r from-zinc-950 via-yellow-950/35 to-zinc-950 border-yellow-500/60 text-yellow-400 shadow-[0_0_15px_rgba(234,179,8,0.2)] font-bold'
-                    : 'border-transparent text-zinc-400 hover:text-yellow-400 hover:bg-yellow-950/10'
-                }`}
-              >
-                <span className={false /* activePortalTab === 'workspace' */ ? 'animate-pulse text-yellow-400' : 'text-zinc-650'}>🛠️</span>
-                Immersive Workspace
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { 
-                  setActivePortalTab('offers'); 
-                  setUnreadOffersCount(0);
-                  playLocalBeep(640, 'sine', 0.015); 
-                }}
-                className={`px-4 py-3 rounded-lg text-[11.5px] uppercase font-black tracking-widest transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer border ${
-                  activePortalTab === 'offers'
-                    ? 'bg-gradient-to-r from-zinc-950 via-yellow-950/35 to-zinc-950 border-yellow-500/60 text-yellow-400 shadow-[0_0_15px_rgba(234,179,8,0.2)] font-bold'
-                    : 'border-transparent text-zinc-400 hover:text-yellow-400 hover:bg-yellow-950/10'
-                }`}
-              >
-                <span className={activePortalTab === 'offers' ? 'animate-pulse text-yellow-400' : 'text-zinc-650'}>📜</span>
-                Contracts Hub
-                {unreadOffersCount > 0 && (
-                  <span className="relative flex h-4 w-4 items-center justify-center shrink-0">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-4 w-4 bg-yellow-600 text-black font-extrabold text-[8.5px] items-center justify-center">
-                      {unreadOffersCount}
-                    </span>
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setActivePortalTab('sales'); playLocalBeep(700, 'sine', 0.015); }}
-                className={`px-4 py-3 rounded-lg text-[11.5px] uppercase font-black tracking-widest transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer border ${
-                  activePortalTab === 'sales'
-                    ? 'bg-gradient-to-r from-zinc-950 via-yellow-950/35 to-zinc-950 border-yellow-500/60 text-yellow-400 shadow-[0_0_15px_rgba(234,179,8,0.2)] font-bold'
-                    : 'border-transparent text-zinc-400 hover:text-yellow-400 hover:bg-yellow-950/10'
-                }`}
-              >
-                <span className={activePortalTab === 'sales' ? 'animate-pulse text-yellow-400' : 'text-zinc-650'}>🎟️</span>
-                Ticket Sales Tracker
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (setPortalActiveTab) {
-                    setPortalActiveTab('social');
-                  } else {
-                    try {
-                      window.dispatchEvent(new CustomEvent('nexus:navigate-tab', { detail: 'social' }));
-                    } catch (e) {}
-                  }
-                  playLocalBeep(740, 'sine', 0.015);
-                }}
-                className="px-4 py-3 rounded-lg text-[11.5px] uppercase font-black tracking-widest transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer border border-transparent text-zinc-400 hover:text-yellow-400 hover:bg-yellow-950/10"
-              >
-                <span className="text-zinc-500 hover:text-yellow-400">💬</span>
-                Alliance Network
-              </button>
-            </div>
-          </div>
-        </div>
-
-        </>)}
         {/* ========================================================================= */}
         {/* INTERACTIVE MULTI-VENUE CALENDAR SYSTEM FOR PROMOTERS                     */}
         {/* ========================================================================= */}
@@ -6411,7 +5234,7 @@ export default function PromoterPortalView({
                                       setPlannerNotes('');
                                       setPlannerShowType('standard');
                                       playLocalBeep(650, 'sine', 0.03);
-                                      if (isolatedTab && onNavigateParentTab) {
+                                      if (onNavigateParentTab) {
                                         onNavigateParentTab('WORKSPACE');
                                       } else {
                                         setActivePortalTab('workspace');
@@ -10245,36 +9068,6 @@ export default function PromoterPortalView({
         </div>
       )}
 
-      {showDeleteConfirm && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[#111] border-2 border-red-900 rounded-2xl w-full max-w-sm overflow-hidden flex flex-col shadow-2xl shadow-red-900/20">
-            <div className="bg-red-950/40 p-4 border-b border-red-900/50 flex flex-col items-center justify-center text-center">
-              <AlertTriangle className="text-red-500 w-10 h-10 mb-2" />
-              <h3 className="font-mono text-red-500 font-bold uppercase tracking-wider">CRITICAL WARNING</h3>
-            </div>
-            <div className="p-6">
-              <p className="text-zinc-300 text-sm mb-4 font-mono leading-relaxed text-center">
-                Are you sure you want to permanently delete your promoter account? This action cannot be undone and will destroy your security tokens.
-              </p>
-              <div className="flex gap-3 mt-6">
-                <button 
-                  onClick={() => setShowDeleteConfirm(false)}
-                  className="flex-1 py-3 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded font-mono font-bold text-xs uppercase tracking-wider"
-                >
-                  Cancel
-                </button>
-                <button 
-                  onClick={confirmDeleteAccount}
-                  className="flex-1 py-3 bg-red-900 hover:bg-red-800 text-white rounded font-mono font-bold text-xs uppercase tracking-wider"
-                >
-                  Confirm Delete
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
 
 
       {/* Editing Promoter Profile Modal */}
@@ -11252,68 +10045,6 @@ export default function PromoterPortalView({
         </>
       )}
 
-      {/* MESSAGE CENTER/INBOX OVERLAY MODAL */}
-      <AnimatePresence>
-        {isInboxOpen && (
-          <div className="fixed inset-0 z-[10040] flex items-center justify-center p-2 sm:p-5">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/85 backdrop-blur-md"
-              onClick={() => setIsInboxOpen(false)}
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 12 }}
-              className="relative z-10 w-full max-w-5xl h-[88dvh] sm:h-[85dvh] max-h-[820px] bg-[#090a0f] border border-amber-500/35 rounded-2xl shadow-2xl overflow-hidden flex flex-col"
-            >
-              <div className="h-[2px] w-full bg-gradient-to-r from-amber-600/80 via-amber-400/90 to-amber-600/60 shrink-0" />
-              <div className="px-4 sm:px-5 py-3 bg-[#090a0f] border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
-                    <MessageSquare className="w-4 h-4 text-amber-400" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
-                      Booking Message Center
-                    </h2>
-                    <p className="text-[10px] text-zinc-400 tracking-wide leading-tight">
-                      Direct discussions with touring crews, venues &amp; designers
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsInboxOpen(false)}
-                  aria-label="Close Booking Message Center"
-                  className="p-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-400 hover:text-white transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex-1 min-h-0 overflow-hidden flex flex-col bg-[#090a0f]">
-                <InboxTerminal
-                  embedded
-                  scope="promoter"
-                  promoterId={
-                    (userProfile as any)?.promoter_id ||
-                    (userProfile as any)?.registered_promoter_id ||
-                    (userProfile as any)?.promoter_metadata?.id ||
-                    userProfile?.id ||
-                    null
-                  }
-                  accentVariant="promoter"
-                  portalRole="promoter"
-                  userProfile={userProfile}
-                  triggerNotification={triggerNotification}
-                />
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
       {promoterOpsModals}
       {openShowMenu && typeof document !== 'undefined' && createPortal(
         <>

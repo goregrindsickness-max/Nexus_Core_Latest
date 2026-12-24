@@ -113,7 +113,7 @@ class PersistentAudioService {
   private lastNativeDurationMs: number = -1;
 
   constructor() {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       this.init();
     }
   }
@@ -122,7 +122,7 @@ class PersistentAudioService {
    * Initializes the persistent DOM-mounted audio element, event listeners, and native bridge hooks
    */
   public init(): void {
-    if (this.isInitialized || typeof window === 'undefined') return;
+    if (this.isInitialized || typeof window === 'undefined' || typeof document === 'undefined') return;
     this.isInitialized = true;
 
     // 1. Create or reuse a persistent DOM-mounted HTMLAudioElement marked as Scene Radio

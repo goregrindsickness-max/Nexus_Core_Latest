@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { isMiguelNameOrProfile } from '../social/utils/profileUtils';
 import { usePttStore } from '../../store/usePttStore';
+import { useSessionStore } from '../../store/useSessionStore';
 import { PTT_MAX_DURATION_MS } from '../../services/pttRadioService';
 import {
   Home,
@@ -594,9 +595,9 @@ export function AppNavigationBar({
                             primary_category: 'Artist/Designer'
                           }
                         };
+                        useSessionStore.getState().patchUserProfile(updated as any);
+                        useSessionStore.getState().switchWorkspace('creative', { tab: 'creative' });
                         setUserProfile(updated as any);
-                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
                         setActiveTab('creative');
                         setIsNavMenuOpen(false);
                         addLog?.('Switched user active session to Creative Showcase mode.');
@@ -624,9 +625,8 @@ export function AppNavigationBar({
                           active_workspace: 'promoter',
                           account_type: 'industry_pro'
                         };
+                        useSessionStore.getState().switchWorkspace('promoter', { tab: 'promoter' });
                         setUserProfile(updated as any);
-                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
                         setActiveTab('promoter');
                         setIsNavMenuOpen(false);
                         addLog?.("Switched user active session to Promoter gateway mode.");
@@ -665,9 +665,8 @@ export function AppNavigationBar({
                           active_workspace: 'label',
                           account_type: 'industry_pro'
                         };
+                        useSessionStore.getState().switchWorkspace('label', { tab: 'label' });
                         setUserProfile(updated as any);
-                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
                         setActiveTab('label');
                         addLog?.("Switched user active session to Label administration mode.");
                       }}
@@ -694,9 +693,8 @@ export function AppNavigationBar({
                           active_workspace: 'industry_pro',
                           account_type: 'industry_pro'
                         };
+                        useSessionStore.getState().switchWorkspace('industry_pro', { tab: 'social' });
                         setUserProfile(updated as any);
-                        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
                         window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
                         setActiveTab('social');
                         setIsNavMenuOpen(false);

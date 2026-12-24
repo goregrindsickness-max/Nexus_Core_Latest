@@ -5,9 +5,16 @@ import {
   invalidateSupabaseQueryCache,
 } from '../lib/supabaseQueryCache';
 import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
-import { getValidUserId, getAllValidUserIds, handleSendMessage } from '../store/useChatStore';
+import {
+  useChatStore,
+  getValidUserId,
+  getAllValidUserIds,
+  handleSendMessage,
+} from '../store/useChatStore';
+import { useSessionStore } from '../store/useSessionStore';
+import { useNotificationStore } from '../store/useNotificationStore';
 import { subscribeToUserNexusChats } from '../lib/nexusChatsRealtime';
-import { markChatAsRead, handleMarkAllAsRead } from '../lib/chat';
+import { markChatAsRead } from '../lib/chat';
 import { pushManager } from '../lib/pushNotifications';
 import { isViewingDmThread } from '../lib/pushClient';
 import {
@@ -80,10 +87,18 @@ function doesMessageMatchThreadId(msg: ChatMessage, threadId: string, scopeKey?:
 }
 
 export const useChats = () => {
+  const isLoggedOut = useSessionStore((s) => s.isLoggedOut);
+  const sessionEpoch = useSessionStore((s) => s.sessionEpoch);
+  const sessionUserId = useSessionStore((s) => s.userProfile?.id || null);
+  const lastAllReadAt = useNotificationStore((s) => s.lastAllReadAt);
+  const lastReadEvent = useChatStore((s) => s.lastReadEvent);
+  const lastChatsUpdatedAt = useChatStore((s) => s.lastChatsUpdatedAt);
+  const lastChatsUpdateSource = useChatStore((s) => s.lastChatsUpdateSource);
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [unreadMessageIds, setUnreadMessageIds] = useState<Set<string>>(new Set());
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [myUserIds, setMyUserIds] = useState<string[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(sessionUserId);
+  const [myUserIds, setMyUserIds] = useState<string[]>(sessionUserId ? [sessionUserId] : []);
   const [activeRecipientId, setActiveRecipientId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [isSending, setIsSending] = useState<boolean>(false);
@@ -97,13 +112,38 @@ export const useChats = () => {
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
 
+  const inFlightMessagesFetchRef = useRef<Promise<void> | null>(null);
+  const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Immediately wipe local chat state on logout or session epoch transition
+  useEffect(() => {
+    if (isLoggedOut) {
+      if (syncDebounceTimerRef.current) {
+        clearTimeout(syncDebounceTimerRef.current);
+        syncDebounceTimerRef.current = null;
+      }
+      inFlightMessagesFetchRef.current = null;
+      setMessages([]);
+      setUnreadMessageIds(new Set());
+      setCurrentUserId(null);
+      setMyUserIds([]);
+      setActiveRecipientId(null);
+    }
+  }, [isLoggedOut, sessionEpoch]);
+
   // Resolve active user IDs and subscribe to auth transitions
   useEffect(() => {
+    if (isLoggedOut) return;
     const supabase = getSupabase();
     if (!supabase) return;
 
+    const capturedEpoch = useSessionStore.getState().sessionEpoch;
+    let active = true;
+
     const refreshIds = async () => {
-      const allIds = await getAllValidUserIds(supabase);
+      const allIds = await getAllValidUserIds(supabase, sessionUserId);
+      const latest = useSessionStore.getState();
+      if (!active || latest.isLoggedOut || latest.sessionEpoch !== capturedEpoch) return;
       if (allIds.length > 0) {
         setCurrentUserId((prev) => (prev === allIds[0] ? prev : allIds[0]));
         const nextKey = allIds.join('|');
@@ -114,6 +154,8 @@ export const useChats = () => {
     refreshIds();
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const latest = useSessionStore.getState();
+      if (!active || latest.isLoggedOut || latest.sessionEpoch !== capturedEpoch) return;
       if (session?.user?.id) {
         setCurrentUserId((prev) => (prev === session.user.id ? prev : session.user.id));
       }
@@ -121,15 +163,15 @@ export const useChats = () => {
     });
 
     return () => {
+      active = false;
       authListener?.subscription?.unsubscribe();
     };
-  }, []);
-
-  const inFlightMessagesFetchRef = useRef<Promise<void> | null>(null);
-  const syncDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  }, [isLoggedOut, sessionEpoch, sessionUserId]);
 
   // Fetch all messages for current user to compute totalUnreadCount via shared 15s cached loader
   const fetchAllMessages = useCallback(async (forceInvalidate = false) => {
+    const initialSession = useSessionStore.getState();
+    if (initialSession.isLoggedOut) return;
     if (isEgressCircuitBreakerActive() && !forceInvalidate) return;
     if (inFlightMessagesFetchRef.current) {
       return inFlightMessagesFetchRef.current;
@@ -137,9 +179,14 @@ export const useChats = () => {
     const supabase = getSupabase();
     if (!supabase) return;
 
+    const capturedEpoch = initialSession.sessionEpoch;
+
     const promise = (async () => {
       try {
-        const allIds = await getAllValidUserIds(supabase);
+        const allIds = await getAllValidUserIds(supabase, initialSession.userProfile?.id || null);
+        const midSession = useSessionStore.getState();
+        if (midSession.isLoggedOut || midSession.sessionEpoch !== capturedEpoch) return;
+
         const validUuids = Array.from(
           new Set([currentUserIdRef.current, ...allIds].filter((id): id is string => Boolean(id) && isValidUuid(id)))
         );
@@ -150,6 +197,9 @@ export const useChats = () => {
         }
 
         const data = await fetchCachedUserNexusChats(supabase, validUuids, { limit: 50 });
+        const postSession = useSessionStore.getState();
+        if (postSession.isLoggedOut || postSession.sessionEpoch !== capturedEpoch) return;
+
         if (Array.isArray(data)) {
           const ordered = data.slice().reverse();
           setMessages(ordered);
@@ -161,6 +211,7 @@ export const useChats = () => {
             }
           });
           setUnreadMessageIds(unreadSet);
+          useChatStore.getState().syncAllMessages(ordered, validUuids, capturedEpoch);
         }
       } catch (e) {
         console.warn('[useChats] Exception fetching messages:', e);
@@ -173,7 +224,49 @@ export const useChats = () => {
     return promise;
   }, []);
 
+  // React to read-all actions directly via useNotificationStore (no nexus_all_read window listener)
   useEffect(() => {
+    if (!lastAllReadAt) return;
+    setMessages((prev) => prev.map((msg) => ({ ...msg, is_read: true })));
+    setUnreadMessageIds(new Set());
+  }, [lastAllReadAt]);
+
+  // React to single-thread reads published through useChatStore
+  useEffect(() => {
+    if (!lastReadEvent?.chatId) return;
+    const { chatId: readChatId, scopeKey: readScopeKey } = lastReadEvent;
+    setMessages((prev) =>
+      prev.map((msg) =>
+        doesMessageMatchThreadId(msg, readChatId, readScopeKey || undefined)
+          ? { ...msg, is_read: true }
+          : msg
+      )
+    );
+    setUnreadMessageIds((prev) => {
+      const next = new Set(prev);
+      messagesRef.current
+        .filter((m) => doesMessageMatchThreadId(m, readChatId, readScopeKey || undefined))
+        .forEach((m) => next.delete(m.id));
+      return next;
+    });
+  }, [lastReadEvent]);
+
+  // React to chat updates published through useChatStore
+  useEffect(() => {
+    if (!lastChatsUpdatedAt || isLoggedOut) return;
+    if (lastChatsUpdateSource === 'mark_all_read') {
+      setUnreadMessageIds(new Set());
+      return;
+    }
+    if (syncDebounceTimerRef.current) clearTimeout(syncDebounceTimerRef.current);
+    syncDebounceTimerRef.current = setTimeout(() => {
+      syncDebounceTimerRef.current = null;
+      fetchAllMessages(true);
+    }, 600);
+  }, [lastChatsUpdatedAt, lastChatsUpdateSource, isLoggedOut, fetchAllMessages]);
+
+  useEffect(() => {
+    if (isLoggedOut) return;
     fetchAllMessages();
 
     const scheduleSyncFetch = () => {
@@ -211,18 +304,14 @@ export const useChats = () => {
         });
       }
     };
-    const handleAllRead = () => {
-      setMessages((prev) => prev.map((msg) => ({ ...msg, is_read: true })));
-      setUnreadMessageIds(new Set());
-    };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('nexus_chats_updated', handleSync);
       window.addEventListener('nexus_chat_read', handleRead);
-      window.addEventListener('nexus_all_read', handleAllRead);
     }
 
     const unsubChats = subscribeToUserNexusChats(currentUserId, (payload: any) => {
+      if (useSessionStore.getState().isLoggedOut) return;
       const eventType = payload?.eventType;
 
       if (eventType === 'DELETE') {
@@ -347,11 +436,10 @@ export const useChats = () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('nexus_chats_updated', handleSync);
         window.removeEventListener('nexus_chat_read', handleRead);
-        window.removeEventListener('nexus_all_read', handleAllRead);
       }
       unsubChats();
     };
-  }, [fetchAllMessages, currentUserId]);
+  }, [fetchAllMessages, currentUserId, isLoggedOut]);
 
   // Sum ALL individual unread incoming messages dynamically (ignoring reactionUpdate entries)
   const totalUnreadCount = useMemo(() => {
@@ -423,6 +511,7 @@ export const useChats = () => {
                 .or('is_read.eq.false,is_read.is.null');
             }
             invalidateSupabaseQueryCache('nexus_chats:user:');
+            useChatStore.getState().markThreadReadLocal(partnerId);
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('nexus_chat_read', { detail: { chatId: partnerId } }));
             }
@@ -432,6 +521,7 @@ export const useChats = () => {
           await markChatAsRead(partnerId, currentUserId || undefined);
         }
       } else {
+        useChatStore.getState().markThreadReadLocal(partnerId);
         await markChatAsRead(
           partnerId,
           currentUserId || undefined,
@@ -451,8 +541,8 @@ export const useChats = () => {
   const markAllRead = useCallback(async () => {
     setMessages((prev) => prev.map((msg) => ({ ...msg, is_read: true })));
     setUnreadMessageIds(new Set());
-    await handleMarkAllAsRead(currentUserId || undefined);
-  }, [currentUserId]);
+    await useChatStore.getState().markAllChatsRead();
+  }, []);
 
   const sendMessage = useCallback(
     async (recipientId: string, content: string) => {

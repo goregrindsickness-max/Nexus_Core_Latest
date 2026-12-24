@@ -10,6 +10,7 @@ import {
   enqueueOfflineAction,
 } from '../supabase';
 import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import { useShowsStore } from '../store/useShowsStore';
 import { DraftImportedStop } from '../components/portals/Band/ItineraryImporterDrawer';
 import { normalizeCountryCode } from '../constants/location';
 import { normalizeCurrencyCode } from '../utils/localePreferences';
@@ -190,13 +191,7 @@ export async function saveShowFromForm({
       addLog?.('Show coordinates successfully synchronized to live cloud.');
     }
     invalidateSupabaseQueryCache('shows:');
-    try {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
-      }
-    } catch {
-      // ignore event errors
-    }
+    useShowsStore.getState().invalidateShows('community');
   }
 
   return newShow;

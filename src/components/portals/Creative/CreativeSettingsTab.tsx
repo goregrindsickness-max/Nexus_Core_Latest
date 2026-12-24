@@ -9,9 +9,16 @@ import { Capacitor } from '@capacitor/core';
 import { motion, AnimatePresence } from 'motion/react';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
 import SettingsView from '../../SettingsView';
-import HelpDeskView from '../../HelpDeskView';
-import TermsOfServiceView from '../../TermsOfServiceView';
-import StripeConnectPayoutSection from '../../StripeConnectPayoutSection';
+import {
+  SettingsShell,
+  SettingsShellGroup,
+  SharedMediaUploaderGrid,
+  SharedPayoutsBillingPanel,
+  SharedSupportLegalPanel,
+} from '../../settings';
+import { useSessionStore } from '../../../store/useSessionStore';
+import { useShowsStore } from '../../../store/useShowsStore';
+import { useNotificationStore } from '../../../store/useNotificationStore';
 import {
   getSupabase,
   uploadBase64ToStorage,
@@ -85,20 +92,25 @@ interface CreativeSettingsTabProps {
 }
 
 export default function CreativeSettingsTab({ 
-  userProfile, 
-  setUserProfile: externalSetUserProfile, 
+  userProfile: propUserProfile, 
+  setUserProfile: _externalSetUserProfile, 
   activeClearanceLevel = 5, 
-  showLocalToast = (msg) => console.log(msg),
+  showLocalToast: _externalShowLocalToast,
   onLogout,
   initialSubTab
 }: CreativeSettingsTabProps) {
-  
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+  const storeShows = useShowsStore((s) => s.workspaceShows);
+  const userProfile = (storeUserProfile || propUserProfile) as UserProfile;
+
   const { preferences: localePrefs } = useLocalePreferences(null, userProfile);
 
   const setUserProfile = (updatedProfile: any) => {
-    if (externalSetUserProfile) {
-      externalSetUserProfile(updatedProfile);
-    }
+    useSessionStore.getState().patchUserProfile(updatedProfile);
+  };
+
+  const showLocalToast = (msg: string, type: 'info' | 'error' = 'info') => {
+    useNotificationStore.getState().showToast(msg, type);
   };
 
   // Accordion expansion state
@@ -796,40 +808,18 @@ export default function CreativeSettingsTab({
   };
 
   return (
-    <div className="w-full space-y-5 animate-fade-in pb-6 px-0 sm:px-3 max-w-5xl mx-auto">
-      
-      {/* HEADER CAPTION */}
-      <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-3 border-b border-zinc-900 pb-3.5 mb-1">
-        <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
-          <Settings className="w-5 h-5 text-pink-500 shrink-0 mt-0.5 sm:mt-0" />
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm font-black font-mono tracking-wider text-zinc-100 uppercase leading-snug">
-              CREATIVE PORTAL SETTINGS &amp; CONTRACTS
-            </h2>
-            <p className="text-[10px] text-zinc-500 font-mono leading-snug mt-0.5">
-              MANAGE CO-OP WORKSPACE, SPECIFICATIONS &amp; MERCHANT CHANNELS
-            </p>
-          </div>
-        </div>
-        
-        {onLogout && (
-          <button
-            type="button"
-            onClick={onLogout}
-            className="flex items-center justify-center gap-1.5 bg-zinc-950 border border-zinc-800 hover:border-red-500/70 hover:text-red-400 text-zinc-300 px-3.5 py-2 rounded-xl font-mono text-[10px] uppercase font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 self-end sm:self-auto"
-          >
-            Sign Out
-          </button>
-        )}
-      </div>
-
+    <SettingsShell
+      workspace="creative"
+      title="Creative Portal Settings & Contracts"
+      subtitle="Manage co-op workspace, specifications & merchant channels"
+      onLogout={onLogout}
+    >
       {/* PROFILE SETTINGS GROUP */}
-      <div className="space-y-3.5">
-        <div className="flex items-center gap-2 border-b border-zinc-900 pb-2 mb-1">
-          <span className="w-2 h-2 rounded-full bg-pink-500" />
-          <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-300 uppercase">Creative Profile Settings</h3>
-        </div>
-
+      <SettingsShellGroup
+        workspace="creative"
+        label="Creative Profile Settings"
+        description="Portfolio media, studio identity, skills, gear, packages & payouts"
+      >
         <div className="space-y-3">
           {/* 1. ACCORDION TAB: Creative Profile & Media */}
           <V2ExpandableCard 
@@ -841,151 +831,71 @@ export default function CreativeSettingsTab({
             <div className="p-3 sm:p-5 space-y-6 sm:space-y-8 text-left">
               
               {/* SECTION A: MEDIA ASSETS */}
-              <div className="space-y-4">
-                <h4 className="text-xs uppercase font-mono tracking-widest text-fuchsia-400 font-bold border-b border-zinc-900 pb-2 flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 bg-fuchsia-400 rounded-full animate-pulse" />
-                  Section A: Portfolio Media Assets
-                </h4>
-                
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-                  {/* Avatar / Logo */}
-                  <div className="space-y-3 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Creative Studio Logo / Emblem</span>
-                    <div className="relative group w-24 h-24 rounded-xl overflow-hidden border border-zinc-900 bg-zinc-950 flex items-center justify-center shadow-md">
-                      {userProfile.creative_avatar ? (
-                        <>
-                          <img 
-                            src={userProfile.creative_avatar} 
-                            alt="Creative Logo" 
-                            className="w-full h-full object-cover" 
-                            referrerPolicy="no-referrer"
-                          />
-                          <button 
-                            type="button" 
-                            onClick={async (e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setUserProfile((prev: any) => ({ ...prev, creative_avatar: '' }));
-                              const supabase = getSupabase();
-                              if (supabase && userProfile?.id) {
-                                try {
-                                  await supabase.from('profiles').update({
-                                    creative_metadata: {
-                                      ...(userProfile.creative_metadata || {}),
-                                      creative_avatar: null,
-                                      avatar_url: null
-                                    }
-                                  }).eq('id', userProfile.id);
-                                } catch (_) {}
-                                const creativeIdToUse = (userProfile as any).creative_id || userProfile.id;
-                                await executeWithSchemaResilience(
-                                  async (p) => supabase.from('creatives').update(p).eq('id', creativeIdToUse),
-                                  { avatar_url: null }
-                                );
-                                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
-                              }
-                            }}
-                            className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
-                            title="Remove creative logo"
-                          >
-                            ×
-                          </button>
-                        </>
-                      ) : (
-                        <Palette className="w-10 h-10 text-zinc-700 animate-pulse" />
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const input = document.getElementById('creative-avatar-uploader-acc') as HTMLInputElement;
-                        input?.click();
-                      }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-zinc-950 hover:bg-zinc-900 border border-zinc-900 rounded text-[10px] font-mono text-fuchsia-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
-                    >
-                      <Upload className="w-3 h-3" />
-                      Upload Creative Logo (PNG/JPG)
-                    </button>
-                    <input 
-                      id="creative-avatar-uploader-acc"
-                      type="file" 
-                      accept="image/*" 
-                      className="sr-only" 
-                      onChange={handleLocalImageUpload} 
-                    />
+              <SharedMediaUploaderGrid
+                workspace="creative"
+                sectionHeading="Section A: Portfolio Media Assets"
+                avatarLabel="Creative Studio Logo / Emblem"
+                avatarUrl={userProfile.creative_avatar}
+                avatarAlt="Creative Logo"
+                avatarButtonLabel="Upload Creative Logo (PNG/JPG)"
+                avatarInputId="creative-avatar-uploader-acc"
+                avatarPlaceholder={<Palette className="w-10 h-10 text-zinc-700 animate-pulse" />}
+                onAvatarUpload={handleLocalImageUpload}
+                onAvatarRemove={async () => {
+                  setUserProfile((prev: any) => ({ ...prev, creative_avatar: '' }));
+                  const supabase = getSupabase();
+                  if (supabase && userProfile?.id) {
+                    try {
+                      await supabase.from('profiles').update({
+                        creative_metadata: {
+                          ...(userProfile.creative_metadata || {}),
+                          creative_avatar: null,
+                          avatar_url: null
+                        }
+                      }).eq('id', userProfile.id);
+                    } catch (_) {}
+                    const creativeIdToUse = (userProfile as any).creative_id || userProfile.id;
+                    await executeWithSchemaResilience(
+                      async (p) => supabase.from('creatives').update(p).eq('id', creativeIdToUse),
+                      { avatar_url: null }
+                    );
+                    invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
+                  }
+                }}
+                bannerLabel="Creative Portfolio Cover Banner"
+                bannerUrl={userProfile.creative_banner}
+                bannerAlt="Creative Cover"
+                bannerButtonLabel="Upload Banner (Aspect 16:9)"
+                bannerInputId="creative-cover-uploader-acc"
+                bannerPlaceholder={
+                  <div className="flex flex-col items-center text-zinc-700 gap-1">
+                    <Disc className="w-8 h-8 opacity-30" />
+                    <span className="text-[8px] font-mono">No Banner Loaded</span>
                   </div>
-
-                  {/* Cover Picture / Banner */}
-                  <div className="space-y-3 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start font-bold">Creative Portfolio Cover Banner</span>
-                    <div className="relative group w-full h-24 rounded-xl overflow-hidden border border-zinc-900 bg-zinc-950 flex items-center justify-center shadow-md">
-                      {userProfile.creative_banner ? (
-                        <>
-                          <img 
-                            src={userProfile.creative_banner} 
-                            alt="Creative Cover" 
-                            className="w-full h-full object-cover" 
-                            referrerPolicy="no-referrer"
-                          />
-                          <button 
-                            type="button" 
-                            onClick={async (e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setUserProfile((prev: any) => ({ ...prev, creative_banner: '' }));
-                              const supabase = getSupabase();
-                              if (supabase && userProfile?.id) {
-                                try {
-                                  await supabase.from('profiles').update({
-                                    creative_metadata: {
-                                      ...(userProfile.creative_metadata || {}),
-                                      creative_banner: null,
-                                      banner_url: null
-                                    }
-                                  }).eq('id', userProfile.id);
-                                } catch (_) {}
-                                const creativeIdToUse = (userProfile as any).creative_id || userProfile.id;
-                                await executeWithSchemaResilience(
-                                  async (p) => supabase.from('creatives').update(p).eq('id', creativeIdToUse),
-                                  { banner_url: null, cover_url: null }
-                                );
-                                invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
-                              }
-                            }}
-                            className="absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px] font-bold border border-zinc-950 z-10 cursor-pointer"
-                            title="Remove creative cover"
-                          >
-                            ×
-                          </button>
-                        </>
-                      ) : (
-                        <div className="flex flex-col items-center text-zinc-700 gap-1">
-                          <Disc className="w-8 h-8 opacity-30" />
-                          <span className="text-[8px] font-mono">No Banner Loaded</span>
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const input = document.getElementById('creative-cover-uploader-acc') as HTMLInputElement;
-                        input?.click();
-                      }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-zinc-950 hover:bg-zinc-900 border border-zinc-900 rounded text-[10px] font-mono text-fuchsia-400 uppercase hover:brightness-110 transition-all cursor-pointer font-bold"
-                    >
-                      <Upload className="w-3 h-3" />
-                      Upload Banner (Aspect 16:9)
-                    </button>
-                    <input 
-                      id="creative-cover-uploader-acc"
-                      type="file" 
-                      accept="image/*" 
-                      className="sr-only" 
-                      onChange={handleLocalCoverImageUpload} 
-                    />
-                  </div>
-                </div>
-              </div>
+                }
+                onBannerUpload={handleLocalCoverImageUpload}
+                onBannerRemove={async () => {
+                  setUserProfile((prev: any) => ({ ...prev, creative_banner: '' }));
+                  const supabase = getSupabase();
+                  if (supabase && userProfile?.id) {
+                    try {
+                      await supabase.from('profiles').update({
+                        creative_metadata: {
+                          ...(userProfile.creative_metadata || {}),
+                          creative_banner: null,
+                          banner_url: null
+                        }
+                      }).eq('id', userProfile.id);
+                    } catch (_) {}
+                    const creativeIdToUse = (userProfile as any).creative_id || userProfile.id;
+                    await executeWithSchemaResilience(
+                      async (p) => supabase.from('creatives').update(p).eq('id', creativeIdToUse),
+                      { banner_url: null, cover_url: null }
+                    );
+                    invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
+                  }
+                }}
+              />
 
               <hr className="border-zinc-900/60" />
 
@@ -1521,16 +1431,12 @@ export default function CreativeSettingsTab({
 
               {/* SUBSECTION B: FULFILLMENT GATEWAY CONFIGURATION */}
               <div className="space-y-5">
-                <StripeConnectPayoutSection
-                  userProfile={userProfile}
-                  setUserProfile={setUserProfile}
-                  triggerNotification={(msg) => showLocalToast(msg)}
-                  showLocalToast={showLocalToast}
+                <SharedPayoutsBillingPanel
+                  workspace="creative"
                   role="creative"
-                  theme="pink"
-                  accentColor="pink"
+                  userProfile={userProfile}
                   collapsiblePanels
-                  clearanceLevel={5}
+                  clearanceLevel={activeClearanceLevel}
                 />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1 font-mono">
@@ -1973,7 +1879,7 @@ export default function CreativeSettingsTab({
                 portalType="creative"
                 userProfile={userProfile}
                 setUserProfile={setUserProfile as any}
-                shows={localShows}
+                shows={storeShows.length > 0 ? storeShows : localShows}
                 setShows={setLocalShows}
                 inventory={localInventory}
                 setInventory={setLocalInventory}
@@ -2150,44 +2056,22 @@ export default function CreativeSettingsTab({
 
               <hr className="border-zinc-900" />
 
-              {/* SUBSECTION: HELP DESK */}
-              <div className="space-y-2.5">
-                <span className="text-[9.5px] uppercase font-mono tracking-widest text-pink-400 font-bold block">
-                  Creative Help Desk &amp; Support
-                </span>
-                <div className="bg-[#090a0f] border border-zinc-800/90 rounded-xl overflow-hidden">
-                  <HelpDeskView
-                    onBack={() => {}}
-                    triggerNotification={showLocalToast}
-                    portalType="creative"
-                    isEmbedded
-                  />
-                </div>
-              </div>
-
-              <hr className="border-zinc-900" />
-
-              {/* SUBSECTION: TERMS OF SERVICE */}
-              <div className="space-y-2.5">
-                <span className="text-[9.5px] uppercase font-mono tracking-widest text-pink-400 font-bold block">
-                  Co-Op Terms of Service &amp; Privacy Shield
-                </span>
-                <div className="bg-[#090a0f] border border-zinc-800/90 rounded-xl overflow-hidden">
-                  <TermsOfServiceView
-                    onBack={() => {}}
-                    triggerNotification={showLocalToast}
-                    isEmbedded
-                    defaultSectionsCollapsed
-                  />
-                </div>
-              </div>
+              {/* SHARED SUPPORT & LEGAL PANELS */}
+              <SharedSupportLegalPanel
+                workspace="creative"
+                portalType="creative"
+                mode="embedded"
+                helpTitle="Creative Help Desk & Support"
+                termsTitle="Co-Op Terms of Service & Privacy Shield"
+                defaultTermsCollapsed
+              />
 
             </div>
           </V2ExpandableCard>
 
         </div>
-      </div>
+      </SettingsShellGroup>
 
-    </div>
+    </SettingsShell>
   );
 }

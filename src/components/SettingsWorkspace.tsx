@@ -28,8 +28,10 @@ import {
   UserPlus,
 } from 'lucide-react';
 import SettingsView from './SettingsView';
-import HelpDeskView from './HelpDeskView';
-import TermsOfServiceView from './TermsOfServiceView';
+import { SettingsShell, SharedSupportLegalPanel } from './settings';
+import { useSessionStore } from '../store/useSessionStore';
+import { useShowsStore } from '../store/useShowsStore';
+import { useNotificationStore } from '../store/useNotificationStore';
 import {
   fetchReleasesFromDatabase,
   upsertReleaseToDatabase,
@@ -225,7 +227,7 @@ export default function SettingsWorkspace(props: any) {
     setBandLineup,
     crewMembers,
     setCrewMembers,
-    triggerNotification,
+    triggerNotification: propTriggerNotification,
     userReviews,
     setReviewLeft,
     setReviewText,
@@ -236,10 +238,10 @@ export default function SettingsWorkspace(props: any) {
     setReviewerName,
     reviewerGroup,
     setReviewerGroup,
-    userProfile,
-    setUserProfile,
-    shows,
-    setShows,
+    userProfile: propUserProfile,
+    setUserProfile: _propSetUserProfile,
+    shows: propShows,
+    setShows: propSetShows,
     inventory,
     setInventory,
     sales,
@@ -254,6 +256,24 @@ export default function SettingsWorkspace(props: any) {
     supabaseUrl,
     supabaseKey,
   } = props;
+
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+  const storeShows = useShowsStore((s) => s.workspaceShows);
+  const userProfile = storeUserProfile || propUserProfile;
+  const shows = propShows && propShows.length > 0 ? propShows : storeShows;
+  const setUserProfile = (updater: any) => {
+    useSessionStore.getState().patchUserProfile(updater);
+  };
+  const setShows = (updater: any) => {
+    useShowsStore.getState().setWorkspaceShows(updater);
+    if (propSetShows) propSetShows(updater);
+  };
+  const triggerNotification = (msg: string, type: 'info' | 'error' = 'info') => {
+    useNotificationStore.getState().showToast(msg, type);
+    if (propTriggerNotification && propTriggerNotification !== useNotificationStore.getState().showToast) {
+      // useNotificationStore.showToast deduplicates identical messages within 4s
+    }
+  };
 
   const rawMicroGenres = selectedMicroGenres ?? props.activeBand?.micro_genres;
   const safeSelectedMicroGenres: string[] = Array.isArray(rawMicroGenres)
@@ -754,8 +774,7 @@ export default function SettingsWorkspace(props: any) {
     if (props.setUserReviews) props.setUserReviews(updatedReviews);
     localStorage.setItem('nexus_core_user_reviews', JSON.stringify(updatedReviews));
     if (props.setReviewLeft) props.setReviewLeft(true);
-    if (props.triggerNotification)
-      props.triggerNotification('Review cached securely. Awaiting sync.');
+    useNotificationStore.getState().showToast('Review cached securely. Awaiting sync.', 'info');
   };
 
   const handleAddCrewSubmit = (e: React.FormEvent) => {
@@ -868,7 +887,11 @@ export default function SettingsWorkspace(props: any) {
   ];
 
   return (
-    <div className="flex flex-col gap-5 text-left pt-5 sm:pt-7 pb-10 max-w-4xl mx-auto w-full px-1 sm:px-0">
+    <SettingsShell
+      workspace="band"
+      maxWidthClass="max-w-4xl"
+      className="flex flex-col text-left pt-5 sm:pt-7 pb-10 px-1 sm:px-0"
+    >
       {/* HERO BAND CONSOLE CARD — KEEPING NEON GREEN CHASE BORDER */}
       <div className="neon-green-chase-border shadow-2xl shadow-emerald-950/25 w-full rounded-[1.25rem]">
         <div className="neon-green-chase-content relative overflow-hidden flex flex-col bg-[#090a0f]">
@@ -3083,29 +3106,18 @@ export default function SettingsWorkspace(props: any) {
           </div>
         </SettingsModuleCard>
 
-        <SettingsModuleCard
-          id="band-settings-help"
-          title="Help Desk"
-          subtitle="Guides, troubleshooting & direct support"
-          icon={<LifeBuoy className="w-4 h-4" />}
-          accent="neutral"
-          isExpanded={openModules.help}
-          onToggle={() => toggleModule('help')}
-        >
-          <HelpDeskView onBack={() => {}} />
-        </SettingsModuleCard>
-
-        <SettingsModuleCard
-          id="band-settings-terms"
-          title="Terms of Service"
-          subtitle="Platform policies & artist content rights"
-          icon={<FileText className="w-4 h-4" />}
-          accent="neutral"
-          isExpanded={openModules.terms}
-          onToggle={() => toggleModule('terms')}
-        >
-          <TermsOfServiceView onBack={() => {}} />
-        </SettingsModuleCard>
+        <SharedSupportLegalPanel
+          workspace="band"
+          portalType="band"
+          mode="cards"
+          helpCardId="band-settings-help"
+          termsCardId="band-settings-terms"
+          helpExpanded={openModules.help}
+          onToggleHelp={() => toggleModule('help')}
+          termsExpanded={openModules.terms}
+          onToggleTerms={() => toggleModule('terms')}
+          termsSubtitle="Platform policies & artist content rights"
+        />
       </SettingsSectionGroup>
 
       {/* RECESSED DANGER ZONE (NATIVE IN-APP TYPE-TO-CONFIRM — ZERO window.confirm) */}
@@ -3216,6 +3228,6 @@ export default function SettingsWorkspace(props: any) {
           </div>
         </div>
       )}
-    </div>
+    </SettingsShell>
   );
 }

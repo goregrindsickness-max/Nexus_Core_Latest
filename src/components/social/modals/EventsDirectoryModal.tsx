@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useShowsStore } from '../../../store/useShowsStore';
 import {
   X,
   ArrowLeft,
@@ -798,10 +799,12 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     }
   }, [shows, setLiveEvents, onImportShowsFromTable]);
 
+  const showsRevision = useShowsStore((s) => s.showsRevision);
+
   // Auto-run show table import when modal opens, and re-sync when a user signs in or shows change
   useEffect(() => {
     if (!isOpen) return;
-    handleImportShowsFromTable();
+    handleImportShowsFromTable(showsRevision > 0);
 
     let lastUserId: string | null = null;
     const client = getSupabase();
@@ -814,20 +817,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         }
       }
     });
-    const onShowsUpdated = () => {
-      handleImportShowsFromTable(true);
-    };
-    window.addEventListener('COMMUNITY_SHOWS_UPDATED', onShowsUpdated);
-    window.addEventListener('nexus_shows_updated', onShowsUpdated);
-    window.addEventListener('nexus_promoter_shows_changed', onShowsUpdated);
 
     return () => {
       authSub?.data?.subscription?.unsubscribe?.();
-      window.removeEventListener('COMMUNITY_SHOWS_UPDATED', onShowsUpdated);
-      window.removeEventListener('nexus_shows_updated', onShowsUpdated);
-      window.removeEventListener('nexus_promoter_shows_changed', onShowsUpdated);
     };
-  }, [isOpen, handleImportShowsFromTable]);
+  }, [isOpen, handleImportShowsFromTable, showsRevision]);
 
   // Normalize incoming events combining database/props events, shows table items, and curated events
   const normalizedEvents = useMemo(() => {

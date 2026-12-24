@@ -22,6 +22,8 @@ import {
   cachedSupabaseQuery,
   invalidateSupabaseQueryCache,
 } from '../../lib/supabaseQueryCache';
+import { useShowsStore } from '../../store/useShowsStore';
+import { useNotificationStore } from '../../store/useNotificationStore';
 import { generateDeterministicUUID } from './follows/followService';
 import { fanTheme, royalBlueTheme, getSocialTheme } from './utils/themeUtils';
 import { useSocialPortalRole } from './hooks/useSocialPortalRole';
@@ -984,60 +986,11 @@ export function UniversalSocialFeed({
     window.dispatchEvent(new CustomEvent('nexus_feed_loaded'));
   }, []);
 
-  // Global Notification Listener
-  useEffect(() => {
-    const handleAddNotification = (e: any) => {
-      const detail = e.detail;
-      if (!detail) return;
-      const newNotif = {
-        id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        title: detail.title || 'Forum Activity',
-        text: detail.message || detail.text || '',
-        message: detail.message || detail.text || '',
-        type: detail.type || 'comment',
-        read: false,
-        is_read: false,
-        timestamp: Date.now(),
-        timeAgo: 'Just now',
-        time: 'Just now',
-        targetTab: detail.targetTab || 'forum',
-        author: detail.author || 'Member',
-        avatar: detail.avatar || detail.authorAvatar,
-        category: detail.category
-      };
-      setNotifications((prev) => {
-        const updated = [newNotif, ...prev];
-        if (userProfile?.email) {
-          try {
-            localStorage.setItem(`nexus_notifications_${userProfile.email}`, JSON.stringify(updated));
-          } catch (err) {}
-        }
-        return updated;
-      });
-    };
-
-    window.addEventListener('nexus_add_notification', handleAddNotification);
-    return () => {
-      window.removeEventListener('nexus_add_notification', handleAddNotification);
-    };
-  }, [userProfile?.id]);
-
-
-
   const [allProfiles, setAllProfiles] = useState<any[]>([]);
   const [allFollows, setAllFollows] = useState<any[]>([]);
 
-  const [notifications, setNotifications] = useState<any[]>(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        const saved = localStorage.getItem(`nexus_notifications_${userProfile?.email || 'guest'}`);
-        if (saved) return JSON.parse(saved);
-      }
-    } catch (e) {
-      console.warn("Failed to load notifications:", e);
-    }
-    return [];
-  });
+  const notifications = useNotificationStore((s) => s.items) as any[];
+  const setNotifications = useNotificationStore((s) => s.setNotifications) as React.Dispatch<React.SetStateAction<any[]>>;
 
   // Messenger / Chat and Direct Messaging via useNexusMessaging
   const {
@@ -1578,7 +1531,12 @@ export function UniversalSocialFeed({
       }
   }, [showIdsKey, userProfile?.id]);
 
+  const showsRevision = useShowsStore((s) => s.showsRevision);
+
   useEffect(() => {
+    if (showsRevision > 0) {
+      invalidateSupabaseQueryCache('shows:');
+    }
     fetchEventsAndSetlists();
     const client = getSupabase();
     const sub = client?.auth?.onAuthStateChange?.((event, session) => {
@@ -1591,20 +1549,10 @@ export function UniversalSocialFeed({
         }
       }
     });
-    const handleLiveShowsChanged = () => {
-      invalidateSupabaseQueryCache('shows:');
-      fetchEventsAndSetlists();
-    };
-    window.addEventListener('nexus_promoter_shows_changed', handleLiveShowsChanged);
-    window.addEventListener('COMMUNITY_SHOWS_UPDATED', handleLiveShowsChanged);
-    window.addEventListener('nexus_shows_updated', handleLiveShowsChanged);
     return () => {
       sub?.data?.subscription?.unsubscribe?.();
-      window.removeEventListener('nexus_promoter_shows_changed', handleLiveShowsChanged);
-      window.removeEventListener('COMMUNITY_SHOWS_UPDATED', handleLiveShowsChanged);
-      window.removeEventListener('nexus_shows_updated', handleLiveShowsChanged);
     };
-  }, [fetchEventsAndSetlists]);
+  }, [fetchEventsAndSetlists, showsRevision]);
 
   useEffect(() => {
     const handlePrefillShowCreator = (evt: any) => {

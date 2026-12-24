@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useNotificationStore } from '../../../store/useNotificationStore';
 import {
   X,
   Search,
@@ -475,15 +476,10 @@ export const MetalArchivesImportModal: React.FC<MetalArchivesImportModalProps> =
               },
             })
           );
-          window.dispatchEvent(
-            new CustomEvent('nexus_core_toast', {
-              detail: {
-                message: `Successfully imported ${releasesToImport.length} real releases into your catalog!`,
-                type: 'success',
-              },
-            })
-          );
         }
+        useNotificationStore
+          .getState()
+          .showToast(`Successfully imported ${releasesToImport.length} real releases into your catalog!`, 'info');
         if (onImportSuccess) {
           onImportSuccess(releasesToImport.length, newReleases, effectiveBandName);
         }

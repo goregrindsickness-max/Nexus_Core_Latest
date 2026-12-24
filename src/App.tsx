@@ -9,6 +9,9 @@ import { useTourLogistics } from './hooks/useTourLogistics';
 import { useAppVersionCheck } from './hooks/useAppVersionCheck';
 import { useModalStore } from './store/useModalStore';
 import { usePttStore } from './store/usePttStore';
+import { useSessionStore } from './store/useSessionStore';
+import { useShowsStore } from './store/useShowsStore';
+import { useNotificationStore } from './store/useNotificationStore';
 import { useBandPttRadio } from './hooks/useBandPttRadio';
 import { playPttSound } from './utils/audioEngine';
 import { BAND_PORTAL_BILLING } from './config/billingMatrix';
@@ -397,73 +400,9 @@ interface LoginViewProps {
 
 export default function App() {
 
-  const [userProfile, setUserProfile] = useState<any>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_user_profile');
-      if (!saved || saved === 'null') return null;
-      const parsed = JSON.parse(saved);
-      if (!parsed || isLegacyAdminOrDummyProfile(parsed)) {
-        localStorage.removeItem('nexus_core_user_profile');
-        profileStore.removeItem('nexus_core_user_profile').catch(() => {});
-        return null;
-      }
-      if (parsed) {
-        const localPref = loadWorkspacePreference(parsed?.id);
-        if (parsed.account_type === 'fan' || parsed.account_type === 'fan_only') {
-          parsed.active_workspace = 'fan_only';
-        } else {
-          parsed.active_workspace = resolveAuthoritativeWorkspace({
-            localPreference: localPref,
-            currentWorkspace: parsed.active_workspace,
-            remoteWorkspace:
-              parsed.account_type === 'promoter' ||
-              parsed.account_type === 'band' ||
-              parsed.account_type === 'creative' ||
-              parsed.account_type === 'label'
-                ? parsed.account_type
-                : undefined,
-            accountType: parsed.account_type,
-          });
-          if (
-            parsed.account_type === 'pro' ||
-            parsed.account_type === 'band' ||
-            parsed.account_type === 'creative' ||
-            parsed.account_type === 'label' ||
-            parsed.account_type === 'promoter'
-          ) {
-            parsed.account_type = 'industry_pro';
-          }
-        }
-        
-        const isOwnerMiguel = isMiguelNameOrProfile(parsed);
-        if (isOwnerMiguel) {
-          if (!parsed.console_handle || parsed.console_handle === 'user' || parsed.console_handle === '@user' || parsed.console_handle.toLowerCase().includes('virulent')) {
-            parsed.console_handle = '@bdmCEO';
-          }
-          if (!parsed.handle || parsed.handle === 'user' || parsed.handle === '@user' || parsed.handle.toLowerCase().includes('virulent')) {
-            parsed.handle = '@bdmCEO';
-          }
-        } else {
-          // If non-Miguel profile was mistakenly stamped with Miguel's handle or brand, heal and cleanse it
-          const rawH = parsed.console_handle || parsed.handle || '';
-          const isStaleAdminHandle = rawH.toLowerCase().includes('bdmceo') || rawH.toLowerCase().includes('goregrinder') || rawH.toLowerCase().includes('virulent');
-          if (isStaleAdminHandle || !parsed.console_handle || parsed.console_handle === 'user' || parsed.console_handle === '@user') {
-            const fallbackHandle = parsed.screen_name || parsed.username || (parsed.name && !parsed.name.toLowerCase().includes('miguel') ? parsed.name.replace(/\s+/g, '_').toLowerCase() : (parsed.email ? parsed.email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '') : 'member'));
-            parsed.console_handle = `@${fallbackHandle.replace(/^@+/, '')}`;
-            parsed.handle = parsed.console_handle;
-          }
-          if (parsed.name && (parsed.name.toLowerCase().includes('miguel') || parsed.name.toLowerCase().includes('goregrinder'))) {
-            parsed.name = parsed.full_name && !parsed.full_name.toLowerCase().includes('miguel') ? parsed.full_name : 'Member Profile';
-            parsed.full_name = parsed.name;
-          }
-        }
-        return normalizeLoadedProfile(parsed);
-      }
-      return parsed;
-    } catch (_) {
-      return null;
-    }
-  });
+  const userProfile = useSessionStore((s) => s.userProfile) as any;
+  const setUserProfile = useSessionStore((s) => s.patchUserProfile) as React.Dispatch<React.SetStateAction<any>>;
+  const sessionActiveBandId = useSessionStore((s) => s.activeBandId);
   const {
     bands, setBands,
     activeBandId, setActiveBandId,
@@ -477,6 +416,13 @@ export default function App() {
     selectedMicroGenres, setSelectedMicroGenres,
     bandJoinRequests, setBandJoinRequests
   } = useBandState();
+
+  // Keep useBandState activeBandId mirrored with useSessionStore
+  useEffect(() => {
+    if (sessionActiveBandId && sessionActiveBandId !== activeBandId) {
+      setActiveBandId(sessionActiveBandId);
+    }
+  }, [sessionActiveBandId, activeBandId, setActiveBandId]);
 
   // Centralized Modal Registry Store
   const {
@@ -642,55 +588,12 @@ export default function App() {
   const [tempLockupTime, setTempLockupTime] = useState<string>("23:45");
   const [isOfflineSimActive, setIsOfflineSimActive] = useState<boolean>(false);
   const [isSyncBadgeExpanded, setIsSyncBadgeExpanded] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<any>(() => {
-    try {
-      const localPref = loadWorkspacePreference(userProfile?.id);
-      if (localPref?.tab && localPref.tab !== 'landing') {
-        return localPref.tab;
-      }
-      const savedTab = localStorage.getItem('nexus_core_active_tab');
-      if (savedTab && savedTab !== 'landing') return savedTab;
-      if (userProfile?.active_workspace) {
-        return mapWorkspaceToDefaultTab(userProfile.active_workspace);
-      }
-    } catch (_) {}
-    return 'social';
-  });
+  const activeTab = useSessionStore((s) => s.activeTab) as any;
+  const setActiveTab = useSessionStore((s) => s.setActiveTab) as (tab: any) => void;
   const [showSceneRadio, setShowSceneRadio] = useState<boolean>(true);
-  const [socialSubTab, setSocialSubTab] = useState<string>('feed');
-  const [activeInboxThreadId, setActiveInboxThreadId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handleSubTabChange = (e: any) => {
-      const detail = e?.detail || {};
-      if (typeof detail.subTab === 'string') {
-        setSocialSubTab(detail.subTab);
-        if (detail.subTab !== 'messages') {
-          setActiveInboxThreadId(null);
-        }
-      }
-      if ('activeThreadId' in detail) {
-        setActiveInboxThreadId(detail.activeThreadId || null);
-      }
-    };
-    window.addEventListener('nexus_social_subtab_changed', handleSubTabChange);
-    return () => {
-      window.removeEventListener('nexus_social_subtab_changed', handleSubTabChange);
-    };
-  }, []);
-
-  // Sync activeTab to localStorage so session view state is remembered across minimizes/reloads
-  useEffect(() => {
-    if (activeTab && activeTab !== 'landing') {
-      try {
-        localStorage.setItem('nexus_core_active_tab', activeTab);
-        const ws = normalizeWorkspaceKey(userProfile?.active_workspace);
-        if (ws) {
-          saveWorkspacePreference(ws, activeTab, userProfile?.id);
-        }
-      } catch (_) {}
-    }
-  }, [activeTab, userProfile?.active_workspace, userProfile?.id]);
+  const socialSubTab = useSessionStore((s) => s.socialSubTab);
+  const setSocialSubTab = useSessionStore((s) => s.setSocialSubTab);
+  const activeInboxThreadId = useSessionStore((s) => s.activeInboxThreadId);
   const [distroDeckSubTab, setDistroDeckSubTab] = useState<'feed' | 'merch' | 'fans' | 'customizer' | 'alliances' | 'music'>('music');
   const [settingsExpandedSection, setSettingsExpandedSection] = useState<string>('');
   const [promoHubSubTab, setPromoHubSubTab] = useState<'distro' | 'stories' | 'loyalty'>('distro');
@@ -704,7 +607,8 @@ export default function App() {
   const [inlineCashDrawerDescription, setInlineCashDrawerDescription] = useState<string>('');
   const [inlineCashDrawerActiveFilter, setInlineCashDrawerActiveFilter] = useState<'all' | 'starting_bank' | 'bank_drop' | 'payout' | 'expense' | 'cash_sale'>('all');
 
-  const [dashboardV2ActiveNav, setDashboardV2ActiveNav] = useState<'EVENTS' | 'SALES' | 'MERCH' | 'FINANCE' | 'SOCIAL' | 'SETTINGS' | 'STUDIO'>('EVENTS');
+  const dashboardV2ActiveNav = useSessionStore((s) => s.dashboardV2ActiveNav);
+  const setDashboardV2ActiveNav = useSessionStore((s) => s.setDashboardV2ActiveNav);
 
   const [activeEventsSection, setActiveEventsSection] = useState<string | null>(null);
   const [isV2StoryCreatorExpanded, setIsV2StoryCreatorExpanded] = useState<boolean>(false);
@@ -885,36 +789,14 @@ export default function App() {
   // Monospace dark-brutalist notification states
 
 
-  const [notifications, setNotifications] = useState<DbNotification[]>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_notifications');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          // Safeguard: Deduplicate stored notifications
-          const seenIds = new Set<string>();
-          const seenMessages = new Map<string, number>();
-          return parsed.filter((notif: DbNotification) => {
-            if (!notif || !notif.id) return false;
-            if (seenIds.has(notif.id)) return false;
-            seenIds.add(notif.id);
+  const notifications = useNotificationStore((s) => s.items);
+  const setNotifications = useNotificationStore((s) => s.setNotifications) as React.Dispatch<React.SetStateAction<DbNotification[]>>;
 
-            const msgKey = `${notif.category || ''}:${notif.message}`;
-            const notifTime = new Date(notif.created_at).getTime();
-            if (seenMessages.has(msgKey)) {
-              const prevTime = seenMessages.get(msgKey)!;
-              if (Math.abs(notifTime - prevTime) < 5000) {
-                return false;
-              }
-            }
-            seenMessages.set(msgKey, notifTime);
-            return true;
-          });
-        }
-      }
-    } catch (_) {}
-    return [];
-  });
+  useEffect(() => {
+    if (userProfile?.email || userProfile?.id) {
+      useNotificationStore.getState().hydrateForUser(userProfile.email || userProfile.id);
+    }
+  }, [userProfile?.email, userProfile?.id]);
 
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
   const [isNavMenuOpen, setIsNavMenuOpen] = useState(false);
@@ -922,16 +804,8 @@ export default function App() {
   const [pendingFlightIsAdding, setPendingFlightIsAdding] = useState(false);
   const [autoExpandShowId, setAutoExpandShowId] = useState<string | null>(null);
   const [autoOpenSettlementShowId, setAutoOpenSettlementShowId] = useState<string | null>(null);
-  const [isLoggedOut, setIsLoggedOut] = useState(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_user_profile');
-      if (!saved || saved === 'null') return true;
-      const parsed = JSON.parse(saved);
-      return !parsed || isLegacyAdminOrDummyProfile(parsed);
-    } catch (_) {
-      return true;
-    }
-  });
+  const isLoggedOut = useSessionStore((s) => s.isLoggedOut);
+  const setIsLoggedOut = useSessionStore((s) => s.setIsLoggedOut);
   const [showSplash, setShowSplash] = useState(() => {
     try {
       const saved = localStorage.getItem('nexus_core_user_profile');
@@ -1299,70 +1173,6 @@ export default function App() {
   }, [userProfile?.email, userProfile?.pin]);
 
   useEffect(() => {
-    const handleProfileUpdate = (e: any) => {
-      if (e.detail) {
-        setUserProfile(e.detail);
-        const ws = normalizeWorkspaceKey(e.detail.active_workspace || e.detail.account_type);
-        const existingPref = ws ? loadWorkspacePreference(e.detail?.id) : null;
-        const isSameWorkspace = Boolean(ws && existingPref?.workspace === ws);
-        if (ws) {
-          const nextTab = isSameWorkspace
-            ? (activeTab === 'social' ? 'social' : (existingPref?.tab || mapWorkspaceToDefaultTab(ws)))
-            : mapWorkspaceToDefaultTab(ws);
-          saveWorkspacePreference(ws, nextTab, e.detail?.id);
-        }
-        if (e.detail.band_id && ws === 'band') {
-          const nextBandId = String(e.detail.band_id);
-          setActiveBandId(nextBandId);
-          try {
-            localStorage.setItem('nexus_active_band_id', nextBandId);
-            if (e.detail.id) {
-              localStorage.setItem(`nexus_core_${e.detail.id}_active_band_id`, nextBandId);
-              profileStore.setItem(`nexus_core_${e.detail.id}_active_band_id`, nextBandId).catch(() => {});
-            }
-          } catch (_) {}
-        }
-        if (ws === 'industry_pro' || ws === 'fan_only') {
-          setActiveTab('social');
-          if (!isSameWorkspace) {
-            window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
-          }
-          return;
-        }
-        if (activeTab === 'social' && isSameWorkspace) return;
-        if (ws === 'band') {
-          setActiveTab('home-v2');
-          setDashboardV2ActiveNav('EVENTS');
-        } else if (ws === 'promoter') {
-          setActiveTab('promoter' as any);
-        } else if (ws === 'creative') {
-          setActiveTab('creative' as any);
-        } else if (ws === 'label') {
-          setActiveTab('label' as any);
-        }
-      }
-    };
-    const handleActiveBandChanged = (e: any) => {
-      const nextBandId = String(e?.detail?.bandId || '').trim();
-      if (!nextBandId) return;
-      setActiveBandId(nextBandId);
-      try {
-        localStorage.setItem('nexus_active_band_id', nextBandId);
-        if (userProfile?.id) {
-          localStorage.setItem(`nexus_core_${userProfile.id}_active_band_id`, nextBandId);
-          profileStore.setItem(`nexus_core_${userProfile.id}_active_band_id`, nextBandId).catch(() => {});
-        }
-      } catch (_) {}
-    };
-    window.addEventListener('nexus_core_user_profile_updated', handleProfileUpdate);
-    window.addEventListener('nexus_active_band_changed', handleActiveBandChanged);
-    return () => {
-      window.removeEventListener('nexus_core_user_profile_updated', handleProfileUpdate);
-      window.removeEventListener('nexus_active_band_changed', handleActiveBandChanged);
-    };
-  }, [activeTab, setActiveBandId, userProfile?.id]);
-
-  useEffect(() => {
     const handleRegisterWorkspace = (e: any) => {
       const target = String(e.detail?.target || '').toUpperCase();
       if (target && typeof window !== 'undefined') {
@@ -1378,26 +1188,29 @@ export default function App() {
     return () => window.removeEventListener('nexus_target_register_workspace', handleRegisterWorkspace);
   }, [userProfile]);
 
-  // Hydrate Label ownership once per authenticated user session (cached)
+  // Hydrate Label ownership once per authenticated user session (cached & epoch-guarded against logout)
   useEffect(() => {
     if (!userProfile?.id || isLoggedOut) return;
     let cancelled = false;
+    const captureEpoch = useSessionStore.getState().sessionEpoch;
     hydrateLabelOwnershipForProfile(userProfile)
       .then((hydrated) => {
         if (cancelled || !hydrated) return;
+        const currentStore = useSessionStore.getState();
+        if (currentStore.isLoggedOut || currentStore.sessionEpoch !== captureEpoch) return;
+        const prev = currentStore.userProfile;
+        if (!prev) return;
         const needsUpdate =
-          (hydrated.label_id && hydrated.label_id !== userProfile.label_id) ||
-          (hydrated.label_company_name && hydrated.label_company_name !== userProfile.label_company_name);
+          (hydrated.label_id && hydrated.label_id !== prev.label_id) ||
+          (hydrated.label_company_name && hydrated.label_company_name !== prev.label_company_name);
         if (!needsUpdate) return;
-        setUserProfile((prev) => {
-          if (!prev) return prev;
-          const unifiedLabelId = hydrated.label_id || prev.label_id || (prev as any)?.label_metadata?.label_id || '';
-          const unifiedLabelName = hydrated.label_company_name || prev.label_company_name || '';
-          const nextRegistered = normalizeRegisteredWorkspaces(prev.registered_workspaces, [
-            { type: 'label', id: unifiedLabelId, name: unifiedLabelName },
-          ]);
-          const merged = {
-            ...prev,
+        const unifiedLabelId = hydrated.label_id || prev.label_id || (prev as any)?.label_metadata?.label_id || '';
+        const unifiedLabelName = hydrated.label_company_name || prev.label_company_name || '';
+        const nextRegistered = normalizeRegisteredWorkspaces(prev.registered_workspaces, [
+          { type: 'label', id: unifiedLabelId, name: unifiedLabelName },
+        ]);
+        useSessionStore.getState().mergeRemoteProfile(
+          {
             ...hydrated,
             ...(unifiedLabelId ? { label_id: unifiedLabelId } : {}),
             label_metadata: {
@@ -1407,79 +1220,16 @@ export default function App() {
               is_registered: true,
             },
             registered_workspaces: nextRegistered,
-          };
-          try {
-            localStorage.setItem('nexus_core_user_profile', JSON.stringify(merged));
-          } catch {}
-          return merged;
-        });
+          },
+          'label_hydration',
+          captureEpoch
+        );
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [userProfile?.id, isLoggedOut]);
-
-  useEffect(() => {
-    const normalizeNavTab = (raw: any) => {
-      const s = String(raw || '').toLowerCase().trim();
-      if (s === 'band') return 'home-v2';
-      if (s === 'venue') return 'promoter';
-      return raw;
-    };
-    const handleNavigate = (e: any) => {
-      if (e.detail && typeof e.detail === 'string') {
-        setActiveTab(normalizeNavTab(e.detail) as any);
-      } else if (e.detail && typeof e.detail === 'object') {
-        if (e.detail.subNav) {
-          setDashboardV2ActiveNav(e.detail.subNav);
-        }
-        if (e.detail.tab) {
-          setActiveTab(normalizeNavTab(e.detail.tab));
-        }
-      }
-    };
-    const handleTourShowsUpdate = (e: any) => {
-      const tour = e.detail?.tour;
-      if (!tour) return;
-      const isPublished = tour.publicationStatus === 'public_announced';
-      const isEmbargoed = tour.publicationStatus === 'embargoed_private';
-
-      setShows(prevShows => {
-        return prevShows.map(s => {
-          let belongsToTour = false;
-          if (s.additional_notes) {
-            try {
-              const extra = typeof s.additional_notes === 'string' ? JSON.parse(s.additional_notes) : s.additional_notes;
-              if (extra.tour_id === tour.id) belongsToTour = true;
-            } catch (_) {}
-          }
-          if (!belongsToTour && (s as any).show_name && (s as any).show_name.startsWith(tour.title)) {
-            belongsToTour = true;
-          }
-          if (belongsToTour) {
-            return {
-              ...s,
-              is_published: isPublished,
-              publication_status: tour.publicationStatus,
-              embargo_until_date: tour.embargoUntilDate,
-              status: isEmbargoed ? 'Embargoed' : (s.status === 'Embargoed' ? 'Active' : s.status)
-            };
-          }
-          return s;
-        });
-      });
-    };
-
-    window.addEventListener('shows_updated_from_tour_manager', handleTourShowsUpdate);
-    window.addEventListener('nexus_navigate', handleNavigate);
-    window.addEventListener('nexus_navigate_tab', handleNavigate);
-    return () => {
-      window.removeEventListener('shows_updated_from_tour_manager', handleTourShowsUpdate);
-      window.removeEventListener('nexus_navigate', handleNavigate);
-      window.removeEventListener('nexus_navigate_tab', handleNavigate);
-    };
-  }, []);
 
   useEffect(() => {
     if (activeTab === 'pay-portal') {
@@ -2048,47 +1798,14 @@ export default function App() {
 
   // Application database-backed state with realistic seed data
   const [sales, setSales] = useState<Sale[]>([]);
-  const [shows, setShows] = useState<Show[]>([]);
+  const shows = useShowsStore((s) => s.workspaceShows);
+  const setShows = useShowsStore((s) => s.setWorkspaceShows) as React.Dispatch<React.SetStateAction<Show[]>>;
   const [isHydrated, setIsHydrated] = useState(false);
 
-
-
-  const [showNotification, setShowNotification] = useState<string | null>(null);
-  const [notificationType, setNotificationType] = useState<'info' | 'error'>('info');
-  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastToastRef = useRef<{ msg: string; time: number }>({ msg: '', time: 0 });
-
-  // Trigger temporary floating in-app toast notification (never spams OS/Android push notifications)
-  const triggerNotification = React.useCallback((msg: string, type: 'info' | 'error' = 'info') => {
-    if (!msg) return;
-    const now = Date.now();
-    // Suppress duplicate identical toasts within a 4-second window
-    if (lastToastRef.current.msg === msg && now - lastToastRef.current.time < 4000) {
-      return;
-    }
-    lastToastRef.current = { msg, time: now };
-
-    if (toastTimeoutRef.current) {
-      clearTimeout(toastTimeoutRef.current);
-    }
-    setNotificationType(type);
-    setShowNotification(msg);
-    toastTimeoutRef.current = setTimeout(() => {
-      setShowNotification(null);
-      toastTimeoutRef.current = null;
-    }, type === 'error' ? 4200 : 2200);
-  }, []);
-
-  useEffect(() => {
-    const handleToastEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ message?: string; type?: 'info' | 'error' }>)?.detail;
-      if (detail?.message) {
-        triggerNotification(String(detail.message), detail.type === 'error' ? 'error' : 'info');
-      }
-    };
-    window.addEventListener('nexus_core_toast', handleToastEvent);
-    return () => window.removeEventListener('nexus_core_toast', handleToastEvent);
-  }, [triggerNotification]);
+  const activeToast = useNotificationStore((s) => s.toast);
+  const showNotification = activeToast?.message ?? null;
+  const notificationType = activeToast?.type ?? 'info';
+  const triggerNotification = useNotificationStore((s) => s.showToast);
 
 
 
@@ -2211,34 +1928,14 @@ export default function App() {
         const bp = localStorage.getItem('nexus_core_blocked_promoters');
         if (bp) setBlockedPromoters(JSON.parse(bp));
 
+        const captureEpoch = useSessionStore.getState().sessionEpoch;
         const activeLocalProfileStr = localStorage.getItem('nexus_core_user_profile');
         const prof = await profileStore.getItem('nexus_core_user_profile');
         if (prof && activeLocalProfileStr && activeLocalProfileStr !== 'null') {
           const parsedIdb = typeof prof === 'string' ? JSON.parse(prof) : prof;
-          let parsedLocal: any = null;
-          try {
-            parsedLocal = JSON.parse(activeLocalProfileStr);
-          } catch (_) {}
           if (parsedIdb?.id && !isLegacyAdminOrDummyProfile(parsedIdb)) {
             const hydrated = await hydrateProfileWithCache(parsedIdb.id, parsedIdb);
-            const localPref = loadWorkspacePreference(parsedLocal?.id || parsedIdb.id);
-            const authoritativeWorkspace = resolveAuthoritativeWorkspace({
-              localPreference: localPref,
-              currentWorkspace: parsedLocal?.active_workspace || hydrated?.active_workspace,
-              remoteWorkspace: hydrated?.active_workspace,
-              accountType: parsedLocal?.account_type || hydrated?.account_type,
-            });
-            setUserProfile((prev: any) => ({
-              ...hydrated,
-              ...(parsedLocal && parsedLocal.id === parsedIdb.id ? parsedLocal : {}),
-              ...(prev && prev.id === parsedIdb.id ? prev : {}),
-              active_workspace: resolveAuthoritativeWorkspace({
-                localPreference: loadWorkspacePreference(prev?.id || parsedLocal?.id || parsedIdb.id),
-                currentWorkspace: prev?.active_workspace || parsedLocal?.active_workspace,
-                remoteWorkspace: authoritativeWorkspace,
-                accountType: prev?.account_type || parsedLocal?.account_type || hydrated?.account_type,
-              }),
-            }));
+            useSessionStore.getState().mergeIdbSnapshot(hydrated, captureEpoch);
           } else {
             await profileStore.removeItem('nexus_core_user_profile').catch(() => {});
           }
@@ -2263,81 +1960,11 @@ export default function App() {
     try {
       const existing = localStorage.getItem('nexus_core_shows_extended');
       if (existing) {
-        const extendedMap = JSON.parse(existing);
-        setShows(prev => prev.map(s => {
-          const extra = extendedMap[s.id];
-          if (extra) {
-            return { ...s, ...extra };
-          }
-          return s;
-        }));
+        useShowsStore.getState().mergeExtendedMetadata(JSON.parse(existing));
       }
     } catch (err) {
       console.error('Failed to merge extended show metadata on mount:', err);
     }
-  }, []);
-
-  // Listen to Tour Manager package and publication updates to retroactively update shows in real-time
-  useEffect(() => {
-    const handleTourSync = (e: any) => {
-      const tour = e.detail?.tour;
-      if (!tour) return;
-      const isEmbargoed = tour.publicationStatus === 'embargoed_private';
-      const isPublished = tour.publicationStatus === 'public_announced';
-
-      setShows(prevShows => {
-        const stopMap = new Map<string, any>();
-        if (Array.isArray(tour.stops)) {
-          tour.stops.forEach((st: any) => {
-            stopMap.set(st.id, st);
-            const hexId = (st.id || '').replace(/[^a-f0-9]/gi, '').padEnd(32, '0').slice(0, 32);
-            const stopUuid = hexId.slice(0, 8) + '-' + hexId.slice(8, 12) + '-4' + hexId.slice(13, 16) + '-a' + hexId.slice(17, 20) + '-' + hexId.slice(20, 32);
-            stopMap.set(stopUuid, st);
-          });
-        }
-
-        const updated = prevShows.map(s => {
-          let matches = false;
-          if (s.additional_notes) {
-            try {
-              const extra = typeof s.additional_notes === 'string' ? JSON.parse(s.additional_notes) : s.additional_notes;
-              if (extra.tour_id === tour.id || (extra.stop_id && stopMap.has(extra.stop_id))) {
-                matches = true;
-              }
-            } catch (_) {}
-          }
-          if (!matches && (s as any).show_name && (s as any).show_name.toLowerCase().startsWith((tour.title || '').toLowerCase())) {
-            matches = true;
-          }
-          if (!matches && stopMap.has(s.id)) {
-            matches = true;
-          }
-
-          if (matches) {
-            return {
-              ...s,
-              status: isEmbargoed ? 'Embargoed' : 'Active',
-              is_published: isPublished,
-              publication_status: tour.publicationStatus,
-              embargo_until_date: tour.embargoUntilDate
-            };
-          }
-          return s;
-        });
-
-        // Save updated shows to stores
-        showsStore.setItem('nexus_master_shows', JSON.stringify(updated)).catch(console.warn);
-        try {
-          localStorage.setItem('nexus_core_shows_offline', JSON.stringify(updated));
-        } catch (_) {}
-        return updated;
-      });
-    };
-
-    window.addEventListener('shows_updated_from_tour_manager', handleTourSync);
-    return () => {
-      window.removeEventListener('shows_updated_from_tour_manager', handleTourSync);
-    };
   }, []);
 
   useEffect(() => {
@@ -2466,6 +2093,7 @@ export default function App() {
     if (!supabase || !navigator.onLine || isLoggedOut || !userProfile || isLegacyAdminOrDummyProfile(userProfile)) return;
 
     let isSubscribed = true;
+    const captureEpoch = useSessionStore.getState().sessionEpoch;
     const syncProfileFromSupabase = async () => {
       try {
         await ensureValidSupabaseAuthSession(supabase).catch(() => {});
@@ -2515,7 +2143,14 @@ export default function App() {
 
         const data = syncPayload?.data;
         const promoterRecord = syncPayload?.promoterRecord || null;
-        if (data && isSubscribed && !isLegacyAdminOrDummyProfile(data)) {
+        const latestSession = useSessionStore.getState();
+        if (
+          data &&
+          isSubscribed &&
+          !latestSession.isLoggedOut &&
+          latestSession.sessionEpoch === captureEpoch &&
+          !isLegacyAdminOrDummyProfile(data)
+        ) {
           const normalized = normalizeLoadedProfile(data);
           if (promoterRecord) {
             normalized.promoter_id = promoterRecord.id || normalized.promoter_id;
@@ -2544,34 +2179,34 @@ export default function App() {
             };
           }
 
-          let workspaceToHealInSupabase: string | null = null;
-          setUserProfile((prev: any) => {
-            if (!prev) return normalized;
-            const localPref = loadWorkspacePreference(prev?.id || normalized?.id);
-            const effectiveWorkspace = resolveAuthoritativeWorkspace({
-              localPreference: localPref,
-              currentWorkspace: prev.active_workspace,
-              remoteWorkspace: normalized.active_workspace,
-              accountType: normalized.account_type || prev.account_type,
-            });
-            if (
-              effectiveWorkspace &&
-              normalizeWorkspaceKey(normalized.active_workspace) !== effectiveWorkspace
-            ) {
-              workspaceToHealInSupabase = effectiveWorkspace;
-            }
-            const resolvedAccountType =
-              effectiveWorkspace === 'fan_only'
-                ? 'fan'
-                : (normalized.account_type === 'label' ||
-                    normalized.account_type === 'promoter' ||
-                    normalized.account_type === 'creative' ||
-                    normalized.account_type === 'band')
-                  ? 'industry_pro'
-                  : (normalized.account_type || prev.account_type || 'industry_pro');
-            const preservedPersonalAvatar = resolvePreservedPersonalAvatarForHydration(prev, normalized);
-            const merged = {
-              ...prev,
+          const prev = latestSession.userProfile;
+          const localPref = loadWorkspacePreference(prev?.id || normalized?.id);
+          const effectiveWorkspace = resolveAuthoritativeWorkspace({
+            localPreference: localPref,
+            currentWorkspace: prev?.active_workspace,
+            remoteWorkspace: normalized.active_workspace,
+            accountType: normalized.account_type || prev?.account_type,
+          });
+          const workspaceToHealInSupabase =
+            effectiveWorkspace &&
+            normalizeWorkspaceKey(normalized.active_workspace) !== effectiveWorkspace
+              ? effectiveWorkspace
+              : null;
+          const resolvedAccountType =
+            effectiveWorkspace === 'fan_only'
+              ? 'fan'
+              : (normalized.account_type === 'label' ||
+                  normalized.account_type === 'promoter' ||
+                  normalized.account_type === 'creative' ||
+                  normalized.account_type === 'band')
+                ? 'industry_pro'
+                : (normalized.account_type || prev?.account_type || 'industry_pro');
+          const preservedPersonalAvatar = prev
+            ? resolvePreservedPersonalAvatarForHydration(prev, normalized)
+            : null;
+
+          const didMerge = useSessionStore.getState().mergeRemoteProfile(
+            {
               ...normalized,
               ...(preservedPersonalAvatar
                 ? {
@@ -2581,36 +2216,42 @@ export default function App() {
                     personal_avatar_url: preservedPersonalAvatar,
                   }
                 : {}),
-              birthday_month: normalized.birthday_month ?? prev.birthday_month ?? null,
-              birthday_day: normalized.birthday_day ?? prev.birthday_day ?? null,
+              birthday_month: normalized.birthday_month ?? prev?.birthday_month ?? null,
+              birthday_day: normalized.birthday_day ?? prev?.birthday_day ?? null,
               show_birthday_shoutout:
                 typeof normalized?.show_birthday_shoutout === 'boolean'
                   ? normalized.show_birthday_shoutout
-                  : (prev.show_birthday_shoutout ?? true),
+                  : (prev?.show_birthday_shoutout ?? true),
               active_workspace: effectiveWorkspace,
               account_type: resolvedAccountType,
-              promoter_id: normalized.promoter_id ?? prev.promoter_id,
-              promoter_name: normalized.promoter_name ?? prev.promoter_name,
-              promoter_agency: normalized.promoter_agency ?? prev.promoter_agency,
-              promoter_brand: normalized.promoter_brand ?? prev.promoter_brand,
-              promoter_logo: normalized.promoter_logo ?? prev.promoter_logo,
-              promoter_cover_image: normalized.promoter_cover_image ?? prev.promoter_cover_image,
-              promoter_bio: normalized.promoter_bio ?? prev.promoter_bio,
-              promoter_metadata: normalized.promoter_metadata !== undefined
-                ? {
-                    ...(prev.promoter_metadata || {}),
-                    ...(normalized.promoter_metadata || {})
-                  }
-                : prev.promoter_metadata
-            };
+              promoter_id: normalized.promoter_id ?? prev?.promoter_id,
+              promoter_name: normalized.promoter_name ?? prev?.promoter_name,
+              promoter_agency: normalized.promoter_agency ?? prev?.promoter_agency,
+              promoter_brand: normalized.promoter_brand ?? prev?.promoter_brand,
+              promoter_logo: normalized.promoter_logo ?? prev?.promoter_logo,
+              promoter_cover_image: normalized.promoter_cover_image ?? prev?.promoter_cover_image,
+              promoter_bio: normalized.promoter_bio ?? prev?.promoter_bio,
+              promoter_metadata:
+                normalized.promoter_metadata !== undefined
+                  ? {
+                      ...(prev?.promoter_metadata || {}),
+                      ...(normalized.promoter_metadata || {}),
+                    }
+                  : prev?.promoter_metadata,
+            },
+            'supabase_profile',
+            captureEpoch
+          );
+
+          const merged = useSessionStore.getState().userProfile;
+          if (didMerge && merged) {
             try {
-              profileStore.setItem('nexus_core_user_profile', merged);
-              safeSetLocalStorageItem('nexus_core_user_profile', merged);
               if (merged.id) {
                 cacheProfileMetadata(merged.id, merged).catch(() => {});
               }
-              if (merged.console_handle || merged.username) {
-                cacheProfileMetadata(merged.console_handle || merged.username, merged).catch(() => {});
+              const mergedHandle = merged.console_handle || (merged as any).username;
+              if (mergedHandle) {
+                cacheProfileMetadata(mergedHandle, merged).catch(() => {});
               }
               if (merged.avatar_url && isCleanPersonalAvatarCandidate(merged.avatar_url, merged)) {
                 localStorage.setItem('nexus_user_avatar', merged.avatar_url);
@@ -2644,14 +2285,13 @@ export default function App() {
                 localStorage.setItem('nexus_promoter_cover', merged.promoter_metadata.cover_url || merged.promoter_metadata.banner_url);
               }
             } catch (_) {}
-            return merged;
-          });
-          if (workspaceToHealInSupabase && data?.id) {
-            supabase
-              .from('profiles')
-              .update({ active_workspace: workspaceToHealInSupabase })
-              .eq('id', data.id)
-              .then(() => {});
+            if (workspaceToHealInSupabase && data?.id) {
+              supabase
+                .from('profiles')
+                .update({ active_workspace: workspaceToHealInSupabase })
+                .eq('id', data.id)
+                .then(() => {});
+            }
           }
         }
       } catch (err) {
@@ -6582,7 +6222,7 @@ list.push({
               activeBand={activeBand}
               activeBandId={activeBandId}
               onLogout={() => {
-                clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                useSessionStore.getState().logout({ reload: true });
               }}
               onBack={() => {
                 const target = userProfile?.active_workspace;
@@ -6633,7 +6273,7 @@ list.push({
               activeBandId={activeBandId}
               setActiveBandId={setActiveBandId}
               onLogout={() => {
-                clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                useSessionStore.getState().logout({ reload: true });
               }}
               onBack={() => {
                 const target = userProfile?.active_workspace;
@@ -6676,7 +6316,7 @@ list.push({
                 onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
                 setActiveTab={setActiveTab as any}
                 onLogout={() => {
-                  clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                  useSessionStore.getState().logout({ reload: true });
                 }}
                 onBack={() => {
                   if (userProfile && (userProfile.band_id || hasRegisteredWorkspace(userProfile, 'band'))) {
@@ -6707,7 +6347,7 @@ list.push({
                 triggerNotification={triggerNotification}
                 setActiveTab={setActiveTab as any}
                 onLogout={() => {
-                  clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                  useSessionStore.getState().logout({ reload: true });
                 }}
               />
             ) : (
@@ -6755,7 +6395,7 @@ list.push({
               userProfile={userProfile}
               setUserProfile={setUserProfile}
               onLogout={() => {
-                clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
+                useSessionStore.getState().logout({ reload: true });
               }}
               onBack={() => {
                 if (userProfile) {

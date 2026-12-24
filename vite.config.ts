@@ -99,9 +99,54 @@ export default defineConfig(() => {
       chunkSizeWarningLimit: 5000,
       target: ['es2020', 'chrome87', 'safari14', 'firefox78', 'edge88'],
       rollupOptions: {
-        maxParallelFileOps: 1,
+        maxParallelFileOps: 2,
         output: {
-          manualChunks: undefined,
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, '/');
+            if (!normalized.includes('/node_modules/')) return undefined;
+            if (normalized.includes('/node_modules/mapbox-gl/')) return 'vendor-mapbox';
+            if (normalized.includes('/node_modules/@vis.gl/react-google-maps/')) return 'vendor-maps';
+            if (
+              normalized.includes('/node_modules/recharts/') ||
+              normalized.includes('/node_modules/d3-') ||
+              normalized.includes('/node_modules/victory-vendor/') ||
+              normalized.includes('/node_modules/topojson-client/') ||
+              normalized.includes('/node_modules/us-atlas/')
+            ) {
+              return 'vendor-charts';
+            }
+            if (
+              normalized.includes('/node_modules/jspdf/') ||
+              normalized.includes('/node_modules/html2canvas/') ||
+              normalized.includes('/node_modules/canvg/') ||
+              normalized.includes('/node_modules/fflate/')
+            ) {
+              return 'vendor-pdf';
+            }
+            if (
+              normalized.includes('/node_modules/@stripe/') ||
+              normalized.includes('/node_modules/@paypal/')
+            ) {
+              return 'vendor-payments';
+            }
+            if (normalized.includes('/node_modules/@supabase/')) return 'vendor-supabase';
+            if (
+              normalized.includes('/node_modules/motion/') ||
+              normalized.includes('/node_modules/framer-motion/')
+            ) {
+              return 'vendor-motion';
+            }
+            if (normalized.includes('/node_modules/lucide-react/')) return 'vendor-icons';
+            if (normalized.includes('/node_modules/@capacitor/')) return 'vendor-capacitor';
+            if (
+              normalized.includes('/node_modules/react/') ||
+              normalized.includes('/node_modules/react-dom/') ||
+              normalized.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
         },
       },
     },

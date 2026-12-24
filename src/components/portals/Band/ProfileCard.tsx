@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Shirt, Building2, ShieldCheck, Sparkles, Lock, Unlock, Radio, History, Share2, Clock } from 'lucide-react';
 import { hasRegisteredWorkspace } from '../../../types';
 import { getProfileGlowInfo } from '../../../utils/profileGlow';
+import { useShowsStore } from '../../../store/useShowsStore';
 import { resolveProfileCardTheme } from '../../../utils/profileCardTheme';
 import {
   ProfileStickyHeader,
@@ -1107,30 +1108,31 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     }
 
     loadProfileBandDataAndShows();
-    const handleShowsRefresh = () => {
-      if (isMounted) {
-        loadAllMergedShows(supabase, showsRef.current)
-          .then((merged) => {
-            if (isMounted) {
-              setAllLoadedShowsForProfile((prev) =>
-                prev.length === merged.length &&
-                merged.every((s: any, idx: number) => s?.id === prev[idx]?.id)
-                  ? prev
-                  : merged
-              );
-            }
-          })
-          .catch(() => {});
-      }
-    };
-    window.addEventListener('COMMUNITY_SHOWS_UPDATED', handleShowsRefresh);
-    window.addEventListener('shows_updated_from_tour_manager', handleShowsRefresh);
     return () => {
       isMounted = false;
-      window.removeEventListener('COMMUNITY_SHOWS_UPDATED', handleShowsRefresh);
-      window.removeEventListener('shows_updated_from_tour_manager', handleShowsRefresh);
     };
   }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase]);
+
+  const showsRevision = useShowsStore((s) => s.showsRevision);
+  useEffect(() => {
+    if (showsRevision === 0) return;
+    let isMounted = true;
+    loadAllMergedShows(supabase, showsRef.current)
+      .then((merged) => {
+        if (isMounted) {
+          setAllLoadedShowsForProfile((prev) =>
+            prev.length === merged.length &&
+            merged.every((s: any, idx: number) => s?.id === prev[idx]?.id)
+              ? prev
+              : merged
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [showsRevision, supabase]);
 
   // Realtime subscription on Supabase 'bands' table scoped strictly to the resolved band UUID
   const bandRealtimeBase = selectedUserProfile || targetProfile;

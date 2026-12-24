@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useShowsStore } from '../../../store/useShowsStore';
 import { 
   X, 
   Calendar, 
@@ -347,6 +348,8 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
   }, [isOpen, promoterProfile?.id, promoterProfile?.user_id]);
 
   // Self-load & merge live shows (Supabase + IndexedDB + localStorage + passed prop) and react to new shows
+  const showsRevision = useShowsStore((s) => s.showsRevision);
+
   useEffect(() => {
     let isMounted = true;
     const syncShows = async () => {
@@ -363,17 +366,10 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
       setMergedLiveShows(shows);
     }
 
-    const handleRefresh = () => {
-      if (isOpen && isMounted) syncShows();
-    };
-    window.addEventListener('COMMUNITY_SHOWS_UPDATED', handleRefresh);
-    window.addEventListener('shows_updated_from_tour_manager', handleRefresh);
     return () => {
       isMounted = false;
-      window.removeEventListener('COMMUNITY_SHOWS_UPDATED', handleRefresh);
-      window.removeEventListener('shows_updated_from_tour_manager', handleRefresh);
     };
-  }, [isOpen, shows]);
+  }, [isOpen, shows, showsRevision]);
 
   if (!isOpen) return null;
 

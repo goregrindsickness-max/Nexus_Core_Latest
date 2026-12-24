@@ -1,5 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { Radio, Lock, UserPlus, Eye, EyeOff, CheckCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Lock,
+  ChevronDown,
+  ChevronUp,
+  Building2,
+  Guitar,
+  Palette,
+  Ticket,
+  Disc3,
+  AlertTriangle,
+} from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { supabase } from '../lib/supabase';
 import { sanitizeProfilePayload, sanitizeProfileUpsertPayload, executeSanitizedProfileUpsert, isValidStorageOrImageUrl, sanitizeBandPayload, sanitizeCreativePayload, autoSyncCreativeProfile, autoSyncPromoterProfile } from '../supabase';
@@ -28,7 +38,10 @@ import { CreativeRegistrationSection } from './auth/CreativeRegistrationSection'
 import { PromoterRegistrationSection } from './auth/PromoterRegistrationSection';
 import { LabelRegistrationSection } from './auth/LabelRegistrationSection';
 import { FanRegistrationSection } from './auth/FanRegistrationSection';
-import { SingleCropAdjuster } from './auth/ImageCropAdjuster';
+import { VisualIdentityStep } from './auth/VisualIdentityStep';
+import { useSessionStore } from '../store/useSessionStore';
+import { useNotificationStore } from '../store/useNotificationStore';
+import { resolveSettingsAccent } from './settings/SettingsShell';
 
 interface LoginViewProps {
   onLogin: (user: any, band?: any, bandId?: string) => void;
@@ -45,10 +58,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
   triggerNotification,
   initialTab = 'unlock',
   isUpgradeMode = false,
-  userProfile,
+  userProfile: propUserProfile,
   onTabChange,
   onBackToSplash,
 }) => {
+  // Direct Zustand store bindings (props remain supported for backwards compatibility)
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+  const storeActiveWorkspace = useSessionStore((s) => s.activeWorkspace);
+  const storePatchUserProfile = useSessionStore((s) => s.patchUserProfile);
+  const storeShowToast = useNotificationStore((s) => s.showToast);
+
+  const userProfile = propUserProfile ?? storeUserProfile ?? undefined;
+
+  const notifyUser = React.useCallback(
+    (msg: string) => {
+      storeShowToast(msg);
+      triggerNotification?.(msg);
+    },
+    [storeShowToast, triggerNotification]
+  );
+
   // Navigation & Page State
   const [activeTab, setActiveTab] = useState<'unlock' | 'signup'>(initialTab);
   const [registrationPage, setRegistrationPage] = useState<1 | 2>(1);
@@ -1615,7 +1644,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
       if (hasPromoter) {
         newProfile.promoter_view_mode = newProfile.promoter_view_mode || 'simple';
-        try { localStorage.setItem('nexus_promoter_view_mode', 'simple'); } catch (_) {}
+        storePatchUserProfile({ promoter_view_mode: newProfile.promoter_view_mode });
         setStagedSignupData({ newProfile, newBand, newBandId });
         setShowPromoterCheckoutModal(true);
         setIsLoading(false);
@@ -1912,7 +1941,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         const activePromoterId = registeredPromoterId || profileToUse.promoter_id || newUserId;
         profileToUse.promoter_id = activePromoterId;
         profileToUse.promoter_view_mode = profileToUse.promoter_view_mode || 'simple';
-        try { localStorage.setItem('nexus_promoter_view_mode', profileToUse.promoter_view_mode); } catch (_) {}
+        storePatchUserProfile({ promoter_view_mode: profileToUse.promoter_view_mode });
         const isOwnerMiguel = isMiguelNameOrProfile({ id: profileToUse.id || userProfile?.id, email: profileToUse.email || userProfile?.email, name: profileToUse.name || userProfile?.name, full_name: profileToUse.full_name || userProfile?.full_name });
         const pName = promoterAgency.trim() || profileToUse.promoter_agency || profileToUse.promoter_brand || profileToUse.promoter_name || (isOwnerMiguel ? 'Nexus Live Productions' : (profileToUse.name ? `${profileToUse.name} Productions` : 'Promoter Operations'));
         profileToUse.promoter_agency = pName;
@@ -2088,49 +2117,86 @@ export const LoginView: React.FC<LoginViewProps> = ({
     onLogin(stagedSignupData.newProfile, stagedSignupData.newBand, stagedSignupData.newBandId);
   };
 
+  // Dynamic 6-workspace accent for Obsidian 2.0 shell (never hardcoded pink fallback)
+  const activeAuthAccent = useMemo(() => {
+    if (activeTab === 'signup') {
+      const focusRole = activeAccordionSection || activeUserRoles.find((r) => ['BAND', 'PROMOTER', 'LABEL', 'CREATIVE'].includes(r));
+      if (focusRole === 'BAND') return resolveSettingsAccent('band');
+      if (focusRole === 'PROMOTER') return resolveSettingsAccent('promoter');
+      if (focusRole === 'LABEL') return resolveSettingsAccent('label');
+      if (focusRole === 'CREATIVE') return resolveSettingsAccent('creative');
+      return resolveSettingsAccent(
+        accountTypeToggle === 'Industry Pro' ? 'industry_pro' : 'fan_only'
+      );
+    }
+    return resolveSettingsAccent(storeActiveWorkspace || 'industry_pro');
+  }, [activeTab, activeAccordionSection, activeUserRoles, accountTypeToggle, storeActiveWorkspace]);
+
+  const bandAccent = resolveSettingsAccent('band');
+  const creativeAccent = resolveSettingsAccent('creative');
+  const promoterAccent = resolveSettingsAccent('promoter');
+  const labelAccent = resolveSettingsAccent('label');
+  const fanAccent = resolveSettingsAccent('fan_only');
+  const industryAccent = resolveSettingsAccent('industry_pro');
+
   // Sign-up Tab Render
   if (activeTab === 'signup') {
     return (
-      <div className="w-full min-h-screen bg-[#07080c] text-zinc-100 font-sans p-0 select-none overflow-y-auto relative">
+      <div className="w-full min-h-screen bg-[#050608] text-zinc-100 font-sans p-0 select-none overflow-y-auto relative">
         <div
-          className="fixed inset-0 pointer-events-none opacity-30"
+          className="fixed inset-0 pointer-events-none opacity-30 transition-all duration-500"
           style={{
-            background:
-              'radial-gradient(circle at 15% 15%, rgba(16, 185, 129, 0.14) 0%, transparent 45%), radial-gradient(circle at 85% 80%, rgba(168, 85, 247, 0.14) 0%, transparent 45%)',
+            background: `radial-gradient(circle at 18% 15%, ${activeAuthAccent.hex}24 0%, transparent 45%), radial-gradient(circle at 82% 82%, ${activeAuthAccent.secondaryHex}1f 0%, transparent 45%)`,
           }}
         />
         <div className="w-full min-h-screen p-3 sm:p-6 md:p-8 relative z-10">
-          <div className="w-full max-w-xl mx-auto mt-2 sm:mt-4 bg-[#0c0e14]/95 border border-white/[0.09] rounded-2xl p-5 sm:p-8 shadow-[0_32px_90px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+          <div className="w-full max-w-xl mx-auto mt-2 sm:mt-4 bg-[#090a0f]/95 border border-white/[0.08] rounded-2xl overflow-hidden shadow-[0_32px_90px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+            {/* Dynamic Workspace Accent Top Hairline */}
+            <div
+              className="h-[2px] w-full transition-all duration-300"
+              style={{
+                background: `linear-gradient(90deg, transparent, ${activeAuthAccent.hex}, transparent)`,
+              }}
+            />
+            <div className="p-5 sm:p-8">
             <div className="flex items-center justify-between gap-2 mb-5">
               {onBackToSplash ? (
                 <button
                   type="button"
                   onClick={onBackToSplash}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900/80 hover:bg-zinc-800 border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
                 >
                   <span>← Back to Overview</span>
                 </button>
               ) : (
                 <div />
               )}
-              <span className="text-xs font-mono text-emerald-400 font-semibold">
+              <span
+                className="text-[11px] font-mono font-semibold px-2.5 py-1 rounded-lg border"
+                style={{
+                  color: activeAuthAccent.hex,
+                  backgroundColor: `${activeAuthAccent.hex}14`,
+                  borderColor: `${activeAuthAccent.hex}40`,
+                }}
+              >
                 Step {registrationPage} of 2 · {registrationPage === 1 ? 'Account & Role' : 'Visual Identity'}
               </span>
             </div>
 
             {!isWorkspaceRegistration && (
-              <div className="grid grid-cols-2 gap-1.5 bg-[#080a0f] p-1.5 rounded-xl border border-white/[0.07] mb-6">
+              <div className="grid grid-cols-2 gap-1.5 bg-[#050608] p-1.5 rounded-xl border border-white/[0.07] mb-6">
                 <button
                   type="button"
                   onClick={() => selectTab('unlock')}
                   className="py-2.5 px-3 rounded-lg text-xs font-bold tracking-wide transition-all flex items-center justify-center gap-2 text-zinc-400 hover:text-white hover:bg-white/[0.04] cursor-pointer"
                 >
-                  <Lock className="w-3.5 h-3.5 text-emerald-400" />
+                  <Lock className="w-3.5 h-3.5 text-zinc-400" />
                   <span>Sign In</span>
                 </button>
                 <button
                   type="button"
-                  className="py-2.5 px-3 rounded-lg text-xs font-bold tracking-wide transition-all flex items-center justify-center gap-2 bg-[#161b26] border border-purple-500/40 text-white shadow-md cursor-pointer"
+                  className="py-2.5 px-3 rounded-lg text-xs font-bold tracking-wide transition-all flex items-center justify-center gap-2 bg-[#141720] border text-white shadow-md cursor-pointer"
+                  style={{ borderColor: `${activeAuthAccent.hex}66` }}
                 >
                   <span>Create Account</span>
                 </button>
@@ -2141,54 +2207,96 @@ export const LoginView: React.FC<LoginViewProps> = ({
               {registrationPage === 1 ? (
                 <>
                   {isWorkspaceRegistration ? (
-                    <div className="bg-gradient-to-r from-purple-950/80 via-zinc-950 to-emerald-950/80 p-4 rounded-xl border border-purple-500/30 mb-4 shadow-lg text-left">
-                      <div className="flex items-center justify-between mb-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="text-xl">🏛️</span>
-                          <div>
-                            <h2 className="text-xs font-black uppercase tracking-widest text-white drop-shadow">
-                              WORKSPACE REGISTRATION HUB
+                    <div
+                      className="bg-[#0d1017] p-4 rounded-2xl border mb-4 shadow-lg text-left relative overflow-hidden"
+                      style={{ borderColor: `${activeAuthAccent.hex}44` }}
+                    >
+                      <div
+                        className="absolute top-0 left-0 right-0 h-[2px]"
+                        style={{
+                          background: `linear-gradient(90deg, transparent, ${activeAuthAccent.hex}, transparent)`,
+                        }}
+                      />
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: `${activeAuthAccent.hex}18`,
+                              borderColor: `${activeAuthAccent.hex}44`,
+                            }}
+                          >
+                            <Building2 className="w-4 h-4" style={{ color: activeAuthAccent.hex }} />
+                          </div>
+                          <div className="min-w-0">
+                            <h2 className="text-xs font-black uppercase tracking-wider text-white truncate">
+                              Workspace Registration Hub
                             </h2>
-                            <p className="text-[9px] font-mono text-zinc-400 uppercase tracking-wide">
-                              Decoupled Workspace Portal Setup
+                            <p className="text-[10px] font-mono text-zinc-400 uppercase tracking-wide">
+                              {activeAuthAccent.label} Setup
                             </p>
                           </div>
                         </div>
-                        <span className="text-[8px] font-mono px-2 py-0.5 rounded bg-purple-900/60 text-purple-300 border border-purple-700/50 uppercase font-bold tracking-wider">
+                        <span
+                          className="text-[9px] font-mono px-2 py-0.5 rounded-md border uppercase font-bold tracking-wider shrink-0"
+                          style={{
+                            color: activeAuthAccent.hex,
+                            backgroundColor: `${activeAuthAccent.hex}16`,
+                            borderColor: `${activeAuthAccent.hex}44`,
+                          }}
+                        >
                           Isolated Workspace
                         </span>
                       </div>
-                      
-                      <div className="mt-2.5 pt-2.5 border-t border-purple-900/40 flex items-center justify-between text-[10px] font-mono">
-                        <span className="text-zinc-400">ACTIVE CREATOR PERSONA:</span>
-                        <span className="text-emerald-400 font-bold bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/80">
+
+                      <div className="mt-2.5 pt-2.5 border-t border-white/[0.06] flex items-center justify-between text-[10px] font-mono gap-2">
+                        <span className="text-zinc-400">OPERATOR PERSONA</span>
+                        <span className="text-zinc-100 font-semibold bg-white/[0.04] px-2 py-0.5 rounded-md border border-white/[0.08] truncate">
                           {userProfile?.full_name || userProfile?.name || userProfile?.email || signupEmail || 'Active Persona'}
                         </span>
                       </div>
                     </div>
                   ) : null}
 
-                  {/* BAND ACCORDION */}
+                  {/* BAND ACCORDION (#39ff14) */}
                   {activeUserRoles.includes('BAND') && (
-                    <div className="border border-emerald-900/60 rounded-xl overflow-hidden mb-4 transition-all">
-                      <div 
-                        className="bg-emerald-950/20 p-4 border-b border-emerald-900/60 flex justify-between items-center cursor-pointer hover:bg-emerald-950/30 transition-colors"
+                    <div
+                      className="border rounded-2xl overflow-hidden mb-4 transition-all bg-[#0d1017]"
+                      style={{ borderColor: `${bandAccent.hex}44` }}
+                    >
+                      <div
+                        className="p-4 border-b border-white/[0.06] flex justify-between items-center cursor-pointer hover:bg-white/[0.03] transition-colors"
                         onClick={() => setActiveAccordionSection(activeAccordionSection === 'BAND' ? '' : 'BAND')}
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="text-2xl drop-shadow-md">🎸</span>
-                          <div>
-                            <h3 className="text-[11px] font-black tracking-widest uppercase text-white drop-shadow-[0_0_8px_rgba(16,185,129,0.4)]">Band & Solo Artist Portal</h3>
-                            <div className="text-[8px] font-mono text-emerald-400/80 tracking-wider">
-                              {activeAccordionSection === 'BAND' ? 'ACTIVE STREAM // CONFIG OPEN' : 'STANDBY // CONFIG CLOSED'}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: `${bandAccent.hex}16`, borderColor: `${bandAccent.hex}44` }}
+                          >
+                            <Guitar className="w-4 h-4" style={{ color: bandAccent.hex }} />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-xs font-black tracking-wider uppercase text-white truncate">
+                              Band &amp; Solo Artist Portal
+                            </h3>
+                            <div className="text-[9px] font-mono tracking-wider" style={{ color: bandAccent.hex }}>
+                              {activeAccordionSection === 'BAND' ? 'CONFIG OPEN' : 'CLICK TO CONFIGURE'}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[8px] font-mono font-bold uppercase bg-zinc-950 px-2 py-1 border rounded ${isSectionStaged('BAND') ? 'border-emerald-500 text-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.2)]' : 'border-zinc-800 text-zinc-500'}`}>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[9px] font-mono font-bold uppercase bg-[#090a0f] px-2 py-0.5 border rounded-md ${
+                              isSectionStaged('BAND') ? bandAccent.badgeClass : 'border-white/[0.08] text-zinc-500'
+                            }`}
+                          >
                             {isSectionStaged('BAND') ? 'STAGED' : 'UNSTAGED'}
                           </span>
-                          <span className="text-zinc-500 text-xs">{activeAccordionSection === 'BAND' ? '▲' : '▼'}</span>
+                          {activeAccordionSection === 'BAND' ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400" />
+                          )}
                         </div>
                       </div>
                       
@@ -2270,27 +2378,45 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </div>
                   )}
 
-                  {/* CREATIVE ACCORDION */}
+                  {/* CREATIVE ACCORDION (#ec4899) */}
                   {activeUserRoles.includes('CREATIVE') && (
-                    <div className="border border-purple-900 rounded-xl overflow-hidden mb-4 transition-all">
-                      <div 
-                        className="bg-purple-950/20 p-4 border-b border-purple-900 flex justify-between items-center cursor-pointer hover:bg-purple-950/30 transition-colors"
+                    <div
+                      className="border rounded-2xl overflow-hidden mb-4 transition-all bg-[#0d1017]"
+                      style={{ borderColor: `${creativeAccent.hex}44` }}
+                    >
+                      <div
+                        className="p-4 border-b border-white/[0.06] flex justify-between items-center cursor-pointer hover:bg-white/[0.03] transition-colors"
                         onClick={() => setActiveAccordionSection(activeAccordionSection === 'CREATIVE' ? '' : 'CREATIVE')}
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="text-2xl drop-shadow-md">🎨</span>
-                          <div>
-                            <h3 className="text-[11px] font-black tracking-widest uppercase text-white drop-shadow-[0_0_8px_rgba(168,85,247,0.4)]">Creative Labs & Crew Suite</h3>
-                            <div className="text-[8px] font-mono text-purple-400/80 tracking-wider">
-                              {activeAccordionSection === 'CREATIVE' ? 'ACTIVE STREAM // CONFIG OPEN' : 'STANDBY // CONFIG CLOSED'}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: `${creativeAccent.hex}16`, borderColor: `${creativeAccent.hex}44` }}
+                          >
+                            <Palette className="w-4 h-4" style={{ color: creativeAccent.hex }} />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-xs font-black tracking-wider uppercase text-white truncate">
+                              Creative Labs &amp; Crew Suite
+                            </h3>
+                            <div className="text-[9px] font-mono tracking-wider" style={{ color: creativeAccent.hex }}>
+                              {activeAccordionSection === 'CREATIVE' ? 'CONFIG OPEN' : 'CLICK TO CONFIGURE'}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[8px] font-mono font-bold uppercase bg-zinc-950 px-2 py-1 border rounded ${isSectionStaged('CREATIVE') ? 'border-purple-500 text-purple-400 shadow-[0_0_6px_rgba(168,85,247,0.2)]' : 'border-zinc-800 text-zinc-500'}`}>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[9px] font-mono font-bold uppercase bg-[#090a0f] px-2 py-0.5 border rounded-md ${
+                              isSectionStaged('CREATIVE') ? creativeAccent.badgeClass : 'border-white/[0.08] text-zinc-500'
+                            }`}
+                          >
                             {isSectionStaged('CREATIVE') ? 'STAGED' : 'UNSTAGED'}
                           </span>
-                          <span className="text-zinc-500 text-xs">{activeAccordionSection === 'CREATIVE' ? '▲' : '▼'}</span>
+                          {activeAccordionSection === 'CREATIVE' ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400" />
+                          )}
                         </div>
                       </div>
                       
@@ -2361,27 +2487,45 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </div>
                   )}
 
-                  {/* PROMOTER ACCORDION */}
+                  {/* PROMOTER ACCORDION (#facc15) */}
                   {activeUserRoles.includes('PROMOTER') && (
-                    <div className="border border-amber-900 rounded-xl overflow-hidden mb-4 transition-all">
-                      <div 
-                        className="bg-amber-950/20 p-4 border-b border-amber-900 flex justify-between items-center cursor-pointer hover:bg-amber-950/30 transition-colors"
+                    <div
+                      className="border rounded-2xl overflow-hidden mb-4 transition-all bg-[#0d1017]"
+                      style={{ borderColor: `${promoterAccent.hex}44` }}
+                    >
+                      <div
+                        className="p-4 border-b border-white/[0.06] flex justify-between items-center cursor-pointer hover:bg-white/[0.03] transition-colors"
                         onClick={() => setActiveAccordionSection(activeAccordionSection === 'PROMOTER' ? '' : 'PROMOTER')}
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="text-2xl drop-shadow-md">🎟️</span>
-                          <div>
-                            <h3 className="text-[11px] font-black tracking-widest uppercase text-white drop-shadow-[0_0_8px_rgba(245,158,11,0.4)]">Promoter Agency Portal</h3>
-                            <div className="text-[8px] font-mono text-amber-400/80 tracking-wider">
-                              {activeAccordionSection === 'PROMOTER' ? 'ACTIVE STREAM // CONFIG OPEN' : 'STANDBY // CONFIG CLOSED'}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: `${promoterAccent.hex}16`, borderColor: `${promoterAccent.hex}44` }}
+                          >
+                            <Ticket className="w-4 h-4" style={{ color: promoterAccent.hex }} />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-xs font-black tracking-wider uppercase text-white truncate">
+                              Promoter &amp; Venue Portal
+                            </h3>
+                            <div className="text-[9px] font-mono tracking-wider" style={{ color: promoterAccent.hex }}>
+                              {activeAccordionSection === 'PROMOTER' ? 'CONFIG OPEN' : 'CLICK TO CONFIGURE'}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[8px] font-mono font-bold uppercase bg-zinc-950 px-2 py-1 border rounded ${isSectionStaged('PROMOTER') ? 'border-amber-500 text-amber-400 shadow-[0_0_6px_rgba(245,158,11,0.2)]' : 'border-zinc-800 text-zinc-500'}`}>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[9px] font-mono font-bold uppercase bg-[#090a0f] px-2 py-0.5 border rounded-md ${
+                              isSectionStaged('PROMOTER') ? promoterAccent.badgeClass : 'border-white/[0.08] text-zinc-500'
+                            }`}
+                          >
                             {isSectionStaged('PROMOTER') ? 'STAGED' : 'UNSTAGED'}
                           </span>
-                          <span className="text-zinc-500 text-xs">{activeAccordionSection === 'PROMOTER' ? '▲' : '▼'}</span>
+                          {activeAccordionSection === 'PROMOTER' ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400" />
+                          )}
                         </div>
                       </div>
 
@@ -2462,27 +2606,45 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </div>
                   )}
 
-                  {/* LABEL ACCORDION */}
+                  {/* LABEL ACCORDION (#f97316) */}
                   {activeUserRoles.includes('LABEL') && (
-                    <div className="border border-[#00ffcc]/40 rounded-xl overflow-hidden mb-4 transition-all">
-                      <div 
-                        className="bg-[#00ffcc]/10 p-4 border-b border-[#00ffcc]/30 flex justify-between items-center cursor-pointer hover:bg-[#00ffcc]/20 transition-colors"
+                    <div
+                      className="border rounded-2xl overflow-hidden mb-4 transition-all bg-[#0d1017]"
+                      style={{ borderColor: `${labelAccent.hex}44` }}
+                    >
+                      <div
+                        className="p-4 border-b border-white/[0.06] flex justify-between items-center cursor-pointer hover:bg-white/[0.03] transition-colors"
                         onClick={() => setActiveAccordionSection(activeAccordionSection === 'LABEL' ? '' : 'LABEL')}
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="text-2xl drop-shadow-md">💿</span>
-                          <div>
-                            <h3 className="text-[11px] font-black tracking-widest uppercase text-white drop-shadow-[0_0_8px_rgba(0,255,204,0.4)]">Record Label Portal</h3>
-                            <div className="text-[8px] font-mono text-[#00ffcc]/80 tracking-wider">
-                              {activeAccordionSection === 'LABEL' ? 'ACTIVE STREAM // CONFIG OPEN' : 'STANDBY // CONFIG CLOSED'}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: `${labelAccent.hex}16`, borderColor: `${labelAccent.hex}44` }}
+                          >
+                            <Disc3 className="w-4 h-4" style={{ color: labelAccent.hex }} />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-xs font-black tracking-wider uppercase text-white truncate">
+                              Record Label Portal
+                            </h3>
+                            <div className="text-[9px] font-mono tracking-wider" style={{ color: labelAccent.hex }}>
+                              {activeAccordionSection === 'LABEL' ? 'CONFIG OPEN' : 'CLICK TO CONFIGURE'}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[8px] font-mono font-bold uppercase bg-zinc-950 px-2 py-1 border rounded ${isSectionStaged('LABEL') ? 'border-[#00ffcc] text-[#00ffcc] shadow-[0_0_6px_rgba(0,255,204,0.2)]' : 'border-zinc-800 text-zinc-500'}`}>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[9px] font-mono font-bold uppercase bg-[#090a0f] px-2 py-0.5 border rounded-md ${
+                              isSectionStaged('LABEL') ? labelAccent.badgeClass : 'border-white/[0.08] text-zinc-500'
+                            }`}
+                          >
                             {isSectionStaged('LABEL') ? 'STAGED' : 'UNSTAGED'}
                           </span>
-                          <span className="text-zinc-500 text-xs">{activeAccordionSection === 'LABEL' ? '▲' : '▼'}</span>
+                          {activeAccordionSection === 'LABEL' ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400" />
+                          )}
                         </div>
                       </div>
 
@@ -2598,7 +2760,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     />
                   )}
 
-                  {/* Account Type Selector */}
+                  {/* Account Type Selector (Fan #22d3ee / Industry Pro #a855f7) */}
                   {!isWorkspaceRegistration && (
                     <div className="pt-2">
                       <label className="text-xs font-semibold text-zinc-300 block mb-2">Choose Your Account Path</label>
@@ -2608,15 +2770,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           onClick={() => setAccountTypeToggle('Fan Only Supporter')}
                           className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
                             accountTypeToggle === 'Fan Only Supporter'
-                              ? 'bg-emerald-500/15 border-emerald-500/60 shadow-[0_0_20px_rgba(16,185,129,0.18)]'
-                              : 'bg-[#080a0f] border-zinc-800 hover:border-zinc-700'
+                              ? 'bg-[#0d1017]'
+                              : 'bg-[#050608] border-white/[0.08] hover:border-white/[0.16]'
                           }`}
+                          style={
+                            accountTypeToggle === 'Fan Only Supporter'
+                              ? {
+                                  borderColor: `${fanAccent.hex}88`,
+                                  boxShadow: `0 0 24px -10px ${fanAccent.hex}66`,
+                                }
+                              : undefined
+                          }
                         >
                           <div className="flex items-center justify-between mb-1">
-                            <span className={`text-xs font-bold ${accountTypeToggle === 'Fan Only Supporter' ? 'text-emerald-300' : 'text-zinc-200'}`}>
+                            <span
+                              className="text-xs font-bold"
+                              style={{ color: accountTypeToggle === 'Fan Only Supporter' ? fanAccent.hex : '#e4e4e7' }}
+                            >
                               Fan Supporter
                             </span>
-                            <span className={`w-2.5 h-2.5 rounded-full ${accountTypeToggle === 'Fan Only Supporter' ? 'bg-emerald-400' : 'bg-zinc-700'}`} />
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{
+                                backgroundColor: accountTypeToggle === 'Fan Only Supporter' ? fanAccent.hex : '#3f3f46',
+                              }}
+                            />
                           </div>
                           <p className="text-[11px] text-zinc-400 leading-relaxed">
                             Follow bands, discover local GPS shows, stream vault releases, and collect merch. Upgrade anytime.
@@ -2628,15 +2806,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           onClick={() => setAccountTypeToggle('Industry Pro')}
                           className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
                             accountTypeToggle === 'Industry Pro'
-                              ? 'bg-purple-500/15 border-purple-500/60 shadow-[0_0_20px_rgba(168,85,247,0.18)]'
-                              : 'bg-[#080a0f] border-zinc-800 hover:border-zinc-700'
+                              ? 'bg-[#0d1017]'
+                              : 'bg-[#050608] border-white/[0.08] hover:border-white/[0.16]'
                           }`}
+                          style={
+                            accountTypeToggle === 'Industry Pro'
+                              ? {
+                                  borderColor: `${industryAccent.hex}88`,
+                                  boxShadow: `0 0 24px -10px ${industryAccent.hex}66`,
+                                }
+                              : undefined
+                          }
                         >
                           <div className="flex items-center justify-between mb-1">
-                            <span className={`text-xs font-bold ${accountTypeToggle === 'Industry Pro' ? 'text-purple-300' : 'text-zinc-200'}`}>
+                            <span
+                              className="text-xs font-bold"
+                              style={{ color: accountTypeToggle === 'Industry Pro' ? industryAccent.hex : '#e4e4e7' }}
+                            >
                               Industry Pro &amp; Artist
                             </span>
-                            <span className={`w-2.5 h-2.5 rounded-full ${accountTypeToggle === 'Industry Pro' ? 'bg-purple-400' : 'bg-zinc-700'}`} />
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{
+                                backgroundColor: accountTypeToggle === 'Industry Pro' ? industryAccent.hex : '#3f3f46',
+                              }}
+                            />
                           </div>
                           <p className="text-[11px] text-zinc-400 leading-relaxed">
                             Register as an active Band / Solo Artist, Venue Promoter, Record Label, or Creative Studio.
@@ -2654,14 +2848,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         type="checkbox"
                         checked={nexusConsentChecked}
                         onChange={(e) => setNexusConsentChecked(e.target.checked)}
-                        className="w-4 h-4 rounded border-zinc-800 bg-zinc-950 text-emerald-500 focus:ring-emerald-500/50 mt-0.5 cursor-pointer accent-emerald-500"
+                        className="w-4 h-4 rounded border-zinc-800 bg-[#050608] mt-0.5 cursor-pointer"
+                        style={{ accentColor: activeAuthAccent.hex }}
                       />
                       <label htmlFor="terms-checkbox" className="text-xs font-sans text-zinc-400 leading-relaxed cursor-pointer select-none">
                         I agree to the{' '}
                         <button
                           type="button"
                           onClick={() => setViewingTerms(true)}
-                          className="text-emerald-400 hover:text-emerald-300 underline inline font-semibold"
+                          className="underline inline font-semibold hover:text-white transition-colors cursor-pointer"
+                          style={{ color: activeAuthAccent.hex }}
                         >
                           Terms of Service
                         </button>{' '}
@@ -2669,7 +2865,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setViewingTerms(true)}
-                          className="text-emerald-400 hover:text-emerald-300 underline inline font-semibold"
+                          className="underline inline font-semibold hover:text-white transition-colors cursor-pointer"
+                          style={{ color: activeAuthAccent.hex }}
                         >
                           Privacy Policy
                         </button>
@@ -2678,26 +2875,27 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </div>
 
                     {error && (
-                      <div className="text-xs font-medium text-rose-300 bg-rose-950/40 border border-rose-500/40 px-3.5 py-2.5 rounded-xl mb-4">
-                        ⚠️ {error}
+                      <div className="text-xs font-medium text-rose-300 bg-rose-950/40 border border-rose-500/40 px-3.5 py-2.5 rounded-xl mb-4 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+                        <span>{error}</span>
                       </div>
                     )}
-                    
+
                     <div className="flex gap-3">
                       <button
                         type="button"
                         onClick={() => selectTab('unlock')}
-                        className="w-1/3 border border-zinc-800 text-zinc-300 py-3 rounded-xl text-xs font-semibold text-center hover:bg-zinc-900 transition-all cursor-pointer"
+                        className="w-1/3 border border-white/[0.1] text-zinc-300 py-3 rounded-xl text-xs font-semibold text-center hover:bg-white/[0.05] transition-all cursor-pointer"
                       >
                         Sign In Instead
                       </button>
                       <button
                         type="submit"
                         disabled={isLoading}
-                        className={`w-2/3 font-bold py-3 rounded-xl text-xs tracking-wide transition-all shadow-lg cursor-pointer ${
+                        className={`w-2/3 font-bold py-3 rounded-xl text-xs tracking-wide transition-all cursor-pointer ${
                           isLoading
                             ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
-                            : 'bg-gradient-to-r from-emerald-500 to-[#00ffcc] hover:from-emerald-400 hover:to-[#33ffd6] text-neutral-950 shadow-emerald-500/20'
+                            : activeAuthAccent.buttonClass
                         }`}
                       >
                         {isLoading ? 'Saving Account...' : 'Continue to Visual Setup →'}
@@ -2706,339 +2904,140 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </div>
                 </>
               ) : (
-                /* Page 2: Visual Identity Upload */
-                <div className="space-y-6 animate-in fade-in duration-500">
-                  <div className="text-center mb-6">
-                    <h2 className="text-xl font-black text-white tracking-widest uppercase">Visual Identity Setup</h2>
-                    <p className="text-[10px] text-zinc-500 font-mono mt-2">CONFIGURE SEPARATE IMAGES FOR YOUR PERSONAL ACCOUNT & WORKSPACES</p>
-                  </div>
-
-                  {/* 1. PERSONAL / INDUSTRY PRO ACCOUNT IDENTITY */}
-                  <div className="p-4 bg-zinc-950/80 border border-emerald-900/40 rounded-xl space-y-4">
-                    <button
-                      type="button"
-                      onClick={() => setIsPersonalProfileAccordionOpen(prev => !prev)}
-                      className="w-full flex items-center justify-between text-left focus:outline-none group pb-1 border-b border-zinc-900"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs">👤</span>
-                        <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400 group-hover:text-emerald-300">
-                          1. Personal Account Profile (User / Operator)
-                        </h3>
-                        {isWorkspaceRegistration && (
-                          <span className="px-2 py-0.5 text-[9px] font-mono bg-amber-950/60 border border-amber-800/50 text-amber-300 rounded flex items-center gap-1">
-                            <Lock className="w-2.5 h-2.5" /> Read-Only
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-zinc-400 group-hover:text-white text-xs">
-                        <span className="text-[10px] font-mono text-zinc-500">
-                          {isPersonalProfileAccordionOpen ? 'Collapse' : 'Expand Details'}
-                        </span>
-                        {isPersonalProfileAccordionOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                      </div>
-                    </button>
-
-                    {/* Summary view when collapsed during workspace registration */}
-                    {!isPersonalProfileAccordionOpen && (
-                      <div className="p-3 bg-zinc-900/40 border border-zinc-800/80 rounded-lg flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          {profileAvatar ? (
-                            <img src={profileAvatar} alt="Personal Avatar" className="w-8 h-8 rounded-full object-cover border border-zinc-700" />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center text-xs">👤</div>
-                          )}
-                          <div>
-                            <div className="text-[11px] font-bold text-zinc-300">Personal Identity Attached</div>
-                            <div className="text-[9px] font-mono text-zinc-500">
-                              {isWorkspaceRegistration ? 'Locked during workspace setup • Editable in Industry Pro settings' : 'Personal avatar and cover banner'}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsPersonalProfileAccordionOpen(true)}
-                          className="text-[9px] font-mono text-emerald-400 hover:text-emerald-300 underline"
-                        >
-                          View Personal Images
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Full uploaders when expanded */}
-                    {isPersonalProfileAccordionOpen && (
-                      <div className="space-y-4 pt-1">
-                        {isWorkspaceRegistration && (
-                          <div className="p-2.5 bg-amber-950/20 border border-amber-800/30 rounded-lg text-[10px] font-mono text-amber-300/90 flex items-center gap-2">
-                            <Lock className="w-3.5 h-3.5 flex-shrink-0 text-amber-400" />
-                            <span>
-                              Your personal account images are read-only while registering a workspace. Upload workspace-specific visuals below.
-                            </span>
-                          </div>
-                        )}
-                        <p className="text-[10px] font-mono text-zinc-500">
-                          These graphics represent your personal account profile.
-                        </p>
-                        <div className="grid grid-cols-1 gap-6">
-                          <SingleCropAdjuster
-                            label="PERSONAL PROFILE AVATAR (1:1 ASPECT)"
-                            type="avatar"
-                            imageUrl={profileAvatar}
-                            scale={avatarScale}
-                            setScale={setAvatarScale}
-                            posX={avatarPosX}
-                            setPosX={setAvatarPosX}
-                            posY={avatarPosY}
-                            setPosY={setAvatarPosY}
-                            baseWidth={220} baseHeight={220}
-                            isDragging={isDraggingAvatar}
-                            setIsDragging={setIsDraggingAvatar}
-                            setNaturalSize={setAvatarNaturalSize}
-                            onFileSelect={(file) => handleFileChange(file, 'avatar')}
-                            accentColor="emerald"
-                            disabled={isWorkspaceRegistration}
-                          />
-
-                          <SingleCropAdjuster
-                            label="PERSONAL PROFILE BANNER"
-                            type="banner"
-                            imageUrl={profileBanner}
-                            scale={bannerScale}
-                            setScale={setBannerScale}
-                            posX={bannerPosX}
-                            setPosX={setBannerPosX}
-                            posY={bannerPosY}
-                            setPosY={setBannerPosY}
-                            baseWidth={400} baseHeight={180}
-                            isDragging={isDraggingBanner}
-                            setIsDragging={setIsDraggingBanner}
-                            setNaturalSize={setBannerNaturalSize}
-                            onFileSelect={(file) => handleFileChange(file, 'banner')}
-                            accentColor="purple"
-                            disabled={isWorkspaceRegistration}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 2. BAND WORKSPACE VISUAL IDENTITY */}
-                  {activeUserRoles.includes('BAND') && (
-                    <div className="p-4 bg-zinc-950/80 border border-emerald-900/50 rounded-xl space-y-4">
-                      <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-                        <span className="text-xs">🎸</span>
-                        <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400">
-                          2. Band Workspace: {bandName || 'Band Profile'}
-                        </h3>
-                      </div>
-                      <p className="text-[10px] font-mono text-zinc-500">
-                        Upload dedicated logo & cover banner for your band. These are kept strictly separate from your personal profile.
-                      </p>
-                      <div className="grid grid-cols-1 gap-6">
-                        <SingleCropAdjuster
-                          label="BAND LOGO / AVATAR (1:1 ASPECT)"
-                          type="avatar"
-                          imageUrl={bandLogo}
-                          scale={bandLogoScale}
-                          setScale={setBandLogoScale}
-                          posX={bandLogoPosX}
-                          setPosX={setBandLogoPosX}
-                          posY={bandLogoPosY}
-                          setPosY={setBandLogoPosY}
-                          baseWidth={220} baseHeight={220}
-                          isDragging={isDraggingBandLogo}
-                          setIsDragging={setIsDraggingBandLogo}
-                          setNaturalSize={setBandLogoNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'band_logo')}
-                          accentColor="emerald"
-                        />
-
-                        <SingleCropAdjuster
-                          label="BAND COVER BANNER"
-                          type="banner"
-                          imageUrl={bandBanner}
-                          scale={bandBannerScale}
-                          setScale={setBandBannerScale}
-                          posX={bandBannerPosX}
-                          setPosX={setBandBannerPosX}
-                          posY={bandBannerPosY}
-                          setPosY={setBandBannerPosY}
-                          baseWidth={400} baseHeight={180}
-                          isDragging={isDraggingBandBanner}
-                          setIsDragging={setIsDraggingBandBanner}
-                          setNaturalSize={setBandBannerNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'band_banner')}
-                          accentColor="emerald"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 3. CREATIVE WORKSPACE VISUAL IDENTITY */}
-                  {activeUserRoles.includes('CREATIVE') && (
-                    <div className="p-4 bg-zinc-950/80 border border-cyan-900/40 rounded-xl space-y-4">
-                      <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-                        <span className="text-xs">🎨</span>
-                        <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-400">
-                          Creative Workspace: {creativeBusinessName || creativeHandle || 'Creative Studio'}
-                        </h3>
-                      </div>
-                      <p className="text-[10px] font-mono text-zinc-500">
-                        Dedicated avatar and cover banner for your creative producer/designer portfolio.
-                      </p>
-                      <div className="grid grid-cols-1 gap-6">
-                        <SingleCropAdjuster
-                          label="CREATIVE PORTFOLIO AVATAR (1:1 ASPECT)"
-                          type="avatar"
-                          imageUrl={creativeAvatar}
-                          scale={creativeAvatarScale}
-                          setScale={setCreativeAvatarScale}
-                          posX={creativeAvatarPosX}
-                          setPosX={setCreativeAvatarPosX}
-                          posY={creativeAvatarPosY}
-                          setPosY={setCreativeAvatarPosY}
-                          baseWidth={220} baseHeight={220}
-                          isDragging={isDraggingCreativeAvatar}
-                          setIsDragging={setIsDraggingCreativeAvatar}
-                          setNaturalSize={setCreativeAvatarNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'creative_avatar')}
-                          accentColor="emerald"
-                        />
-
-                        <SingleCropAdjuster
-                          label="CREATIVE PORTFOLIO BANNER"
-                          type="banner"
-                          imageUrl={creativeBanner}
-                          scale={creativeBannerScale}
-                          setScale={setCreativeBannerScale}
-                          posX={creativeBannerPosX}
-                          setPosX={setCreativeBannerPosX}
-                          posY={creativeBannerPosY}
-                          setPosY={setCreativeBannerPosY}
-                          baseWidth={400} baseHeight={180}
-                          isDragging={isDraggingCreativeBanner}
-                          setIsDragging={setIsDraggingCreativeBanner}
-                          setNaturalSize={setCreativeBannerNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'creative_banner')}
-                          accentColor="purple"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 4. LABEL WORKSPACE VISUAL IDENTITY */}
-                  {activeUserRoles.includes('LABEL') && (
-                    <div className="p-4 bg-zinc-950/80 border border-amber-900/40 rounded-xl space-y-4">
-                      <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-                        <span className="text-xs">🏷️</span>
-                        <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-amber-400">
-                          Record Label Workspace: {labelCompanyName || 'Record Label'}
-                        </h3>
-                      </div>
-                      <p className="text-[10px] font-mono text-zinc-500">
-                        Logo and banner cover for your record label imprint.
-                      </p>
-                      <div className="grid grid-cols-1 gap-6">
-                        <SingleCropAdjuster
-                          label="LABEL LOGO / AVATAR (1:1 ASPECT)"
-                          type="avatar"
-                          imageUrl={labelAvatar}
-                          scale={labelAvatarScale}
-                          setScale={setLabelAvatarScale}
-                          posX={labelAvatarPosX}
-                          setPosX={setLabelAvatarPosX}
-                          posY={labelAvatarPosY}
-                          setPosY={setLabelAvatarPosY}
-                          baseWidth={220} baseHeight={220}
-                          isDragging={isDraggingLabelAvatar}
-                          setIsDragging={setIsDraggingLabelAvatar}
-                          setNaturalSize={setLabelAvatarNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'label_avatar')}
-                          accentColor="emerald"
-                        />
-
-                        <SingleCropAdjuster
-                          label="LABEL COVER BANNER"
-                          type="banner"
-                          imageUrl={labelBanner}
-                          scale={labelBannerScale}
-                          setScale={setLabelBannerScale}
-                          posX={labelBannerPosX}
-                          setPosX={setLabelBannerPosX}
-                          posY={labelBannerPosY}
-                          setPosY={setLabelBannerPosY}
-                          baseWidth={400} baseHeight={180}
-                          isDragging={isDraggingLabelBanner}
-                          setIsDragging={setIsDraggingLabelBanner}
-                          setNaturalSize={setLabelBannerNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'label_banner')}
-                          accentColor="purple"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 5. PROMOTER WORKSPACE VISUAL IDENTITY */}
-                  {activeUserRoles.includes('PROMOTER') && (
-                    <div className="p-4 bg-zinc-950/80 border border-violet-900/40 rounded-xl space-y-4">
-                      <div className="flex items-center gap-2 border-b border-zinc-900 pb-2">
-                        <span className="text-xs">🎪</span>
-                        <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-violet-400">
-                          Promoter / Venue Workspace: {promoterAgency || 'Promoter Agency'}
-                        </h3>
-                      </div>
-                      <p className="text-[10px] font-mono text-zinc-500">
-                        Logo and banner cover for your venue/promoter agency profile.
-                      </p>
-                      <div className="grid grid-cols-1 gap-6">
-                        <SingleCropAdjuster
-                          label="PROMOTER / VENUE LOGO (1:1 ASPECT)"
-                          type="avatar"
-                          imageUrl={promoterLogo}
-                          scale={promoterLogoScale}
-                          setScale={setPromoterLogoScale}
-                          posX={promoterLogoPosX}
-                          setPosX={setPromoterLogoPosX}
-                          posY={promoterLogoPosY}
-                          setPosY={setPromoterLogoPosY}
-                          baseWidth={220} baseHeight={220}
-                          isDragging={isDraggingPromoterLogo}
-                          setIsDragging={setIsDraggingPromoterLogo}
-                          setNaturalSize={setPromoterLogoNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'promoter_logo')}
-                          accentColor="emerald"
-                        />
-
-                        <SingleCropAdjuster
-                          label="PROMOTER / VENUE COVER BANNER"
-                          type="banner"
-                          imageUrl={promoterCoverImage}
-                          scale={promoterCoverScale}
-                          setScale={setPromoterCoverScale}
-                          posX={promoterCoverPosX}
-                          setPosX={setPromoterCoverPosX}
-                          posY={promoterCoverPosY}
-                          setPosY={setPromoterCoverPosY}
-                          baseWidth={400} baseHeight={180}
-                          isDragging={isDraggingPromoterCover}
-                          setIsDragging={setIsDraggingPromoterCover}
-                          setNaturalSize={setPromoterCoverNaturalSize}
-                          onFileSelect={(file) => handleFileChange(file, 'promoter_cover')}
-                          accentColor="purple"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handlePage2Submit}
-                    disabled={isLoading}
-                    className="w-full mt-6 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-black py-4 rounded-xl text-xs tracking-[0.2em] uppercase transition-all shadow-[0_0_15px_rgba(16,185,129,0.3)] active:scale-[0.98]"
-                  >
-                    {isLoading ? 'SYNCING VISUALS...' : 'COMPLETE & ENTER WORKSPACE'}
-                  </button>
-                </div>
+                <VisualIdentityStep
+                  activeUserRoles={activeUserRoles}
+                  isWorkspaceRegistration={isWorkspaceRegistration}
+                  isPersonalProfileAccordionOpen={isPersonalProfileAccordionOpen}
+                  setIsPersonalProfileAccordionOpen={setIsPersonalProfileAccordionOpen}
+                  isLoading={isLoading}
+                  activeAccent={activeAuthAccent}
+                  onFileChange={handleFileChange}
+                  onSubmit={handlePage2Submit}
+                  personalAvatar={{
+                    imageUrl: profileAvatar,
+                    scale: avatarScale,
+                    setScale: setAvatarScale,
+                    posX: avatarPosX,
+                    setPosX: setAvatarPosX,
+                    posY: avatarPosY,
+                    setPosY: setAvatarPosY,
+                    isDragging: isDraggingAvatar,
+                    setIsDragging: setIsDraggingAvatar,
+                    setNaturalSize: setAvatarNaturalSize,
+                  }}
+                  personalBanner={{
+                    imageUrl: profileBanner,
+                    scale: bannerScale,
+                    setScale: setBannerScale,
+                    posX: bannerPosX,
+                    setPosX: setBannerPosX,
+                    posY: bannerPosY,
+                    setPosY: setBannerPosY,
+                    isDragging: isDraggingBanner,
+                    setIsDragging: setIsDraggingBanner,
+                    setNaturalSize: setBannerNaturalSize,
+                  }}
+                  bandName={bandName}
+                  bandLogo={{
+                    imageUrl: bandLogo,
+                    scale: bandLogoScale,
+                    setScale: setBandLogoScale,
+                    posX: bandLogoPosX,
+                    setPosX: setBandLogoPosX,
+                    posY: bandLogoPosY,
+                    setPosY: setBandLogoPosY,
+                    isDragging: isDraggingBandLogo,
+                    setIsDragging: setIsDraggingBandLogo,
+                    setNaturalSize: setBandLogoNaturalSize,
+                  }}
+                  bandBanner={{
+                    imageUrl: bandBanner,
+                    scale: bandBannerScale,
+                    setScale: setBandBannerScale,
+                    posX: bandBannerPosX,
+                    setPosX: setBandBannerPosX,
+                    posY: bandBannerPosY,
+                    setPosY: setBandBannerPosY,
+                    isDragging: isDraggingBandBanner,
+                    setIsDragging: setIsDraggingBandBanner,
+                    setNaturalSize: setBandBannerNaturalSize,
+                  }}
+                  creativeDisplayName={creativeBusinessName || creativeHandle}
+                  creativeAvatar={{
+                    imageUrl: creativeAvatar,
+                    scale: creativeAvatarScale,
+                    setScale: setCreativeAvatarScale,
+                    posX: creativeAvatarPosX,
+                    setPosX: setCreativeAvatarPosX,
+                    posY: creativeAvatarPosY,
+                    setPosY: setCreativeAvatarPosY,
+                    isDragging: isDraggingCreativeAvatar,
+                    setIsDragging: setIsDraggingCreativeAvatar,
+                    setNaturalSize: setCreativeAvatarNaturalSize,
+                  }}
+                  creativeBanner={{
+                    imageUrl: creativeBanner,
+                    scale: creativeBannerScale,
+                    setScale: setCreativeBannerScale,
+                    posX: creativeBannerPosX,
+                    setPosX: setCreativeBannerPosX,
+                    posY: creativeBannerPosY,
+                    setPosY: setCreativeBannerPosY,
+                    isDragging: isDraggingCreativeBanner,
+                    setIsDragging: setIsDraggingCreativeBanner,
+                    setNaturalSize: setCreativeBannerNaturalSize,
+                  }}
+                  labelDisplayName={labelCompanyName}
+                  labelAvatar={{
+                    imageUrl: labelAvatar,
+                    scale: labelAvatarScale,
+                    setScale: setLabelAvatarScale,
+                    posX: labelAvatarPosX,
+                    setPosX: setLabelAvatarPosX,
+                    posY: labelAvatarPosY,
+                    setPosY: setLabelAvatarPosY,
+                    isDragging: isDraggingLabelAvatar,
+                    setIsDragging: setIsDraggingLabelAvatar,
+                    setNaturalSize: setLabelAvatarNaturalSize,
+                  }}
+                  labelBanner={{
+                    imageUrl: labelBanner,
+                    scale: labelBannerScale,
+                    setScale: setLabelBannerScale,
+                    posX: labelBannerPosX,
+                    setPosX: setLabelBannerPosX,
+                    posY: labelBannerPosY,
+                    setPosY: setLabelBannerPosY,
+                    isDragging: isDraggingLabelBanner,
+                    setIsDragging: setIsDraggingLabelBanner,
+                    setNaturalSize: setLabelBannerNaturalSize,
+                  }}
+                  promoterDisplayName={promoterAgency}
+                  promoterLogo={{
+                    imageUrl: promoterLogo,
+                    scale: promoterLogoScale,
+                    setScale: setPromoterLogoScale,
+                    posX: promoterLogoPosX,
+                    setPosX: setPromoterLogoPosX,
+                    posY: promoterLogoPosY,
+                    setPosY: setPromoterLogoPosY,
+                    isDragging: isDraggingPromoterLogo,
+                    setIsDragging: setIsDraggingPromoterLogo,
+                    setNaturalSize: setPromoterLogoNaturalSize,
+                  }}
+                  promoterCover={{
+                    imageUrl: promoterCoverImage,
+                    scale: promoterCoverScale,
+                    setScale: setPromoterCoverScale,
+                    posX: promoterCoverPosX,
+                    setPosX: setPromoterCoverPosX,
+                    posY: promoterCoverPosY,
+                    setPosY: setPromoterCoverPosY,
+                    isDragging: isDraggingPromoterCover,
+                    setIsDragging: setIsDraggingPromoterCover,
+                    setNaturalSize: setPromoterCoverNaturalSize,
+                  }}
+                />
               )}
             </form>
 
@@ -3085,6 +3084,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onCompleteCheckout={handleCompletePromoterCheckout}
               onDeferPayment={handleDeferPromoterPayment}
             />
+            </div>
           </div>
         </div>
       </div>
@@ -3093,12 +3093,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   // Sign-in / Unlock Tab Render
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 bg-[#07080c] text-zinc-100 font-sans min-h-screen select-none relative overflow-hidden">
+    <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 bg-[#050608] text-zinc-100 font-sans min-h-screen select-none relative overflow-hidden">
       <div
-        className="fixed inset-0 pointer-events-none opacity-35"
+        className="fixed inset-0 pointer-events-none opacity-35 transition-all duration-500"
         style={{
-          background:
-            'radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.16) 0%, transparent 45%), radial-gradient(circle at 80% 80%, rgba(168, 85, 247, 0.15) 0%, transparent 45%)',
+          background: `radial-gradient(circle at 20% 20%, ${activeAuthAccent.hex}24 0%, transparent 45%), radial-gradient(circle at 80% 80%, ${activeAuthAccent.secondaryHex}20 0%, transparent 45%)`,
         }}
       />
       <UnlockTab
@@ -3121,17 +3120,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed inset-0 z-[9999] bg-[#07090e] overflow-y-auto"
+            className="fixed inset-0 z-[9999] bg-[#050608] overflow-y-auto"
           >
             <TermsOfServiceView
               onBack={() => setViewingTerms(false)}
-              triggerNotification={triggerNotification}
+              triggerNotification={notifyUser}
               isRegistrationModal={(activeTab as string) === 'signup'}
               onAgreeAndAccept={() => {
                 setNexusConsentChecked(true);
                 setViewingTerms(false);
                 setError('');
-                if (triggerNotification) triggerNotification("✅ Accepted Terms of Service & Privacy Policy");
+                notifyUser('Accepted Terms of Service & Privacy Policy');
               }}
               onDeclineAndExit={() => {
                 setNexusConsentChecked(false);
@@ -3141,7 +3140,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 } else {
                   setActiveTab('unlock');
                 }
-                if (triggerNotification) triggerNotification("Registration declined");
+                notifyUser('Registration declined');
               }}
             />
           </motion.div>

@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronLeft, Check, Lock, RefreshCw, Sparkles, Building, Lan
 import { motion } from 'motion/react';
 import { safeSetLocalStorageItem } from '../utils/safeStorage';
 import { authFetch } from '../utils/apiConfig';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface BillingSettingsViewProps {
   userProfile: UserProfile;
@@ -22,6 +23,7 @@ export default function BillingSettingsView({
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('yearly');
   const [isProcessing, setIsProcessing] = useState<string | null>(null);
   const [isCancelLoading, setIsCancelLoading] = useState<boolean>(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState<boolean>(false);
 
   // Determine active venue numbers from promoter metadata
   const numSaved = userProfile?.promoter_metadata?.saved_venues?.length || 0;
@@ -106,11 +108,12 @@ export default function BillingSettingsView({
     }
   };
 
-  const handleCancelSubscription = async () => {
-    if (!window.confirm("WARNING: ARE YOU SURE YOU WANT TO DE-AUTHORIZE YOUR ACTIVE CONTRACT TIER? ALL GATES REVERT TO STANDARD SLOT LIMITS IMMEDIATELY.")) {
-      return;
-    }
+  const handleCancelSubscription = () => {
+    setShowCancelConfirm(true);
+  };
 
+  const executeCancelSubscription = async () => {
+    setShowCancelConfirm(false);
     setIsCancelLoading(true);
     if (onNotification) {
       onNotification(`Dismantling subscription...`);
@@ -542,6 +545,17 @@ export default function BillingSettingsView({
         </div>
 
       </div>
+
+      <ConfirmDialog
+        isOpen={showCancelConfirm}
+        title="De-authorize Active Contract Tier?"
+        description="All gated features and venue slots will revert to standard Free for Life limits immediately."
+        confirmLabel="De-authorize Tier"
+        tone="danger"
+        isBusy={isCancelLoading}
+        onCancel={() => setShowCancelConfirm(false)}
+        onConfirm={executeCancelSubscription}
+      />
     </div>
   );
 }

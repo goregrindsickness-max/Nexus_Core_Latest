@@ -10,6 +10,7 @@ import {
   getCachedProfileImage,
 } from '../../services/profileImageCacheService';
 import { saveWorkspacePreference } from '../../utils/workspacePreference';
+import { useSessionStore } from '../../store/useSessionStore';
 import { getUserManagedEntities } from '../../services/networkEntitiesService';
 import { filterOwnedManagedBands, isOwnedManagedBand } from '../../services/bandService';
 import { loadProfileIndexedDBCache } from '../social/utils/feedCacheUtils';
@@ -452,23 +453,18 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     navTarget: 'social' | 'home-v2' | 'promoter' | 'creative' | 'label'
   ) => {
     saveWorkspacePreference(dbWorkspace, navTarget, updatedProfile?.id);
+    const sessionStore = useSessionStore.getState();
+    sessionStore.patchUserProfile(updatedProfile);
+    sessionStore.setActiveTab(navTarget, navTarget === 'home-v2' ? 'EVENTS' : undefined);
     if (setUserProfile) setUserProfile(updatedProfile);
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-        profileStore.setItem('nexus_core_user_profile', updatedProfile).catch(() => {});
         if (updatedProfile?.id) {
           cacheProfileMetadata(updatedProfile.id, updatedProfile).catch(() => {});
         }
-        window.dispatchEvent(
-          new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-        );
-        if (navTarget !== 'social') {
-          window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: navTarget }));
-        } else {
+        if (navTarget === 'social') {
           window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
         }
-        window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: navTarget }));
       } catch {
         // ignore storage errors
       }
@@ -505,20 +501,10 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       role: 'Industry Pro',
     };
     saveWorkspacePreference('industry_pro', 'social', updatedProfile?.id);
+    useSessionStore.getState().patchUserProfile(updatedProfile);
     if (setUserProfile) setUserProfile(updatedProfile);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-        profileStore.setItem('nexus_core_user_profile', updatedProfile).catch(() => {});
-        if (updatedProfile?.id) {
-          cacheProfileMetadata(updatedProfile.id, updatedProfile).catch(() => {});
-        }
-        window.dispatchEvent(
-          new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-        );
-      } catch {
-        // ignore storage errors
-      }
+    if (updatedProfile?.id) {
+      cacheProfileMetadata(updatedProfile.id, updatedProfile).catch(() => {});
     }
     onTriggerNotification?.('Upgraded to Industry Pro! Select a workspace below to register.');
     const supabase = getSupabase?.();
@@ -553,12 +539,12 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
   ) => {
     onClose();
     if (workspaceKey === 'band' && selectedEntity.id) {
+      useSessionStore.getState().setActiveBandId(selectedEntity.id);
       if (setActiveBandId) {
         setActiveBandId(selectedEntity.id);
       }
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem('nexus_active_band_id', selectedEntity.id);
           localStorage.setItem(
             'nexus_active_band',
             JSON.stringify({
@@ -566,21 +552,6 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
               name: selectedEntity.name,
               logo_url: selectedEntity.logoUrl || '',
               handle: selectedEntity.handle || '',
-            })
-          );
-          if (userProfile?.id) {
-            localStorage.setItem(`nexus_core_${userProfile.id}_active_band_id`, selectedEntity.id);
-            profileStore
-              .setItem(`nexus_core_${userProfile.id}_active_band_id`, selectedEntity.id)
-              .catch(() => {});
-          }
-          window.dispatchEvent(
-            new CustomEvent('nexus_active_band_changed', {
-              detail: {
-                bandId: selectedEntity.id,
-                bandName: selectedEntity.name,
-                band: selectedEntity.rawEntity || null,
-              },
             })
           );
         } catch {

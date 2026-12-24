@@ -1348,30 +1348,90 @@ export function extractSharedLinks(timeline: HydratedThreadMessage[]): SharedThr
 }
 
 /**
- * Resolves a clean human-readable display label (display_name, band_name, agency,
- * full_name, or @handle) instead of leaking raw UUIDs or generic placeholders.
+ * Resolves a clean human-readable display label instead of leaking raw UUIDs or generic placeholders.
+ * For personal / industry_pro / fan DM threads (default), prioritizes `full_name` / `display_name`
+ * ahead of any linked `band_name` / `artist_name` so personal accounts (e.g. @bdmCEO) display their
+ * real name rather than a linked band name.
  */
 export function resolveInboxDisplayName(
   profile?: any,
   parsedSenderName?: string | null,
-  fallbackId?: string | null
+  fallbackId?: string | null,
+  options?: { workspaceType?: InboxWorkspaceType | string | null }
 ): string {
   const cleanParsed = String(parsedSenderName || '').trim();
-  if (cleanParsed && !isValidUuid(cleanParsed)) {
+  const wsNorm = String(options?.workspaceType || '').toLowerCase().trim();
+  const acctNorm = String(profile?.account_type || profile?.role || '').toLowerCase().trim();
+
+  const isExplicitEntityWorkspace =
+    wsNorm === 'band' ||
+    wsNorm === 'promoter' ||
+    wsNorm === 'creative' ||
+    wsNorm === 'label' ||
+    wsNorm === 'venue';
+
+  const isPureBandRecord =
+    !isExplicitEntityWorkspace &&
+    acctNorm === 'band' &&
+    Boolean(profile?.band_name) &&
+    (!profile?.full_name || String(profile.full_name).trim() === String(profile.band_name).trim());
+
+  const linkedEntityNames = new Set(
+    [
+      profile?.band_name,
+      profile?.bandName,
+      profile?.artist_name,
+      profile?.artistName,
+    ]
+      .map((v) => String(v || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  if (!isExplicitEntityWorkspace && !isPureBandRecord) {
+    // 1. Personal / Industry Pro identity first: full_name -> display_name -> non-band name
+    const personalExplicit = [profile?.full_name, profile?.display_name];
+    for (const cand of personalExplicit) {
+      const trimmed = String(cand || '').trim();
+      if (trimmed && !isValidUuid(trimmed)) {
+        return trimmed;
+      }
+    }
+
+    const rawProfileName = String(profile?.name || '').trim();
+    if (
+      rawProfileName &&
+      !isValidUuid(rawProfileName) &&
+      !linkedEntityNames.has(rawProfileName.toLowerCase())
+    ) {
+      return rawProfileName;
+    }
+
+    // 2. Parsed sender/recipient label only if it does not leak a linked band/artist name
+    if (
+      cleanParsed &&
+      !isValidUuid(cleanParsed) &&
+      !linkedEntityNames.has(cleanParsed.toLowerCase())
+    ) {
+      return cleanParsed;
+    }
+  } else if (cleanParsed && !isValidUuid(cleanParsed)) {
     return cleanParsed;
   }
 
   const candidateNames = [
     profile?.display_name,
+    profile?.full_name,
+    profile?.name,
     profile?.band_name,
+    profile?.bandName,
+    profile?.artist_name,
+    profile?.artistName,
     profile?.promoter_metadata?.brand_name,
     profile?.promoter_metadata?.agency_name,
     profile?.promoter_metadata?.business_name,
     profile?.promoter_agency,
     profile?.creative_name,
     profile?.label_name,
-    profile?.full_name,
-    profile?.name,
   ];
 
   for (const cand of candidateNames) {
@@ -1379,6 +1439,10 @@ export function resolveInboxDisplayName(
     if (trimmed && !isValidUuid(trimmed)) {
       return trimmed;
     }
+  }
+
+  if (cleanParsed && !isValidUuid(cleanParsed)) {
+    return cleanParsed;
   }
 
   const rawHandle = String(profile?.console_handle || profile?.handle || '').trim();
@@ -1519,7 +1583,9 @@ function resolveWorkspaceDisplayMeta(
 
   // Personal / Industry Pro workspace
   const prof = scopeRecord || fallbackUserProfile;
-  const name = resolveInboxDisplayName(prof, cleanExplicitName || null, endpoint.entityId);
+  const name = resolveInboxDisplayName(prof, cleanExplicitName || null, endpoint.entityId, {
+    workspaceType: endpoint.workspaceType,
+  });
   const avatarUrl =
     cleanExplicitAvatar ||
     prof?.avatar_url ||
@@ -1725,7 +1791,8 @@ export function aggregateInboxConversations(
       const nameStr = resolveInboxDisplayName(
         profile,
         !isMe ? parsed.senderName : parsed.recipientName || null,
-        otherKey
+        otherKey,
+        { workspaceType: remoteCounterparty?.workspaceType ?? 'personal' }
       );
       const rawHandle = String(profile?.console_handle || profile?.handle || '').trim();
       const formattedHandle = rawHandle

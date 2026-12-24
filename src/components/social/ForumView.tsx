@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNotificationStore } from '../../store/useNotificationStore';
 import {
   MessageSquare,
   Flame,
@@ -863,18 +864,14 @@ export const ForumView: React.FC<ForumViewProps> = ({
       const msg = exists ? `Unsubscribed from ${spaceName}` : `Subscribed to ${spaceName} space!`;
       triggerNotification?.(msg);
 
-      window.dispatchEvent(
-        new CustomEvent('nexus_add_notification', {
-          detail: {
-            title: exists ? 'Space Unsubscribed' : 'Space Subscribed',
-            message: exists
-              ? `You unsubscribed from the ${spaceName} space.`
-              : `You are now subscribed to updates from the ${spaceName} space!`,
-            type: 'system',
-            targetTab: 'forum',
-          },
-        })
-      );
+      useNotificationStore.getState().pushNotification({
+        title: exists ? 'Space Unsubscribed' : 'Space Subscribed',
+        message: exists
+          ? `You unsubscribed from the ${spaceName} space.`
+          : `You are now subscribed to updates from the ${spaceName} space!`,
+        type: 'system',
+        targetTab: 'forum',
+      });
 
       return updated;
     });
@@ -1688,18 +1685,14 @@ export const ForumView: React.FC<ForumViewProps> = ({
     }
 
     window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
-    window.dispatchEvent(
-      new CustomEvent('nexus_add_notification', {
-        detail: {
-          title: `Discussion Published: ${newThreadCategory}`,
-          message: `Your thread "${newThreadTitle}" is live on the ${newThreadMicroGenre} board!`,
-          type: 'mention',
-          targetTab: 'forum',
-          author: authorName,
-          avatar: avatarUrl,
-        },
-      })
-    );
+    useNotificationStore.getState().pushNotification({
+      title: `Discussion Published: ${newThreadCategory}`,
+      message: `Your thread "${newThreadTitle}" is live on the ${newThreadMicroGenre} board!`,
+      type: 'mention',
+      targetTab: 'forum',
+      author: authorName,
+      avatar: avatarUrl,
+    });
 
     setNewThreadTitle('');
     setNewThreadContent('');
@@ -1757,18 +1750,14 @@ export const ForumView: React.FC<ForumViewProps> = ({
     }
 
     if (curThread && type === 'up' && resolvedNewVote === 'up') {
-      window.dispatchEvent(
-        new CustomEvent('nexus_add_notification', {
-          detail: {
-            title: 'Forum Thread Flame Reaction',
-            message: `${identityScope.authorDisplay || 'A scene member'} gave a Flame reaction to "${curThread.title.slice(0, 40)}..."`,
-            type: 'like',
-            targetTab: 'forum',
-            author: identityScope.authorDisplay || 'Scene Member',
-            avatar: identityScope.avatarUrl,
-          },
-        })
-      );
+      useNotificationStore.getState().pushNotification({
+        title: 'Forum Thread Flame Reaction',
+        message: `${identityScope.authorDisplay || 'A scene member'} gave a Flame reaction to "${curThread.title.slice(0, 40)}..."`,
+        type: 'like',
+        targetTab: 'forum',
+        author: identityScope.authorDisplay || 'Scene Member',
+        avatar: identityScope.avatarUrl,
+      });
     }
   };
 
@@ -1854,18 +1843,14 @@ export const ForumView: React.FC<ForumViewProps> = ({
     }
 
     window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
-    window.dispatchEvent(
-      new CustomEvent('nexus_add_notification', {
-        detail: {
-          title: 'New Comment on Forum Post',
-          message: `${authorName} commented on "${curThread?.title.slice(0, 40) || 'Discussion'}": "${commentText.slice(0, 50)}..."`,
-          type: 'comment',
-          targetTab: 'forum',
-          author: authorName,
-          avatar: identityScope.avatarUrl,
-        },
-      })
-    );
+    useNotificationStore.getState().pushNotification({
+      title: 'New Comment on Forum Post',
+      message: `${authorName} commented on "${curThread?.title.slice(0, 40) || 'Discussion'}": "${commentText.slice(0, 50)}..."`,
+      type: 'comment',
+      targetTab: 'forum',
+      author: authorName,
+      avatar: identityScope.avatarUrl,
+    });
 
     setThreadCommentInput('');
   };
@@ -1960,18 +1945,14 @@ export const ForumView: React.FC<ForumViewProps> = ({
     }
 
     window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
-    window.dispatchEvent(
-      new CustomEvent('nexus_add_notification', {
-        detail: {
-          title: 'New Reply on Forum Comment',
-          message: `${authorName} replied on thread "${curThread?.title.slice(0, 35) || 'Discussion'}": "${text.slice(0, 45)}..."`,
-          type: 'comment',
-          targetTab: 'forum',
-          author: authorName,
-          avatar: identityScope.avatarUrl,
-        },
-      })
-    );
+    useNotificationStore.getState().pushNotification({
+      title: 'New Reply on Forum Comment',
+      message: `${authorName} replied on thread "${curThread?.title.slice(0, 35) || 'Discussion'}": "${text.slice(0, 45)}..."`,
+      type: 'comment',
+      targetTab: 'forum',
+      author: authorName,
+      avatar: identityScope.avatarUrl,
+    });
 
     setThreadReplyInputs((prev) => ({ ...prev, [commentId]: '' }));
     setActiveThreadReplyCommentId(null);

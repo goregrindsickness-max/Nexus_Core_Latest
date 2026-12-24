@@ -23,6 +23,7 @@ import { BAND_PORTAL_BILLING, getAccountBillingStatus } from '../config/billingM
 import { isUnrestrictedBillingAccount } from '../utils/trialUtils';
 import { safeSetLocalStorageItem } from '../utils/safeStorage';
 import { authFetch, isClientAdmin } from '../utils/apiConfig';
+import { useSessionStore } from '../store/useSessionStore';
 
 export interface PlansViewProps {
   onBack: () => void;
@@ -121,18 +122,8 @@ export default function PlansView({
     }
   }, [userProfileProp]);
 
-  useEffect(() => {
-    const handleProfileSync = (e: Event) => {
-      const detail = (e as CustomEvent<any>).detail;
-      if (detail && typeof detail === 'object') {
-        setLocalProfile(detail);
-      }
-    };
-    window.addEventListener('nexus_core_user_profile_updated', handleProfileSync);
-    return () => window.removeEventListener('nexus_core_user_profile_updated', handleProfileSync);
-  }, []);
-
-  const effectiveProfile = userProfileProp || localProfile;
+  const storeProfile = useSessionStore((s) => s.userProfile);
+  const effectiveProfile = userProfileProp || storeProfile || localProfile;
 
   // True Band Ownership Check — verifies IDs / ownership metadata / clearance, NEVER role string matching
   const canManageBilling = useMemo(() => {

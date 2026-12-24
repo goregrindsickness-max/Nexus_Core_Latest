@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'motion/react';
 import { Search, MapPin, Users, Mail, Phone, Star, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Calendar, Plus, X, Radio, CheckCircle, XCircle, Clock, Edit2, Sparkles, Database, RefreshCw, Globe, Check, Trash2, Mic2, Music, Building2, SlidersHorizontal, Filter, AlertTriangle, Save, ChevronsUpDown, AlertOctagon, ShieldAlert, CheckSquare, Square, RotateCcw, Ban, Wrench, KeyRound, Briefcase, ArrowUpDown } from 'lucide-react';
 import { Band, Offer, UserReview, Venue, VenueCrewMember } from '../../../types';
-import { RoutingBeacon } from '../Promoter/PromoterPortalView';
+import { RoutingBeacon } from '../Promoter/promoterTypes';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
 import { handleSendMessage as sendDbMessage } from '../../../store/useChatStore';
 import VenueReputationCard from './VenueReputationCard';

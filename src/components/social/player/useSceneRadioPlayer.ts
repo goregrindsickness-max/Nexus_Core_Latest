@@ -29,6 +29,7 @@ import {
   persistentAudioService,
   getSilentAudioCarrier,
 } from '../../../services/persistentAudioService';
+import { useSessionStore } from '../../../store/useSessionStore';
 
 export type RadioGenreKey = keyof typeof RADIO_PLAYLISTS;
 
@@ -566,9 +567,24 @@ export function useSceneRadioPlayer({
   portalRole = 'band',
   userProfile,
 }: SceneRadioPlayerProps) {
+  const storeProfile = useSessionStore((s) => s.userProfile);
+  const storeActiveWorkspace = useSessionStore((s) => s.activeWorkspace);
+  const effectivePortalRole = storeProfile ? storeActiveWorkspace : portalRole;
+  const effectiveActiveWorkspace = storeProfile
+    ? storeActiveWorkspace
+    : userProfile?.active_workspace;
+  const effectiveAccountType = storeProfile
+    ? storeProfile.account_type
+    : userProfile?.account_type;
+
   const theme = useMemo(
-    () => getRoleAccentTheme(portalRole, userProfile?.active_workspace, userProfile?.account_type),
-    [portalRole, userProfile?.active_workspace, userProfile?.account_type]
+    () =>
+      getRoleAccentTheme(
+        effectivePortalRole,
+        effectiveActiveWorkspace,
+        effectiveAccountType
+      ),
+    [effectivePortalRole, effectiveActiveWorkspace, effectiveAccountType]
   );
 
   const [internalShowSceneRadio, setInternalShowSceneRadio] = useState(true);

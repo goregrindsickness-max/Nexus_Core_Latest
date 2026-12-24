@@ -1,5 +1,7 @@
 import { supabase } from './supabaseClient';
 import { invalidateSupabaseQueryCache } from './supabaseQueryCache';
+import { useSessionStore } from '../store/useSessionStore';
+import { useNotificationStore } from '../store/useNotificationStore';
 import {
   InboxWorkspaceScope,
   isMessageOutboundForScope,
@@ -47,21 +49,11 @@ export const markChatAsRead = async (
   options?: { scopeKey?: string; userEmail?: string | null; messageIds?: string[] }
 ) => {
   try {
-    // 1. Resolve Active User ID safely from explicit arg or live Supabase auth session only
+    // 1. Resolve Active User ID safely from explicit arg, live Supabase auth session, or useSessionStore
     const { data: { session } } = await supabase.auth.getSession();
-    let resolvedUser = currentUserId || session?.user?.id || null;
-
-    if (!resolvedUser && typeof localStorage !== 'undefined') {
-      const savedProfile =
-        localStorage.getItem('nexus_core_user_profile') ||
-        localStorage.getItem('nexus_user_profile');
-      if (savedProfile) {
-        try {
-          const parsed = JSON.parse(savedProfile);
-          resolvedUser = parsed?.id || null;
-        } catch (e) {}
-      }
-    }
+    const sessionStore = useSessionStore.getState();
+    const storeProfile = !sessionStore.isLoggedOut ? sessionStore.userProfile : null;
+    let resolvedUser = currentUserId || session?.user?.id || storeProfile?.id || null;
 
     // Ensure resolvedUser is not a JWT token (JWT tokens start with 'ey')
     const targetUserId =
@@ -70,7 +62,8 @@ export const markChatAsRead = async (
     const userEmail =
       options?.userEmail ||
       session?.user?.email ||
-      (typeof localStorage !== 'undefined' ? localStorage.getItem('nexus_user_email') : null);
+      storeProfile?.email ||
+      null;
 
     const isGroupThread = Boolean(chatId && String(chatId).startsWith('grp_'));
     const isWorkspaceThread = Boolean(chatId && String(chatId).startsWith('ws::'));
@@ -280,11 +273,14 @@ export const handleMarkAllAsRead = async (
 
   try {
     const { data: { session } } = await supabase.auth.getSession();
-    const targetUserId = profileId || session?.user?.id || null;
+    const sessionStore = useSessionStore.getState();
+    const storeProfile = !sessionStore.isLoggedOut ? sessionStore.userProfile : null;
+    const targetUserId = profileId || session?.user?.id || storeProfile?.id || null;
     const userEmail =
       options?.userEmail ||
       session?.user?.email ||
-      (typeof localStorage !== 'undefined' ? localStorage.getItem('nexus_user_email') : null);
+      storeProfile?.email ||
+      null;
 
     if (!targetUserId) {
       return;
@@ -364,8 +360,8 @@ export const handleMarkAllAsRead = async (
     }
 
     invalidateSupabaseQueryCache('nexus_chats:user:');
+    useNotificationStore.getState().markAllRead(options?.scopeKey ?? null);
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_all_read', { detail: { scopeKey: options?.scopeKey } }));
       window.dispatchEvent(
         new CustomEvent('nexus_chats_updated', {
           detail: { source: 'mark_all_read', scopeKey: options?.scopeKey },

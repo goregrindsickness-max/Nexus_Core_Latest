@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useEffect, useMemo, useCallback } from 'react';
 import { Show } from '../types';
 import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, ensureUUID } from '../supabase';
 import { tourPackageManager } from '../lib/tourPackageManager';
@@ -7,6 +7,7 @@ import { isPastShowDate } from '../utils/socialFeedUtils';
 import { getLocalTodayIso, isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
 import { formatTimeTo12Hour } from '../lib/timeUtils';
 import { mockLiveTonight, bandSetlists } from '../data/socialFeedMockData';
+import { selectPublicAnnouncedShows, useShowsStore } from '../store/useShowsStore';
 
 /**
  * Helper to persist extra show metadata in localStorage when columns are not yet in the remote Supabase schema
@@ -43,13 +44,8 @@ export function useShows(options: UseShowsOptions = {}) {
     triggerNotification,
   } = options;
 
-  const [shows, setShows] = useState<Show[]>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_shows_offline');
-      if (saved) return JSON.parse(saved);
-    } catch (_) {}
-    return [];
-  });
+  const shows = useShowsStore((s) => s.workspaceShows);
+  const setShows = useShowsStore((s) => s.setWorkspaceShows);
 
   // Sync shows with localStorage namespaced by activeBandId / userProfile.id
   useEffect(() => {
@@ -59,22 +55,6 @@ export function useShows(options: UseShowsOptions = {}) {
       localStorage.setItem(`nexus_core_${suffix}_shows_offline`, JSON.stringify(shows));
     } catch (_) {}
   }, [shows, isInitialHydrated, activeBandId, userProfile?.id]);
-
-  // Listen for TourPackageManager updates so tour dates created in Promoter/Admin immediately sync to state
-  useEffect(() => {
-    const handleTourManagerShowUpdate = (e: any) => {
-      const newShows = e.detail;
-      if (Array.isArray(newShows) && newShows.length > 0) {
-        setShows((prev) => {
-          const existingIds = new Set(prev.map((s) => s.id));
-          const uniqueToAdd = newShows.filter((s: Show) => !existingIds.has(s.id));
-          return [...uniqueToAdd, ...prev];
-        });
-      }
-    };
-    window.addEventListener('shows_updated_from_tour_manager', handleTourManagerShowUpdate);
-    return () => window.removeEventListener('shows_updated_from_tour_manager', handleTourManagerShowUpdate);
-  }, []);
 
   // Filtered shows for the active band workspace
   const filteredShows = useMemo(() => {
@@ -164,10 +144,7 @@ export function useShows(options: UseShowsOptions = {}) {
   }, [filteredShows]);
 
   // Publicly announced shows (embargoed private tours are hidden from public feeds/maps)
-  const publicAnnouncedShows = useMemo(() => {
-    const allTours = tourPackageManager.getAllTours();
-    return shows.filter((show) => !isShowEmbargoedOrDraft(show, allTours));
-  }, [shows]);
+  const publicAnnouncedShows = useMemo(() => selectPublicAnnouncedShows(shows), [shows]);
 
   const currentOrNextShow = useMemo(() => {
     const active = sortedShows.find((s) => s.status === 'Active');

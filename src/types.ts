@@ -724,6 +724,7 @@ export interface UserProfile {
   bio?: string;
   blurb?: string;
   profileBlurb?: string;
+  update_ticker?: string | null;
   genres?: string[];
   top_song_title?: string;
   favoriteSong?: string;

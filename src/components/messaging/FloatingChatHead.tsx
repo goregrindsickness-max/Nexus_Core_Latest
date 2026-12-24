@@ -1,7 +1,10 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { getSupabase } from '../../supabase';
-import { openFloatingChat } from '../../store/useChatStore';
-import { markChatAsRead, handleMarkAllAsRead } from '../../lib/chat';
+import { useChatStore, openFloatingChat, doesChatHeadMatchActiveInboxThread } from '../../store/useChatStore';
+export { doesChatHeadMatchActiveInboxThread };
+import { useSessionStore } from '../../store/useSessionStore';
+import { useNotificationStore } from '../../store/useNotificationStore';
+import { markChatAsRead } from '../../lib/chat';
 import { extractUUID } from '../../utils/socialFeedUtils';
 import { useUserPresence } from '../../lib/presence';
 import { pushManager } from '../../lib/pushNotifications';
@@ -121,15 +124,8 @@ function formatAttachmentBytes(bytes?: number): string {
 }
 
 function readStoredUserProfile(): any {
-  if (typeof localStorage === 'undefined') return null;
-  try {
-    const raw =
-      localStorage.getItem('nexus_core_user_profile') ||
-      localStorage.getItem('nexus_user');
-    return raw && raw !== 'null' ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
+  const session = useSessionStore.getState();
+  return session.isLoggedOut ? null : session.userProfile;
 }
 
 function resolveActiveWorkspaceScopeFromProfile(
@@ -373,12 +369,26 @@ const FloatingConversationRow: React.FC<{
 };
 
 export const FloatingChatHead: React.FC = () => {
+  const sessionUserProfile = useSessionStore((s) => s.userProfile);
+  const sessionActiveWorkspace = useSessionStore((s) => s.activeWorkspace);
+  const sessionActiveInboxThreadId = useSessionStore((s) => s.activeInboxThreadId);
+  const isLoggedOut = useSessionStore((s) => s.isLoggedOut);
+  const sessionEpoch = useSessionStore((s) => s.sessionEpoch);
+  const lastAllReadAt = useNotificationStore((s) => s.lastAllReadAt);
+  const chatActiveInboxThreadId = useChatStore((s) => s.activeInboxThreadId);
+  const pendingFloatingThread = useChatStore((s) => s.pendingFloatingThread);
+  const consumePendingFloatingThread = useChatStore((s) => s.consumePendingFloatingThread);
+  const storeLastReadEvent = useChatStore((s) => s.lastReadEvent);
+  const activeInboxThreadId = chatActiveInboxThreadId || sessionActiveInboxThreadId || null;
+
   const [isBubbleWindowMode, setIsBubbleWindowMode] = useState<boolean>(() =>
     isRunningInAndroidBubbleWindow()
   );
   const [isOpen, setIsOpen] = useState<boolean>(() => isRunningInAndroidBubbleWindow());
   const [currentUserId, setCurrentUserId] = useState<string | null>(() =>
-    resolveActiveAuthScopeId()
+    !useSessionStore.getState().isLoggedOut
+      ? useSessionStore.getState().userProfile?.id || resolveActiveAuthScopeId()
+      : null
   );
   const [activeScope, setActiveScope] = useState<InboxWorkspaceScope>(() =>
     resolveActiveWorkspaceScopeFromProfile(readStoredUserProfile(), resolveActiveAuthScopeId())
@@ -516,28 +526,34 @@ export const FloatingChatHead: React.FC = () => {
 
   // Re-hydrate scoped dismissed + position preferences whenever active user changes
   useEffect(() => {
-    if (!currentUserId) return;
+    if (!currentUserId || isLoggedOut) return;
     setIsDismissed(readInitialDismissed(currentUserId));
     setPosition(readInitialBubblePosition(currentUserId));
-    setActiveScope(resolveActiveWorkspaceScopeFromProfile(readStoredUserProfile(), currentUserId));
-  }, [currentUserId]);
+    setActiveScope(resolveActiveWorkspaceScopeFromProfile(sessionUserProfile, currentUserId));
+  }, [currentUserId, isLoggedOut, sessionUserProfile]);
 
-  // Keep activeScope synced when the user switches portals / workspaces
+  // Keep activeScope synced directly from useSessionStore (no legacy nexus_core_user_profile_updated listener)
   useEffect(() => {
-    const syncScope = () => {
-      const prof = readStoredUserProfile();
-      setActiveScope((prev) => {
-        const next = resolveActiveWorkspaceScopeFromProfile(prof, currentUserId);
-        return prev.scopeKey === next.scopeKey ? prev : next;
-      });
-    };
-    window.addEventListener('nexus_core_user_profile_updated', syncScope);
-    window.addEventListener('storage', syncScope);
-    return () => {
-      window.removeEventListener('nexus_core_user_profile_updated', syncScope);
-      window.removeEventListener('storage', syncScope);
-    };
-  }, [currentUserId]);
+    const prof = isLoggedOut ? null : sessionUserProfile;
+    setActiveScope((prev) => {
+      const next = resolveActiveWorkspaceScopeFromProfile(prof, currentUserId);
+      return prev.scopeKey === next.scopeKey ? prev : next;
+    });
+  }, [sessionUserProfile, sessionActiveWorkspace, currentUserId, isLoggedOut]);
+
+  // Logout & sessionEpoch guard: immediately wipe floating chat state when session ends
+  useEffect(() => {
+    if (!isLoggedOut) return;
+    rawRowsRef.current = [];
+    threadRawRowsRef.current = [];
+    setConversations([]);
+    setMessages([]);
+    setReactionsMap({});
+    setTargetUser(null);
+    setCurrentUserId(null);
+    setIsOpen(false);
+    setSendError(null);
+  }, [isLoggedOut, sessionEpoch]);
 
   const [isDragging, setIsDragging] = useState(false);
   const [isOverDismiss, setIsOverDismiss] = useState(false);
@@ -715,6 +731,10 @@ export const FloatingChatHead: React.FC = () => {
 
   // Load conversations and unread counts using shared Supabase cache + InboxTerminal conversation cache
   const loadConversations = useCallback(async () => {
+    const initialSession = useSessionStore.getState();
+    if (initialSession.isLoggedOut) return;
+    const capturedEpoch = initialSession.sessionEpoch;
+
     const uid = currentUserId;
     const scope = activeScopeRef.current;
     const storedProfile = readStoredUserProfile();
@@ -742,6 +762,8 @@ export const FloatingChatHead: React.FC = () => {
           ? []
           : await fetchCachedUserNexusChats(supabase, [uid], { limit: 50 }));
 
+      const postFetchSession = useSessionStore.getState();
+      if (postFetchSession.isLoggedOut || postFetchSession.sessionEpoch !== capturedEpoch) return;
       if (!Array.isArray(recentMsgs)) return;
       rawRowsRef.current = recentMsgs;
 
@@ -771,6 +793,11 @@ export const FloatingChatHead: React.FC = () => {
           .from('profiles')
           .select('id, full_name, console_handle, email, avatar_url, account_type, promoter_metadata, creative_metadata, label_metadata')
           .in('id', missingPartnerIds.slice(0, 40));
+
+        const afterProfilesSession = useSessionStore.getState();
+        if (afterProfilesSession.isLoggedOut || afterProfilesSession.sessionEpoch !== capturedEpoch) {
+          return;
+        }
         if (Array.isArray(partnerProfiles)) {
           partnerProfiles.forEach((p: any) => {
             if (p?.id) {
@@ -787,8 +814,32 @@ export const FloatingChatHead: React.FC = () => {
     }
   }, [currentUserId, rebuildConversationsFromRows]);
 
+  // React to read-all sync directly via useNotificationStore (no nexus_all_read window listener)
+  useEffect(() => {
+    if (!lastAllReadAt) return;
+    setConversations((prev) =>
+      prev.map((c) => ({ ...c, unread: 0, unreadCount: 0, isRead: true }))
+    );
+  }, [lastAllReadAt]);
+
+  // React to single-thread read sync published via useChatStore
+  useEffect(() => {
+    if (!storeLastReadEvent?.chatId) return;
+    const needle = String(storeLastReadEvent.chatId).toLowerCase();
+    setConversations((prev) =>
+      prev.map((c) => {
+        const matches =
+          c.contactId.toLowerCase() === needle ||
+          (c.groupId && c.groupId.toLowerCase() === needle) ||
+          c.profileName.toLowerCase() === needle;
+        return matches ? { ...c, unread: 0, unreadCount: 0, isRead: true } : c;
+      })
+    );
+  }, [storeLastReadEvent]);
+
   // Listen to shared cross-component Inbox events
   useEffect(() => {
+    if (isLoggedOut) return;
     loadConversations();
     let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -818,22 +869,14 @@ export const FloatingChatHead: React.FC = () => {
       );
     };
 
-    const handleAllRead = () => {
-      setConversations((prev) =>
-        prev.map((c) => ({ ...c, unread: 0, unreadCount: 0, isRead: true }))
-      );
-    };
-
     window.addEventListener('nexus_chats_updated', handleSync);
     window.addEventListener('nexus_chat_read', handleChatRead);
-    window.addEventListener('nexus_all_read', handleAllRead);
     return () => {
       if (syncTimer) clearTimeout(syncTimer);
       window.removeEventListener('nexus_chats_updated', handleSync);
       window.removeEventListener('nexus_chat_read', handleChatRead);
-      window.removeEventListener('nexus_all_read', handleAllRead);
     };
-  }, [loadConversations, activeScope.scopeKey]);
+  }, [loadConversations, activeScope.scopeKey, isLoggedOut]);
 
   // Keep position clamped on window resize
   useEffect(() => {
@@ -903,7 +946,7 @@ export const FloatingChatHead: React.FC = () => {
     };
   }, [isDragging, isOverDismiss, handleDismissChatHead, currentUserId]);
 
-  // Mark all chats & notifications as read
+  // Mark all chats & notifications as read via Zustand stores
   const handleMarkAllRead = useCallback(async () => {
     setConversations((prev) =>
       prev.map((c) => ({ ...c, unread: 0, unreadCount: 0, isRead: true }))
@@ -911,12 +954,8 @@ export const FloatingChatHead: React.FC = () => {
     setMessages((prev) => prev.map((m) => ({ ...m, is_read: true })));
     rawRowsRef.current = rawRowsRef.current.map((r) => ({ ...r, is_read: true }));
 
-    const stored = readStoredUserProfile();
-    await handleMarkAllAsRead(currentUserId || undefined, undefined, {
-      scopeKey: activeScopeRef.current.scopeKey,
-      userEmail: stored?.email || null,
-    });
-  }, [currentUserId]);
+    await useChatStore.getState().markAllChatsRead(activeScopeRef.current.scopeKey);
+  }, []);
 
   // Mark a single thread (1:1 UUID, grp_*, or ws::*) as read cleanly
   const handleMarkThreadRead = useCallback(
@@ -1023,10 +1062,18 @@ export const FloatingChatHead: React.FC = () => {
       return;
     }
 
+    // Immediately close and hide this floating chat head so it does not linger over the expanded inbox
     setIsOpen(false);
-    window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: portalTab }));
+    setIsDismissed(true);
+    const scopeUid = currentUserId || resolveActiveAuthScopeId();
+    writeScopedStorageItem(DISMISSED_STORAGE_BASE, scopeUid, 'true');
+    useChatStore.getState().markThreadExpanded(activeTarget?.id || null);
 
+    useSessionStore.getState().setActiveTab(portalTab);
     if (activeTarget?.id) {
+      if (portalTab === 'social') {
+        useSessionStore.getState().setSocialSubTab('messages', activeTarget.id);
+      }
       window.dispatchEvent(
         new CustomEvent('nexus_open_inbox_thread', { detail: openPayload })
       );
@@ -1036,9 +1083,9 @@ export const FloatingChatHead: React.FC = () => {
         );
       }, 180);
     } else if (portalTab === 'social') {
-      window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'messages' }));
+      useSessionStore.getState().setSocialSubTab('messages', null);
     }
-  }, [isBubbleWindowMode]);
+  }, [isBubbleWindowMode, currentUserId]);
 
   // Global listeners for nexus_open_chat_thread, legacy nexus_open_chat & auto-minimize when full Inbox opens
   useEffect(() => {
@@ -1187,6 +1234,11 @@ export const FloatingChatHead: React.FC = () => {
       setIsOpen(false);
     };
 
+    if (pendingFloatingThread) {
+      handleTrigger({ detail: pendingFloatingThread });
+      consumePendingFloatingThread();
+    }
+
     window.addEventListener('nexus_open_chat' as any, handleTrigger as EventListener);
     window.addEventListener('nexus_open_chat_thread' as any, handleTrigger as EventListener);
     window.addEventListener('nexus_toggle_floating_chat' as any, handleTrigger as EventListener);
@@ -1200,7 +1252,7 @@ export const FloatingChatHead: React.FC = () => {
       window.removeEventListener('nexus_open_inbox_thread' as any, handleMinimizeOnInbox as EventListener);
       window.removeEventListener('nexus_inbox_mounted' as any, handleMinimizeOnInbox as EventListener);
     };
-  }, [currentUserId, handleMarkThreadRead]);
+  }, [currentUserId, handleMarkThreadRead, pendingFloatingThread, consumePendingFloatingThread]);
 
   // Helper to rebuild the active thread timeline & reactions map from raw rows
   const applyActiveThreadRows = useCallback(
@@ -1747,7 +1799,7 @@ export const FloatingChatHead: React.FC = () => {
           }
 
           invalidateSupabaseQueryCache('nexus_chats:user:');
-          window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+          useChatStore.getState().notifyChatsUpdated('floating_chat_send');
           return true;
         }
 
@@ -2037,7 +2089,7 @@ export const FloatingChatHead: React.FC = () => {
         }
 
         invalidateSupabaseQueryCache('nexus_chats:user:');
-        window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+        useChatStore.getState().notifyChatsUpdated('floating_chat_send');
         return true;
       } finally {
         sendingRef.current = false;
@@ -2148,6 +2200,11 @@ export const FloatingChatHead: React.FC = () => {
   const safeTargetAvatar = sanitizeSafeExternalUrl(targetUser?.avatar_url);
 
   if (isDismissed) {
+    return null;
+  }
+
+  // Hide any minimized chat head whose threadId matches the active full-inbox thread
+  if (!isOpen && doesChatHeadMatchActiveInboxThread(activeInboxThreadId, targetUser)) {
     return null;
   }
 

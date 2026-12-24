@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { getAccountBillingStatus, TRIAL_DURATION_MS } from '../utils/trialUtils';
+import { useSessionStore } from '../store/useSessionStore';
 
 export interface UseSubscriptionTimerReturn {
   activePlan: string;
@@ -11,13 +12,21 @@ export interface UseSubscriptionTimerReturn {
 }
 
 export function useSubscriptionTimer(userProfile?: any): UseSubscriptionTimerReturn {
-  const [activePlan, setActivePlan] = useState<string>(() => {
-    try {
-      return localStorage.getItem('nexus_core_active_plan') || '';
-    } catch (_) {
-      return '';
-    }
-  });
+  const activePlan = useSessionStore((s) => s.activePlan);
+  const setSessionActivePlan = useSessionStore((s) => s.setActivePlan);
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+  const effectiveProfile = userProfile ?? storeUserProfile;
+
+  const setActivePlan: React.Dispatch<React.SetStateAction<string>> = useCallback(
+    (updater) => {
+      const next =
+        typeof updater === 'function'
+          ? updater(useSessionStore.getState().activePlan)
+          : updater;
+      setSessionActivePlan(next);
+    },
+    [setSessionActivePlan]
+  );
 
   const [trialStartTime] = useState<number>(() => {
     try {
@@ -41,31 +50,23 @@ export function useSubscriptionTimer(userProfile?: any): UseSubscriptionTimerRet
     const timer = setInterval(() => {
       setCurrentTime(new Date());
     }, 5000);
-
-    const handlePlanUpdated = (e: Event) => {
-      const detail = (e as CustomEvent<string>).detail;
-      if (typeof detail === 'string') {
-        setActivePlan(detail);
-      }
-    };
-
-    const handleProfileUpdated = (e: Event) => {
-      const profile = (e as CustomEvent<any>).detail;
-      const tier = String(profile?.sub_tier || profile?.subscription_tier || '').toLowerCase();
-      if (tier === 'touring_pro_plus') setActivePlan('touring-pro-plus');
-      else if (tier === 'touring_pro') setActivePlan('touring-pro');
-      else if (tier === 'free_for_life' || tier === 'free') setActivePlan('');
-    };
-
-    window.addEventListener('nexus_core_active_plan_updated', handlePlanUpdated);
-    window.addEventListener('nexus_core_user_profile_updated', handleProfileUpdated);
-
     return () => {
       clearInterval(timer);
-      window.removeEventListener('nexus_core_active_plan_updated', handlePlanUpdated);
-      window.removeEventListener('nexus_core_user_profile_updated', handleProfileUpdated);
     };
   }, []);
+
+  useEffect(() => {
+    const tier = String(
+      effectiveProfile?.sub_tier || effectiveProfile?.subscription_tier || ''
+    ).toLowerCase();
+    if (tier === 'touring_pro_plus' && activePlan !== 'touring-pro-plus') {
+      setSessionActivePlan('touring-pro-plus');
+    } else if (tier === 'touring_pro' && activePlan !== 'touring-pro') {
+      setSessionActivePlan('touring-pro');
+    } else if ((tier === 'free_for_life' || tier === 'free') && activePlan !== '') {
+      setSessionActivePlan('');
+    }
+  }, [effectiveProfile?.sub_tier, effectiveProfile?.subscription_tier, activePlan, setSessionActivePlan]);
 
   const getTrialCountdownStr = useCallback(() => {
     const now = Date.now();

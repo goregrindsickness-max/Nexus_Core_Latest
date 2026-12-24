@@ -59,15 +59,32 @@ import {
   SmilePlus,
   MoreHorizontal,
 } from 'lucide-react';
-import { InboxPreferences } from './InboxPreferences';
 import { InboxComposerModal, ComposerContact } from './InboxComposerModal';
 import { InboxThreadDetailsModal } from './InboxThreadDetailsModal';
+import {
+  InboxThemePickerDrawer,
+  InboxThreadSearchDrawer,
+} from './InboxThreadDrawers';
+import { InboxGlobalSettingsModal } from './InboxGlobalSettingsModal';
+import {
+  InboxNoteCreationModal,
+  InboxExpandedThoughtModal,
+} from './InboxSceneNoteModals';
+import {
+  InboxMessageActionSheet,
+  InboxReportMessageModal,
+  InboxMediaLightboxModal,
+} from './InboxMessageOverlays';
 import { InlineAudioWaveformCard } from './InlineAudioWaveformCard';
 import { TourOfferCard } from './TourOfferCard';
 import { RichSignalComposerSheet, SignalComposerMode } from './RichSignalComposerSheet';
 import { registerBackHandler } from '../../utils/swipeBackRegistry';
-import { triggerSafeRemoteFileDownload } from '../../utils/financeExport';
 import { usePinchZoom } from '../../hooks/usePinchZoom';
+import { useSessionStore } from '../../store/useSessionStore';
+import { useNotificationStore } from '../../store/useNotificationStore';
+import { useShowsStore } from '../../store/useShowsStore';
+import { useChatStore } from '../../store/useChatStore';
+import { resolveSettingsAccent } from '../settings/SettingsShell';
 import {
   THREAD_THEMES,
   ThreadTheme,
@@ -502,13 +519,26 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   accentVariant = 'default',
   onConversationsChange,
 }) => {
+  // Direct Zustand store bindings (props remain supported for backwards compatibility)
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+  const storeActiveWorkspace = useSessionStore((s) => s.activeWorkspace);
+  const storeIsLoggedOut = useSessionStore((s) => s.isLoggedOut);
+  const storeSessionEpoch = useSessionStore((s) => s.sessionEpoch);
+  const storePatchUserProfile = useSessionStore((s) => s.patchUserProfile);
+  const storeShowToast = useNotificationStore((s) => s.showToast);
+  const storeMarkAllRead = useNotificationStore((s) => s.markAllRead);
+  const storeLastAllReadAt = useNotificationStore((s) => s.lastAllReadAt);
+  const storeLastReadEvent = useChatStore((s) => s.lastReadEvent);
+
+  const resolvedInitialUserProfile = initialUserProfile ?? storeUserProfile ?? null;
+
   const isPromoterScope = scope === 'promoter';
   const isPromoterAccent = accentVariant === 'promoter' || isPromoterScope;
-  const [currentUserId, setCurrentUserId] = useState<string | null>(initialUserProfile?.id || null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(resolvedInitialUserProfile?.id || null);
   const [myValidUuids, setMyValidUuids] = useState<string[]>(() =>
-    initialUserProfile?.id && isValidUuid(initialUserProfile.id) ? [initialUserProfile.id] : []
+    resolvedInitialUserProfile?.id && isValidUuid(resolvedInitialUserProfile.id) ? [resolvedInitialUserProfile.id] : []
   );
-  const [userProfile, setUserProfile] = useState<any>(initialUserProfile || null);
+  const [userProfile, setUserProfile] = useState<any>(resolvedInitialUserProfile);
 
   const resolvedPromoterId = useMemo(
     () =>
@@ -845,7 +875,33 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     };
   }, [currentUserId]);
 
-  const defaultThemeId = isPromoterAccent ? 'venom' : undefined;
+  // Dynamic 6-workspace accent (band #39ff14, promoter #facc15, label #f97316, creative #ec4899, fan_only #22d3ee, industry_pro #a855f7)
+  const workspaceAccent = useMemo(() => {
+    const resolvedKey = isPromoterAccent
+      ? 'promoter'
+      : isBandWorkspace
+        ? 'band'
+        : scope || portalRole || storeActiveWorkspace || 'industry_pro';
+    return resolveSettingsAccent(resolvedKey);
+  }, [isPromoterAccent, isBandWorkspace, scope, portalRole, storeActiveWorkspace]);
+
+  const defaultThemeId = useMemo(() => {
+    switch (workspaceAccent.workspace) {
+      case 'band':
+        return 'venom';
+      case 'promoter':
+      case 'label':
+        return 'amber';
+      case 'creative':
+        return 'magenta';
+      case 'fan_only':
+        return 'cyan';
+      case 'industry_pro':
+      default:
+        return 'ultraviolet';
+    }
+  }, [workspaceAccent.workspace]);
+
   const activeThreadTheme = useMemo(
     () => getThreadTheme((selectedContact ? threadThemes[selectedContact.contactId] : undefined) || defaultThemeId),
     [selectedContact, threadThemes, defaultThemeId]
@@ -1144,10 +1200,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
   useEffect(() => {
     if (toastMessage) {
+      storeShowToast(toastMessage);
       const timer = setTimeout(() => setToastMessage(null), 2800);
       return () => clearTimeout(timer);
     }
-  }, [toastMessage]);
+  }, [toastMessage, storeShowToast]);
 
   useEffect(() => {
     return () => {
@@ -1955,7 +2012,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 account_type: 'BAND',
               };
               profileMap.set(`band:${String(b.id).toLowerCase()}`, bMeta);
-              registerProfile(bMeta);
+              if (!profileMap.has(String(b.id).toLowerCase())) {
+                registerProfile(bMeta);
+              }
             });
           } catch (_) {}
         }
@@ -1972,7 +2031,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               if (!p) return m;
               return {
                 ...m,
-                name: resolveInboxDisplayName(p, m.name, m.id),
+                name: resolveInboxDisplayName(p, m.name, m.id, { workspaceType: 'personal' }),
                 avatarUrl: m.avatarUrl || p.avatar_url || p.logo_url || undefined,
                 role: m.role || (p.account_type || 'USER').toUpperCase(),
                 email: m.email || p.email,
@@ -1985,6 +2044,33 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 conv.groupName || formatDefaultGroupName(enrichedMembers, allIdentifiers),
             };
           }
+
+          // Ensure personal / industry_pro DM rows resolve full_name / display_name before any linked band_name / artist_name
+          if (
+            !conv.isGroup &&
+            !conv.isInternalWorkspace &&
+            (!conv.targetWorkspaceType ||
+              conv.targetWorkspaceType === 'personal' ||
+              conv.targetWorkspaceType === 'industry_pro')
+          ) {
+            const directId = extractDirectUserId(conv.contactId);
+            const matchedProfile =
+              profileMap.get(directId) ||
+              profileMap.get(directId.toLowerCase()) ||
+              (conv.email ? profileMap.get(conv.email.toLowerCase().trim()) : undefined);
+            if (matchedProfile) {
+              const personalResolvedName = resolveInboxDisplayName(
+                matchedProfile,
+                conv.profileName,
+                directId,
+                { workspaceType: conv.targetWorkspaceType || 'personal' }
+              );
+              if (personalResolvedName && personalResolvedName !== conv.profileName) {
+                return { ...conv, profileName: personalResolvedName };
+              }
+            }
+          }
+
           return conv;
         });
 
@@ -2409,15 +2495,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         );
       }
     };
-    const handleAllReadSync = () => {
-      setConversations((prev) =>
-        prev.map((c) => ({ ...c, isRead: true, unread: 0, unreadCount: 0 }))
-      );
-    };
 
     window.addEventListener('nexus_chats_updated', handleSync);
     window.addEventListener('nexus_chat_read', handleReadSync);
-    window.addEventListener('nexus_all_read', handleAllReadSync);
 
     const realtimeUserId = currentUserId || initialUserProfile?.id || '';
     const unsubscribeChats = subscribeToUserNexusChats(
@@ -2503,7 +2583,6 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       authSub?.subscription?.unsubscribe();
       window.removeEventListener('nexus_chats_updated', handleSync);
       window.removeEventListener('nexus_chat_read', handleReadSync);
-      window.removeEventListener('nexus_all_read', handleAllReadSync);
       unsubscribeChats();
     };
   }, [
@@ -2513,6 +2592,35 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     fetchInboxConversations,
     fetchThreadMessages,
   ]);
+
+  // React to read-all actions directly via useNotificationStore (replaces legacy nexus_all_read listener)
+  useEffect(() => {
+    if (!storeLastAllReadAt) return;
+    setConversations((prev) =>
+      prev.map((c) => ({ ...c, isRead: true, unread: 0, unreadCount: 0 }))
+    );
+  }, [storeLastAllReadAt]);
+
+  // React to single-thread reads published via useChatStore
+  useEffect(() => {
+    if (!storeLastReadEvent?.chatId) return;
+    const readId = storeLastReadEvent.chatId;
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.contactId === readId || c.groupId === readId
+          ? { ...c, isRead: true, unread: 0, unreadCount: 0 }
+          : c
+      )
+    );
+  }, [storeLastReadEvent]);
+
+  // Logout & sessionEpoch safety: wipe inbox threads if session logs out
+  useEffect(() => {
+    if (!storeIsLoggedOut) return;
+    setConversations([]);
+    setThreadMessages([]);
+    setSelectedContact(null);
+  }, [storeIsLoggedOut, storeSessionEpoch]);
 
   const handleSelectThread = useCallback(
     async (chat: InboxConversation) => {
@@ -2531,6 +2639,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         )
       );
 
+      useChatStore.getState().markThreadReadLocal(chat.contactId, workspaceScopeRef.current.scopeKey);
       window.dispatchEvent(
         new CustomEvent('nexus_chat_read', { detail: { chatId: chat.contactId } })
       );
@@ -2568,14 +2677,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   useEffect(() => {
     const activeId = selectedContact?.contactId || null;
     setActiveDmThreadId(activeId);
+    useChatStore.getState().setActiveInboxThreadId(activeId);
+    useSessionStore.getState().setSocialSubTab('messages', activeId);
     onActiveThreadChange?.(activeId);
-    window.dispatchEvent(
-      new CustomEvent('nexus_social_subtab_changed', {
-        detail: { tab: 'messages', activeThreadId: activeId },
-      })
-    );
     return () => {
       setActiveDmThreadId(null);
+      useChatStore.getState().setActiveInboxThreadId(null);
+      useSessionStore.getState().setSocialSubTab(useSessionStore.getState().socialSubTab, null);
       onActiveThreadChange?.(null);
     };
   }, [selectedContact?.contactId, onActiveThreadChange]);
@@ -3693,14 +3801,21 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   };
 
   const handleViewShowFromCard = (card: OfferCardPayload) => {
+    const showsState = useShowsStore.getState();
+    const matchedShow =
+      (card.showId &&
+        [...showsState.publicShows, ...showsState.workspaceShows].find(
+          (s) => String(s.id) === String(card.showId)
+        )) ||
+      null;
     window.dispatchEvent(
       new CustomEvent('nexus_open_show_details', {
         detail: {
-          showId: card.showId,
-          title: card.title,
-          headliner: card.title,
-          venue: card.venue,
-          date: card.date,
+          showId: card.showId || matchedShow?.id,
+          title: card.title || matchedShow?.headliner,
+          headliner: card.title || matchedShow?.headliner,
+          venue: card.venue || matchedShow?.venue,
+          date: card.date || matchedShow?.date,
         },
       })
     );
@@ -4048,7 +4163,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       setConversations((prev) =>
         prev.map((c) => ({ ...c, isRead: true, unread: 0, unreadCount: 0 }))
       );
-      window.dispatchEvent(new CustomEvent('nexus_all_read'));
+      storeMarkAllRead(workspaceScopeRef.current.scopeKey);
       window.dispatchEvent(
         new CustomEvent('nexus_chats_updated', { detail: { source: 'inbox_terminal' } })
       );
@@ -4202,14 +4317,21 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           : 'rounded-none sm:rounded-xl border-x-0 sm:border border-white/[0.07] shadow-2xl'
       }`}
     >
+      {/* Dynamic Workspace Accent Top Hairline */}
+      <div
+        className="absolute top-0 left-0 right-0 h-[2px] z-30 pointer-events-none"
+        style={{
+          background: `linear-gradient(90deg, transparent, ${workspaceAccent.hex}, transparent)`,
+        }}
+      />
+
       {/* Subtle Toast */}
       {toastMessage && (
         <div
-          className={`fixed sm:absolute top-4 right-4 z-[10090] bg-[#141720] text-zinc-100 text-xs px-3.5 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 max-w-[90vw] sm:max-w-sm border ${
-            isPromoterAccent ? 'border-amber-500/40' : 'border-[#00ffcc]/30'
-          }`}
+          className="fixed sm:absolute top-4 right-4 z-[10090] bg-[#12151e] text-zinc-100 text-xs px-3.5 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2 max-w-[90vw] sm:max-w-sm border"
+          style={{ borderColor: `${workspaceAccent.hex}55` }}
         >
-          <Sparkles className={`w-3.5 h-3.5 shrink-0 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
+          <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: workspaceAccent.hex }} />
           <span>{toastMessage}</span>
         </div>
       )}
@@ -4247,20 +4369,18 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   } truncate flex items-center gap-1.5`}
                 >
                   <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      isBandWorkspace
-                        ? 'bg-violet-400'
-                        : isPromoterAccent
-                          ? 'bg-emerald-400'
-                          : 'bg-[#00ffcc]'
-                    }`}
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: workspaceAccent.hex,
+                      boxShadow: `0 0 8px ${workspaceAccent.hex}`,
+                    }}
                   />
                   <span>
                     {isBandWorkspace
                       ? `Band Inbox · ${activeBand?.name || activeBand?.band_name || 'Active Band'}`
                       : isPromoterAccent
                         ? 'Active Booking Threads'
-                        : 'Personal & Industry Inbox'}
+                        : `${workspaceAccent.label} Inbox`}
                   </span>
                 </p>
               </div>
@@ -4272,11 +4392,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 onClick={() => setIsNewMessageModalOpen(true)}
                 className={`${
                   embedded ? 'min-h-[38px] px-2.5' : 'min-w-[44px] min-h-[44px] px-3'
-                } rounded-xl text-[#090a0f] transition-opacity flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer shadow-sm hover:opacity-95 ${
-                  isPromoterAccent
-                    ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
-                    : 'bg-gradient-to-r from-[#00ffcc] to-violet-500'
-                }`}
+                } rounded-xl transition-all flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${workspaceAccent.buttonClass}`}
                 title="New Message or Group"
               >
                 <SquarePen className="w-4 h-4" />
@@ -4298,9 +4414,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 aria-label="Sync conversations"
               >
                 <RefreshCw
-                  className={`w-4 h-4 ${
-                    refreshing ? (isPromoterAccent ? 'animate-spin text-amber-400' : 'animate-spin text-[#00ffcc]') : ''
-                  }`}
+                  className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
+                  style={refreshing ? { color: workspaceAccent.hex } : undefined}
                 />
               </button>
 
@@ -4326,9 +4441,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               placeholder="Search messages or group members..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className={`w-full bg-[#141720] border border-white/[0.07] rounded-xl py-2 pl-10 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
-                isPromoterAccent ? 'focus:border-amber-500/50' : 'focus:border-[#00ffcc]/50'
-              }`}
+              className="w-full bg-[#12151e] border border-white/[0.07] focus:border-white/25 rounded-xl py-2 pl-10 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors"
             />
             {searchQuery && (
               <button
@@ -4363,11 +4476,18 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   onClick={() => setThreadFilter(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
                     active
-                      ? isPromoterAccent
-                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                        : 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/35'
-                      : 'bg-[#141720] text-zinc-400 hover:text-white border-white/[0.06]'
+                      ? ''
+                      : 'bg-[#12151e] text-zinc-400 hover:text-white border-white/[0.06]'
                   }`}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: `${workspaceAccent.hex}1e`,
+                          color: workspaceAccent.hex,
+                          borderColor: `${workspaceAccent.hex}55`,
+                        }
+                      : undefined
+                  }
                 >
                   {tab.label}
                 </button>
@@ -4885,200 +5005,33 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             </div>
 
             {/* Collapsible Per-Thread Theme & Color Picker Drawer */}
-            {showThemePicker && (
-              <div className="px-3 sm:px-4 py-2.5 bg-[#0c0e13] border-b border-white/[0.07] shrink-0 z-10">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Palette className={`w-3.5 h-3.5 shrink-0 ${activeThreadTheme.accentIconClass}`} />
-                    <span className="text-xs font-semibold text-white">Thread Theme &amp; Color</span>
-                    <span className="text-[11px] text-zinc-400 truncate hidden sm:inline">
-                      — {activeThreadTheme.name} ({activeThreadTheme.vibe})
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowThemePicker(false)}
-                    className="w-7 h-7 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
-                    aria-label="Close theme picker"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                  {THREAD_THEMES.map((theme) => {
-                    const isSelected = activeThreadTheme.id === theme.id;
-                    return (
-                      <button
-                        key={theme.id}
-                        type="button"
-                        onClick={() => handleSetThreadTheme(selectedContact.contactId, theme.id)}
-                        className={`px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
-                          isSelected
-                            ? 'bg-white/[0.1] border-white/30 text-white shadow-sm'
-                            : 'bg-[#141720] hover:bg-white/[0.05] border-white/[0.07] text-zinc-300'
-                        }`}
-                      >
-                        <span
-                          className="w-5 h-5 rounded-full flex items-center justify-center border border-white/25 shrink-0"
-                          style={{ background: theme.swatchGradient }}
-                        >
-                          {isSelected && <Check className="w-2.5 h-2.5 text-white drop-shadow" />}
-                        </span>
-                        <div className="text-left">
-                          <p className="text-[11px] font-semibold leading-tight text-white">
-                            {theme.name}
-                          </p>
-                          <p className="text-[9px] text-zinc-400 leading-tight">{theme.vibe}</p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            <InboxThemePickerDrawer
+              isOpen={showThemePicker}
+              activeThreadTheme={activeThreadTheme}
+              onSelectTheme={(themeId) => handleSetThreadTheme(selectedContact.contactId, themeId)}
+              onClose={() => setShowThemePicker(false)}
+            />
 
             {/* Collapsible In-Thread Search & Shared Links Drawer */}
-            {showThreadSearch && (
-              <div className="px-3 sm:px-4 py-2.5 bg-[#0c0e13] border-b border-white/[0.07] space-y-2 shrink-0 z-10">
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1 bg-[#141720] border border-white/[0.08] rounded-xl p-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setThreadSearchTab('messages')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                        threadSearchTab === 'messages'
-                          ? 'bg-[#00ffcc] text-[#090a0f]'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Messages
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setThreadSearchTab('links')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer flex items-center gap-1 ${
-                        threadSearchTab === 'links'
-                          ? 'bg-[#00ffcc] text-[#090a0f]'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      <Link2 className="w-3 h-3" />
-                      <span>Links ({sharedThreadLinks.length})</span>
-                    </button>
-                  </div>
-
-                  {threadSearchTab === 'messages' && (
-                    <div className="flex-1 flex items-center gap-1.5 min-w-0">
-                      <div className="relative flex-1 min-w-0">
-                        <input
-                          type="text"
-                          value={threadSearchQuery}
-                          onChange={(e) => {
-                            setThreadSearchQuery(e.target.value);
-                            setActiveMatchIdx(0);
-                          }}
-                          placeholder="Search inside thread..."
-                          autoFocus
-                          className={`w-full bg-[#141720] border border-white/[0.08] rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${activeThreadTheme.composerFocusClass}`}
-                        />
-                      </div>
-
-                      {threadSearchQuery.trim() && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-[11px] text-zinc-400 tabular-nums px-1">
-                            {matchedThreadMsgIds.length > 0
-                              ? `${activeMatchIdx + 1}/${matchedThreadMsgIds.length}`
-                              : '0/0'}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={matchedThreadMsgIds.length === 0}
-                            onClick={() => {
-                              if (matchedThreadMsgIds.length === 0) return;
-                              const nextIdx =
-                                (activeMatchIdx - 1 + matchedThreadMsgIds.length) %
-                                matchedThreadMsgIds.length;
-                              setActiveMatchIdx(nextIdx);
-                              scrollToMessage(matchedThreadMsgIds[nextIdx]);
-                            }}
-                            className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 text-zinc-200 flex items-center justify-center cursor-pointer"
-                            aria-label="Previous match"
-                          >
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={matchedThreadMsgIds.length === 0}
-                            onClick={() => {
-                              if (matchedThreadMsgIds.length === 0) return;
-                              const nextIdx = (activeMatchIdx + 1) % matchedThreadMsgIds.length;
-                              setActiveMatchIdx(nextIdx);
-                              scrollToMessage(matchedThreadMsgIds[nextIdx]);
-                            }}
-                            className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 text-zinc-200 flex items-center justify-center cursor-pointer"
-                            aria-label="Next match"
-                          >
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowThreadSearch(false);
-                      setThreadSearchQuery('');
-                    }}
-                    className="w-9 h-9 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
-                    aria-label="Close thread search"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {threadSearchTab === 'links' && (
-                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 no-scrollbar">
-                    {sharedThreadLinks.length === 0 ? (
-                      <p className="text-xs text-zinc-500 py-2">No links shared in this thread yet.</p>
-                    ) : (
-                      sharedThreadLinks.map((lnk, lIdx) => {
-                        const safeLinkUrl = sanitizeSafeExternalUrl(lnk.url);
-                        if (!safeLinkUrl) return null;
-                        return (
-                          <div
-                            key={`${lnk.msgId}-${lIdx}`}
-                            className="flex items-center justify-between gap-2 bg-[#141720] border border-white/[0.07] rounded-xl px-3 py-2"
-                          >
-                            <a
-                              href={safeLinkUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                openExternalSafeUrl(safeLinkUrl);
-                              }}
-                              className={`text-xs hover:underline truncate flex-1 ${activeThreadTheme.accentIconClass}`}
-                            >
-                              {safeLinkUrl}
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => scrollToMessage(lnk.msgId)}
-                              className="text-[11px] font-medium text-zinc-300 hover:text-white px-2 py-1 rounded-lg bg-white/[0.05] cursor-pointer shrink-0"
-                            >
-                              Jump
-                            </button>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+            <InboxThreadSearchDrawer
+              isOpen={showThreadSearch}
+              workspaceAccent={workspaceAccent}
+              activeThreadTheme={activeThreadTheme}
+              threadSearchTab={threadSearchTab}
+              setThreadSearchTab={setThreadSearchTab}
+              threadSearchQuery={threadSearchQuery}
+              setThreadSearchQuery={setThreadSearchQuery}
+              matchedThreadMsgIds={matchedThreadMsgIds}
+              activeMatchIdx={activeMatchIdx}
+              setActiveMatchIdx={setActiveMatchIdx}
+              sharedThreadLinks={sharedThreadLinks}
+              onScrollToMessage={scrollToMessage}
+              onOpenExternalUrl={openExternalSafeUrl}
+              onClose={() => {
+                setShowThreadSearch(false);
+                setThreadSearchQuery('');
+              }}
+            />
 
             {/* Thread Messages Container */}
             <div
@@ -6048,507 +6001,152 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         accentVariant={isPromoterAccent ? 'promoter' : 'default'}
       />
 
-      {/* Global Inbox Settings Modal (z-[10060] above SceneRadioPlayer) */}
-      {showSettings && (
-        <div
-          className="fixed inset-0 z-[10060] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={() => setShowSettings(false)}
-        >
-          <div
-            className="w-full max-w-2xl max-h-[85dvh] bg-[#090a0f] border border-white/[0.1] rounded-2xl p-6 shadow-2xl flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-4 border-b border-white/[0.07] mb-4">
-              <div className="flex items-center gap-2.5">
-                <SlidersHorizontal className={`w-5 h-5 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
-                <div>
-                  <h3 className="text-sm font-bold text-white">Inbox Preferences</h3>
-                  <p className="text-xs text-zinc-400">
-                    Manage active status, read receipts, and who can message you.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleMarkAllRead}
-                  className="px-3 min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-zinc-200 cursor-pointer"
-                >
-                  Mark all read
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSettings(false)}
-                  className="w-10 h-10 rounded-xl hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto min-h-0 pr-1 no-scrollbar space-y-4">
-              <InboxPreferences
-                userProfile={userProfile}
-                chats={conversations.map((c) => ({
-                  id: c.contactId,
-                  name: threadNicknames[c.contactId] || c.profileName,
-                  avatar: c.avatarUrl || '',
-                  role: c.roleBadge || 'USER',
-                  roleBadge: c.roleBadge || 'USER',
-                  roleColor: 'emerald',
-                  online: globalActiveStatus,
-                  unread: c.isRead ? 0 : 1,
-                  messages: [],
-                  settings: {
-                    muted: Boolean(mutedThreads[c.contactId]),
-                    blocked: Boolean(blockedContacts[c.contactId]),
-                    restricted: Boolean(restrictedContacts[c.contactId]),
-                    hidden: Boolean(archivedThreads[c.contactId]),
-                  },
-                }))}
-                setChats={(updater) => {
-                  const currentMapped = conversations.map((c) => ({
-                    id: c.contactId,
-                    name: threadNicknames[c.contactId] || c.profileName,
-                    avatar: c.avatarUrl || '',
-                    role: c.roleBadge || 'USER',
-                    roleBadge: c.roleBadge || 'USER',
-                    roleColor: 'emerald',
-                    online: globalActiveStatus,
-                    unread: c.isRead ? 0 : 1,
-                    messages: [],
-                    settings: {
-                      muted: Boolean(mutedThreads[c.contactId]),
-                      blocked: Boolean(blockedContacts[c.contactId]),
-                      restricted: Boolean(restrictedContacts[c.contactId]),
-                      hidden: Boolean(archivedThreads[c.contactId]),
-                    },
-                  }));
-                  const nextList =
-                    typeof updater === 'function' ? updater(currentMapped as any) : updater;
-                  if (!Array.isArray(nextList)) return;
-                  const nextMuted: Record<string, boolean> = { ...mutedThreads };
-                  const nextBlocked: Record<string, boolean> = { ...blockedContacts };
-                  const nextRestricted: Record<string, boolean> = { ...restrictedContacts };
-                  const nextArchived: Record<string, boolean> = { ...archivedThreads };
-                  nextList.forEach((item: any) => {
-                    if (!item?.id || !item.settings) return;
-                    if (typeof item.settings.muted === 'boolean') nextMuted[item.id] = item.settings.muted;
-                    if (typeof item.settings.blocked === 'boolean') nextBlocked[item.id] = item.settings.blocked;
-                    if (typeof item.settings.restricted === 'boolean') nextRestricted[item.id] = item.settings.restricted;
-                    if (typeof item.settings.hidden === 'boolean') nextArchived[item.id] = item.settings.hidden;
-                  });
-                  setMutedThreads(nextMuted);
-                  setBlockedContacts(nextBlocked);
-                  setRestrictedContacts(nextRestricted);
-                  setArchivedThreads(nextArchived);
-                }}
-                globalReadReceipts={globalReadReceipts}
-                setGlobalReadReceipts={setGlobalReadReceipts}
-                globalActiveStatus={globalActiveStatus}
-                setGlobalActiveStatus={setGlobalActiveStatus}
-                whoCanReachMe={whoCanReachMe}
-                setWhoCanReachMe={setWhoCanReachMe}
-                triggerNotification={(msg) => setToastMessage(msg)}
-                accentVariant={isPromoterAccent ? 'promoter' : 'default'}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Global Inbox Settings Modal (Obsidian 2.0) */}
+      <InboxGlobalSettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+        workspaceAccent={workspaceAccent}
+        isPromoterAccent={isPromoterAccent}
+        userProfile={userProfile}
+        conversations={conversations}
+        threadNicknames={threadNicknames}
+        mutedThreads={mutedThreads}
+        setMutedThreads={setMutedThreads}
+        blockedContacts={blockedContacts}
+        setBlockedContacts={setBlockedContacts}
+        restrictedContacts={restrictedContacts}
+        setRestrictedContacts={setRestrictedContacts}
+        archivedThreads={archivedThreads}
+        setArchivedThreads={setArchivedThreads}
+        globalReadReceipts={globalReadReceipts}
+        setGlobalReadReceipts={setGlobalReadReceipts}
+        globalActiveStatus={globalActiveStatus}
+        setGlobalActiveStatus={setGlobalActiveStatus}
+        whoCanReachMe={whoCanReachMe}
+        setWhoCanReachMe={setWhoCanReachMe}
+        onMarkAllRead={handleMarkAllRead}
+        onToast={(msg) => setToastMessage(msg)}
+      />
 
       {/* Scene Note Creation Modal */}
-      {isAddingNote && (
-        <div className="fixed inset-0 z-[10065] bg-black/90 flex flex-col items-center justify-center p-4">
-          <button
-            type="button"
-            onClick={() => setIsAddingNote(false)}
-            className="absolute top-4 left-4 w-11 h-11 flex items-center justify-center text-white rounded-xl hover:bg-white/[0.06] cursor-pointer"
-          >
-            <X className="w-6 h-6" />
-          </button>
-
-          <div className="flex flex-col items-center w-full max-w-sm gap-6">
-            <h2 className="text-xl font-bold text-white">New note</h2>
-
-            <div className="relative mt-12 w-full flex justify-center">
-              <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-56 text-center z-20">
-                <input
-                  type="text"
-                  autoFocus
-                  placeholder="Share a thought..."
-                  value={newNoteText}
-                  onChange={(e) => setNewNoteText(e.target.value.slice(0, 60))}
-                  className="bg-[#141720] text-white text-sm px-4 py-3 rounded-2xl w-full text-center outline-none border border-white/[0.12] focus:border-[#00ffcc]/60 placeholder:text-zinc-500 shadow-xl"
-                />
-              </div>
-
-              <div className="w-24 h-24 rounded-full bg-zinc-800 border-4 border-[#0c0e13] overflow-hidden shadow-2xl relative z-10 mx-auto mt-6">
-                {userProfile?.avatar || userProfile?.avatar_url ? (
-                  <img
-                    src={userProfile.avatar || userProfile.avatar_url}
-                    alt="You"
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-2xl font-bold text-zinc-400">
-                    {userProfile?.name?.substring(0, 2).toUpperCase() ||
-                      userProfile?.full_name?.substring(0, 2).toUpperCase() ||
-                      'YOU'}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <p className="text-xs text-zinc-400 text-center mt-2">
-              Visible to scene contacts in the active notes strip.
-            </p>
-
-            <button
-              type="button"
-              onClick={async () => {
-                const trimmed = newNoteText.trim();
-                if (trimmed) {
-                  setMyNote(trimmed);
-                  setIsMyNoteFresh(true);
-                  if (typeof localStorage !== 'undefined') {
-                    localStorage.setItem('nexus_user_thought_note', trimmed);
-                  }
-                  if (currentUserId && isValidUuid(currentUserId)) {
-                    try {
-                      await supabase
-                        .from('profiles')
-                        .update({ update_ticker: trimmed })
-                        .eq('id', currentUserId);
-                    } catch {}
-                  }
-                }
-                setIsAddingNote(false);
-                setNewNoteText('');
-              }}
-              disabled={!newNoteText.trim()}
-              className="mt-4 px-8 min-h-[44px] bg-gradient-to-r from-[#00ffcc] to-violet-500 text-[#090a0f] font-bold rounded-full disabled:opacity-50 disabled:cursor-not-allowed w-full max-w-[200px] cursor-pointer hover:opacity-95 transition-opacity"
-            >
-              Share
-            </button>
-          </div>
-        </div>
-      )}
+      <InboxNoteCreationModal
+        isOpen={isAddingNote}
+        workspaceAccent={workspaceAccent}
+        userProfile={userProfile}
+        newNoteText={newNoteText}
+        setNewNoteText={setNewNoteText}
+        onClose={() => setIsAddingNote(false)}
+        onShareNote={async (trimmed) => {
+          setMyNote(trimmed);
+          setIsMyNoteFresh(true);
+          storePatchUserProfile({ update_ticker: trimmed });
+          if (currentUserId && isValidUuid(currentUserId)) {
+            try {
+              await supabase
+                .from('profiles')
+                .update({ update_ticker: trimmed })
+                .eq('id', currentUserId);
+            } catch {}
+          }
+          setIsAddingNote(false);
+          setNewNoteText('');
+        }}
+      />
 
       {/* Expanded Thought Modal */}
-      {expandedThought && (
-        <div
-          className="fixed inset-0 z-[10070] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={() => setExpandedThought(null)}
-        >
-          <div
-            className="bg-[#090a0f] border border-white/[0.1] rounded-2xl p-5 max-w-xs w-full shadow-2xl relative flex flex-col items-center text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setExpandedThought(null)}
-              className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
-              title="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
+      <InboxExpandedThoughtModal
+        expandedThought={expandedThought}
+        workspaceAccent={workspaceAccent}
+        onClose={() => setExpandedThought(null)}
+        onClearMyNote={async () => {
+          setMyNote(null);
+          setIsMyNoteFresh(false);
+          storePatchUserProfile({ update_ticker: null });
+          if (currentUserId && isValidUuid(currentUserId)) {
+            try {
+              await supabase
+                .from('profiles')
+                .update({ update_ticker: null })
+                .eq('id', currentUserId);
+            } catch {}
+          }
+          setExpandedThought(null);
+        }}
+        onOpenUpdateMyNote={() => {
+          setExpandedThought(null);
+          setIsAddingNote(true);
+        }}
+        onMessageAuthor={(thought) => {
+          const matched = conversations.find(
+            (c) =>
+              !c.isGroup &&
+              (c.contactId === thought.id ||
+                c.profileName.toLowerCase() === thought.name.toLowerCase())
+          );
+          if (matched) {
+            handleSelectContact(matched);
+          } else if (thought.id && isValidUuid(thought.id)) {
+            const newC: InboxConversation = {
+              contactId: thought.id,
+              profileName: thought.name,
+              avatarUrl: thought.avatar,
+              lastMessage: '',
+              timestamp: new Date().toISOString(),
+              isRead: true,
+              unreadCount: 0,
+              roleBadge: thought.roleBadge || 'USER',
+            };
+            setConversations((prev) => [newC, ...prev]);
+            handleSelectContact(newC);
+          } else {
+            setToastMessage('Profile ID unavailable for direct messaging.');
+          }
+          setExpandedThought(null);
+        }}
+        onViewProfile={(thought) => {
+          if (onSelectProfile) {
+            onSelectProfile(thought.rawProfile);
+          } else {
+            window.dispatchEvent(
+              new CustomEvent('nexus_open_profile', {
+                detail: {
+                  profile_id: thought.id,
+                  profile: thought.rawProfile,
+                },
+              })
+            );
+          }
+          setExpandedThought(null);
+        }}
+      />
 
-            <div className="w-16 h-16 rounded-full bg-zinc-800 border-2 border-[#00ffcc]/70 overflow-hidden mb-3">
-              {expandedThought.avatar ? (
-                <img
-                  src={expandedThought.avatar}
-                  alt={expandedThought.name}
-                  className="w-full h-full object-cover"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center font-bold text-zinc-200 text-lg">
-                  {expandedThought.name.substring(0, 2).toUpperCase()}
-                </div>
-              )}
-            </div>
-
-            <h3 className="text-sm font-bold text-white">{expandedThought.name}</h3>
-            {expandedThought.handle && (
-              <span className="text-xs text-zinc-400 mt-0.5">{expandedThought.handle}</span>
-            )}
-            <span className="text-[11px] text-[#00ffcc] font-medium mt-1 mb-3">
-              {expandedThought.isMine ? 'Your Note' : `${expandedThought.roleBadge || 'Member'}`}
-            </span>
-
-            <div className="w-full bg-[#141720] border border-white/[0.07] rounded-xl p-3.5 text-xs text-zinc-100 leading-relaxed text-left">
-              &ldquo;{expandedThought.note}&rdquo;
-            </div>
-
-            {expandedThought.song && (
-              <div className="w-full flex items-center justify-center gap-2 bg-white/[0.04] border border-white/[0.07] p-2 rounded-xl text-xs text-zinc-300 mt-2.5">
-                <Music className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
-                <span className="truncate">{expandedThought.song}</span>
-              </div>
-            )}
-
-            <div className="w-full flex flex-col gap-2 mt-4">
-              {expandedThought.isMine ? (
-                <div className="w-full flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setMyNote(null);
-                      setIsMyNoteFresh(false);
-                      if (typeof localStorage !== 'undefined') {
-                        localStorage.removeItem('nexus_user_thought_note');
-                      }
-                      if (currentUserId && isValidUuid(currentUserId)) {
-                        try {
-                          await supabase
-                            .from('profiles')
-                            .update({ update_ticker: null })
-                            .eq('id', currentUserId);
-                        } catch {}
-                      }
-                      setExpandedThought(null);
-                    }}
-                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    Clear Note
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setExpandedThought(null);
-                      setIsAddingNote(true);
-                    }}
-                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.12] text-white text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    Update
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const matched = conversations.find(
-                        (c) =>
-                          !c.isGroup &&
-                          (c.contactId === expandedThought.id ||
-                            c.profileName.toLowerCase() === expandedThought.name.toLowerCase())
-                      );
-                      if (matched) {
-                        handleSelectContact(matched);
-                      } else if (expandedThought.id && isValidUuid(expandedThought.id)) {
-                        const newC: InboxConversation = {
-                          contactId: expandedThought.id,
-                          profileName: expandedThought.name,
-                          avatarUrl: expandedThought.avatar,
-                          lastMessage: '',
-                          timestamp: new Date().toISOString(),
-                          isRead: true,
-                          unreadCount: 0,
-                          roleBadge: expandedThought.roleBadge || 'USER',
-                        };
-                        setConversations((prev) => [newC, ...prev]);
-                        handleSelectContact(newC);
-                      } else {
-                        setToastMessage('Profile ID unavailable for direct messaging.');
-                      }
-                      setExpandedThought(null);
-                    }}
-                    className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#00ffcc] to-violet-500 hover:opacity-95 text-[#090a0f] font-bold text-xs transition-opacity flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Message {expandedThought.name.split(' ')[0]}</span>
-                  </button>
-                  {expandedThought.rawProfile && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onSelectProfile) {
-                          onSelectProfile(expandedThought.rawProfile);
-                        } else {
-                          window.dispatchEvent(
-                            new CustomEvent('nexus_open_profile', {
-                              detail: {
-                                profile_id: expandedThought.id,
-                                profile: expandedThought.rawProfile,
-                              },
-                            })
-                          );
-                        }
-                        setExpandedThought(null);
-                      }}
-                      className="w-full min-h-[44px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>View Profile</span>
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Mobile Touch Message Action Sheet (Reactions, Reply, Copy, Report) */}
-      {actionSheetMsg && (
-        <div
-          className="fixed inset-0 z-[10075] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setActionSheetMsg(null)}
-        >
-          <div
-            className="w-full sm:max-w-sm bg-[#090a0f] border-t sm:border border-white/[0.12] rounded-t-2xl sm:rounded-2xl p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
-                Message Actions
-              </span>
-              <button
-                type="button"
-                onClick={() => setActionSheetMsg(null)}
-                className="w-8 h-8 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
-                aria-label="Close message actions"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Quick Emoji Reaction Bar */}
-            <div className="flex items-center justify-around bg-[#141720] border border-white/[0.08] rounded-xl p-2">
-              {['🤘', '🔥', '💀', '⚡', '🖤', '🙌'].map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    handleToggleMessageReaction(actionSheetMsg.id, emoji);
-                    setActionSheetMsg(null);
-                  }}
-                  className="w-10 h-10 rounded-xl hover:bg-white/[0.08] text-lg flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = actionSheetMsg;
-                  setActionSheetMsg(null);
-                  handleStartReply(target);
-                }}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#141720] hover:bg-white/[0.08] border border-white/[0.07] text-xs font-semibold text-white flex items-center gap-2.5 cursor-pointer"
-              >
-                <Reply className="w-4 h-4 text-[#00ffcc]" />
-                <span>Reply to message</span>
-              </button>
-
-              {actionSheetMsg.textContent && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      navigator.clipboard?.writeText(actionSheetMsg.textContent);
-                      setToastMessage('Copied message text.');
-                    } catch {}
-                    setActionSheetMsg(null);
-                  }}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#141720] hover:bg-white/[0.08] border border-white/[0.07] text-xs font-semibold text-zinc-200 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Copy className="w-4 h-4 text-violet-400" />
-                  <span>Copy text</span>
-                </button>
-              )}
-
-              {!myIdentitySet.has(String(actionSheetMsg.sender_id || '').toLowerCase()) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = actionSheetMsg;
-                    setActionSheetMsg(null);
-                    setReportingMsg(target);
-                  }}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-xs font-semibold text-amber-300 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Flag className="w-4 h-4" />
-                  <span>Report message</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Mobile Touch Message Action Sheet */}
+      <InboxMessageActionSheet
+        message={actionSheetMsg}
+        isOwnMessage={Boolean(
+          actionSheetMsg && myIdentitySet.has(String(actionSheetMsg.sender_id || '').toLowerCase())
+        )}
+        workspaceAccent={workspaceAccent}
+        onClose={() => setActionSheetMsg(null)}
+        onToggleReaction={handleToggleMessageReaction}
+        onReply={handleStartReply}
+        onCopyText={(text) => {
+          try {
+            navigator.clipboard?.writeText(text);
+            setToastMessage('Copied message text.');
+          } catch {}
+        }}
+        onReport={(msg) => setReportingMsg(msg)}
+      />
 
       {/* Report Single Message Modal */}
-      {reportingMsg && (
-        <div
-          className="fixed inset-0 z-[10085] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={() => setReportingMsg(null)}
-        >
-          <div
-            className="w-full max-w-sm bg-[#090a0f] border border-amber-500/30 rounded-2xl p-5 shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-amber-300">
-                <Flag className="w-4 h-4" />
-                <h3 className="text-sm font-bold">Report Message</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReportingMsg(null)}
-                className="w-8 h-8 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-zinc-400">
-              Select why you are flagging this message for moderation review:
-            </p>
-            <div className="space-y-1.5">
-              {[
-                'Harassment or abusive language',
-                'Spam or unsolicited promotion',
-                'Scam or fraudulent booking offer',
-                'Impersonation or safety concern',
-              ].map((reason) => (
-                <button
-                  key={reason}
-                  type="button"
-                  onClick={() => setReportMsgReason(reason)}
-                  className={`w-full text-left px-3 py-2.5 rounded-xl text-xs border transition-colors cursor-pointer ${
-                    reportMsgReason === reason
-                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-200 font-semibold'
-                      : 'bg-[#141720] border-white/[0.07] text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  {reason}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setReportingMsg(null)}
-                className="flex-1 min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 text-xs font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => handleReportMessage(reportingMsg, reportMsgReason)}
-                className="flex-1 min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090a0f] text-xs font-bold cursor-pointer"
-              >
-                Submit Report
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <InboxReportMessageModal
+        message={reportingMsg}
+        reason={reportMsgReason}
+        setReason={setReportMsgReason}
+        onClose={() => setReportingMsg(null)}
+        onSubmit={handleReportMessage}
+      />
 
       {/* Multi-Select New Message / Group Composer Modal */}
       <InboxComposerModal
@@ -6583,130 +6181,16 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       />
 
       {/* Full-Size DM Image Lightbox with Pinch-to-Zoom & Pan Controls */}
-      {activeLightboxImage && (
-        <div
-          className="fixed inset-0 z-[10085] bg-black/95 backdrop-blur-2xl flex flex-col justify-between select-none animate-fade-in"
-          onClick={() => setActiveLightboxImage(null)}
-        >
-          {/* Top Bar */}
-          <div
-            className="w-full px-4 sm:px-6 py-3.5 bg-gradient-to-b from-black/90 via-black/60 to-transparent flex items-center justify-between gap-3 z-20"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="min-w-0 flex flex-col">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-white truncate">
-                  {activeLightboxImage.senderName || 'Shared Media'}
-                </span>
-                {activeLightboxImage.timestamp && (
-                  <span className="text-[11px] text-zinc-400 tabular-nums">
-                    • {activeLightboxImage.timestamp}
-                  </span>
-                )}
-              </div>
-              <span className="text-[11px] text-zinc-400">
-                Pinch or double-tap to zoom • Drag to pan
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <div className="flex items-center bg-zinc-900/90 border border-white/[0.12] rounded-xl p-1">
-                <button
-                  type="button"
-                  onClick={() => dmLightboxZoom.zoomOut()}
-                  disabled={dmLightboxZoom.scale <= 1}
-                  className="p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-40 transition-colors cursor-pointer"
-                  title="Zoom out"
-                  aria-label="Zoom out"
-                >
-                  <ZoomOut className="w-4 h-4" />
-                </button>
-                <span className="px-2 text-xs font-mono font-semibold text-emerald-400 tabular-nums min-w-[48px] text-center">
-                  {Math.round(dmLightboxZoom.scale * 100)}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => dmLightboxZoom.zoomIn()}
-                  disabled={dmLightboxZoom.scale >= 5}
-                  className="p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-40 transition-colors cursor-pointer"
-                  title="Zoom in"
-                  aria-label="Zoom in"
-                >
-                  <ZoomIn className="w-4 h-4" />
-                </button>
-                {dmLightboxZoom.scale > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => dmLightboxZoom.reset()}
-                    className="p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer border-l border-white/[0.08] ml-0.5"
-                    title="Reset zoom"
-                    aria-label="Reset zoom"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void triggerSafeRemoteFileDownload({
-                    url: activeLightboxImage.url,
-                    filename: `nexus-media-${Date.now()}.jpg`,
-                    mimeType: 'image/jpeg',
-                    triggerNotification,
-                  });
-                }}
-                className="p-2.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/[0.12] text-zinc-200 hover:text-white transition-colors cursor-pointer"
-                title="Save full resolution"
-                aria-label="Save full resolution"
-              >
-                <Download className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveLightboxImage(null)}
-                className="p-2.5 rounded-xl bg-zinc-900/90 hover:bg-rose-500/20 border border-white/[0.12] hover:border-rose-500/40 text-zinc-200 hover:text-rose-300 transition-colors cursor-pointer"
-                title="Close lightbox"
-                aria-label="Close lightbox"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Interactive Pinch-to-Zoom & Pan Stage */}
-          <div
-            className="flex-1 w-full h-full flex items-center justify-center overflow-hidden p-2 sm:p-6 relative"
-            onClick={(e) => e.stopPropagation()}
-            {...dmLightboxZoom.containerProps}
-          >
-            <img
-              src={activeLightboxImage.url}
-              alt={activeLightboxImage.caption || 'Full size media'}
-              style={dmLightboxZoom.imageStyle}
-              className="max-w-full max-h-[82vh] w-auto h-auto object-contain rounded-lg shadow-2xl select-none"
-              draggable={false}
-            />
-          </div>
-
-          {/* Optional Caption Footer */}
-          {activeLightboxImage.caption ? (
-            <div
-              className="w-full px-6 py-4 bg-gradient-to-t from-black/90 via-black/70 to-transparent text-center z-20"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <p className="text-sm text-zinc-100 max-w-2xl mx-auto leading-relaxed break-words">
-                {activeLightboxImage.caption}
-              </p>
-            </div>
-          ) : (
-            <div className="h-4 shrink-0" />
-          )}
-        </div>
-      )}
+      <InboxMediaLightboxModal
+        image={activeLightboxImage}
+        workspaceAccent={workspaceAccent}
+        zoom={dmLightboxZoom}
+        onClose={() => setActiveLightboxImage(null)}
+        onNotify={(msg) => {
+          storeShowToast(msg);
+          triggerNotification?.(msg);
+        }}
+      />
     </div>
   );
 };

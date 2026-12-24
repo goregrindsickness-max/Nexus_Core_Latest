@@ -20,11 +20,14 @@ import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { normalizeScopeId, readScopedStorageItem, scopedKey, writeScopedStorageItem } from '../../../utils/scopedStorage';
 
 import PromoterSettingsTab from './PromoterSettingsTab';
-import PromoterPortalView from "./PromoterPortalView";
+import PromoterOperationsEngine from './PromoterOperationsEngine';
 import PromoterInboxModal from './PromoterInboxModal';
 import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
 import PromoterTourPackagesView, { PromoterRoutingMode } from './PromoterTourPackagesView';
 import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
+import { useSessionStore } from '../../../store/useSessionStore';
+import { useShowsStore } from '../../../store/useShowsStore';
+import { useNotificationStore } from '../../../store/useNotificationStore';
 
 interface PromoterDashboardViewV2Props {
   userProfile: UserProfile;
@@ -151,6 +154,12 @@ export default function PromoterDashboardViewV2({
   const [pendingStreetTeamPrefill, setPendingStreetTeamPrefill] = useState<any | null>(null);
   const [showArchiveSyncVersion, setShowArchiveSyncVersion] = useState(0);
   const [promoterRoutingMode, setPromoterRoutingMode] = useState<PromoterRoutingMode>('single');
+  const showsRevision = useShowsStore((s) => s.showsRevision);
+  const storeShowToast = useNotificationStore((s) => s.showToast);
+
+  useEffect(() => {
+    setShowArchiveSyncVersion((v) => v + 1);
+  }, [showsRevision]);
 
   useEffect(() => {
     const handlePromoterNavEvent = (event: Event) => {
@@ -163,12 +172,9 @@ export default function PromoterDashboardViewV2({
         } catch (_) {}
       }
     };
-    const handleShowsSync = () => setShowArchiveSyncVersion((v) => v + 1);
     window.addEventListener('nexus_promoter_nav', handlePromoterNavEvent);
-    window.addEventListener('nexus_promoter_shows_changed', handleShowsSync);
     return () => {
       window.removeEventListener('nexus_promoter_nav', handlePromoterNavEvent);
-      window.removeEventListener('nexus_promoter_shows_changed', handleShowsSync);
     };
   }, []);
 
@@ -176,39 +182,31 @@ export default function PromoterDashboardViewV2({
     if (userProfile?.promoter_view_mode === 'full' || userProfile?.promoter_view_mode === 'simple') {
       return userProfile.promoter_view_mode;
     }
-    try {
-      const saved = localStorage.getItem('nexus_promoter_view_mode');
-      if (saved === 'full' || saved === 'simple') return saved;
-    } catch (_) {}
     return 'simple';
   });
 
   useEffect(() => {
     if (userProfile?.promoter_view_mode === 'full' || userProfile?.promoter_view_mode === 'simple') {
       setPromoterViewMode(userProfile.promoter_view_mode);
-      try {
-        localStorage.setItem('nexus_promoter_view_mode', userProfile.promoter_view_mode);
-      } catch (_) {}
     }
   }, [userProfile?.promoter_view_mode]);
 
   const handleTogglePromoterViewMode = async (nextMode: 'simple' | 'full') => {
     setPromoterViewMode(nextMode);
-    try {
-      localStorage.setItem('nexus_promoter_view_mode', nextMode);
-    } catch (_) {}
 
-    if (userProfile && setUserProfile) {
+    if (userProfile) {
       const updatedProfile: UserProfile = {
         ...userProfile,
         active_workspace: 'promoter',
         promoter_view_mode: nextMode,
       };
-      setUserProfile(updatedProfile);
-      try {
-        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
-      } catch (_) {}
+      useSessionStore.getState().patchUserProfile({
+        active_workspace: 'promoter',
+        promoter_view_mode: nextMode,
+      });
+      if (setUserProfile) {
+        setUserProfile(updatedProfile);
+      }
 
       if (userProfile.id && navigator.onLine) {
         try {
@@ -750,7 +748,7 @@ export default function PromoterDashboardViewV2({
   const allowedWorkspaces = userProfile.allowed_workspaces || [];
 
   // Safe notifications and logs
-  const safeTriggerNotification = propTriggerNotification || ((msg: string) => console.log('NOTIFICATION:', msg));
+  const safeTriggerNotification = propTriggerNotification || storeShowToast;
   const safeAddLog = propAddLog || ((msg: string) => console.log('LOG:', msg));
   const triggerNotification = safeTriggerNotification;
   const addLog = safeAddLog;
@@ -1189,7 +1187,7 @@ export default function PromoterDashboardViewV2({
         () => {
           invalidateSupabaseQueryCache('shows:');
           setShowArchiveSyncVersion((v) => v + 1);
-          window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+          useShowsStore.getState().invalidateShows('promoter');
         }
       )
       .on(
@@ -1202,7 +1200,7 @@ export default function PromoterDashboardViewV2({
         },
         () => {
           setShowArchiveSyncVersion((v) => v + 1);
-          window.dispatchEvent(new CustomEvent('nexus_promoter_shows_changed'));
+          useShowsStore.getState().invalidateShows('promoter');
         }
       );
 
@@ -1754,8 +1752,8 @@ export default function PromoterDashboardViewV2({
                   if (item.id === 'SOCIAL') {
                     if (setPortalActiveTab) {
                       setPortalActiveTab('social');
-                    } else if (typeof window !== 'undefined') {
-                      window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: 'social' }));
+                    } else {
+                      useSessionStore.getState().setActiveTab('social');
                     }
                     return;
                   }
@@ -2217,8 +2215,8 @@ export default function PromoterDashboardViewV2({
 
                   {/* Scoped ALL SHOWS & DRAFTS Registry */}
                   <div className="w-full animate-fade-in">
-                    <PromoterPortalView
-                      isolatedTab="routing"
+                    <PromoterOperationsEngine
+                      activeSection="shows"
                       userProfile={userProfile}
                       setUserProfile={setUserProfile}
                       onLogout={onLogout}
@@ -2229,7 +2227,6 @@ export default function PromoterDashboardViewV2({
                       onCreateOffer={onCreateOffer!}
                       onUpdateOffer={onUpdateOffer!}
                       shows={shows}
-                      showOnlyShowsDrafts={true}
                       promoterViewMode={promoterViewMode}
                       onNavigateParentTab={(t) => setActiveTab(t)}
                       onOpenWorkspaceEvent={(ev) => {
@@ -2398,8 +2395,8 @@ export default function PromoterDashboardViewV2({
                       {/* Calendar & Show Itineraries */}
                       {(!subTab || subTab === 'calendar') && (
                         <div className="w-full animate-fade-in">
-                          <PromoterPortalView
-                            isolatedTab="routing"
+                          <PromoterOperationsEngine
+                            activeSection="calendar"
                             userProfile={userProfile}
                             setUserProfile={setUserProfile}
                             onLogout={onLogout}
@@ -2410,7 +2407,6 @@ export default function PromoterDashboardViewV2({
                             onCreateOffer={onCreateOffer!}
                             onUpdateOffer={onUpdateOffer!}
                             shows={shows}
-                            showOnlyCalendar={true}
                             promoterViewMode={promoterViewMode}
                             onNavigateParentTab={(t) => setActiveTab(t)}
                             onOpenWorkspaceEvent={(ev) => {
@@ -2430,8 +2426,8 @@ export default function PromoterDashboardViewV2({
                       {/* All Shows & Drafts Registry Tab */}
                       {subTab === 'shows' && (
                         <div className="w-full animate-fade-in">
-                          <PromoterPortalView
-                            isolatedTab="routing"
+                          <PromoterOperationsEngine
+                            activeSection="shows"
                             userProfile={userProfile}
                             setUserProfile={setUserProfile}
                             onLogout={onLogout}
@@ -2442,7 +2438,6 @@ export default function PromoterDashboardViewV2({
                             onCreateOffer={onCreateOffer!}
                             onUpdateOffer={onUpdateOffer!}
                             shows={shows}
-                            showOnlyShowsDrafts={true}
                             promoterViewMode={promoterViewMode}
                             onNavigateParentTab={(t) => setActiveTab(t)}
                             onOpenWorkspaceEvent={(ev) => {
@@ -2462,8 +2457,8 @@ export default function PromoterDashboardViewV2({
                       {/* Regional Availability Radar */}
                       {subTab === 'regional' && (
                         <div className="w-full animate-fade-in">
-                          <PromoterPortalView
-                            isolatedTab="routing"
+                          <PromoterOperationsEngine
+                            activeSection="regional"
                             userProfile={userProfile}
                             setUserProfile={setUserProfile}
                             onLogout={onLogout}
@@ -2474,7 +2469,6 @@ export default function PromoterDashboardViewV2({
                             onCreateOffer={onCreateOffer!}
                             onUpdateOffer={onUpdateOffer!}
                             shows={shows}
-                            showOnlyRoutingAndAvailability={true}
                             promoterViewMode={promoterViewMode}
                             onNavigateParentTab={(t) => setActiveTab(t)}
                             onFormulateOfferPrefill={(prefill) => {
@@ -2495,8 +2489,8 @@ export default function PromoterDashboardViewV2({
           {/* PORTFOLIO TAB RENDERING (WITH DUPLICATED CLIENT REVIEWS) */}
           {activeTab === 'WORKSPACE' && (
             <div className="w-full h-full animate-fade-in">
-              <PromoterPortalView 
-                isolatedTab="workspace"
+              <PromoterOperationsEngine
+                activeSection="workspace"
                 userProfile={userProfile}
                 setUserProfile={setUserProfile}
                 onLogout={onLogout}
@@ -2518,8 +2512,8 @@ export default function PromoterDashboardViewV2({
           {/* BOOKINGS TAB RENDERING */}
           {activeTab === 'OFFERS' && (
             <div className="w-full h-full animate-fade-in">
-              <PromoterPortalView 
-                isolatedTab="offers"
+              <PromoterOperationsEngine
+                activeSection="offers"
                 userProfile={userProfile}
                 setUserProfile={setUserProfile}
                 onLogout={onLogout}
@@ -2560,8 +2554,8 @@ export default function PromoterDashboardViewV2({
           {/* TEAMS TAB RENDERING */}
           {activeTab === 'SALES' && (
             <div className="w-full h-full animate-fade-in">
-              <PromoterPortalView 
-                isolatedTab="sales"
+              <PromoterOperationsEngine
+                activeSection="sales"
                 userProfile={userProfile}
                 setUserProfile={setUserProfile}
                 onLogout={onLogout}

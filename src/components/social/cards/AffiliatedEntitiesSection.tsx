@@ -28,6 +28,7 @@ import {
 import { CreateEntityModal } from '../modals/CreateEntityModal';
 import { FestivalLineupEditorModal } from '../modals/FestivalLineupEditorModal';
 import { FestivalLineupCard } from './FestivalLineupCard';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 
 export interface AffiliatedEntitiesSectionProps {
   userProfile?: any;
@@ -58,6 +59,8 @@ export const AffiliatedEntitiesSection: React.FC<AffiliatedEntitiesSectionProps>
 
   // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [pendingDeleteEntity, setPendingDeleteEntity] = useState<NetworkEntity | null>(null);
+  const [isDeletingEntity, setIsDeletingEntity] = useState(false);
   const [editingEntity, setEditingEntity] = useState<NetworkEntity | null>(null);
   const [lineupModalEntity, setLineupModalEntity] = useState<NetworkEntity | null>(null);
   const [lineupModalEditionId, setLineupModalEditionId] = useState<string | undefined>(undefined);
@@ -408,12 +411,9 @@ export const AffiliatedEntitiesSection: React.FC<AffiliatedEntitiesSectionProps>
                         </button>
                         <button
                           type="button"
-                          onClick={async (e) => {
+                          onClick={(e) => {
                             e.stopPropagation();
-                            if (window.confirm(`Are you sure you want to delete public entity "${ent.display_name}"?`)) {
-                              await deleteNetworkEntity(ent.id);
-                              refreshEntities();
-                            }
+                            setPendingDeleteEntity(ent);
                           }}
                           className="p-1.5 rounded-lg bg-zinc-950 hover:bg-rose-950/60 border border-zinc-800 hover:border-rose-500/50 text-zinc-400 hover:text-rose-300 cursor-pointer"
                           title="Delete Public Entity"
@@ -505,6 +505,31 @@ export const AffiliatedEntitiesSection: React.FC<AffiliatedEntitiesSectionProps>
           refreshEntities();
         }}
         triggerNotification={triggerNotification}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteEntity)}
+        title="Delete Public Entity?"
+        description={
+          pendingDeleteEntity
+            ? `Are you sure you want to permanently delete "${pendingDeleteEntity.display_name}"?`
+            : ''
+        }
+        confirmLabel="Delete Entity"
+        tone="danger"
+        isBusy={isDeletingEntity}
+        onCancel={() => setPendingDeleteEntity(null)}
+        onConfirm={async () => {
+          if (!pendingDeleteEntity) return;
+          setIsDeletingEntity(true);
+          try {
+            await deleteNetworkEntity(pendingDeleteEntity.id);
+            refreshEntities();
+          } finally {
+            setIsDeletingEntity(false);
+            setPendingDeleteEntity(null);
+          }
+        }}
       />
     </div>
   );

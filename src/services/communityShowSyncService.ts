@@ -8,6 +8,7 @@ import {
 import { enqueueOfflineAction } from './offlineSyncService';
 import { uploadShowFlyerToStorage } from './storageService';
 import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import { useShowsStore } from '../store/useShowsStore';
 import { showsStore } from '../utils/indexedDB';
 import { isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
 
@@ -234,11 +235,7 @@ export async function syncCommunityShowToCloud(
     invalidateSupabaseQueryCache('shows:');
 
     markExtendedSyncState(showId, enrichedShow, false);
-    try {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
-      }
-    } catch (_) {}
+    useShowsStore.getState().invalidateShows('community');
     return {
       synced: true,
       error: null,

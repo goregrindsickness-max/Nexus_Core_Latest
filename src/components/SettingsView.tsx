@@ -63,22 +63,20 @@ import { getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert
 import { InteractiveCropperModal } from './InteractiveCropperModal';
 import RoutingBeaconForm from './portals/Promoter/RoutingBeaconForm';
 import { ReceiptByteBuilder, serializeSaleToReceiptBytes } from '../ReceiptByteBuilder';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 import DevSandboxFanDeck from './DevSandboxFanDeck';
 import StripeConnectPayoutSection from './StripeConnectPayoutSection';
 import CommunityBandCuratorModal from './social/modals/CommunityBandCuratorModal';
 import { pushManager } from '../lib/pushNotifications';
 import { normalizeCountryCode } from '../constants/location';
+import { formatCurrency, useLocalePreferences } from '../utils/localePreferences';
+import { useSessionStore } from '../store/useSessionStore';
+import { useShowsStore } from '../store/useShowsStore';
+import { useNotificationStore } from '../store/useNotificationStore';
 import {
-  SUPPORTED_CURRENCIES,
-  COMMON_TIMEZONES,
-  CurrencyCode,
-  DistanceUnit,
-  TimeFormat,
-  DateFormat,
-  LocalePreferences,
-  formatCurrency,
-  useLocalePreferences,
-} from '../utils/localePreferences';
+  SharedLocalePreferencesPanel,
+  SharedPayoutsBillingPanel,
+} from './settings';
 
 interface SettingsViewProps {
   userProfile: UserProfile;
@@ -156,18 +154,18 @@ export function computeSettingsSectionNumbers(options: {
 }
 
 export default function SettingsView({
-  userProfile,
-  setUserProfile,
+  userProfile: propUserProfile,
+  setUserProfile: _propSetUserProfile,
   onBack,
-  shows,
-  setShows,
+  shows: propShows,
+  setShows: propSetShows,
   inventory,
   setInventory,
   sales,
   setSales,
   venues,
   setVenues,
-  triggerNotification,
+  triggerNotification: _propTriggerNotification,
   addLog,
   activeBandName,
   logs,
@@ -188,7 +186,25 @@ export default function SettingsView({
   onlyShowSection,
   portalType = 'band'
 }: SettingsViewProps) {
-  
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+  const storeShows = useShowsStore((s) => s.workspaceShows);
+  const userProfile = (storeUserProfile || propUserProfile) as UserProfile;
+  const shows = propShows && propShows.length > 0 ? propShows : storeShows;
+  const setShows: React.Dispatch<React.SetStateAction<Show[]>> = (updater) => {
+    useShowsStore.getState().setWorkspaceShows(updater);
+    if (propSetShows) propSetShows(updater);
+  };
+  const setUserProfile = (updater: React.SetStateAction<UserProfile> | null) => {
+    if (updater === null) {
+      useSessionStore.getState().logout();
+      return;
+    }
+    useSessionStore.getState().patchUserProfile(updater as any);
+  };
+  const triggerNotification = (msg: string, type: 'info' | 'error' = 'info') => {
+    useNotificationStore.getState().showToast(msg, type);
+  };
+
   const user = { is_internal_admin: userProfile?.is_internal_admin || false };
 
   const isRosterOwner = useMemo(() => {
@@ -224,6 +240,8 @@ export default function SettingsView({
   const [isMigratingBase64, setIsMigratingBase64] = useState(false);
   const [base64MigrationProgress, setBase64MigrationProgress] = useState<Base64MigrationProgress | null>(null);
   const [showClaimsCuratorModal, setShowClaimsCuratorModal] = useState(false);
+  const [pendingDangerConfirm, setPendingDangerConfirm] = useState<'clear-test-data' | 'live-db-reset' | null>(null);
+  const [isRunningDangerConfirm, setIsRunningDangerConfirm] = useState(false);
   
   const sectionNumbers = useMemo(
     () => computeSettingsSectionNumbers({ hideSectionProcessors, hideSectionTools }),
@@ -1338,98 +1356,9 @@ export default function SettingsView({
     }, 5500);
   };
 
-  // Collapsible: Global & Tour Preferences (Persisted to localStorage + Supabase profiles/bands)
-  const { preferences: localePrefs, updatePreferences: updateLocalePreferences } = useLocalePreferences(activeBand, userProfile);
+  // Locale & Currency Preferences state (UI delegated to SharedLocalePreferencesPanel)
+  const { preferences: localePrefs } = useLocalePreferences(activeBand, userProfile);
   const [savingLocalePref, setSavingLocalePref] = useState(false);
-
-  const handleUpdateLocalePreference = async (patch: {
-    currency?: CurrencyCode;
-    distanceUnit?: DistanceUnit;
-    timeFormat?: TimeFormat;
-    dateFormat?: DateFormat;
-    timezone?: string;
-  }) => {
-    const next: LocalePreferences = {
-      currency: patch.currency || localePrefs.currency,
-      distanceUnit: patch.distanceUnit || localePrefs.distanceUnit,
-      timeFormat: patch.timeFormat || localePrefs.timeFormat,
-      dateFormat: patch.dateFormat || localePrefs.dateFormat,
-      timezone: patch.timezone || localePrefs.timezone,
-    };
-    updateLocalePreferences(patch);
-
-    // Update client state immediately
-    setUserProfile((prev) => ({
-      ...prev,
-      preferred_currency: next.currency,
-      distance_unit: next.distanceUnit,
-      time_format: next.timeFormat,
-      date_format: next.dateFormat,
-      timezone: next.timezone,
-    }));
-
-    if (activeBand?.id && setBands) {
-      setBands((prev) =>
-        prev.map((b) =>
-          b?.id === activeBand.id
-            ? {
-                ...b,
-                default_currency: next.currency,
-                distance_unit: next.distanceUnit,
-                time_format: next.timeFormat,
-                date_format: next.dateFormat,
-                timezone: next.timezone,
-              }
-            : b
-        )
-      );
-    }
-
-    // Persist to Supabase profiles & active band
-    const supabase = getSupabase();
-    if (supabase && userProfile?.id) {
-      setSavingLocalePref(true);
-      try {
-        await executeWithSchemaResilience(
-          async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
-          {
-            preferred_currency: next.currency,
-            distance_unit: next.distanceUnit,
-            time_format: next.timeFormat,
-            date_format: next.dateFormat,
-            timezone: next.timezone,
-          }
-        );
-
-        if (activeBand?.id) {
-          await executeWithSchemaResilience(
-            async (payload) => supabase.from('bands').update(payload).eq('id', activeBand.id),
-            {
-              default_currency: next.currency,
-              distance_unit: next.distanceUnit,
-              time_format: next.timeFormat,
-              date_format: next.dateFormat,
-              timezone: next.timezone,
-            }
-          );
-        }
-      } catch (err) {
-        console.warn('[SettingsView] Failed to persist locale preferences to Supabase:', err);
-      } finally {
-        setSavingLocalePref(false);
-      }
-    }
-
-    const changedParts: string[] = [];
-    if (patch.currency) changedParts.push(`Currency: ${patch.currency}`);
-    if (patch.distanceUnit) changedParts.push(`Distance: ${patch.distanceUnit.toUpperCase()}`);
-    if (patch.timeFormat) changedParts.push(`Clock: ${patch.timeFormat}`);
-    if (patch.dateFormat) changedParts.push(`Date: ${patch.dateFormat}`);
-    if (patch.timezone) changedParts.push(`Timezone: ${patch.timezone}`);
-    if (changedParts.length > 0) {
-      triggerNotification(`Locale updated — ${changedParts.join(' • ')}`);
-    }
-  };
 
   // Collapsible: Supabase Auth password update & reset states (never stored in localStorage)
   const [newPassword, setNewPassword] = useState('');
@@ -1666,21 +1595,27 @@ Powered by NEXUS CORE
   };
 
   const handleClearTestData = () => {
-    if (window.confirm("CRITICAL WARNING: This will immediately delete all local recorded sales, inventory objects, and dates schedules for this artist. Are you absolutely sure?")) {
-      setSales([]);
-      setShows(prev => prev.map(s => ({ ...s, revenue: 0 })));
-      // Reset some initial settings
-      triggerNotification("Wiped local tour data indices.");
-      addLog("Master clear data trigger committed by active administrator.");
-    }
+    setPendingDangerConfirm('clear-test-data');
   };
 
-  const handleLiveDatabaseReset = async () => {
+  const executeClearTestData = () => {
+    setSales([]);
+    setShows(prev => prev.map(s => ({ ...s, revenue: 0 })));
+    triggerNotification("Wiped local tour data indices.");
+    addLog("Master clear data trigger committed by active administrator.");
+  };
+
+  const handleLiveDatabaseReset = () => {
     if (!isClientAdmin(userProfile)) {
       triggerNotification('Restricted: Internal administrator privileges are required.');
       return;
     }
-    if (!window.confirm("🚨 ACTIVE ALPHA FULL PURGE WARNING:\n\nThis will completely delete all live shows, sales, notes, and inventory records from your active Supabase Postgres database tables AND clear your local state. This is perfect for wiping dry-run data before official release. Are you sure you want to initialize a cold clean?")) {
+    setPendingDangerConfirm('live-db-reset');
+  };
+
+  const executeLiveDatabaseReset = async () => {
+    if (!isClientAdmin(userProfile)) {
+      triggerNotification('Restricted: Internal administrator privileges are required.');
       return;
     }
     
@@ -1827,17 +1762,7 @@ Powered by NEXUS CORE
           );
         }
         
-        const nextProfile = {
-          ...userProfile,
-          ...profileUpdates
-        };
-
-        setUserProfile(nextProfile);
-        try {
-          safeSetLocalStorageItem('nexus_core_user_profile', nextProfile);
-          safeSetLocalStorageItem('nexus_user', nextProfile);
-        } catch (_) {}
-        
+        useSessionStore.getState().patchUserProfile(profileUpdates);
         triggerNotification(`${portalType.toUpperCase()} Workspace Deactivated.`);
         
         setTimeout(() => {
@@ -1991,19 +1916,9 @@ Powered by NEXUS CORE
           );
         }
 
-        const nextProfile = {
-          ...userProfile,
-          ...profileUpdates
-        };
-
-        setUserProfile(nextProfile);
-        try {
-          safeSetLocalStorageItem('nexus_core_user_profile', nextProfile);
-          safeSetLocalStorageItem('nexus_user', nextProfile);
-        } catch (_) {}
+        useSessionStore.getState().patchUserProfile(profileUpdates);
       } else {
-        localStorage.removeItem('nexus_core_user_profile');
-        setUserProfile(null);
+        useSessionStore.getState().logout();
       }
       
       triggerNotification(`✓ ${portalType.toUpperCase()} Workspace deleted and purged completely.`);
@@ -2238,28 +2153,12 @@ Powered by NEXUS CORE
                   const uploadRes = await uploadBase64ToStorage(croppedBase64, 'avatars', userProfileId, 'profile-avatar');
                   const publicUrl = uploadRes || croppedBase64;
                   setEditUserForm(prev => ({ ...prev, avatar_url: publicUrl }));
-                  setUserProfile(prev => ({
-                    ...prev,
+                  useSessionStore.getState().patchUserProfile({
                     avatar_url: publicUrl,
                     avatar: publicUrl,
                     profile_avatar: publicUrl,
                     personal_avatar_url: publicUrl,
-                  }));
-                  
-                  if (typeof window !== 'undefined') {
-                    try {
-                      localStorage.setItem('nexus_user_avatar', publicUrl);
-                      localStorage.setItem('nexus_avatar', publicUrl);
-                    } catch (_) {}
-                    window.dispatchEvent(new CustomEvent('nexus_avatar_updated', {
-                      detail: {
-                        avatarUrl: publicUrl,
-                        avatar_url: publicUrl,
-                        authorName: userProfile?.name || 'User',
-                        authorRole: 'industry_pro'
-                      }
-                    }));
-                  }
+                  } as any);
                   
                   syncProfileAndBandToSupabase(
                     userProfileId,
@@ -2439,12 +2338,10 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 className="overflow-hidden"
               >
                 <div className="p-5">
-                  <StripeConnectPayoutSection
+                  <SharedPayoutsBillingPanel
+                    workspace={portalType}
+                    role={portalType}
                     userProfile={userProfile}
-                    setUserProfile={setUserProfile}
-                    triggerNotification={triggerNotification}
-                    role="band"
-                    theme="purple"
                     clearanceLevel={userProfile.clearance_level || 5}
                   />
                 </div>
@@ -2717,97 +2614,13 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
                 exit={{ height: 0, opacity: 0 }}
                 className="overflow-hidden"
               >
-                <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Preferred Currency</label>
-                    <select
-                      value={localePrefs.currency}
-                      onChange={e => handleUpdateLocalePreference({ currency: e.target.value as CurrencyCode })}
-                      className="w-full bg-[#111319]/60 border border-zinc-850 text-white rounded-xl px-3.5 py-2.5 font-mono text-xs focus:outline-none focus:border-emerald-500"
-                    >
-                      {SUPPORTED_CURRENCIES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Global Timezone (IANA)</label>
-                    <select
-                      value={localePrefs.timezone}
-                      onChange={e => handleUpdateLocalePreference({ timezone: e.target.value })}
-                      className="w-full bg-[#111319]/60 border border-zinc-850 text-white rounded-xl px-3.5 py-2.5 font-mono text-xs focus:outline-none focus:border-emerald-500"
-                    >
-                      {!COMMON_TIMEZONES.some(tz => tz.value === localePrefs.timezone) && (
-                        <option value={localePrefs.timezone}>{localePrefs.timezone} (Detected)</option>
-                      )}
-                      {COMMON_TIMEZONES.map((tz) => (
-                        <option key={tz.value} value={tz.value}>{tz.label}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Distance Units</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(['mi', 'km'] as const).map((unit) => (
-                        <button
-                          key={unit}
-                          type="button"
-                          onClick={() => handleUpdateLocalePreference({ distanceUnit: unit })}
-                          className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
-                            localePrefs.distanceUnit === unit
-                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                              : 'bg-[#111319]/60 border-zinc-850 text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {unit === 'mi' ? 'Miles (mi)' : 'Kilometers (km)'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Time Display Format</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(['12h', '24h'] as const).map((fmt) => (
-                        <button
-                          key={fmt}
-                          type="button"
-                          onClick={() => handleUpdateLocalePreference({ timeFormat: fmt })}
-                          className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
-                            localePrefs.timeFormat === fmt
-                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                              : 'bg-[#111319]/60 border-zinc-850 text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {fmt === '12h' ? '12-Hour (7:30 PM)' : '24-Hour (19:30)'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 md:col-span-2">
-                    <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest">Date Display Format</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(['MM/DD/YYYY', 'DD/MM/YYYY'] as const).map((fmt) => (
-                        <button
-                          key={fmt}
-                          type="button"
-                          onClick={() => handleUpdateLocalePreference({ dateFormat: fmt })}
-                          className={`py-2.5 px-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
-                            localePrefs.dateFormat === fmt
-                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                              : 'bg-[#111319]/60 border-zinc-850 text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {fmt === 'MM/DD/YYYY' ? 'MM/DD/YYYY (US · 12/18/2026)' : 'DD/MM/YYYY (Intl · 18/12/2026)'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                <SharedLocalePreferencesPanel
+                  workspace={portalType}
+                  userProfile={userProfile}
+                  activeBand={activeBand}
+                  setBands={setBands}
+                  onSavingChange={setSavingLocalePref}
+                />
               </motion.div>
             )}
           </AnimatePresence>
@@ -3718,6 +3531,40 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
           triggerNotification={triggerNotification}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={pendingDangerConfirm !== null}
+        title={
+          pendingDangerConfirm === 'live-db-reset'
+            ? 'Active Alpha Full Database Purge'
+            : 'Clear Local Tour Data?'
+        }
+        description={
+          pendingDangerConfirm === 'live-db-reset'
+            ? 'This will permanently delete all live shows, sales, notes, and inventory records from your active Supabase Postgres database tables AND clear your local state. Are you sure you want to initialize a cold clean?'
+            : 'This will immediately clear all local recorded sales and reset show revenue indices for this artist. Are you absolutely sure?'
+        }
+        confirmLabel={
+          pendingDangerConfirm === 'live-db-reset' ? 'Execute Full Purge' : 'Wipe Local Data'
+        }
+        tone="danger"
+        isBusy={isRunningDangerConfirm}
+        onCancel={() => setPendingDangerConfirm(null)}
+        onConfirm={async () => {
+          const action = pendingDangerConfirm;
+          setIsRunningDangerConfirm(true);
+          try {
+            if (action === 'clear-test-data') {
+              executeClearTestData();
+            } else if (action === 'live-db-reset') {
+              await executeLiveDatabaseReset();
+            }
+          } finally {
+            setIsRunningDangerConfirm(false);
+            setPendingDangerConfirm(null);
+          }
+        }}
+      />
 
     </div>
   );

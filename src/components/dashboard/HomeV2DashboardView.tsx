@@ -6,7 +6,6 @@ import React, { Suspense } from "react";
 import { useBandState } from "../../hooks/useBandState";
 import { useInventoryState } from "../../hooks/useInventoryState";
 import { useOffersManagement } from "../../hooks/useOffersManagement";
-import { LegacyMetricsCarousel } from "./LegacyMetricsCarousel";
 import { Calendar, ShoppingCart, Tag, TrendingUp, Globe, Sparkles, ChevronUp, ChevronDown, Lock, Mic, Compass, Clock, ShieldCheck } from "lucide-react";
 import { getSupabase } from "../../supabase";
 import CloudSyncBadge from "../CloudSyncBadge";
@@ -721,7 +720,6 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
     m2,
     totalInventoryValue,
     metrics,
-    renderLegacyMetricsCarousel,
     reactions,
     i,
     hr,
@@ -1326,7 +1324,6 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   setSelectedSaleReceipt={props.setSelectedSaleReceipt}
   setIsGlobalHoverPaused={setIsGlobalHoverPaused}
   renderCashDrawerLedgerSection={renderCashDrawerLedgerSection}
-  renderLegacyMetricsCarousel={renderLegacyMetricsCarousel}
   renderRecentSalesFeed={renderRecentSalesFeed}
   sales={filteredSales || sales}
   setSales={setSales}

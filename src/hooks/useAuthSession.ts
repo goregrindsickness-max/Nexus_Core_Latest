@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getSupabase, normalizeLoadedProfile, syncPromoterProfileToSupabase, generateUUID } from '../supabase';
+import { useSessionStore } from '../store/useSessionStore';
 import { profileStore } from '../utils/indexedDB';
 import { safeSetLocalStorageItem } from '../lib/storageManager';
 import { cacheProfileMetadata, cacheProfileImage } from '../services/profileImageCacheService';
@@ -83,112 +84,10 @@ export function useAuthSession(options: UseAuthSessionOptions) {
     setActiveBandId,
   } = options;
 
-  const [userProfile, setUserProfile] = useState<any>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_user_profile');
-      if (saved && saved !== 'null') {
-        const rawParsed = JSON.parse(saved);
-        if (isLegacyAdminOrDummyProfile(rawParsed)) {
-          localStorage.removeItem('nexus_core_user_profile');
-          profileStore.removeItem('nexus_core_user_profile').catch(() => {});
-          return null;
-        }
-        const parsed = normalizeLoadedProfile(rawParsed);
-        const isMiguel =
-          parsed?.id === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
-          parsed?.email?.toLowerCase() === 'goregrindsickness@gmail.com' ||
-          (parsed?.name || '').toLowerCase().includes('miguel') ||
-          (parsed?.full_name || '').toLowerCase().includes('miguel') ||
-          (parsed?.console_handle || '').toLowerCase().includes('bdmceo') ||
-          (parsed?.username || '').toLowerCase().includes('bdmceo');
-
-        if (isMiguel) {
-          parsed.name = 'Miguel Goregrinder Medina';
-          parsed.full_name = 'Miguel Goregrinder Medina';
-          parsed.console_handle = '@bdmCEO';
-          parsed.username = 'bdmCEO';
-          parsed.band_id = 'cbddb810-259b-4230-9968-3d402dfdb872';
-          parsed.band_name = 'Virulent Excision';
-          parsed.bandName = 'Virulent Excision';
-          parsed.sub_tier = 'touring_pro_plus';
-          parsed.subscription_tier = 'touring_pro_plus';
-          parsed.subscription_status = 'active';
-          parsed.unrestricted_access = true;
-
-          const cleanSavedBio = localStorage.getItem('nexus_user_bio');
-          const authenticPersonalBio =
-            'Chicago born artist, musician, promoter and entrepreneur with 25 years of history in the extreme metal underground. Probably best known for the Chicago/Texas Domination Fest that ran from 2014-2024. I am also the vocalist of Virulent Excision. Currently my latest ambition has been the creation of this very platform. I wanted to create the sickest all-in-one system for bands, labels, promoters and creators to link up free of algorithms of corporate junk and ads found on the platforms. Enjoy!';
-          const authenticPromoterBio =
-            'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. I have a lengthy history in the underground extreme metal scene with several festivals under my name most notably the Chicago/ Texas Domination Fest that ran from 2014-2024. The next evolution is set to move to another new market more details on that in the near future.';
-
-          const isOverwrittenWithPromoterBio =
-            parsed.bio &&
-            (parsed.bio.toLowerCase().includes('booking management for underground') ||
-              parsed.bio === parsed.promoter_metadata?.bio);
-
-          if (!parsed.bio || isOverwrittenWithPromoterBio) {
-            parsed.bio =
-              cleanSavedBio && !cleanSavedBio.toLowerCase().includes('booking management')
-                ? cleanSavedBio
-                : authenticPersonalBio;
-          }
-
-          if (!parsed.promoter_metadata) parsed.promoter_metadata = {};
-          if (
-            !parsed.promoter_metadata.bio ||
-            parsed.promoter_metadata.bio.toLowerCase().includes('booking management for underground')
-          ) {
-            parsed.promoter_metadata.bio =
-              localStorage.getItem('nexus_promoter_bio') || authenticPromoterBio;
-          }
-
-          const savedPromoterCover = localStorage.getItem('nexus_promoter_cover');
-          const defaultMiguelPromoterBanner =
-            'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635';
-          const effectivePromoterBanner =
-            savedPromoterCover ||
-            parsed.promoter_cover_image ||
-            parsed.promoter_metadata?.banner_url ||
-            parsed.promoter_metadata?.cover_url ||
-            defaultMiguelPromoterBanner;
-          parsed.promoter_cover_image = effectivePromoterBanner;
-          parsed.promoter_metadata.banner_url = effectivePromoterBanner;
-          parsed.promoter_metadata.cover_url = effectivePromoterBanner;
-
-          const veLogo =
-            'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396';
-          if (
-            parsed.avatar_url === veLogo ||
-            !parsed.avatar_url ||
-            parsed.avatar_url.includes('Nexus%20Icon%20Circuits')
-          ) {
-            const customPersonalAvatar = localStorage.getItem('nexus_user_avatar');
-            parsed.avatar_url =
-              customPersonalAvatar && customPersonalAvatar !== veLogo
-                ? customPersonalAvatar
-                : MIGUEL_DEFAULT_AVATAR;
-          }
-          parsed.avatar = parsed.avatar_url;
-          parsed.profile_avatar = parsed.avatar_url;
-        }
-        return parsed;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [isLoggedOut, setIsLoggedOut] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_user_profile');
-      if (!saved || saved === 'null') return true;
-      const parsed = JSON.parse(saved);
-      return isLegacyAdminOrDummyProfile(parsed);
-    } catch {
-      return true;
-    }
-  });
+  const userProfile = useSessionStore((s) => s.userProfile) as any;
+  const setUserProfile = useSessionStore((s) => s.patchUserProfile) as React.Dispatch<React.SetStateAction<any>>;
+  const isLoggedOut = useSessionStore((s) => s.isLoggedOut);
+  const setIsLoggedOut = useSessionStore((s) => s.setIsLoggedOut);
 
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     try {
@@ -204,23 +103,13 @@ export function useAuthSession(options: UseAuthSessionOptions) {
   const [loginInitialTab, setLoginInitialTab] = useState<'login' | 'signup'>('login');
   const [isUpgradeMode, setIsUpgradeMode] = useState<boolean>(false);
 
-  // Persist userProfile to IndexedDB and safe localStorage on updates
-  useEffect(() => {
-    if (userProfile && !isLegacyAdminOrDummyProfile(userProfile)) {
-      profileStore.setItem('nexus_core_user_profile', userProfile);
-      safeSetLocalStorageItem('nexus_core_user_profile', userProfile);
-    } else {
-      profileStore.removeItem('nexus_core_user_profile');
-      localStorage.removeItem('nexus_core_user_profile');
-    }
-  }, [userProfile]);
-
   // Proactively hydrate userProfile from Supabase on startup / online transition ONLY when logged in
   useEffect(() => {
     const supabase = getSupabase();
     if (!supabase || !navigator.onLine || isLoggedOut || !userProfile) return;
 
     let isSubscribed = true;
+    const captureEpoch = useSessionStore.getState().sessionEpoch;
 
     const syncProfileFromSupabase = async () => {
       try {
@@ -301,24 +190,27 @@ export function useAuthSession(options: UseAuthSessionOptions) {
             };
           }
 
-          setUserProfile((prev: any) => {
-            if (!prev) return normalized;
-            const localPref = loadWorkspacePreference(prev?.id || normalized?.id);
-            const effectiveWorkspace = resolveAuthoritativeWorkspace({
-              localPreference: localPref,
-              currentWorkspace: prev.active_workspace,
-              remoteWorkspace: normalized.active_workspace,
-              accountType: normalized.account_type || prev.account_type,
-            });
-            const preservedPersonalAvatar = resolvePreservedPersonalAvatarForHydration(prev, normalized);
-            const isFounderAccount =
-              String(normalized?.id || prev?.id || '') === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
-              String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'goregrindsickness@gmail.com' ||
-              String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'm3dina99@gmail.com' ||
-              String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'miguel@thenexuscoreapp.com';
+          const latestSession = useSessionStore.getState();
+          if (latestSession.isLoggedOut || latestSession.sessionEpoch !== captureEpoch) return;
+          const prev = latestSession.userProfile;
+          const localPref = loadWorkspacePreference(prev?.id || normalized?.id);
+          const effectiveWorkspace = resolveAuthoritativeWorkspace({
+            localPreference: localPref,
+            currentWorkspace: prev?.active_workspace,
+            remoteWorkspace: normalized.active_workspace,
+            accountType: normalized.account_type || prev?.account_type,
+          });
+          const preservedPersonalAvatar = prev
+            ? resolvePreservedPersonalAvatarForHydration(prev, normalized)
+            : null;
+          const isFounderAccount =
+            String(normalized?.id || prev?.id || '') === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' ||
+            String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'goregrindsickness@gmail.com' ||
+            String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'm3dina99@gmail.com' ||
+            String(normalized?.email || prev?.email || '').trim().toLowerCase() === 'miguel@thenexuscoreapp.com';
 
-            const merged = {
-              ...prev,
+          const didMerge = useSessionStore.getState().mergeRemoteProfile(
+            {
               ...normalized,
               ...(isFounderAccount
                 ? {
@@ -336,12 +228,12 @@ export function useAuthSession(options: UseAuthSessionOptions) {
                     personal_avatar_url: preservedPersonalAvatar,
                   }
                 : {}),
-              birthday_month: normalized.birthday_month ?? prev.birthday_month ?? null,
-              birthday_day: normalized.birthday_day ?? prev.birthday_day ?? null,
+              birthday_month: normalized.birthday_month ?? prev?.birthday_month ?? null,
+              birthday_day: normalized.birthday_day ?? prev?.birthday_day ?? null,
               show_birthday_shoutout:
                 typeof normalized?.show_birthday_shoutout === 'boolean'
                   ? normalized.show_birthday_shoutout
-                  : (prev.show_birthday_shoutout ?? true),
+                  : (prev?.show_birthday_shoutout ?? true),
               active_workspace: effectiveWorkspace,
               account_type:
                 effectiveWorkspace === 'fan_only'
@@ -351,30 +243,35 @@ export function useAuthSession(options: UseAuthSessionOptions) {
                       normalized.account_type === 'creative' ||
                       normalized.account_type === 'band')
                     ? 'industry_pro'
-                    : (normalized.account_type || prev.account_type || 'industry_pro'),
-              promoter_id: normalized.promoter_id ?? prev.promoter_id,
-              promoter_name: normalized.promoter_name ?? prev.promoter_name,
-              promoter_agency: normalized.promoter_agency ?? prev.promoter_agency,
-              promoter_brand: normalized.promoter_brand ?? prev.promoter_brand,
-              promoter_logo: normalized.promoter_logo ?? prev.promoter_logo,
-              promoter_cover_image: normalized.promoter_cover_image ?? prev.promoter_cover_image,
-              promoter_bio: normalized.promoter_bio ?? prev.promoter_bio,
+                    : (normalized.account_type || prev?.account_type || 'industry_pro'),
+              promoter_id: normalized.promoter_id ?? prev?.promoter_id,
+              promoter_name: normalized.promoter_name ?? prev?.promoter_name,
+              promoter_agency: normalized.promoter_agency ?? prev?.promoter_agency,
+              promoter_brand: normalized.promoter_brand ?? prev?.promoter_brand,
+              promoter_logo: normalized.promoter_logo ?? prev?.promoter_logo,
+              promoter_cover_image: normalized.promoter_cover_image ?? prev?.promoter_cover_image,
+              promoter_bio: normalized.promoter_bio ?? prev?.promoter_bio,
               promoter_metadata:
                 normalized.promoter_metadata !== undefined
                   ? {
-                      ...(prev.promoter_metadata || {}),
+                      ...(prev?.promoter_metadata || {}),
                       ...(normalized.promoter_metadata || {}),
                     }
-                  : prev.promoter_metadata,
-            };
+                  : prev?.promoter_metadata,
+            },
+            'supabase_profile',
+            captureEpoch
+          );
+
+          const merged = useSessionStore.getState().userProfile;
+          if (didMerge && merged) {
             try {
-              profileStore.setItem('nexus_core_user_profile', merged);
-              safeSetLocalStorageItem('nexus_core_user_profile', merged);
               if (merged.id) {
                 cacheProfileMetadata(merged.id, merged).catch(() => {});
               }
-              if (merged.console_handle || merged.username) {
-                cacheProfileMetadata(merged.console_handle || merged.username, merged).catch(() => {});
+              const mergedHandle = merged.console_handle || (merged as any).username;
+              if (mergedHandle) {
+                cacheProfileMetadata(mergedHandle, merged).catch(() => {});
               }
               if (merged.avatar_url && isCleanPersonalAvatarCandidate(merged.avatar_url, merged)) {
                 localStorage.setItem('nexus_user_avatar', merged.avatar_url);
@@ -411,8 +308,7 @@ export function useAuthSession(options: UseAuthSessionOptions) {
                 );
               }
             } catch (_) {}
-            return merged;
-          });
+          }
         }
       } catch (err) {
         console.warn('[useAuthSession] Proactive Supabase profile hydration notice:', err);
@@ -636,10 +532,11 @@ export function useAuthSession(options: UseAuthSessionOptions) {
           customProfile.band_name = customBand.name;
         }
 
-        setUserProfile(customProfile);
-        try {
-          localStorage.setItem('nexus_core_user_profile', JSON.stringify(customProfile));
-        } catch (_) {}
+        useSessionStore.getState().loginSession(customProfile, {
+          bandId: selectBandId || customBand?.id || customProfile?.band_id,
+          tab: 'social',
+          planSlug: savedPlan || undefined,
+        });
       }
 
       if (customBand && setBands) {
@@ -667,9 +564,6 @@ export function useAuthSession(options: UseAuthSessionOptions) {
       const targetBandId = selectBandId || customBand?.id || customProfile?.band_id;
       if (targetBandId && setActiveBandId) {
         setActiveBandId(targetBandId);
-        try {
-          localStorage.setItem('nexus_active_band_id', targetBandId);
-        } catch (_) {}
       }
 
       setActiveTab?.('social');
