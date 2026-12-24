@@ -61,6 +61,8 @@ export interface UpcomingShowsCarouselProps {
   onToggleFollow?: (profile: any) => void;
   onSelectProfile?: (profile: any) => void;
   triggerNotification?: (msg: string) => void;
+  showsLoadError?: string | null;
+  onRetryShows?: () => void;
 }
 
 export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
@@ -72,6 +74,8 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
   onOpenShowCreator,
   portalRole = 'band',
   userProfile,
+  showsLoadError = null,
+  onRetryShows,
 }) => {
   const activeWorkspace = (
     portalRole && !['industry_pro', ''].includes(portalRole.toLowerCase())
@@ -361,6 +365,24 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
             </button>
           )}
         </div>
+
+        {showsLoadError && (
+          <div className="mx-4 mb-2 px-3 py-2 rounded-lg bg-rose-950/50 border border-rose-500/40 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-rose-200">
+            <span className="min-w-0 truncate">Could not load upcoming shows: {showsLoadError}</span>
+            {onRetryShows && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRetryShows();
+                }}
+                className="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/50 text-rose-100 text-[10px] font-bold uppercase cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
 
         {isLiveTonightOpen && (
           <>

@@ -20,7 +20,7 @@ const PERSISTED_DIRECTORY_PREFIXES = [
 ];
 
 export const SHOW_LIST_COLUMNS =
-  'id, creator_id, created_by, promoter_id, promoter_email, band_id, source_offer_id, name, show_name, festival_name, show_date, date, status, hold_tier, hold_agent_band, hold_expires_at, visibility, announce_at, announced_post_id, is_published, publication_status, show_type, event_scope, headliner, venue, venue_name, venue_address, city, state_province, country, promoter_contact, doors_time, set_time, price, ticket_price, presale_price, day_of_show_price, age_restriction, capacity, venue_capacity, expected_attendance, currency, flyer_url, ticket_url, external_ticket_url, lineup, support_lineup, ticket_tiers, notes, additional_notes, is_community_flyer, is_community_submitted, tour_group_slug, venue_id, genre_bucket, ticketing_enabled, ticket_capacity, tickets_sold, created_at';
+  'id, creator_id, created_by, promoter_id, promoter_email, band_id, source_offer_id, show_name, festival_name, show_date, date, status, hold_tier, hold_agent_band, hold_expires_at, visibility, announce_at, announced_post_id, is_published, publication_status, show_type, event_scope, headliner, venue, venue_name, venue_address, city, state_province, country, promoter_contact, doors_time, set_time, price, ticket_price, presale_price, day_of_show_price, age_restriction, capacity, venue_capacity, expected_attendance, currency, flyer_url, ticket_url, external_ticket_url, lineup, support_lineup, ticket_tiers, notes, additional_notes, is_community_flyer, is_community_submitted, tour_group_slug, venue_id, genre_bucket, ticketing_enabled, ticket_capacity, tickets_sold, created_at';
 
 export const RELEASE_LIST_CORE_COLUMNS =
   'id, band_id, label_id, title, catalog_id, type, release_date, label, genre, cover_image, cover_url, cover_color, tracks, formats, digital, audio_vault_path, status, created_by, created_at, updated_at';
@@ -418,11 +418,18 @@ export async function hasAuthenticatedSupabaseSession(client: any): Promise<bool
   return inFlightSessionCheck;
 }
 
+let lastShowsLoadError: string | null = null;
+
+export function getLastShowsLoadError(): string | null {
+  return lastShowsLoadError;
+}
+
 export async function fetchCachedShowsList(
   client: any,
   options: { limit?: number; ascending?: boolean } = {}
 ): Promise<any[]> {
   if (!client) {
+    lastShowsLoadError = 'Supabase client unavailable.';
     console.warn('[fetchCachedShowsList] Supabase client unavailable; returning empty shows list.');
     return [];
   }
@@ -476,10 +483,17 @@ export async function fetchCachedShowsList(
       }
 
       if (error || !Array.isArray(data)) {
+        const msg =
+          error?.message ||
+          error?.hint ||
+          error?.code ||
+          'Failed to load shows from Supabase.';
+        lastShowsLoadError = String(msg);
         console.error('[fetchCachedShowsList] Failed to load shows from Supabase:', error);
         querySucceeded = false;
         return [];
       }
+      lastShowsLoadError = null;
       querySucceeded = true;
       return data;
     },

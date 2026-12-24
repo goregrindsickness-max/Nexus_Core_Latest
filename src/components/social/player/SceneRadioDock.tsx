@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Play,
@@ -54,11 +54,22 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
   onVolumeChange,
   onToggleMute,
 }) => {
-  const thumb =
-    currentTrack?.thumbnailUrl ||
-    (currentTrack?.videoId
-      ? `https://i.ytimg.com/vi/${currentTrack.videoId}/hqdefault.jpg`
-      : null);
+  const rawThumb = currentTrack?.thumbnailUrl || '';
+  const thumbMatchesTrack =
+    !rawThumb ||
+    !currentTrack?.videoId ||
+    (!rawThumb.includes('ytimg.com/vi/') && !rawThumb.includes('img.youtube.com/vi/')) ||
+    rawThumb.includes(`/vi/${currentTrack.videoId}/`);
+  const thumb = currentTrack?.videoId
+    ? (rawThumb && thumbMatchesTrack
+        ? rawThumb
+        : `https://i.ytimg.com/vi/${currentTrack.videoId}/hqdefault.jpg`)
+    : null;
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [currentTrack?.videoId, thumb]);
 
   const trackTitle = hasTracks
     ? currentTrack?.title || 'Loading track...'
@@ -78,7 +89,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: 20, opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className={`fixed ${verticalClearance} left-3 sm:left-5 z-[9995] max-w-[240px] sm:max-w-[290px] rounded-full bg-[#090a0f]/95 backdrop-blur-xl border border-pink-500/35 shadow-[0_8px_28px_rgba(0,0,0,0.85)] flex items-center gap-1.5 pl-1.5 pr-2 py-1`}
+        className={`fixed ${verticalClearance} left-3 sm:left-5 z-[9995] max-w-[240px] sm:max-w-[290px] rounded-full bg-[#090a0f]/95 backdrop-blur-xl border ${theme.border} shadow-[0_8px_28px_rgba(0,0,0,0.85)] flex items-center gap-1.5 pl-1.5 pr-2 py-1`}
       >
         {/* Inline Play / Pause */}
         <button
@@ -117,7 +128,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
               {stationName}
             </p>
           </div>
-          <ChevronUp className="w-4 h-4 text-zinc-400 group-hover:text-pink-300 shrink-0 transition-colors" />
+          <ChevronUp className={`w-4 h-4 text-zinc-400 ${theme.hoverText} shrink-0 transition-colors`} />
         </button>
       </motion.div>
     );
@@ -141,7 +152,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
         isSocialPortal
           ? 'bottom-0 pb-[env(safe-area-inset-bottom)]'
           : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
-      } left-0 right-0 z-[9990] w-full bg-[#090a0f]/95 backdrop-blur-xl border-t border-pink-500/20 shadow-[0_-6px_28px_rgba(0,0,0,0.85)] transition-all duration-200 ${
+      } left-0 right-0 z-[9990] w-full bg-[#090a0f]/95 backdrop-blur-xl border-t ${theme.border} shadow-[0_-6px_28px_rgba(0,0,0,0.85)] transition-all duration-200 ${
         traysHiddenOnMobile
           ? 'pointer-events-none opacity-0 translate-y-16'
           : 'opacity-100 translate-y-0'
@@ -164,16 +175,18 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
           aria-label="Open Scene Radio player and queue"
           className="flex-1 min-w-0 flex items-center gap-2.5 text-left py-1.5 cursor-pointer group"
         >
-          <div className="w-10 h-10 rounded-lg bg-zinc-900 border border-zinc-800 group-hover:border-pink-500/40 flex items-center justify-center shrink-0 overflow-hidden transition-colors">
-            {thumb ? (
+          <div className={`w-10 h-10 rounded-lg bg-zinc-900 border border-zinc-800 ${theme.hoverBorder} flex items-center justify-center shrink-0 overflow-hidden transition-colors`}>
+            {thumb && !thumbFailed ? (
               <img
+                key={currentTrack?.videoId || thumb}
                 referrerPolicy="no-referrer"
                 src={thumb}
                 alt={currentTrack?.title || 'Track artwork'}
+                onError={() => setThumbFailed(true)}
                 className="w-full h-full object-cover"
               />
             ) : (
-              <Disc className="w-4 h-4 text-pink-400" />
+              <Disc className={`w-4 h-4 ${theme.text}`} />
             )}
           </div>
 
@@ -184,7 +197,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
                   isPlaying ? theme.dotBg : 'bg-zinc-600'
                 }`}
               />
-              <span className="text-[11px] font-medium text-pink-400 truncate">
+              <span className={`text-[11px] font-medium ${theme.text} truncate`}>
                 {stationName}
                 {duration > 0 && (
                   <span className="hidden sm:inline text-zinc-500 font-mono tabular-nums ml-1.5">
@@ -210,7 +223,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
             {radioVolume > 0 ? (
               <Volume2 className="w-4 h-4" />
             ) : (
-              <VolumeX className="w-4 h-4 text-pink-400" />
+              <VolumeX className={`w-4 h-4 ${theme.text}`} />
             )}
           </button>
           <input

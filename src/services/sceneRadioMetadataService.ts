@@ -73,14 +73,44 @@ export function parseArtistAndTitle(rawTitle: string, defaultAuthor: string = 'S
   return { title, author };
 }
 
+function isPlaceholderTitle(title?: string | null): boolean {
+  const t = String(title || '').trim();
+  if (!t) return true;
+  if (/^track\s+\d+$/i.test(t) || t.startsWith('Track ')) return true;
+  const lower = t.toLowerCase();
+  return lower === 'unknown track' || lower === 'loading track...' || lower === 'scene track';
+}
+
+export function getCanonicalYoutubeThumb(videoId?: string | null): string {
+  const id = String(videoId || '').trim();
+  return id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '';
+}
+
+export function isMatchingYoutubeThumb(thumbUrl?: string | null, videoId?: string | null): boolean {
+  const url = String(thumbUrl || '').trim();
+  const id = String(videoId || '').trim();
+  if (!url) return false;
+  if (!id) return true;
+  // If it's a YouTube thumbnail URL, make sure it actually references this video's ID
+  if (url.includes('ytimg.com/vi/') || url.includes('img.youtube.com/vi/')) {
+    return url.includes(`/vi/${id}/`);
+  }
+  return true;
+}
+
 // Direct client-side oEmbed fetch (works in Android WebView & APK)
 export async function fetchDirectVideoOEmbed(videoId: string): Promise<RadioTrackMeta | null> {
   if (!videoId) return null;
 
   // Check memory cache first
   const cached = MEMORY_CACHE.get(videoId);
-  if (cached && cached.title && !cached.title.startsWith('Track ') && cached.author !== 'Unknown Artist') {
-    return cached;
+  if (cached && !isPlaceholderTitle(cached.title) && cached.author !== 'Unknown Artist') {
+    return {
+      ...cached,
+      thumbnailUrl: isMatchingYoutubeThumb(cached.thumbnailUrl, videoId)
+        ? cached.thumbnailUrl
+        : getCanonicalYoutubeThumb(videoId),
+    };
   }
 
   // 1. Try server proxy route /api/oembed (avoids browser 401/403/CORS network errors)
@@ -88,13 +118,16 @@ export async function fetchDirectVideoOEmbed(videoId: string): Promise<RadioTrac
     const res = await authFetch(`/api/oembed?videoId=${encodeURIComponent(videoId)}`);
     if (res.ok) {
       const data = await res.json();
-      if (data && data.title && !data.title.startsWith('Track ') && data.title !== 'Scene Track') {
+      if (data && !isPlaceholderTitle(data.title)) {
         const { title, author } = parseArtistAndTitle(data.title, data.author || 'Scene Artist');
+        const rawThumb = data.thumbnailUrl;
         const track: RadioTrackMeta = {
           videoId,
           title: title || data.title,
           author: author || data.author || 'Scene Artist',
-          thumbnailUrl: data.thumbnailUrl || `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
+          thumbnailUrl: isMatchingYoutubeThumb(rawThumb, videoId)
+            ? rawThumb
+            : getCanonicalYoutubeThumb(videoId),
         };
         MEMORY_CACHE.set(videoId, track);
         return track;
@@ -119,7 +152,9 @@ export async function fetchDirectVideoOEmbed(videoId: string): Promise<RadioTrac
           videoId,
           title: title || data.title,
           author: author || data.author_name || 'Scene Artist',
-          thumbnailUrl: data.thumbnail_url || `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
+          thumbnailUrl: isMatchingYoutubeThumb(data.thumbnail_url, videoId)
+            ? data.thumbnail_url
+            : getCanonicalYoutubeThumb(videoId),
         };
         MEMORY_CACHE.set(videoId, track);
         return track;
@@ -127,12 +162,7 @@ export async function fetchDirectVideoOEmbed(videoId: string): Promise<RadioTrac
     }
   } catch (_) {}
 
-  return {
-    videoId,
-    title: 'Scene Track',
-    author: 'Scene Artist',
-    thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
-  };
+  return null;
 }
 
 // Fetch entire playlist tracks using multi-tier fallback
@@ -152,17 +182,25 @@ export async function getPlaylistTracksResilient(playlistId: string): Promise<Ra
     // ignore
   }
 
-  if (localList.length >= Math.max(expectedMinCount, 10) && localList.some(t => t.title && !t.title.startsWith('Track '))) {
+  const hasPlaceholders = localList.some(t => isPlaceholderTitle(t?.title));
+  if (localList.length >= Math.max(expectedMinCount, 10) && !hasPlaceholders) {
     localList.forEach(t => {
       if (t.videoId) MEMORY_CACHE.set(t.videoId, t);
     });
     return localList;
   }
 
+  // Seed memory cache with any already-resolved entries from local cache
+  localList.forEach(t => {
+    if (t.videoId && !isPlaceholderTitle(t.title)) {
+      MEMORY_CACHE.set(t.videoId, t);
+    }
+  });
+
   // Tier 2: Try local backend route /api/playlist/:playlistId (if running on web preview / Cloud Run)
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2500); // 2.5s timeout so APK does not hang
+    const timeout = setTimeout(() => controller.abort(), 3500);
 
     const response = await authFetch(`/api/playlist/${playlistId}`, { signal: controller.signal });
     clearTimeout(timeout);
@@ -175,18 +213,42 @@ export async function getPlaylistTracksResilient(playlistId: string): Promise<Ra
         ? json.videos
         : [];
       if (rawTracks.length >= Math.max(expectedMinCount, 1)) {
-        const serverTracks: RadioTrackMeta[] = rawTracks;
+        const mergedById = new Map<string, RadioTrackMeta>();
+        for (const t of localList) {
+          if (t?.videoId) mergedById.set(t.videoId, t);
+        }
+        const serverTracks: RadioTrackMeta[] = rawTracks.map((st: RadioTrackMeta) => {
+          const prev = mergedById.get(st.videoId);
+          const useServerTitle = !isPlaceholderTitle(st.title);
+          const title = useServerTitle ? st.title : (prev?.title || st.title);
+          const author = (useServerTitle && st.author && st.author !== 'Unknown Artist')
+            ? st.author
+            : (prev?.author && prev.author !== 'Unknown Artist' ? prev.author : st.author || 'Scene Artist');
+          const thumbCandidate = st.thumbnailUrl || prev?.thumbnailUrl;
+          return {
+            ...st,
+            title,
+            author,
+            thumbnailUrl: isMatchingYoutubeThumb(thumbCandidate, st.videoId)
+              ? (thumbCandidate as string)
+              : getCanonicalYoutubeThumb(st.videoId),
+          };
+        });
         try {
           localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + playlistId, JSON.stringify(serverTracks));
         } catch {}
         serverTracks.forEach(t => {
-          if (t.videoId) MEMORY_CACHE.set(t.videoId, t);
+          if (t.videoId && !isPlaceholderTitle(t.title)) MEMORY_CACHE.set(t.videoId, t);
         });
         return serverTracks;
       }
     }
   } catch {
-    // On APK, /api/playlist/... fails immediately, perfectly fine
+    // On APK when backend is unreachable, fall through to local cache or seed catalog
+  }
+
+  if (localList.length >= Math.max(expectedMinCount, 10)) {
+    return localList;
   }
 
   // Tier 3: Fallback to seed catalog
@@ -206,50 +268,82 @@ export async function enrichTrackBatchDirect(
   playlistId: string,
   videoIds: string[],
   currentTracks: RadioTrackMeta[],
-  onUpdate?: (updated: RadioTrackMeta[]) => void
+  onUpdate?: (updated: RadioTrackMeta[]) => void,
+  options?: { priorityVideoId?: string; shouldAbort?: () => boolean }
 ): Promise<RadioTrackMeta[]> {
   if (!videoIds || videoIds.length === 0) return currentTracks;
 
   // Build a map of existing tracks
   const trackMap = new Map<string, RadioTrackMeta>();
   currentTracks.forEach(t => {
-    if (t.videoId) trackMap.set(t.videoId, t);
+    if (t.videoId) {
+      trackMap.set(t.videoId, {
+        ...t,
+        thumbnailUrl: isMatchingYoutubeThumb(t.thumbnailUrl, t.videoId)
+          ? t.thumbnailUrl
+          : getCanonicalYoutubeThumb(t.videoId),
+      });
+    }
   });
 
-  // Check which video IDs need enrichment
+  // Check which video IDs need enrichment (no hard 36-track cap!)
   const missingIds: string[] = [];
   videoIds.forEach((id, index) => {
     const existing = trackMap.get(id);
     const cached = MEMORY_CACHE.get(id);
 
-    if (cached && cached.title && !cached.title.startsWith('Track ') && cached.author !== 'Unknown Artist') {
-      trackMap.set(id, cached);
-    } else if (!existing || !existing.title || existing.title.startsWith('Track ') || existing.author === 'Unknown Artist') {
+    if (cached && !isPlaceholderTitle(cached.title) && cached.author !== 'Unknown Artist') {
+      trackMap.set(id, {
+        ...cached,
+        thumbnailUrl: isMatchingYoutubeThumb(cached.thumbnailUrl, id)
+          ? cached.thumbnailUrl
+          : getCanonicalYoutubeThumb(id),
+      });
+    } else if (!existing || isPlaceholderTitle(existing.title) || existing.author === 'Unknown Artist') {
       missingIds.push(id);
       if (!existing) {
         trackMap.set(id, {
           videoId: id,
           title: `Track ${index + 1}`,
           author: 'Unknown Artist',
-          thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`
+          thumbnailUrl: getCanonicalYoutubeThumb(id),
         });
       }
     }
   });
 
-  // If there are missing IDs, resolve them in batches using client-side oEmbed
+  // Move priorityVideoId (currently playing track, e.g. Track 57) to the very front
+  const priorityId = options?.priorityVideoId;
+  if (priorityId) {
+    const pIdx = missingIds.indexOf(priorityId);
+    if (pIdx > 0) {
+      missingIds.splice(pIdx, 1);
+      missingIds.unshift(priorityId);
+    }
+  }
+
+  const buildOrderedList = () =>
+    videoIds.map((id, idx) =>
+      trackMap.get(id) || {
+        videoId: id,
+        title: `Track ${idx + 1}`,
+        author: 'Unknown Artist',
+        thumbnailUrl: getCanonicalYoutubeThumb(id),
+      }
+    );
+
+  // Resolve ALL missing IDs in parallel chunks of 6 so tracks > 36 are never stuck as "Track 57"
   if (missingIds.length > 0) {
     const batchSize = 6;
-    const processIds = missingIds.slice(0, 36); // Enrich top tracks in queue
-
-    // Run in parallel chunks of 4
-    for (let i = 0; i < processIds.length; i += batchSize) {
-      const chunk = processIds.slice(i, i + batchSize);
+    for (let i = 0; i < missingIds.length; i += batchSize) {
+      if (options?.shouldAbort?.()) break;
+      const chunk = missingIds.slice(i, i + batchSize);
       const results = await Promise.allSettled(chunk.map(id => fetchDirectVideoOEmbed(id)));
+      if (options?.shouldAbort?.()) break;
 
       let anyUpdated = false;
-      results.forEach((res, idx) => {
-        if (res.status === 'fulfilled' && res.value) {
+      results.forEach((res) => {
+        if (res.status === 'fulfilled' && res.value && !isPlaceholderTitle(res.value.title)) {
           const track = res.value;
           trackMap.set(track.videoId, track);
           MEMORY_CACHE.set(track.videoId, track);
@@ -257,17 +351,9 @@ export async function enrichTrackBatchDirect(
         }
       });
 
-      if (anyUpdated && onUpdate) {
-        // Re-construct array in original playlist order
-        const currentList = videoIds.map((id, idx) => trackMap.get(id) || {
-          videoId: id,
-          title: `Track ${idx + 1}`,
-          author: 'Unknown Artist',
-          thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`
-        });
+      if (anyUpdated && onUpdate && !options?.shouldAbort?.()) {
+        const currentList = buildOrderedList();
         onUpdate(currentList);
-
-        // Save progress to localStorage
         try {
           localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + playlistId, JSON.stringify(currentList));
         } catch {}
@@ -275,17 +361,12 @@ export async function enrichTrackBatchDirect(
     }
   }
 
-  // Final list in order of videoIds
-  const finalList = videoIds.map((id, idx) => trackMap.get(id) || {
-    videoId: id,
-    title: `Track ${idx + 1}`,
-    author: 'Unknown Artist',
-    thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`
-  });
-
-  try {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + playlistId, JSON.stringify(finalList));
-  } catch {}
+  const finalList = buildOrderedList();
+  if (!options?.shouldAbort?.()) {
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + playlistId, JSON.stringify(finalList));
+    } catch {}
+  }
 
   return finalList;
 }

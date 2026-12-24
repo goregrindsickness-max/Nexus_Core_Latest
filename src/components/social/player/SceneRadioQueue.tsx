@@ -50,7 +50,7 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filter queue by song or artist..."
             aria-label="Filter queue by song or artist"
-            className="w-full h-9 pl-8 pr-8 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-pink-500/60 transition-colors"
+            className={`w-full h-9 pl-8 pr-8 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none ${theme.focusBorder} transition-colors`}
           />
           {searchQuery && (
             <button
@@ -90,7 +90,7 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
                 onClick={() => onSelectTrack(video)}
                 className={`w-full min-h-[52px] flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer border ${
                   isCurrent
-                    ? 'bg-pink-500/12 border-pink-500/35 text-white'
+                    ? `${theme.subtleBg} text-white`
                     : 'bg-transparent hover:bg-zinc-900/80 border-transparent text-zinc-300'
                 }`}
               >

@@ -41,7 +41,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { getSupabase } from '../../../supabase';
-import { fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
+import { fetchCachedShowsList, getLastShowsLoadError, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { showsStore } from '../../../utils/indexedDB';
 import { ExtremeMetalDiscoveryFeed } from '../../boxoffice/ExtremeMetalDiscoveryFeed';
 import { NativeTicketsWallet } from '../../boxoffice/NativeTicketsWallet';
@@ -460,6 +460,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [ticketOnly, setTicketOnly] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [showsLoadError, setShowsLoadError] = useState<string | null>(null);
   const [localImportedShows, setLocalImportedShows] = useState<any[]>([]);
 
   // Calculate active filter count (excluding search query)
@@ -661,22 +662,37 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
   }, [onEditShow, onOpenShowCreator, triggerNotification]);
 
   // Function to aggregate all shows directly from the database, indexedDB and props into the directory
-  const handleImportShowsFromTable = useCallback(async () => {
+  const handleImportShowsFromTable = useCallback(async (forceRefresh = false) => {
     setIsImporting(true);
+    setShowsLoadError(null);
+    let remoteError: string | null = null;
     try {
       const allExtractedShows: any[] = [];
 
       // 1. Fetch directly from Supabase shows table via shared 60s cached query
       try {
         const client = getSupabase();
-        if (client) {
+        if (!client) {
+          remoteError = 'Supabase client unavailable.';
+          console.error('[EventsDirectoryModal] Supabase client unavailable when loading shows.');
+        } else {
+          if (forceRefresh) {
+            invalidateSupabaseQueryCache('shows:');
+          }
+          // public.shows is anon-readable; never block initial load behind auth session refresh
           const dbShows = await fetchCachedShowsList(client, { limit: 500, ascending: true });
+          const lastErr = getLastShowsLoadError();
+          if (lastErr) {
+            remoteError = lastErr;
+            console.error('[EventsDirectoryModal] Supabase shows query returned error:', lastErr);
+          }
           if (Array.isArray(dbShows) && dbShows.length > 0) {
             allExtractedShows.push(...dbShows);
           }
         }
-      } catch (err) {
-        console.warn('Direct Supabase fetch for shows table had an issue:', err);
+      } catch (err: any) {
+        remoteError = err?.message || 'Unable to load shows from cloud.';
+        console.error('[EventsDirectoryModal] Direct Supabase fetch for shows table failed:', err);
       }
 
       // 2. Fetch from IndexedDB showsStore if available
@@ -753,8 +769,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
       setLocalImportedShows(dedupedShows);
 
-      // If parent onImportShowsFromTable callback is provided, invoke it
-      if (onImportShowsFromTable) {
+      // Only trigger parent re-fetch on explicit manual retry to prevent duplicate mount fetches
+      if (forceRefresh && onImportShowsFromTable) {
         await onImportShowsFromTable();
       }
 
@@ -771,19 +787,47 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           return [...currentList, ...toAdd];
         });
       }
-    } catch (err) {
-      console.error('Error aggregating shows table:', err);
+      if (remoteError) {
+        setShowsLoadError(remoteError);
+      }
+    } catch (err: any) {
+      console.error('[EventsDirectoryModal] Error aggregating shows table:', err);
+      setShowsLoadError(err?.message || 'Unable to load community shows.');
     } finally {
       setIsImporting(false);
     }
   }, [shows, setLiveEvents, onImportShowsFromTable]);
 
-  // Auto-run show table import when modal opens if we don't have shows yet
+  // Auto-run show table import when modal opens, and re-sync when a user signs in or shows change
   useEffect(() => {
-    if (isOpen) {
-      handleImportShowsFromTable();
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    handleImportShowsFromTable();
+
+    let lastUserId: string | null = null;
+    const client = getSupabase();
+    const authSub = client?.auth?.onAuthStateChange?.((event, session) => {
+      if (event === 'SIGNED_IN') {
+        const nextUserId = session?.user?.id || null;
+        if (nextUserId && nextUserId !== lastUserId) {
+          lastUserId = nextUserId;
+          handleImportShowsFromTable(true);
+        }
+      }
+    });
+    const onShowsUpdated = () => {
+      handleImportShowsFromTable(true);
+    };
+    window.addEventListener('COMMUNITY_SHOWS_UPDATED', onShowsUpdated);
+    window.addEventListener('nexus_shows_updated', onShowsUpdated);
+    window.addEventListener('nexus_promoter_shows_changed', onShowsUpdated);
+
+    return () => {
+      authSub?.data?.subscription?.unsubscribe?.();
+      window.removeEventListener('COMMUNITY_SHOWS_UPDATED', onShowsUpdated);
+      window.removeEventListener('nexus_shows_updated', onShowsUpdated);
+      window.removeEventListener('nexus_promoter_shows_changed', onShowsUpdated);
+    };
+  }, [isOpen, handleImportShowsFromTable]);
 
   // Normalize incoming events combining database/props events, shows table items, and curated events
   const normalizedEvents = useMemo(() => {
@@ -2018,6 +2062,26 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* EXPLICIT LOAD ERROR BANNER */}
+            {showsLoadError && (
+              <div className="mx-3 mt-2 mb-1 px-3 py-2 rounded-xl bg-rose-950/50 border border-rose-500/40 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-rose-200 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span className="truncate">
+                    Could not load live community shows: {showsLoadError}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isImporting}
+                  onClick={() => handleImportShowsFromTable(true)}
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/50 text-rose-100 text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {isImporting ? 'Retrying...' : 'Retry'}
+                </button>
+              </div>
+            )}
 
             {/* MAIN CONTENT AREA: BOX OFFICE DISCOVERY, RESALE, SHARE & EARN, SINGLE SHOWS, TOURS, OR ARCHIVES */}
             <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col md:flex-row relative">

@@ -155,11 +155,22 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
     };
   }, [menuOpen]);
 
-  const thumb =
-    currentTrack?.thumbnailUrl ||
-    (currentTrack?.videoId
-      ? `https://i.ytimg.com/vi/${currentTrack.videoId}/hqdefault.jpg`
-      : null);
+  const rawThumb = currentTrack?.thumbnailUrl || '';
+  const thumbMatchesTrack =
+    !rawThumb ||
+    !currentTrack?.videoId ||
+    (!rawThumb.includes('ytimg.com/vi/') && !rawThumb.includes('img.youtube.com/vi/')) ||
+    rawThumb.includes(`/vi/${currentTrack.videoId}/`);
+  const thumb = currentTrack?.videoId
+    ? (rawThumb && thumbMatchesTrack
+        ? rawThumb
+        : `https://i.ytimg.com/vi/${currentTrack.videoId}/hqdefault.jpg`)
+    : null;
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [currentTrack?.videoId, thumb]);
 
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
@@ -185,7 +196,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
         transition={{ type: 'spring', damping: 32, stiffness: 360 }}
-        className="fixed inset-x-0 bottom-0 z-[9998] mx-auto w-full max-w-3xl max-h-[78dvh] rounded-t-3xl bg-[#090a0f] border-t border-x border-pink-500/25 shadow-[0_-16px_60px_rgba(0,0,0,0.92)] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]"
+        className={`fixed inset-x-0 bottom-0 z-[9998] mx-auto w-full max-w-3xl max-h-[78dvh] rounded-t-3xl bg-[#090a0f] border-t border-x ${theme.border} shadow-[0_-16px_60px_rgba(0,0,0,0.92)] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]`}
       >
         {/* Drag affordance + compact sheet header */}
         <div className="px-3 sm:px-4 pt-2.5 pb-2 border-b border-zinc-800/80 shrink-0">
@@ -195,10 +206,9 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 transition-colors ${
-                  isPlaying
-                    ? `${theme.dotBg} shadow-[0_0_8px_rgba(16,185,129,0.75)]`
-                    : 'bg-zinc-600'
+                  isPlaying ? theme.dotBg : 'bg-zinc-600'
                 }`}
+                style={isPlaying ? { boxShadow: `0 0 8px ${theme.dotGlowHex}` } : undefined}
               />
               <span className="hidden sm:inline text-xs font-semibold text-zinc-100 whitespace-nowrap">
                 Scene Radio
@@ -206,7 +216,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
               <span aria-hidden="true" className="hidden sm:inline text-zinc-600">
                 ·
               </span>
-              <span className="text-xs font-semibold sm:font-medium text-pink-400 truncate">
+              <span className={`text-xs font-semibold sm:font-medium ${theme.text} truncate`}>
                 {stationName}
               </span>
             </div>
@@ -219,11 +229,11 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                 aria-pressed={showVideo}
                 className={`h-9 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   showVideo
-                    ? 'bg-pink-500/15 border-pink-500/45 text-pink-200'
+                    ? theme.activeBadge
                     : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
                 }`}
               >
-                <Video className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+                <Video className={`w-3.5 h-3.5 ${theme.text} shrink-0`} />
                 <span>{showVideo ? 'Hide' : 'Clip'}</span>
               </button>
 
@@ -233,9 +243,9 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                 onClick={onTuckToMiniPill}
                 aria-label="Tuck Scene Radio to Mini-Pill"
                 title="Tuck to Mini-Pill"
-                className="h-9 px-2.5 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-pink-500/40 hover:text-white text-zinc-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className={`h-9 px-2.5 rounded-xl border border-zinc-800 bg-zinc-900 ${theme.hoverBorder} hover:text-white text-zinc-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0`}
               >
-                <Minimize2 className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+                <Minimize2 className={`w-3.5 h-3.5 ${theme.text} shrink-0`} />
                 <span className="sm:hidden">Tuck</span>
                 <span className="hidden sm:inline">Mini-Pill</span>
               </button>
@@ -267,7 +277,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                       }}
                       className="w-full min-h-[40px] px-3 py-2 rounded-xl text-left text-xs font-medium text-zinc-200 hover:bg-zinc-800/80 disabled:opacity-40 flex items-center gap-2.5 cursor-pointer"
                     >
-                      <Share2 className="w-4 h-4 text-pink-400 shrink-0" />
+                      <Share2 className={`w-4 h-4 ${theme.text} shrink-0`} />
                       <span>Share to Feed</span>
                     </button>
 
@@ -280,7 +290,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                         onClick={() => setMenuOpen(false)}
                         className="w-full min-h-[40px] px-3 py-2 rounded-xl text-left text-xs font-medium text-zinc-200 hover:bg-zinc-800/80 flex items-center gap-2.5 cursor-pointer"
                       >
-                        <ExternalLink className="w-4 h-4 text-pink-400 shrink-0" />
+                        <ExternalLink className={`w-4 h-4 ${theme.text} shrink-0`} />
                         <span>Open on YouTube</span>
                       </a>
                     )}
@@ -334,7 +344,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
           <div className="px-4 pt-3 shrink-0">
             <div
               ref={videoSlotRef}
-              className="w-full h-[180px] sm:h-[220px] rounded-2xl bg-black border border-pink-500/30 overflow-hidden"
+              className={`w-full h-[180px] sm:h-[220px] rounded-2xl bg-black border ${theme.border} overflow-hidden`}
             />
           </div>
         )}
@@ -353,7 +363,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                 onClick={() => onSelectGenre(genreKey)}
                 className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors border cursor-pointer ${
                   isActive
-                    ? 'bg-gradient-to-r from-pink-500 to-fuchsia-500 border-pink-400/50 text-white'
+                    ? `${theme.primaryBg} ${theme.border}`
                     : 'bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-zinc-100 hover:border-zinc-700'
                 }`}
               >
@@ -368,15 +378,17 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
           {/* Active track info + inline Artist Profile / Follow / Share */}
           <div className="flex items-start gap-3">
             <div className="w-12 h-12 rounded-xl bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
-              {thumb ? (
+              {thumb && !thumbFailed ? (
                 <img
+                  key={currentTrack?.videoId || thumb}
                   referrerPolicy="no-referrer"
                   src={thumb}
                   alt={currentTrack?.title || 'Track artwork'}
+                  onError={() => setThumbFailed(true)}
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <Disc className="w-5 h-5 text-pink-400" />
+                <Disc className={`w-5 h-5 ${theme.text}`} />
               )}
             </div>
 
@@ -396,7 +408,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                       onClick={onOpenMatchedProfile}
                       className="h-8 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] font-medium text-zinc-200 flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
-                      <User className="w-3 h-3 text-pink-400 shrink-0" />
+                      <User className={`w-3 h-3 ${theme.text} shrink-0`} />
                       <span className="truncate max-w-[130px]">{matchedBandProfile.name}</span>
                     </button>
 
@@ -406,7 +418,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                       className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
                         isFollowingMatched
                           ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                          : 'bg-pink-500/15 hover:bg-pink-500/25 border-pink-500/40 text-pink-200'
+                          : `${theme.softBg} ${theme.softBorder}`
                       }`}
                     >
                       {isFollowingMatched ? (
@@ -416,7 +428,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                         </>
                       ) : (
                         <>
-                          <UserPlus className="w-3 h-3 text-pink-300 shrink-0" />
+                          <UserPlus className={`w-3 h-3 ${theme.textBright} shrink-0`} />
                           <span>Follow</span>
                         </>
                       )}
@@ -435,9 +447,9 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                   disabled={!currentTrack}
                   onClick={onShareTrack}
                   aria-label="Share current track to feed"
-                  className="h-8 px-2.5 rounded-lg bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/40 text-[11px] font-medium text-pink-200 disabled:opacity-40 flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium ${theme.softBg} ${theme.softBorder} disabled:opacity-40 flex items-center gap-1.5 cursor-pointer transition-colors`}
                 >
-                  <Share2 className="w-3 h-3 text-pink-300 shrink-0" />
+                  <Share2 className={`w-3 h-3 ${theme.textBright} shrink-0`} />
                   <span>Share</span>
                 </button>
               </div>
@@ -456,7 +468,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                   href={youtubeWatchUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-2.5 py-1.5 rounded-lg bg-pink-500 hover:bg-pink-400 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0"
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 shrink-0 ${theme.solidButton}`}
                 >
                   <span>YouTube</span>
                   <ExternalLink className="w-3 h-3" />
@@ -478,15 +490,15 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                   onTouchStart={onSeekStart}
                   onTouchEnd={onSeekEnd}
                   onChange={onSeek}
-                  className="w-full h-2 bg-zinc-800 rounded-full appearance-none cursor-pointer focus:outline-none accent-pink-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-pink-500 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(236,72,153,0.75)] [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:active:scale-110 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-pink-500 [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(236,72,153,0.75)]"
+                  className={`w-full h-2 bg-zinc-800 rounded-full appearance-none cursor-pointer focus:outline-none ${theme.sliderThumb} [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:active:scale-110 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white`}
                   style={{
                     accentColor: theme.accentHex,
-                    background: `linear-gradient(to right, #ec4899 0%, #d946ef ${progressPct}%, #27272a ${progressPct}%, #27272a 100%)`,
+                    background: `linear-gradient(to right, ${theme.accentHex} 0%, ${theme.accentSecondaryHex} ${progressPct}%, #27272a ${progressPct}%, #27272a 100%)`,
                   }}
                 />
               </div>
               <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-400">
-                <span className="text-pink-300">{formatRadioTime(currentTime)}</span>
+                <span className={theme.textBright}>{formatRadioTime(currentTime)}</span>
                 <span>{formatRadioTime(duration)}</span>
               </div>
             </div>
@@ -502,7 +514,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                 aria-pressed={isShuffle}
                 className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
                   isShuffle
-                    ? 'bg-pink-500/15 text-pink-300 border border-pink-500/35'
+                    ? `border ${theme.activeBadge}`
                     : 'text-zinc-400 hover:text-white hover:bg-zinc-900 border border-transparent'
                 }`}
               >
@@ -555,7 +567,7 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                 {radioVolume > 0 ? (
                   <Volume2 className="w-4 h-4" />
                 ) : (
-                  <VolumeX className="w-4 h-4 text-pink-400" />
+                  <VolumeX className={`w-4 h-4 ${theme.text}`} />
                 )}
               </button>
               <input
@@ -565,10 +577,10 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
                 value={radioVolume}
                 onChange={onVolumeChange}
                 aria-label="Volume"
-                className="w-24 h-1.5 bg-zinc-800 rounded-full appearance-none cursor-pointer focus:outline-none accent-pink-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-pink-500 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-pink-500 [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white"
+                className={`w-24 h-1.5 bg-zinc-800 rounded-full appearance-none cursor-pointer focus:outline-none ${theme.sliderThumb} [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white`}
                 style={{
                   accentColor: theme.accentHex,
-                  background: `linear-gradient(to right, #ec4899 0%, #d946ef ${radioVolume}%, #27272a ${radioVolume}%, #27272a 100%)`,
+                  background: `linear-gradient(to right, ${theme.accentHex} 0%, ${theme.accentSecondaryHex} ${radioVolume}%, #27272a ${radioVolume}%, #27272a 100%)`,
                 }}
               />
             </div>

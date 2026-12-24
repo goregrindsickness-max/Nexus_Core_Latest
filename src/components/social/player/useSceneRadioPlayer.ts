@@ -12,8 +12,11 @@ import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
 import {
   getPlaylistTracksResilient,
   enrichTrackBatchDirect,
+  fetchDirectVideoOEmbed,
   persistSingleTrackMeta,
   resolveNativeAudioStreamUrl,
+  getCanonicalYoutubeThumb,
+  isMatchingYoutubeThumb,
 } from '../../../services/sceneRadioMetadataService';
 import {
   initGlobalMediaInterceptors,
@@ -83,6 +86,15 @@ export interface RoleAccentTheme {
   playIcon: string;
   dotBg: string;
   accentHex: string;
+  accentSecondaryHex: string;
+  dotGlowHex: string;
+  softBg: string;
+  softBorder: string;
+  hoverBorder: string;
+  hoverText: string;
+  focusBorder: string;
+  solidButton: string;
+  sliderThumb: string;
 }
 
 export const SCENE_RADIO_TRAYS_EVENT = 'nexus_trays_hidden_changed';
@@ -269,31 +281,216 @@ export const extractTrackSongTitle = (track: any): string => {
   return cleanedTitle;
 };
 
+const WORKSPACE_RADIO_THEMES: Record<string, RoleAccentTheme> = {
+  band: {
+    name: 'band-neon',
+    primaryBg:
+      'bg-gradient-to-r from-[#39ff14] to-emerald-400 hover:from-[#5cff3d] hover:to-emerald-300 text-black font-semibold shadow-md shadow-emerald-950/50',
+    activeBadge: 'bg-[#39ff14]/15 text-[#7aff61] border-[#39ff14]/45',
+    subtleBg: 'bg-[#39ff14]/12 border-[#39ff14]/35 text-[#7aff61]',
+    text: 'text-[#39ff14]',
+    textBright: 'text-emerald-300',
+    border: 'border-[#39ff14]/30',
+    ring: 'ring-[#39ff14]/50',
+    glow: 'shadow-[0_8px_32px_rgba(57,255,20,0.2)]',
+    progressFromTo: 'from-[#39ff14] via-emerald-400 to-teal-300',
+    playButton:
+      'bg-gradient-to-r from-[#39ff14] to-emerald-400 hover:from-[#5cff3d] hover:to-emerald-300 text-black shadow-lg shadow-emerald-950/60',
+    playIcon: 'fill-black text-black',
+    dotBg: 'bg-[#39ff14]',
+    accentHex: '#39ff14',
+    accentSecondaryHex: '#10b981',
+    dotGlowHex: 'rgba(57,255,20,0.75)',
+    softBg: 'bg-[#39ff14]/12 hover:bg-[#39ff14]/22 text-[#7aff61]',
+    softBorder: 'border-[#39ff14]/40',
+    hoverBorder: 'group-hover:border-[#39ff14]/45 hover:border-[#39ff14]/45',
+    hoverText: 'group-hover:text-[#7aff61]',
+    focusBorder: 'focus:border-[#39ff14]/60',
+    solidButton: 'bg-[#39ff14] hover:bg-[#5cff3d] text-black',
+    sliderThumb:
+      'accent-[#39ff14] [&::-webkit-slider-thumb]:bg-[#39ff14] [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(57,255,20,0.75)] [&::-moz-range-thumb]:bg-[#39ff14] [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(57,255,20,0.75)]',
+  },
+  promoter: {
+    name: 'promoter-gold',
+    primaryBg:
+      'bg-gradient-to-r from-yellow-400 to-amber-500 hover:from-yellow-300 hover:to-amber-400 text-black font-semibold shadow-md shadow-amber-950/50',
+    activeBadge: 'bg-yellow-400/15 text-yellow-200 border-yellow-400/45',
+    subtleBg: 'bg-yellow-400/12 border-yellow-400/35 text-yellow-200',
+    text: 'text-yellow-400',
+    textBright: 'text-amber-200',
+    border: 'border-yellow-400/30',
+    ring: 'ring-yellow-400/50',
+    glow: 'shadow-[0_8px_32px_rgba(250,204,21,0.2)]',
+    progressFromTo: 'from-yellow-400 via-amber-400 to-yellow-300',
+    playButton:
+      'bg-gradient-to-r from-yellow-400 to-amber-500 hover:from-yellow-300 hover:to-amber-400 text-black shadow-lg shadow-amber-950/60',
+    playIcon: 'fill-black text-black',
+    dotBg: 'bg-yellow-400',
+    accentHex: '#facc15',
+    accentSecondaryHex: '#f59e0b',
+    dotGlowHex: 'rgba(250,204,21,0.75)',
+    softBg: 'bg-yellow-400/12 hover:bg-yellow-400/22 text-yellow-200',
+    softBorder: 'border-yellow-400/40',
+    hoverBorder: 'group-hover:border-yellow-400/45 hover:border-yellow-400/45',
+    hoverText: 'group-hover:text-yellow-300',
+    focusBorder: 'focus:border-yellow-400/60',
+    solidButton: 'bg-yellow-400 hover:bg-yellow-300 text-black',
+    sliderThumb:
+      'accent-yellow-400 [&::-webkit-slider-thumb]:bg-yellow-400 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(250,204,21,0.75)] [&::-moz-range-thumb]:bg-yellow-400 [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(250,204,21,0.75)]',
+  },
+  label: {
+    name: 'label-orange',
+    primaryBg:
+      'bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-black font-semibold shadow-md shadow-orange-950/50',
+    activeBadge: 'bg-orange-500/15 text-orange-200 border-orange-500/45',
+    subtleBg: 'bg-orange-500/12 border-orange-500/35 text-orange-200',
+    text: 'text-orange-400',
+    textBright: 'text-amber-300',
+    border: 'border-orange-500/30',
+    ring: 'ring-orange-500/50',
+    glow: 'shadow-[0_8px_32px_rgba(249,115,22,0.2)]',
+    progressFromTo: 'from-orange-500 via-amber-500 to-orange-400',
+    playButton:
+      'bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-black shadow-lg shadow-orange-950/60',
+    playIcon: 'fill-black text-black',
+    dotBg: 'bg-orange-500',
+    accentHex: '#f97316',
+    accentSecondaryHex: '#f59e0b',
+    dotGlowHex: 'rgba(249,115,22,0.75)',
+    softBg: 'bg-orange-500/12 hover:bg-orange-500/22 text-orange-200',
+    softBorder: 'border-orange-500/40',
+    hoverBorder: 'group-hover:border-orange-500/45 hover:border-orange-500/45',
+    hoverText: 'group-hover:text-orange-300',
+    focusBorder: 'focus:border-orange-500/60',
+    solidButton: 'bg-orange-500 hover:bg-orange-400 text-black',
+    sliderThumb:
+      'accent-orange-500 [&::-webkit-slider-thumb]:bg-orange-500 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(249,115,22,0.75)] [&::-moz-range-thumb]:bg-orange-500 [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(249,115,22,0.75)]',
+  },
+  creative: {
+    name: 'creative-pink',
+    primaryBg:
+      'bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white font-semibold shadow-md shadow-pink-950/50',
+    activeBadge: 'bg-pink-500/15 text-pink-200 border-pink-500/45',
+    subtleBg: 'bg-pink-500/12 border-pink-500/35 text-pink-200',
+    text: 'text-pink-400',
+    textBright: 'text-fuchsia-300',
+    border: 'border-pink-500/30',
+    ring: 'ring-pink-500/50',
+    glow: 'shadow-[0_8px_32px_rgba(236,72,153,0.2)]',
+    progressFromTo: 'from-pink-500 via-fuchsia-500 to-pink-400',
+    playButton:
+      'bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white shadow-lg shadow-pink-950/60',
+    playIcon: 'fill-white text-white',
+    dotBg: 'bg-pink-500',
+    accentHex: '#ec4899',
+    accentSecondaryHex: '#d946ef',
+    dotGlowHex: 'rgba(236,72,153,0.75)',
+    softBg: 'bg-pink-500/15 hover:bg-pink-500/25 text-pink-200',
+    softBorder: 'border-pink-500/40',
+    hoverBorder: 'group-hover:border-pink-500/45 hover:border-pink-500/45',
+    hoverText: 'group-hover:text-pink-300',
+    focusBorder: 'focus:border-pink-500/60',
+    solidButton: 'bg-pink-500 hover:bg-pink-400 text-white',
+    sliderThumb:
+      'accent-pink-500 [&::-webkit-slider-thumb]:bg-pink-500 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(236,72,153,0.75)] [&::-moz-range-thumb]:bg-pink-500 [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(236,72,153,0.75)]',
+  },
+  fan: {
+    name: 'fan-cyan',
+    primaryBg:
+      'bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 text-black font-semibold shadow-md shadow-cyan-950/50',
+    activeBadge: 'bg-cyan-400/15 text-cyan-200 border-cyan-400/45',
+    subtleBg: 'bg-cyan-400/12 border-cyan-400/35 text-cyan-200',
+    text: 'text-cyan-400',
+    textBright: 'text-cyan-300',
+    border: 'border-cyan-400/30',
+    ring: 'ring-cyan-400/50',
+    glow: 'shadow-[0_8px_32px_rgba(34,211,238,0.2)]',
+    progressFromTo: 'from-cyan-400 via-sky-400 to-cyan-300',
+    playButton:
+      'bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 text-black shadow-lg shadow-cyan-950/60',
+    playIcon: 'fill-black text-black',
+    dotBg: 'bg-cyan-400',
+    accentHex: '#22d3ee',
+    accentSecondaryHex: '#06b6d4',
+    dotGlowHex: 'rgba(34,211,238,0.75)',
+    softBg: 'bg-cyan-400/12 hover:bg-cyan-400/22 text-cyan-200',
+    softBorder: 'border-cyan-400/40',
+    hoverBorder: 'group-hover:border-cyan-400/45 hover:border-cyan-400/45',
+    hoverText: 'group-hover:text-cyan-300',
+    focusBorder: 'focus:border-cyan-400/60',
+    solidButton: 'bg-cyan-400 hover:bg-cyan-300 text-black',
+    sliderThumb:
+      'accent-cyan-400 [&::-webkit-slider-thumb]:bg-cyan-400 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(34,211,238,0.75)] [&::-moz-range-thumb]:bg-cyan-400 [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(34,211,238,0.75)]',
+  },
+  industry_pro: {
+    name: 'industry-purple',
+    primaryBg:
+      'bg-gradient-to-r from-purple-500 to-violet-500 hover:from-purple-400 hover:to-violet-400 text-white font-semibold shadow-md shadow-purple-950/50',
+    activeBadge: 'bg-purple-500/15 text-purple-200 border-purple-500/45',
+    subtleBg: 'bg-purple-500/12 border-purple-500/35 text-purple-200',
+    text: 'text-purple-400',
+    textBright: 'text-purple-300',
+    border: 'border-purple-500/30',
+    ring: 'ring-purple-500/50',
+    glow: 'shadow-[0_8px_32px_rgba(168,85,247,0.22)]',
+    progressFromTo: 'from-purple-500 via-violet-500 to-purple-400',
+    playButton:
+      'bg-gradient-to-r from-purple-500 to-violet-500 hover:from-purple-400 hover:to-violet-400 text-white shadow-lg shadow-purple-950/60',
+    playIcon: 'fill-white text-white',
+    dotBg: 'bg-purple-400',
+    accentHex: '#a855f7',
+    accentSecondaryHex: '#7c3aed',
+    dotGlowHex: 'rgba(168,85,247,0.75)',
+    softBg: 'bg-purple-500/15 hover:bg-purple-500/25 text-purple-200',
+    softBorder: 'border-purple-500/40',
+    hoverBorder: 'group-hover:border-purple-500/45 hover:border-purple-500/45',
+    hoverText: 'group-hover:text-purple-300',
+    focusBorder: 'focus:border-purple-500/60',
+    solidButton: 'bg-purple-500 hover:bg-purple-400 text-white',
+    sliderThumb:
+      'accent-purple-500 [&::-webkit-slider-thumb]:bg-purple-500 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(168,85,247,0.75)] [&::-moz-range-thumb]:bg-purple-500 [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(168,85,247,0.75)]',
+  },
+};
+
+function resolveRadioWorkspaceKey(
+  portalRole?: string,
+  activeWorkspace?: string,
+  accountType?: string
+): keyof typeof WORKSPACE_RADIO_THEMES {
+  const candidates = [activeWorkspace, portalRole, accountType];
+  for (const raw of candidates) {
+    const val = String(raw || '').trim().toLowerCase();
+    if (!val) continue;
+    if (val === 'band' || val === 'artist' || val === 'tour_manager') return 'band';
+    if (val === 'promoter' || val === 'venue' || val === 'talent_buyer') return 'promoter';
+    if (val === 'label' || val === 'record_label') return 'label';
+    if (val === 'creative' || val === 'creatives') return 'creative';
+    if (val === 'fan' || val === 'fan_only') return 'fan';
+    if (
+      val === 'industry_pro' ||
+      val === 'industry pro' ||
+      val === 'industry' ||
+      val === 'pro'
+    ) {
+      return 'industry_pro';
+    }
+  }
+  return 'industry_pro';
+}
+
 /**
- * Obsidian (#090a0f) + pink-500 / fuchsia-500 + emerald-500 theme palette for Scene Radio.
- * Keeps emerald strictly for live playback & active status dots, and pink/fuchsia for controls.
+ * Dynamic obsidian (#090a0f) + workspace-accent palette for Scene Radio.
+ * Matches each portal's accent color (band neon green, promoter yellow, label orange,
+ * creative pink, fan cyan, industry pro purple).
  */
 export const getRoleAccentTheme = (
-  _portalRole?: string,
-  _activeWorkspace?: string
-): RoleAccentTheme => ({
-  name: 'obsidian-pink',
-  primaryBg:
-    'bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white font-semibold shadow-md shadow-pink-950/50',
-  activeBadge: 'bg-pink-500/15 text-pink-300 border-pink-500/40',
-  subtleBg: 'bg-pink-500/10 border-pink-500/30 text-pink-300',
-  text: 'text-pink-400',
-  textBright: 'text-fuchsia-300',
-  border: 'border-pink-500/30',
-  ring: 'ring-pink-500/50',
-  glow: 'shadow-[0_8px_32px_rgba(236,72,153,0.2)]',
-  progressFromTo: 'from-pink-500 via-fuchsia-500 to-pink-400',
-  playButton:
-    'bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white shadow-lg shadow-pink-950/60',
-  playIcon: 'fill-white text-white',
-  dotBg: 'bg-emerald-500',
-  accentHex: '#ec4899',
-});
+  portalRole?: string,
+  activeWorkspace?: string,
+  accountType?: string
+): RoleAccentTheme => {
+  const key = resolveRadioWorkspaceKey(portalRole, activeWorkspace, accountType);
+  return WORKSPACE_RADIO_THEMES[key] || WORKSPACE_RADIO_THEMES.industry_pro;
+};
 
 export const formatRadioTime = (seconds: number): string => {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
@@ -370,8 +567,8 @@ export function useSceneRadioPlayer({
   userProfile,
 }: SceneRadioPlayerProps) {
   const theme = useMemo(
-    () => getRoleAccentTheme(portalRole, userProfile?.active_workspace),
-    [portalRole, userProfile?.active_workspace]
+    () => getRoleAccentTheme(portalRole, userProfile?.active_workspace, userProfile?.account_type),
+    [portalRole, userProfile?.active_workspace, userProfile?.account_type]
   );
 
   const [internalShowSceneRadio, setInternalShowSceneRadio] = useState(true);
@@ -911,8 +1108,16 @@ export function useSceneRadioPlayer({
     };
   }, []);
 
-  const enrichPlaylistBatch = async (playlistId: string, nativeIds: string[]) => {
+  const enrichPlaylistBatch = async (playlistId: string, nativeIds: string[], priorityVideoId?: string) => {
     if (!playlistId || nativeIds.length === 0) return;
+
+    const isStillActivePlaylist = () =>
+      RADIO_PLAYLISTS[selectedRadioGenreRef.current]?.playlistId === playlistId;
+
+    const activeId =
+      priorityVideoId ||
+      nativeIds[currentVideoIndexRef.current] ||
+      playlistVideosRef.current[currentVideoIndexRef.current]?.videoId;
 
     try {
       await enrichTrackBatchDirect(
@@ -922,38 +1127,85 @@ export function useSceneRadioPlayer({
           videoId: t.videoId,
           title: t.title,
           author: t.author || 'Unknown Artist',
-          thumbnailUrl: t.thumbnailUrl || `https://img.youtube.com/vi/${t.videoId}/hqdefault.jpg`,
+          thumbnailUrl: isMatchingYoutubeThumb(t.thumbnailUrl, t.videoId)
+            ? (t.thumbnailUrl as string)
+            : getCanonicalYoutubeThumb(t.videoId),
           audioUrl: t.audioUrl,
         })),
         (updatedList) => {
+          if (!isStillActivePlaylist()) return;
           setPlaylistVideos(updatedList);
+        },
+        {
+          priorityVideoId: activeId,
+          shouldAbort: () => !isStillActivePlaylist(),
         }
       );
     } catch (e) {
       console.warn('[RADIO PLAYER] Direct batch enrichment note:', e);
     }
 
+    if (!isStillActivePlaylist()) return;
+
     try {
       const token = await getSupabaseAccessToken();
-      if (!token) return;
+      if (!token || !isStillActivePlaylist()) return;
       const resp = await authFetch(`/api/playlist/${playlistId}/enrich`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ videoIds: nativeIds }),
       });
-      if (resp.ok) {
+      if (resp.ok && isStillActivePlaylist()) {
         const data = await resp.json();
-        const serverTracks = Array.isArray(data?.tracks)
+        const serverTracks: RadioTrack[] = Array.isArray(data?.tracks)
           ? data.tracks
           : Array.isArray(data?.videos)
           ? data.videos
           : [];
         if (serverTracks.length > 0) {
-          setPlaylistVideos(serverTracks);
+          const serverById = new Map<string, RadioTrack>();
+          for (const st of serverTracks) {
+            if (st?.videoId) serverById.set(st.videoId, st);
+          }
+          setPlaylistVideos((prev) => {
+            if (!isStillActivePlaylist()) return prev;
+            const prevById = new Map<string, RadioTrack>();
+            for (const pt of prev) {
+              if (pt?.videoId) prevById.set(pt.videoId, pt);
+            }
+            // Keep exact nativeIds ordering so currentVideoIndex never points to the wrong track/artwork
+            const orderedIds = nativeIds.length > 0 ? nativeIds : prev.map((t) => t.videoId);
+            return orderedIds.map((id, idx) => {
+              const prevT = prevById.get(id);
+              const srvT = serverById.get(id);
+              const srvHasTitle = srvT?.title && !isPlaceholderTrackTitle(srvT.title);
+              const prevHasTitle = prevT?.title && !isPlaceholderTrackTitle(prevT.title);
+              const title = srvHasTitle
+                ? srvT!.title
+                : prevHasTitle
+                ? prevT!.title
+                : srvT?.title || prevT?.title || `Track ${idx + 1}`;
+              const author =
+                srvHasTitle && srvT?.author && srvT.author !== 'Unknown Artist'
+                  ? srvT.author
+                  : prevT?.author || srvT?.author || 'Unknown Artist';
+              const rawThumb = (srvHasTitle ? srvT?.thumbnailUrl : prevT?.thumbnailUrl) || srvT?.thumbnailUrl || prevT?.thumbnailUrl;
+              return {
+                ...(prevT || {}),
+                ...(srvT || {}),
+                videoId: id,
+                title,
+                author,
+                thumbnailUrl: isMatchingYoutubeThumb(rawThumb, id)
+                  ? (rawThumb as string)
+                  : getCanonicalYoutubeThumb(id),
+              };
+            });
+          });
         }
       }
     } catch {
-      // Expected in standalone APK where no local Node server is running
+      // Expected in standalone APK where backend is unreachable
     }
   };
 
@@ -961,69 +1213,132 @@ export function useSceneRadioPlayer({
     if (nativeIds.length === 0) return;
     const currentPlaylistId = RADIO_PLAYLISTS[selectedRadioGenreRef.current].playlistId;
 
+    let videoData: any = null;
+    try {
+      if (ytPlayerRef.current && ytPlayerRef.current.getVideoData) {
+        videoData = ytPlayerRef.current.getVideoData();
+      }
+    } catch {
+      // ignore
+    }
+
+    // Resolve authoritative index inside nativeIds (prefer video_id match over stale index)
+    let resolvedIndex = currentIndex >= 0 && currentIndex < nativeIds.length ? currentIndex : -1;
+    if (videoData?.video_id) {
+      const idxById = nativeIds.indexOf(videoData.video_id);
+      if (idxById !== -1) {
+        resolvedIndex = idxById;
+      }
+    }
+    if (resolvedIndex < 0 && nativeIds.length > 0) {
+      resolvedIndex = Math.min(Math.max(0, currentVideoIndexRef.current), nativeIds.length - 1);
+    }
+
+    let missingActiveVideoId: string | null = null;
+
     setPlaylistVideos((prev) => {
-      const isStale = prev.length > 0 && !nativeIds.includes(prev[0].videoId);
-      const baseList = isStale ? [] : prev;
-      let merged = [...baseList];
-      if (nativeIds.length > merged.length) {
-        merged = nativeIds.map((id: string, i: number) => {
-          const existing = baseList.find((v) => v.videoId === id);
-          if (existing) return existing;
-          return {
-            videoId: id,
-            title: `Track ${i + 1}`,
-            author: 'Unknown Artist',
-            thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`,
-          };
-        });
+      const prevById = new Map<string, RadioTrack>();
+      for (const item of prev) {
+        if (item?.videoId) prevById.set(item.videoId, item);
       }
 
-      if (ytPlayerRef.current && ytPlayerRef.current.getVideoData) {
-        const videoData = ytPlayerRef.current.getVideoData();
-        if (currentIndex >= 0 && videoData && videoData.title && merged[currentIndex]) {
-          const updatedTrack: RadioTrack = {
-            ...merged[currentIndex],
-            title: videoData.title,
-            author: videoData.author || merged[currentIndex].author || 'Scene Artist',
-            videoId: videoData.video_id || merged[currentIndex].videoId,
+      // Always align merged list directly to nativeIds order even if lengths match
+      const merged: RadioTrack[] = nativeIds.map((id: string, i: number) => {
+        const existing = prevById.get(id);
+        if (existing) {
+          return {
+            ...existing,
+            videoId: id,
+            thumbnailUrl: isMatchingYoutubeThumb(existing.thumbnailUrl, id)
+              ? existing.thumbnailUrl
+              : getCanonicalYoutubeThumb(id),
           };
-          merged[currentIndex] = updatedTrack;
+        }
+        return {
+          videoId: id,
+          title: `Track ${i + 1}`,
+          author: 'Unknown Artist',
+          thumbnailUrl: getCanonicalYoutubeThumb(id),
+        };
+      });
 
-          if (videoData.title && !videoData.title.startsWith('Track ')) {
-            persistSingleTrackMeta(currentPlaylistId, {
-              videoId: updatedTrack.videoId,
-              title: updatedTrack.title,
-              author: updatedTrack.author || 'Scene Artist',
-              thumbnailUrl:
-                updatedTrack.thumbnailUrl ||
-                `https://img.youtube.com/vi/${updatedTrack.videoId}/hqdefault.jpg`,
-            });
-            getSupabaseAccessToken()
-              .then((token) => {
-                if (!token) return;
-                authFetch(`/api/playlist/${currentPlaylistId}/tracks`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    videoId: updatedTrack.videoId,
-                    title: updatedTrack.title,
-                    author: updatedTrack.author || 'Scene Artist',
-                    thumbnailUrl:
-                      updatedTrack.thumbnailUrl ||
-                      `https://img.youtube.com/vi/${updatedTrack.videoId}/hqdefault.jpg`,
-                  }),
-                }).catch(() => {});
-              })
-              .catch(() => {});
-          }
+      if (resolvedIndex >= 0 && merged[resolvedIndex]) {
+        const target = merged[resolvedIndex];
+        const videoIdForSlot =
+          videoData?.video_id && nativeIds[resolvedIndex] === videoData.video_id
+            ? videoData.video_id
+            : target.videoId;
+        const safeThumb = isMatchingYoutubeThumb(target.thumbnailUrl, videoIdForSlot)
+          ? (target.thumbnailUrl as string)
+          : getCanonicalYoutubeThumb(videoIdForSlot);
+
+        if (videoData && videoData.title && !isPlaceholderTrackTitle(videoData.title) && (!videoData.video_id || videoData.video_id === videoIdForSlot)) {
+          const updatedTrack: RadioTrack = {
+            ...target,
+            title: videoData.title,
+            author: videoData.author || target.author || 'Scene Artist',
+            videoId: videoIdForSlot,
+            thumbnailUrl: safeThumb,
+          };
+          merged[resolvedIndex] = updatedTrack;
+
+          persistSingleTrackMeta(currentPlaylistId, {
+            videoId: updatedTrack.videoId,
+            title: updatedTrack.title,
+            author: updatedTrack.author || 'Scene Artist',
+            thumbnailUrl: safeThumb,
+          });
+          getSupabaseAccessToken()
+            .then((token) => {
+              if (!token) return;
+              authFetch(`/api/playlist/${currentPlaylistId}/tracks`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  videoId: updatedTrack.videoId,
+                  title: updatedTrack.title,
+                  author: updatedTrack.author || 'Scene Artist',
+                  thumbnailUrl: safeThumb,
+                }),
+              }).catch(() => {});
+            })
+            .catch(() => {});
+        } else if (isPlaceholderTrackTitle(merged[resolvedIndex].title)) {
+          missingActiveVideoId = videoIdForSlot;
         }
       }
       return merged;
     });
 
-    if (currentIndex >= 0) {
-      setCurrentVideoIndex(currentIndex);
-      currentVideoIndexRef.current = currentIndex;
+    if (resolvedIndex >= 0) {
+      setCurrentVideoIndex(resolvedIndex);
+      currentVideoIndexRef.current = resolvedIndex;
+    }
+
+    // Immediately resolve metadata if the currently playing track is still a placeholder (e.g. Track 57)
+    if (missingActiveVideoId) {
+      const targetId = missingActiveVideoId;
+      fetchDirectVideoOEmbed(targetId)
+        .then((resolved) => {
+          if (!resolved || isPlaceholderTrackTitle(resolved.title)) return;
+          if (RADIO_PLAYLISTS[selectedRadioGenreRef.current]?.playlistId !== currentPlaylistId) return;
+          persistSingleTrackMeta(currentPlaylistId, resolved);
+          setPlaylistVideos((prev) =>
+            prev.map((item) =>
+              item.videoId === targetId
+                ? {
+                    ...item,
+                    title: resolved.title,
+                    author: resolved.author || item.author || 'Scene Artist',
+                    thumbnailUrl: isMatchingYoutubeThumb(resolved.thumbnailUrl, targetId)
+                      ? resolved.thumbnailUrl
+                      : getCanonicalYoutubeThumb(targetId),
+                  }
+                : item
+            )
+          );
+        })
+        .catch(() => {});
     }
   };
 
@@ -1103,7 +1418,7 @@ export function useSceneRadioPlayer({
                   targetIndex = Math.min(currentVideoIndexRef.current, ids.length - 1);
                 }
                 syncPlaylistData(ids, targetIndex);
-                enrichPlaylistBatch(playlistId, ids);
+                enrichPlaylistBatch(playlistId, ids, ids[targetIndex]);
 
                 if (sceneRadioPlayingRef.current) {
                   setTimeout(() => {
@@ -1830,11 +2145,60 @@ export function useSceneRadioPlayer({
       try {
         const tracks = await getPlaylistTracksResilient(playlistId);
         if (active && tracks && tracks.length > 0) {
-          setPlaylistVideos(tracks);
-          if (!userSelectedTrackRef.current) {
-            const randIdx = getRandomTrackIndex(tracks.length, currentVideoIndexRef.current);
-            setCurrentVideoIndex(randIdx);
-            currentVideoIndexRef.current = randIdx;
+          let ytNativeIds: string[] = [];
+          try {
+            if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlaylist === 'function') {
+              ytNativeIds = ytPlayerRef.current.getPlaylist() || [];
+            }
+          } catch {
+            ytNativeIds = [];
+          }
+
+          if (ytNativeIds.length > 0) {
+            // Player already synced native playlist order — merge metadata by videoId instead of clobbering order/index
+            const fetchedById = new Map<string, RadioTrack>();
+            for (const ft of tracks) {
+              if (ft?.videoId) fetchedById.set(ft.videoId, ft);
+            }
+            setPlaylistVideos((prev) => {
+              const prevById = new Map<string, RadioTrack>();
+              for (const pt of prev) {
+                if (pt?.videoId) prevById.set(pt.videoId, pt);
+              }
+              return ytNativeIds.map((id, idx) => {
+                const prevT = prevById.get(id);
+                const fetchedT = fetchedById.get(id);
+                const fetchedHasTitle = fetchedT?.title && !isPlaceholderTrackTitle(fetchedT.title);
+                const prevHasTitle = prevT?.title && !isPlaceholderTrackTitle(prevT.title);
+                const title = prevHasTitle
+                  ? prevT!.title
+                  : fetchedHasTitle
+                  ? fetchedT!.title
+                  : prevT?.title || fetchedT?.title || `Track ${idx + 1}`;
+                const author =
+                  prevHasTitle && prevT?.author && prevT.author !== 'Unknown Artist'
+                    ? prevT.author
+                    : fetchedT?.author || prevT?.author || 'Unknown Artist';
+                const rawThumb = (prevHasTitle ? prevT?.thumbnailUrl : fetchedT?.thumbnailUrl) || fetchedT?.thumbnailUrl || prevT?.thumbnailUrl;
+                return {
+                  ...(fetchedT || {}),
+                  ...(prevT || {}),
+                  videoId: id,
+                  title,
+                  author,
+                  thumbnailUrl: isMatchingYoutubeThumb(rawThumb, id)
+                    ? (rawThumb as string)
+                    : getCanonicalYoutubeThumb(id),
+                };
+              });
+            });
+          } else {
+            setPlaylistVideos(tracks);
+            if (!userSelectedTrackRef.current) {
+              const randIdx = getRandomTrackIndex(tracks.length, currentVideoIndexRef.current);
+              setCurrentVideoIndex(randIdx);
+              currentVideoIndexRef.current = randIdx;
+            }
           }
         }
       } catch (err: any) {

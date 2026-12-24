@@ -5,6 +5,8 @@ const PRODUCTION_ALLOWED_ORIGINS = new Set([
   'https://www.thenexuscoreapp.com',
   'capacitor://localhost',
   'ionic://localhost',
+  'https://localhost',
+  'http://localhost',
 ]);
 
 const DEV_LOCAL_ORIGINS = new Set([
@@ -12,8 +14,6 @@ const DEV_LOCAL_ORIGINS = new Set([
   'http://127.0.0.1:3000',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
-  'http://localhost',
-  'https://localhost',
   'https://127.0.0.1',
 ]);
 
@@ -27,7 +27,25 @@ export function isOriginAllowed(origin: string | undefined): boolean {
   }
 
   const envAppUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
-  if (envAppUrl && normalized === envAppUrl) return true;
+  if (envAppUrl) {
+    if (normalized === envAppUrl) return true;
+    try {
+      const appParsed = new URL(envAppUrl);
+      const reqParsed = new URL(normalized);
+      if (appParsed.protocol === 'https:' && reqParsed.protocol === 'https:') {
+        const appHost = appParsed.hostname.toLowerCase();
+        const reqHost = reqParsed.hostname.toLowerCase();
+        if (
+          /^ais-(dev|pre)-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/.test(appHost) &&
+          /^ais-(dev|pre)-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/.test(reqHost)
+        ) {
+          const appSuffix = appHost.replace(/^ais-(dev|pre)-/, '');
+          const reqSuffix = reqHost.replace(/^ais-(dev|pre)-/, '');
+          if (appSuffix && appSuffix === reqSuffix) return true;
+        }
+      }
+    } catch (_) {}
+  }
 
   const extraOrigins = (process.env.ALLOWED_ORIGINS || '')
     .split(',')

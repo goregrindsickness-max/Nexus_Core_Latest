@@ -101,7 +101,7 @@ import { BAND_PORTAL_BILLING } from '../../config/billingMatrix';
 import { PLATFORM_TRANSACTION_FEES } from '../../constants/fees';
 import { profileStore, socialFeedStore } from '../../utils/indexedDB';
 import { supabase } from '../../lib/supabaseClient';
-import { getSupabase, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows } from '../../supabase';
+import { getSupabase, ensureValidSupabaseAuthSession, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows } from '../../supabase';
 import {
   BAND_CARD_COLUMNS,
   BAND_DETAIL_COLUMNS,
@@ -111,6 +111,7 @@ import {
   VENUE_BASE_COLUMNS,
   VENUE_CARD_COLUMNS,
   fetchCachedShowsList,
+  getLastShowsLoadError,
   fetchCachedBandsDirectory,
   fetchCachedFollowCounts,
   fetchCachedNexusEvents,
@@ -267,6 +268,8 @@ export function UniversalSocialFeed({
     }
   });
   const [liveSetlists, setLiveSetlists] = useState<Record<string, string[]>>(bandSetlists);
+  const [showsLoadError, setShowsLoadError] = useState<string | null>(null);
+  const lastAuthUserIdRef = useRef<string | null>(userProfile?.id || null);
   const [venueMessages, setVenueMessages] = useState<any[]>([]);
   const [venueMessageInput, setVenueMessageInput] = useState('');
   const [registeringPortalKey, setRegisteringPortalKey] = useState<string | null>(null);
@@ -1139,7 +1142,18 @@ export function UniversalSocialFeed({
           return matched?.publicationStatus === 'embargoed_private';
         };
 
-        const hasAuthSession = await hasAuthenticatedSupabaseSession(supabaseClient);
+        // Auth-only nexus_events (returns 401 anon): guard cold-start session check with a 3s timeout
+        // so stale/expired tokens can never stall public.shows loading below.
+        let hasAuthSession = false;
+        try {
+          await Promise.race([
+            ensureValidSupabaseAuthSession(supabaseClient).catch(() => null),
+            new Promise((resolve) => setTimeout(resolve, 3000)),
+          ]);
+          hasAuthSession = await hasAuthenticatedSupabaseSession(supabaseClient);
+        } catch {
+          hasAuthSession = false;
+        }
         const eventsData = hasAuthSession
           ? await fetchCachedNexusEvents(supabaseClient, 60)
           : [];
@@ -1194,6 +1208,13 @@ export function UniversalSocialFeed({
 
           // 1. Fetch from Supabase shows table via shared 60s cached query (all eligible community + promoter shows)
           const showsData = await fetchCachedShowsList(supabaseClient, { limit: 500, ascending: true });
+          const showsLoadErr = getLastShowsLoadError();
+          if (showsLoadErr) {
+            console.error('[UniversalSocialFeed] Shows table query error:', showsLoadErr);
+            setShowsLoadError(showsLoadErr);
+          } else {
+            setShowsLoadError(null);
+          }
 
           if (showsData && Array.isArray(showsData) && showsData.length > 0) {
             allRawShows.push(...showsData);
@@ -1350,8 +1371,9 @@ export function UniversalSocialFeed({
 
             compiledGigs = [...compiledGigs, ...showsGigs];
           }
-        } catch (e) {
+        } catch (e: any) {
           console.error('[UniversalSocialFeed] Failed loading shows from Supabase:', e);
+          setShowsLoadError(e?.message || 'Unable to load upcoming shows.');
         }
 
         // Clean up any stale duplicate keys from extendedMap that now exist in compiledGigs
@@ -1552,17 +1574,21 @@ export function UniversalSocialFeed({
           }
         }
       } catch (err) {
-        console.error("Failed to fetch events and setlists:", err);
+        console.error("[UniversalSocialFeed] Failed to fetch events and setlists:", err);
       }
-  }, [showIdsKey]);
+  }, [showIdsKey, userProfile?.id]);
 
   useEffect(() => {
     fetchEventsAndSetlists();
     const client = getSupabase();
-    const sub = client?.auth?.onAuthStateChange?.((event) => {
+    const sub = client?.auth?.onAuthStateChange?.((event, session) => {
       if (event === 'SIGNED_IN') {
-        invalidateSupabaseQueryCache('shows:');
-        fetchEventsAndSetlists();
+        const nextUserId = session?.user?.id || null;
+        if (nextUserId && nextUserId !== lastAuthUserIdRef.current) {
+          lastAuthUserIdRef.current = nextUserId;
+          invalidateSupabaseQueryCache('shows:');
+          fetchEventsAndSetlists();
+        }
       }
     });
     const handleLiveShowsChanged = () => {
@@ -7240,6 +7266,12 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
               }
             }}
             triggerNotification={triggerNotification}
+            showsLoadError={showsLoadError}
+            onRetryShows={() => {
+              setShowsLoadError(null);
+              invalidateSupabaseQueryCache('shows:');
+              fetchEventsAndSetlists();
+            }}
           />
         )}
       </div>

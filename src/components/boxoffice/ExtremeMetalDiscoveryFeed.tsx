@@ -51,6 +51,7 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedSlugs, setExpandedSlugs] = useState<Set<string>>(new Set());
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [syncedExtraShows, setSyncedExtraShows] = useState<any[]>([]);
 
   const mergedShows = useMemo(() => {
@@ -94,6 +95,7 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
 
   const handleSyncDiscovery = useCallback(async () => {
     setIsSyncing(true);
+    setSyncError(null);
     try {
       const res = await authFetch('/api/shows/sync-discovery', {
         method: 'POST',
@@ -104,7 +106,10 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        onNotify?.(data.error || 'Discovery sync failed.');
+        const msg = data.error || `Discovery sync failed (HTTP ${res.status}).`;
+        console.error('[ExtremeMetalDiscoveryFeed] Sync discovery error:', msg);
+        setSyncError(msg);
+        onNotify?.(msg);
         return;
       }
       if (Array.isArray(data.shows)) {
@@ -119,7 +124,10 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
         onNotify?.(`Refreshed ${data.groups?.length || 0} underground tour attractions from Nexus Box Office.`);
       }
     } catch (err: any) {
-      onNotify?.(err?.message || 'Unable to sync tour discovery.');
+      const msg = err?.message || 'Unable to sync tour discovery.';
+      console.error('[ExtremeMetalDiscoveryFeed] Sync discovery exception:', err);
+      setSyncError(msg);
+      onNotify?.(msg);
     } finally {
       setIsSyncing(false);
     }
@@ -216,13 +224,36 @@ export const ExtremeMetalDiscoveryFeed: React.FC<ExtremeMetalDiscoveryFeedProps>
         </div>
       </div>
 
+      {syncError && (
+        <div className="bg-rose-950/40 border border-rose-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-rose-200">
+          <span>Unable to sync discovery feed: {syncError}</span>
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={handleSyncDiscovery}
+            className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/50 text-rose-100 text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Attraction-Grouped Results */}
       {filteredGroups.length === 0 ? (
-        <div className="bg-[#121216] border border-zinc-800 rounded-xl p-8 text-center space-y-2">
+        <div className="bg-[#121216] border border-zinc-800 rounded-xl p-8 text-center space-y-2.5">
           <Calendar className="w-8 h-8 text-zinc-600 mx-auto" />
           <div className="text-xs font-mono uppercase text-zinc-400">
             No underground shows match those filters.
           </div>
+          {selectedCountry !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => setSelectedCountry('ALL')}
+              className="px-3 py-1.5 rounded-lg bg-[#18181b] hover:bg-zinc-800 border border-[#00ffcc]/40 text-[#00ffcc] text-[10px] font-mono font-bold uppercase cursor-pointer"
+            >
+              Show All Countries
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-3">

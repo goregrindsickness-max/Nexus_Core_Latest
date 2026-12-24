@@ -1,4 +1,4 @@
-import { fetchCachedShowsList } from '../lib/supabaseQueryCache';
+import { fetchCachedShowsList, getLastShowsLoadError } from '../lib/supabaseQueryCache';
 import { tourPackageManager } from '../lib/tourPackageManager';
 import { showsStore } from '../utils/indexedDB';
 import {
@@ -83,8 +83,13 @@ export async function loadAllMergedShows(
   if (supabase) {
     try {
       const rows = await fetchCachedShowsList(supabase, { limit: 500, ascending: false });
+      const loadErr = getLastShowsLoadError();
+      if (loadErr) {
+        console.error('[showEventsLoader] Remote shows query returned error:', loadErr);
+      }
       if (Array.isArray(rows)) remoteShows = rows;
-    } catch {
+    } catch (err) {
+      console.error('[showEventsLoader] Failed to fetch remote shows:', err);
       remoteShows = [];
     }
   }

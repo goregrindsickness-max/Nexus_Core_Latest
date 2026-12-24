@@ -111,9 +111,9 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = (props) => {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.16 }}
-            className="fixed bottom-20 sm:bottom-24 left-1/2 -translate-x-1/2 z-[100000] pointer-events-none px-4 py-2 rounded-full bg-[#090a0f]/95 border border-pink-500/45 text-zinc-100 text-xs font-medium shadow-xl flex items-center gap-2 backdrop-blur-xl"
+            className={`fixed bottom-20 sm:bottom-24 left-1/2 -translate-x-1/2 z-[100000] pointer-events-none px-4 py-2 rounded-full bg-[#090a0f]/95 border ${radio.theme.border} text-zinc-100 text-xs font-medium shadow-xl flex items-center gap-2 backdrop-blur-xl`}
           >
-            <Radio className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+            <Radio className={`w-3.5 h-3.5 ${radio.theme.text} shrink-0`} />
             <span>{radio.pauseToastMessage}</span>
           </motion.div>
         )}
