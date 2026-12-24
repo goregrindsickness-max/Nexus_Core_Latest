@@ -5,10 +5,18 @@ const config: CapacitorConfig = {
   appName: 'Nexus Core',
   webDir: 'dist',
   backgroundColor: '#090a0f',
+  android: {
+    backgroundColor: '#090a0f'
+  },
   server: {
     androidScheme: 'https'
   },
   plugins: {
+    StatusBar: {
+      overlaysWebView: false,
+      style: 'DARK',
+      backgroundColor: '#090a0f'
+    },
     SplashScreen: {
       launchAutoHide: true,
       launchShowDuration: 600,

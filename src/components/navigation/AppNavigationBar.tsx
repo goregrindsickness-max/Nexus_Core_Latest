@@ -622,10 +622,12 @@ export function AppNavigationBar({
                         const updated = {
                           ...userProfile,
                           active_workspace: 'promoter',
-                          account_type: 'industry pro'
+                          account_type: 'industry_pro'
                         };
                         setUserProfile(updated as any);
                         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
+                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
+                        setActiveTab('promoter');
                         setIsNavMenuOpen(false);
                         addLog?.("Switched user active session to Promoter gateway mode.");
                       }}
@@ -666,6 +668,7 @@ export function AppNavigationBar({
                         setUserProfile(updated as any);
                         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
                         window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
+                        setActiveTab('label');
                         addLog?.("Switched user active session to Label administration mode.");
                       }}
                       className={`w-full flex items-center justify-between px-3 py-2 rounded font-medium text-xs font-mono tracking-wide transition-all duration-150 cursor-pointer text-left ${
@@ -689,10 +692,12 @@ export function AppNavigationBar({
                         const updated = {
                           ...userProfile,
                           active_workspace: 'industry_pro',
-                          account_type: 'industry pro'
+                          account_type: 'industry_pro'
                         };
                         setUserProfile(updated as any);
                         localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
+                        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
+                        window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
                         setActiveTab('social');
                         setIsNavMenuOpen(false);
                         addLog?.("Switched user active session to Industry Pro mode.");

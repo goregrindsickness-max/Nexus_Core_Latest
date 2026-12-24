@@ -322,6 +322,7 @@ export async function uploadMediaToCloudStorage(
 
       const { data, error } = await client.storage.from(STORAGE_BUCKET).upload(fileName, binaryData, {
         contentType,
+        cacheControl: '31536000',
         upsert: true,
       });
 
@@ -332,7 +333,7 @@ export async function uploadMediaToCloudStorage(
       if (!error && data) {
         const { data: pub } = client.storage.from(STORAGE_BUCKET).getPublicUrl(fileName);
         if (pub?.publicUrl) {
-          return `${pub.publicUrl}?t=${Date.now()}`;
+          return pub.publicUrl;
         }
       }
     } catch (e) {

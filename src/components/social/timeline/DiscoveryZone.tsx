@@ -1407,6 +1407,8 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
           <img 
             src={heroImage} 
             alt={profile.name}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover group-hover/card:scale-105 transition-transform duration-500 ease-out"
             referrerPolicy="no-referrer"
             onError={(e) => {
@@ -1518,6 +1520,8 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                       key={`rf-${profile.id}-${u.id}-${uIdx}`}
                       src={u.avatar} 
                       alt={u.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-5 h-5 rounded-full object-cover ring-1 ring-[#18191a]" 
                       onError={(e) => {
                         e.currentTarget.style.display = 'none';

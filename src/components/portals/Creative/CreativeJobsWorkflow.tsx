@@ -573,9 +573,9 @@ export const ActiveWorkQueuePanel: React.FC<ActiveWorkQueuePanelProps> = ({
     });
 
     if (!item.isFunded) {
-      triggerNotification('✓ Marked Final Delivered. Awaiting client Stripe funding to release escrow.');
+      triggerNotification('✓ Marked Final Delivered. Awaiting client Stripe funding to release payout.');
     } else if (!wf.finalApproved || !canRelease) {
-      triggerNotification('✓ Marked Final Delivered — client notified to approve Final Master & release Stripe escrow.');
+      triggerNotification('✓ Marked Final Delivered — client notified to approve Final Master & release protected payout.');
     }
   };
 
@@ -684,7 +684,7 @@ export const ActiveWorkQueuePanel: React.FC<ActiveWorkQueuePanelProps> = ({
                     </span>
                     <span aria-hidden="true" className="text-zinc-700">·</span>
                     <span className="text-zinc-400">
-                      {item.kind === 'custom' ? 'Custom / DM Commission' : item.isFunded ? 'Escrow Funded' : 'Escrow Pending'}
+                      {item.kind === 'custom' ? 'Custom / DM Commission' : item.isFunded ? 'Payout Protected' : 'Payout Pending'}
                     </span>
                     {item.revisionCount > 0 && (
                       <>
@@ -848,7 +848,7 @@ export const ActiveWorkQueuePanel: React.FC<ActiveWorkQueuePanelProps> = ({
                       >
                         <Check className="w-3.5 h-3.5" />
                         {item.kind === 'proposal' && item.isFunded
-                          ? 'Mark Delivered / Release Escrow'
+                          ? 'Mark Delivered / Release Payout'
                           : 'Mark Delivered'}
                       </button>
                     ) : (

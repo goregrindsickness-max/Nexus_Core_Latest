@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { getSupabase } from '../../../services/clientService';
 import { generateUUID } from '../../../services/schemaResilienceService';
+import { compressImageViaCanvas } from '../../../lib/uploadGuard';
 import {
   useLocalePreferences,
   formatCurrency,
@@ -198,11 +199,25 @@ async function uploadProofToStorage(file: File, userId: string): Promise<string>
   if (!supabase) {
     throw new Error('Cloud storage client unavailable. Provide an external proof link instead.');
   }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const prepared = await compressImageViaCanvas(file, {
+    maxDimension: 1600,
+    quality: 0.82,
+    bucketName: 'flyers',
+    pathOrToken: 'proof',
+  });
+  const uploadPayload: Blob = prepared instanceof Blob ? prepared : file;
+  const contentType = uploadPayload.type || file.type || 'application/octet-stream';
+  const rawName =
+    uploadPayload instanceof File && uploadPayload.name ? uploadPayload.name : file.name;
+  const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
   const storagePath = `portfolio/proofs/${userId || 'creative'}/${Date.now()}-${safeName}`;
   const { error: uploadError } = await supabase.storage
     .from('flyers')
-    .upload(storagePath, file, { upsert: true, contentType: file.type || 'application/octet-stream' });
+    .upload(storagePath, uploadPayload, {
+      upsert: true,
+      cacheControl: '31536000',
+      contentType,
+    });
   if (uploadError) {
     throw new Error(uploadError.message || 'Storage upload failed.');
   }
@@ -363,7 +378,7 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
       approvedAt: new Date().toISOString(),
       proofs: nextProofs,
     });
-    triggerNotification('✓ Final Master approved! Asset unlocked and Escrow Payout Release enabled.');
+    triggerNotification('✓ Final Master approved! Asset unlocked and Payout Release enabled.');
   };
 
   return (
@@ -375,7 +390,7 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
             Client Proofing, Revision Rounds &amp; Approval Gate
           </span>
           <p className="text-[10px] text-zinc-500 mt-0.5 font-sans">
-            Upload revision proofs, log client revision notes, and unlock Escrow Payout upon Final Master approval.
+            Upload revision proofs, log client revision notes, and unlock Payout Protection release upon Final Master approval.
           </p>
         </div>
         <span
@@ -594,7 +609,7 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>
                 {isEscrowFunded
-                  ? 'Final Master approved by client — funded escrow eligible for release.'
+                  ? 'Final Master approved by client — protected payout eligible for release.'
                   : 'Final Master approved — awaiting client Stripe funding before payout release.'}
               </span>
             </div>
@@ -606,7 +621,7 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
                   className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[10px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1 shadow-[0_0_15px_rgba(16,185,129,0.3)]"
                 >
                   <DollarSign className="w-3.5 h-3.5" />
-                  Release Escrow Payout
+                  Release Payout
                 </button>
               )}
               {isEscrowReleased && onPublishToPortfolio && (
@@ -633,8 +648,8 @@ export const ContractProofingPanel: React.FC<ContractProofingPanelProps> = ({
             <AlertCircle className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
             <span>
               {canReviewProofs
-                ? 'Approve a Final Master proof above to unlock final asset & escrow payout release.'
-                : 'Awaiting hiring client Final Master approval before escrow payout can be authorized.'}
+                ? 'Approve a Final Master proof above to unlock final asset & payout release.'
+                : 'Awaiting hiring client Final Master approval before protected payout can be authorized.'}
             </span>
           </div>
         )}

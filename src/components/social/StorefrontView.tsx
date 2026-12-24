@@ -1447,6 +1447,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                   >
                     <img
                       src={heroImg}
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => {
                         e.currentTarget.onerror = null;
                         e.currentTarget.src = getShopCategoryFallback(activeHeroItem);
@@ -1968,6 +1970,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       {!hasFailed && imgSrc ? (
                         <img
                           src={imgSrc}
+                          loading="lazy"
+                          decoding="async"
                           onError={() => setBrokenImageIds((prev) => ({ ...prev, [idStr]: true }))}
                           alt={item.name}
                           referrerPolicy="no-referrer"
@@ -2234,6 +2238,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                   <div className="relative aspect-square rounded-xl bg-black/60 border border-zinc-800 overflow-hidden flex items-center justify-center">
                     <img
                       src={activeModalImage}
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => {
                         e.currentTarget.onerror = null;
                         e.currentTarget.src = getShopCategoryFallback(selectedShopItem);
@@ -2298,7 +2304,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             pdpImageIdx === idx ? 'border-[#A855F7]' : 'border-zinc-800 opacity-65 hover:opacity-100'
                           }`}
                         >
-                          <img src={imgUrl} alt="" referrerPolicy="no-referrer" className="w-full h-full object-contain" />
+                          <img src={imgUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-contain" />
                         </button>
                       ))}
                     </div>

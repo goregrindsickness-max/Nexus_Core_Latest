@@ -12,8 +12,6 @@ export interface IndustryProPortalProps {
   activeBand: any;
   activeBandId: string;
   setActiveBandId?: (id: string) => void;
-  showSceneRadio?: boolean;
-  setShowSceneRadio?: React.Dispatch<React.SetStateAction<boolean>>;
   onLogout: () => void;
   onBack: () => void;
   onNavigateToTab: (tab: string, subNav?: string) => void;

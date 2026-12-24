@@ -7,6 +7,10 @@ import {
   recordDeletedPhotoPitFolder,
   unrecordDeletedPhotoPitFolder,
   persistPhotoPitFolders,
+  pruneEmptyGhostFolders,
+  purgeDeletedFolderFromAllCaches,
+  copyPhotoPitItemsToCreativePortfolio,
+  CREATIVE_PORTFOLIO_UPDATED_EVENT,
 } from '@/src/components/social/utils/photoPitAlbums';
 
 describe('Invariant 9: Photo Pit Vault Scope & Cross-Workspace Isolation', () => {
@@ -219,6 +223,210 @@ describe('Invariant 9: Photo Pit Vault Scope & Cross-Workspace Isolation', () =>
       );
       expect(onFail).toHaveBeenCalledTimes(1);
     } finally {
+      getSupabaseSpy.mockRestore();
+    }
+  });
+
+  it('prunes empty ghost folders at hydration and purges deleted folders across scoped + legacy caches (including smart-quote variants)', async () => {
+    const folders = [
+      'All Photos',
+      'Profile Pics',
+      'Cover Images',
+      "Logo's I've Created/ Revamped",
+      "Logo's I've Designed/ Revamped",
+      'Fresh Session Album',
+    ];
+    const items = [
+      { folder: "Logo's I've Designed/ Revamped" },
+    ];
+
+    const { folders: cleaned, pruned } = pruneEmptyGhostFolders(
+      folders,
+      items,
+      new Set(['Fresh Session Album'])
+    );
+    expect(pruned).toEqual(["Logo's I've Created/ Revamped"]);
+    expect(cleaned).toContain("Logo's I've Designed/ Revamped");
+    expect(cleaned).toContain('Fresh Session Album');
+    expect(cleaned).not.toContain("Logo's I've Created/ Revamped");
+
+    // Seed scoped + legacy localStorage keys with smart-apostrophe variant and verify full purge
+    const scope = resolvePhotoPitScope(userProfile, 'industry_pro', activeBand);
+    localStorage.setItem(
+      `nexus_photo_folders_${scope.scopeKey}`,
+      JSON.stringify(['All Photos', "Logo’s I’ve Created/ Revamped", "Logo's I've Designed/ Revamped"])
+    );
+    localStorage.setItem(
+      `nexus_photo_folders_${userProfile.id}`,
+      JSON.stringify(['All Photos', "Logo's I've Created/ Revamped"])
+    );
+    localStorage.setItem(
+      'nexus_core_user_profile',
+      JSON.stringify({ id: userProfile.id, photo_folders: ['All Photos', "Logo's I've Created/ Revamped"] })
+    );
+    localStorage.setItem(
+      'nexus_dbUserPosts',
+      JSON.stringify([{ id: 'p-1', gallery_folder: "Logo's I've Created/ Revamped" }])
+    );
+
+    await purgeDeletedFolderFromAllCaches("Logo's I've Created/ Revamped", scope, userProfile.id);
+
+    expect(JSON.parse(localStorage.getItem(`nexus_photo_folders_${scope.scopeKey}`) || '[]')).toEqual([
+      'All Photos',
+      "Logo's I've Designed/ Revamped",
+    ]);
+    expect(JSON.parse(localStorage.getItem(`nexus_photo_folders_${userProfile.id}`) || '[]')).toEqual([
+      'All Photos',
+    ]);
+    expect(JSON.parse(localStorage.getItem('nexus_core_user_profile') || '{}').photo_folders).toEqual([
+      'All Photos',
+    ]);
+    expect(JSON.parse(localStorage.getItem('nexus_dbUserPosts') || '[]')[0].gallery_folder).toBe('All Photos');
+    expect(readDeletedPhotoPitFolders(scope.scopeKey, userProfile.id)).toContain(
+      "logo's i've created/ revamped"
+    );
+  });
+
+  it('persists Copy to Creative slides to creatives + profiles, dispatches refresh event, and refuses false success on DB failure', async () => {
+    const supabaseModule = await import('@/src/supabase');
+    const capturedCreativesUpserts: any[] = [];
+    const capturedProfileUpdates: any[] = [];
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+
+    const okSupabase: any = {
+      from: vi.fn((table: string) => {
+        if (table === 'creatives') {
+          return {
+            select: vi.fn(() => ({
+              or: vi.fn(() => ({
+                limit: vi.fn().mockResolvedValue({ data: [{ id: 'creative-1', gallery_items: [] }], error: null }),
+              })),
+            })),
+            upsert: vi.fn((payload: any) => {
+              capturedCreativesUpserts.push(payload);
+              return {
+                select: vi.fn().mockResolvedValue({
+                  data: [{ id: 'creative-1', gallery_items: payload.gallery_items }],
+                  error: null,
+                }),
+              };
+            }),
+          };
+        }
+        if (table === 'profiles') {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                maybeSingle: vi.fn().mockResolvedValue({ data: { creative_id: 'creative-1', creative_metadata: {} }, error: null }),
+              })),
+            })),
+            update: vi.fn((payload: any) => {
+              capturedProfileUpdates.push(payload);
+              return {
+                eq: vi.fn(() => ({
+                  select: vi.fn().mockResolvedValue({ data: [{ id: 'user-1' }], error: null }),
+                })),
+              };
+            }),
+          };
+        }
+        return {
+          upsert: vi.fn().mockResolvedValue({ error: null }),
+        };
+      }),
+    };
+
+    const getSupabaseSpy = vi.spyOn(supabaseModule, 'getSupabase').mockReturnValue(okSupabase);
+    try {
+      const res = await copyPhotoPitItemsToCreativePortfolio({
+        sourcePhotos: [
+          {
+            url: 'https://cdn.example.com/photo-pit/user-1/vortex-logo-1.webp',
+            content: 'Vortex Death Metal Logo',
+            folder: "Logo's I've Designed/ Revamped",
+            timestamp: '2026-08-12T10:00:00.000Z',
+          },
+        ],
+        sourceFolder: "Logo's I've Designed/ Revamped",
+        targetFolder: "Logo's I've Designed/ Revamped",
+        userProfile,
+        currentUserId: 'user-1',
+        creativeName: 'Vortex Graphics',
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.insertedCount).toBe(1);
+      expect(res.galleryItems).toHaveLength(1);
+      expect(res.galleryItems[0]).toMatchObject({
+        title: 'Vortex Death Metal Logo',
+        imageUrl: 'https://cdn.example.com/photo-pit/user-1/vortex-logo-1.webp',
+        year: '2026',
+        importedFromPhotoPit: true,
+      });
+      expect(capturedCreativesUpserts).toHaveLength(1);
+      expect(capturedCreativesUpserts[0].creator_id).toBe('user-1');
+      expect(capturedCreativesUpserts[0].gallery_items).toHaveLength(1);
+      expect(capturedProfileUpdates).toHaveLength(1);
+      expect(capturedProfileUpdates[0].creative_metadata.gallery_items).toHaveLength(1);
+      const portfolioEventCall = dispatchSpy.mock.calls.find(
+        (call) => (call[0] as any)?.type === CREATIVE_PORTFOLIO_UPDATED_EVENT
+      );
+      expect(portfolioEventCall).toBeTruthy();
+      expect((portfolioEventCall?.[0] as any)?.detail?.userId).toBe('user-1');
+      expect((portfolioEventCall?.[0] as any)?.detail?.galleryItems).toHaveLength(1);
+
+      // Simulate DB write failure on BOTH creatives and profiles -> must NOT report ok: true
+      const failingSupabase: any = {
+        from: vi.fn((table: string) => {
+          if (table === 'creatives') {
+            return {
+              select: vi.fn(() => ({
+                or: vi.fn(() => ({
+                  limit: vi.fn().mockResolvedValue({ data: [], error: null }),
+                })),
+              })),
+              upsert: vi.fn(() => ({
+                select: vi.fn().mockResolvedValue({ data: [], error: { message: 'RLS policy violation' } }),
+              })),
+            };
+          }
+          if (table === 'profiles') {
+            return {
+              select: vi.fn(() => ({
+                eq: vi.fn(() => ({
+                  maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+                })),
+              })),
+              update: vi.fn(() => ({
+                eq: vi.fn(() => ({
+                  select: vi.fn().mockResolvedValue({ data: [], error: { message: 'RLS denied' } }),
+                })),
+              })),
+            };
+          }
+          return { upsert: vi.fn().mockResolvedValue({ error: null }) };
+        }),
+      };
+      getSupabaseSpy.mockReturnValue(failingSupabase);
+
+      const failRes = await copyPhotoPitItemsToCreativePortfolio({
+        sourcePhotos: [
+          {
+            url: 'https://cdn.example.com/photo-pit/user-1/brand-new-logo.webp',
+            content: 'New Logo',
+          },
+        ],
+        sourceFolder: 'Logos',
+        targetFolder: 'Logos',
+        userProfile,
+        currentUserId: 'user-1',
+        creativeName: 'Vortex Graphics',
+      });
+      expect(failRes.ok).toBe(false);
+      expect(failRes.insertedCount).toBe(0);
+      expect(failRes.errorMessage).toContain('RLS');
+    } finally {
+      dispatchSpy.mockRestore();
       getSupabaseSpy.mockRestore();
     }
   });

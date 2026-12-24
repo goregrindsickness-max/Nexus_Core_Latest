@@ -1,13 +1,222 @@
-import { getSupabase } from '../../../supabase';
-import { profileStore } from '../../../utils/indexedDB';
+import {
+  getSupabase,
+  executeWithSchemaResilience,
+  formatCreativePayload,
+  invalidateCreativeProfileCache,
+} from '../../../supabase';
+import { profileStore, socialFeedStore } from '../../../utils/indexedDB';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
+import { normalizeImageUrl } from '../../../utils/photoPitSyncUtils';
+import { readScopedStorageItem, writeScopedStorageItem } from '../../../utils/scopedStorage';
+
+export const CREATIVE_PORTFOLIO_UPDATED_EVENT = 'nexus_creative_portfolio_updated';
 
 export const normalizeFolderName = (f?: string): string => {
   if (!f) return '';
-  const trimmed = f.trim();
-  if (trimmed.toLowerCase() === 'profile photos') return 'Profile Pics';
-  if (trimmed.toLowerCase() === 'cover photos') return 'Cover Images';
-  return trimmed;
+  const cleaned = String(f)
+    .replace(/[\u2018\u2019\u2032\u0060]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (lower === 'profile photos') return 'Profile Pics';
+  if (lower === 'cover photos') return 'Cover Images';
+  return cleaned;
+};
+
+export const arePhotoPitFoldersEqual = (a?: string, b?: string): boolean => {
+  const na = normalizeFolderName(a).toLowerCase();
+  const nb = normalizeFolderName(b).toLowerCase();
+  return Boolean(na && nb && na === nb);
+};
+
+export const isSystemPhotoPitFolder = (name?: string): boolean => {
+  const lower = normalizeFolderName(name).toLowerCase();
+  return lower === 'all photos' || lower === 'profile pics' || lower === 'cover images';
+};
+
+/**
+ * Removes empty custom folders (0 matching items) unless explicitly created in the active session.
+ * System folders ('All Photos', 'Profile Pics', 'Cover Images') are always preserved.
+ */
+export const pruneEmptyGhostFolders = (
+  folders: string[],
+  items: Array<{ folder?: string; gallery_folder?: string }>,
+  sessionCreatedFolders?: Set<string> | string[]
+): { folders: string[]; pruned: string[] } => {
+  const allowedSession = new Set<string>(
+    Array.from(sessionCreatedFolders || [])
+      .map((f) => normalizeFolderName(f).toLowerCase())
+      .filter(Boolean)
+  );
+  const populatedFolderKeys = new Set<string>();
+  (items || []).forEach((item) => {
+    const norm = normalizeFolderName(item?.folder || item?.gallery_folder).toLowerCase();
+    if (norm && norm !== 'all photos') {
+      populatedFolderKeys.add(norm);
+    }
+  });
+
+  const kept: string[] = [];
+  const pruned: string[] = [];
+  (folders || []).forEach((raw) => {
+    const norm = normalizeFolderName(raw);
+    if (!norm) return;
+    const lower = norm.toLowerCase();
+    if (kept.some((existing) => existing.toLowerCase() === lower)) return;
+    if (isSystemPhotoPitFolder(norm) || populatedFolderKeys.has(lower) || allowedSession.has(lower)) {
+      kept.push(norm);
+    } else {
+      pruned.push(norm);
+    }
+  });
+
+  const ordered = [
+    'All Photos',
+    'Profile Pics',
+    'Cover Images',
+    ...kept.filter((f) => !isSystemPhotoPitFolder(f)),
+  ];
+  return { folders: ordered, pruned };
+};
+
+/**
+ * Purges a deleted folder from all scoped + legacy localStorage folder caches and
+ * reassigns any cached posts tagged with that folder to 'All Photos' across localStorage and IndexedDB.
+ */
+export const purgeDeletedFolderFromAllCaches = async (
+  folderName: string,
+  scope: PhotoPitVaultScope,
+  userId?: string
+): Promise<void> => {
+  const normalized = normalizeFolderName(folderName);
+  if (!normalized || isSystemPhotoPitFolder(normalized)) return;
+  const targetLower = normalized.toLowerCase();
+
+  // 1. Record tombstone across active scope + legacy keys
+  recordDeletedPhotoPitFolder(scope.scopeKey, normalized, userId || scope.userId);
+
+  // 2. Strip from ALL localStorage photo_folders caches (scoped + legacy)
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const keysToCheck: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('nexus_photo_folders_') || k.startsWith('nexus_band_photo_folders_'))) {
+          keysToCheck.push(k);
+        }
+      }
+      keysToCheck.forEach((k) => {
+        try {
+          const raw = localStorage.getItem(k);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) return;
+          const filtered = parsed.filter(
+            (entry: any) => normalizeFolderName(String(entry || '')).toLowerCase() !== targetLower
+          );
+          if (filtered.length !== parsed.length) {
+            localStorage.setItem(k, JSON.stringify(filtered));
+          }
+        } catch (_) {}
+      });
+
+      // Reassign cached posts in scoped & legacy nexus_dbUserPosts* keys
+      const postCacheKeys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === 'nexus_dbUserPosts' || k.startsWith('nexus_dbUserPosts_'))) {
+          postCacheKeys.push(k);
+        }
+      }
+      postCacheKeys.forEach((pk) => {
+        try {
+          const raw = localStorage.getItem(pk);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) return;
+          let changed = false;
+          const next = parsed.map((p: any) => {
+            if (!p || typeof p !== 'object') return p;
+            const pFolder = normalizeFolderName(p.gallery_folder || p.folder || p.data?.gallery_folder || p.data?.folder).toLowerCase();
+            if (pFolder !== targetLower) return p;
+            changed = true;
+            return {
+              ...p,
+              gallery_folder: 'All Photos',
+              folder: 'All Photos',
+              ...(p.data && typeof p.data === 'object'
+                ? { data: { ...p.data, gallery_folder: 'All Photos', folder: 'All Photos' } }
+                : {}),
+            };
+          });
+          if (changed) {
+            localStorage.setItem(pk, JSON.stringify(next));
+          }
+        } catch (_) {}
+      });
+
+      // Strip from cached nexus_core_user_profile
+      const profRaw = localStorage.getItem('nexus_core_user_profile');
+      if (profRaw) {
+        try {
+          const prof = JSON.parse(profRaw);
+          if (prof && typeof prof === 'object') {
+            let profChanged = false;
+            if (Array.isArray(prof.photo_folders)) {
+              const nextPf = prof.photo_folders.filter(
+                (f: any) => normalizeFolderName(String(f || '')).toLowerCase() !== targetLower
+              );
+              if (nextPf.length !== prof.photo_folders.length) {
+                prof.photo_folders = nextPf;
+                profChanged = true;
+              }
+            }
+            if (Array.isArray(prof.creative_metadata?.photo_folders)) {
+              const nextCf = prof.creative_metadata.photo_folders.filter(
+                (f: any) => normalizeFolderName(String(f || '')).toLowerCase() !== targetLower
+              );
+              if (nextCf.length !== prof.creative_metadata.photo_folders.length) {
+                prof.creative_metadata = { ...prof.creative_metadata, photo_folders: nextCf };
+                profChanged = true;
+              }
+            }
+            if (profChanged) {
+              localStorage.setItem('nexus_core_user_profile', JSON.stringify(prof));
+            }
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  // 3. Reassign cached posts in IndexedDB socialFeedStore so remount never resurrects the folder
+  try {
+    const feedKeys = await socialFeedStore.keys();
+    for (const fk of feedKeys) {
+      const cached = await socialFeedStore.getItem<any[]>(fk);
+      if (!Array.isArray(cached)) continue;
+      let changed = false;
+      const next = cached.map((p: any) => {
+        if (!p || typeof p !== 'object') return p;
+        const pFolder = normalizeFolderName(p.gallery_folder || p.folder || p.data?.gallery_folder || p.data?.folder).toLowerCase();
+        if (pFolder !== targetLower) return p;
+        changed = true;
+        return {
+          ...p,
+          gallery_folder: 'All Photos',
+          folder: 'All Photos',
+          ...(p.data && typeof p.data === 'object'
+            ? { data: { ...p.data, gallery_folder: 'All Photos', folder: 'All Photos' } }
+            : {}),
+        };
+      });
+      if (changed) {
+        await socialFeedStore.setItem(fk, next);
+      }
+    }
+  } catch (_) {}
 };
 
 export const MOCK_FOLDERS_TO_REMOVE = new Set([
@@ -459,10 +668,17 @@ export const persistPhotoPitFolders = async (
       if (!scope.activeBandId) {
         localStorage.setItem(`nexus_photo_folders_band_${scope.userId}`, JSON.stringify(finalFolders));
         localStorage.setItem(`nexus_band_photo_folders_${scope.userId}`, JSON.stringify(finalFolders));
+      } else {
+        localStorage.setItem(`nexus_band_photo_folders_${scope.activeBandId}`, JSON.stringify(finalFolders));
       }
     } else if (scope.isCreativeWorkspace) {
       localStorage.setItem(`nexus_photo_folders_${scope.userId}_creative`, JSON.stringify(finalFolders));
       localStorage.setItem(`nexus_photo_folders_creative_${scope.userId}`, JSON.stringify(finalFolders));
+      const creativeEntityId = String(userProfile?.creative_id || userProfile?.registered_creative_id || '').trim();
+      if (creativeEntityId && creativeEntityId !== scope.userId) {
+        localStorage.setItem(`nexus_photo_folders_${creativeEntityId}`, JSON.stringify(finalFolders));
+        localStorage.setItem(`nexus_photo_folders_creative_${creativeEntityId}`, JSON.stringify(finalFolders));
+      }
     } else if (!scope.isPromoterWorkspace && !scope.isLabelWorkspace) {
       localStorage.setItem(`nexus_photo_folders_${scope.userId}`, JSON.stringify(finalFolders));
     }
@@ -646,4 +862,487 @@ export const persistPhotoPitFolders = async (
   }
 
   return finalFolders;
+};
+
+export interface CopyToCreativeSourcePhoto {
+  url: string;
+  content?: string;
+  folder?: string;
+  timestamp?: string;
+}
+
+export interface CopyToCreativePortfolioResult {
+  ok: boolean;
+  insertedCount: number;
+  alreadyExistingCount: number;
+  skippedCapacityCount: number;
+  totalGalleryCount: number;
+  galleryItems: any[];
+  duplicatedPosts: any[];
+  creativeId: string;
+  errorMessage?: string;
+}
+
+const MAX_CREATIVE_GALLERY_SLIDES = 24;
+
+const deriveSlideTitleFromPhoto = (
+  content: string | undefined,
+  url: string,
+  fallbackFolder: string,
+  index: number
+): { title: string; fileFrame: string } => {
+  const cleanCaption = String(content || '').replace(/\s+/g, ' ').trim();
+  const basePath = String(url || '').split('?')[0];
+  const rawFile = decodeURIComponent(basePath.split('/').pop() || '');
+  const cleanFile = rawFile
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/^(gallery-post|photo-pit|creative|band|img)[-_]?\d+[-_]?/i, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+
+  const fileFrame = rawFile || `photo_pit_${index}`;
+  if (cleanCaption && cleanCaption.length >= 2) {
+    return {
+      title: cleanCaption.length > 72 ? `${cleanCaption.slice(0, 69)}...` : cleanCaption,
+      fileFrame,
+    };
+  }
+  if (cleanFile && cleanFile.length >= 2 && !/^\d+$/.test(cleanFile)) {
+    return { title: cleanFile.slice(0, 72), fileFrame };
+  }
+  return { title: `${fallbackFolder || 'Portfolio Piece'} #${index}`, fileFrame };
+};
+
+const extractYearFromIso = (ts?: string): string => {
+  if (ts) {
+    const match = String(ts).match(/\b(20\d{2}|19\d{2})\b/);
+    if (match) return match[1];
+  }
+  return String(new Date().getFullYear());
+};
+
+/**
+ * Copies Photo Pit photos into the user's Creative Workspace Portfolio (`creatives.gallery_items`
+ * + `profiles.creative_metadata.gallery_items`) AND Creative Photo Pit (`nexus_posts`),
+ * confirming actual persistence before reporting success and invalidating all caches.
+ */
+export const copyPhotoPitItemsToCreativePortfolio = async (params: {
+  sourcePhotos: CopyToCreativeSourcePhoto[];
+  sourceFolder: string;
+  targetFolder: string;
+  userProfile: any;
+  currentUserId: string;
+  creativeName: string;
+  creativeAvatar?: string;
+  duplicateBroadcastFeed?: boolean;
+}): Promise<CopyToCreativePortfolioResult> => {
+  const {
+    sourcePhotos,
+    sourceFolder,
+    userProfile,
+    currentUserId,
+    creativeName,
+    creativeAvatar = '',
+    duplicateBroadcastFeed = false,
+  } = params;
+  const targetFolder = normalizeFolderName(params.targetFolder) || normalizeFolderName(sourceFolder) || 'Portfolio';
+  const targetCreativeId = String(
+    userProfile?.creative_id || userProfile?.registered_creative_id || currentUserId || ''
+  ).trim();
+
+  if (!currentUserId || currentUserId === 'guest' || !targetCreativeId) {
+    return {
+      ok: false,
+      insertedCount: 0,
+      alreadyExistingCount: 0,
+      skippedCapacityCount: 0,
+      totalGalleryCount: 0,
+      galleryItems: [],
+      duplicatedPosts: [],
+      creativeId: targetCreativeId,
+      errorMessage: 'Sign in with a valid account before copying photos to your Creative Portfolio.',
+    };
+  }
+
+  const validPhotos = (sourcePhotos || []).filter((p) => Boolean(p?.url && String(p.url).trim()));
+  if (validPhotos.length === 0) {
+    return {
+      ok: false,
+      insertedCount: 0,
+      alreadyExistingCount: 0,
+      skippedCapacityCount: 0,
+      totalGalleryCount: 0,
+      galleryItems: [],
+      duplicatedPosts: [],
+      creativeId: targetCreativeId,
+      errorMessage: `No photos found in "${sourceFolder}" to copy.`,
+    };
+  }
+
+  const supabase = getSupabase();
+
+  // 1. Hydrate authoritative existing Creative Portfolio slides from Supabase + local cache
+  let existingGallery: any[] = [];
+  let existingCreativeMeta: Record<string, any> =
+    userProfile?.creative_metadata && typeof userProfile.creative_metadata === 'object'
+      ? { ...userProfile.creative_metadata }
+      : {};
+  let resolvedCreativeRowId = targetCreativeId;
+
+  const mergeGallerySlides = (lists: any[][]): any[] => {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    lists.forEach((list) => {
+      if (!Array.isArray(list)) return;
+      list.forEach((slide) => {
+        const url = slide?.imageUrl || slide?.url || slide?.image;
+        const norm = normalizeImageUrl(String(url || ''));
+        if (!norm || seen.has(norm)) return;
+        seen.add(norm);
+        out.push(slide);
+      });
+    });
+    return out;
+  };
+
+  let localGallery: any[] = [];
+  try {
+    const rawLocal = readScopedStorageItem('nexus_core_creative_gallery', currentUserId);
+    if (rawLocal) {
+      const parsed = JSON.parse(rawLocal);
+      if (Array.isArray(parsed)) localGallery = parsed;
+    }
+  } catch (_) {}
+
+  let dbCreativeGallery: any[] = [];
+  let dbMetaGallery: any[] = [];
+
+  if (supabase) {
+    try {
+      const [{ data: creativeRows }, { data: profileRow }] = await Promise.all([
+        supabase
+          .from('creatives')
+          .select('id, gallery_items')
+          .or(`id.eq.${targetCreativeId},creator_id.eq.${currentUserId},user_id.eq.${currentUserId}`)
+          .limit(3),
+        supabase
+          .from('profiles')
+          .select('creative_id, creative_metadata')
+          .eq('id', currentUserId)
+          .maybeSingle(),
+      ]);
+
+      if (Array.isArray(creativeRows) && creativeRows.length > 0) {
+        const exactRow =
+          creativeRows.find((r: any) => String(r?.id) === targetCreativeId) || creativeRows[0];
+        if (exactRow?.id) resolvedCreativeRowId = String(exactRow.id);
+        if (Array.isArray(exactRow?.gallery_items)) {
+          dbCreativeGallery = exactRow.gallery_items;
+        }
+      }
+
+      if (profileRow && typeof profileRow === 'object') {
+        const profMeta = (profileRow as any).creative_metadata;
+        if (profMeta && typeof profMeta === 'object') {
+          existingCreativeMeta = { ...existingCreativeMeta, ...profMeta };
+          if (Array.isArray(profMeta.gallery_items)) {
+            dbMetaGallery = profMeta.gallery_items;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[copyPhotoPitItemsToCreativePortfolio] Could not pre-fetch existing Creative portfolio:', err);
+    }
+  }
+
+  existingGallery = mergeGallerySlides([
+    dbCreativeGallery,
+    dbMetaGallery,
+    Array.isArray(userProfile?.creative_metadata?.gallery_items)
+      ? userProfile.creative_metadata.gallery_items
+      : [],
+    localGallery,
+  ]);
+
+  // 2. Deduplicate incoming photos against existing portfolio slides
+  const existingUrlSet = new Set<string>(
+    existingGallery
+      .map((item) => normalizeImageUrl(String(item?.imageUrl || item?.url || '')))
+      .filter(Boolean)
+  );
+
+  const newSlides: any[] = [];
+  let alreadyExistingCount = 0;
+  let skippedCapacityCount = 0;
+
+  validPhotos.forEach((item, idx) => {
+    const norm = normalizeImageUrl(item.url);
+    if (!norm || existingUrlSet.has(norm)) {
+      alreadyExistingCount += 1;
+      return;
+    }
+    if (existingGallery.length + newSlides.length >= MAX_CREATIVE_GALLERY_SLIDES) {
+      skippedCapacityCount += 1;
+      return;
+    }
+    existingUrlSet.add(norm);
+    const { title, fileFrame } = deriveSlideTitleFromPhoto(item.content, item.url, targetFolder, idx + 1);
+    const slideId =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `pit-slide-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 8)}`;
+    newSlides.push({
+      id: slideId,
+      title,
+      subtitle: '',
+      imageUrl: item.url,
+      mediaType: 'image',
+      year: extractYearFromIso(item.timestamp),
+      genre: '',
+      microGenre: '',
+      fileFrame,
+      sourceFolder: targetFolder,
+      importedFromPhotoPit: true,
+    });
+  });
+
+  const nextGallery = [...existingGallery, ...newSlides];
+
+  // If everything was already in Portfolio, sync caches/events without faking new inserts
+  if (newSlides.length === 0) {
+    if (alreadyExistingCount > 0) {
+      try {
+        writeScopedStorageItem('nexus_core_creative_gallery', currentUserId, JSON.stringify(existingGallery));
+      } catch (_) {}
+      invalidateCreativeProfileCache(currentUserId, resolvedCreativeRowId);
+      invalidateSupabaseQueryCache('creatives:');
+      invalidateSupabaseQueryCache('profile:detail:');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent(CREATIVE_PORTFOLIO_UPDATED_EVENT, {
+            detail: { userId: currentUserId, creativeId: resolvedCreativeRowId, galleryItems: existingGallery },
+          })
+        );
+      }
+      return {
+        ok: true,
+        insertedCount: 0,
+        alreadyExistingCount,
+        skippedCapacityCount,
+        totalGalleryCount: existingGallery.length,
+        galleryItems: existingGallery,
+        duplicatedPosts: [],
+        creativeId: resolvedCreativeRowId,
+      };
+    }
+    return {
+      ok: false,
+      insertedCount: 0,
+      alreadyExistingCount: 0,
+      skippedCapacityCount,
+      totalGalleryCount: existingGallery.length,
+      galleryItems: existingGallery,
+      duplicatedPosts: [],
+      creativeId: resolvedCreativeRowId,
+      errorMessage:
+        skippedCapacityCount > 0
+          ? `Portfolio gallery is at the ${MAX_CREATIVE_GALLERY_SLIDES}-slide limit. Remove a slide before copying more.`
+          : 'No new photos could be copied to your Creative Portfolio.',
+    };
+  }
+
+  // 3. Persist merged gallery_items to Supabase (`creatives` AND `profiles.creative_metadata`)
+  // and duplicate matching posts to Creative Photo Pit (`nexus_posts`)
+  const existingCreativeFolders: string[] = Array.isArray(existingCreativeMeta.photo_folders)
+    ? [...existingCreativeMeta.photo_folders]
+    : ['All Photos', 'Profile Pics', 'Cover Images'];
+  if (!existingCreativeFolders.some((f) => arePhotoPitFoldersEqual(f, targetFolder))) {
+    existingCreativeFolders.push(targetFolder);
+  }
+
+  const nextCreativeMetadata = {
+    ...existingCreativeMeta,
+    gallery_items: nextGallery,
+    photo_folders: existingCreativeFolders,
+  };
+
+  let creativesPersisted = false;
+  let profilesPersisted = false;
+  let lastDbError = '';
+
+  if (supabase) {
+    // 3a. Persist to `creatives` table (queried first by CreativeDashboardViewV2 & ProfileCard)
+    try {
+      const creativePayload = formatCreativePayload(
+        {
+          id: resolvedCreativeRowId,
+          creator_id: currentUserId,
+          user_id: currentUserId,
+          business_name: creativeName || existingCreativeMeta.business_name || userProfile?.name || 'Creative Studio',
+          creative_name: creativeName || userProfile?.name || 'Creative Studio',
+          gallery_items: nextGallery,
+        },
+        resolvedCreativeRowId,
+        currentUserId
+      );
+
+      const creativeRes = await executeWithSchemaResilience(
+        async (payload) =>
+          supabase
+            .from('creatives')
+            .upsert(payload, { onConflict: 'id' })
+            .select('id, gallery_items'),
+        creativePayload
+      );
+      if (creativeRes?.error) {
+        lastDbError = creativeRes.error.message || String(creativeRes.error);
+      } else if (Array.isArray(creativeRes?.data)) {
+        if (creativeRes.data.length > 0) {
+          creativesPersisted = true;
+        }
+      } else if (creativeRes?.data) {
+        creativesPersisted = true;
+      }
+    } catch (err: any) {
+      lastDbError = err?.message || String(err);
+    }
+
+    // 3b. Persist to `profiles.creative_metadata` (queried as fallback & cross-tab hydration)
+    try {
+      const { data: profData, error: profErr } = await supabase
+        .from('profiles')
+        .update({ creative_metadata: nextCreativeMetadata })
+        .eq('id', currentUserId)
+        .select('id');
+      if (profErr) {
+        if (!lastDbError) lastDbError = profErr.message || String(profErr);
+      } else if (!Array.isArray(profData) || profData.length > 0) {
+        profilesPersisted = true;
+      }
+    } catch (err: any) {
+      if (!lastDbError) lastDbError = err?.message || String(err);
+    }
+
+    // If Supabase is active and NEITHER persistence target succeeded, abort & do NOT fire success toast
+    if (!creativesPersisted && !profilesPersisted) {
+      return {
+        ok: false,
+        insertedCount: 0,
+        alreadyExistingCount,
+        skippedCapacityCount,
+        totalGalleryCount: existingGallery.length,
+        galleryItems: existingGallery,
+        duplicatedPosts: [],
+        creativeId: resolvedCreativeRowId,
+        errorMessage: lastDbError
+          ? `Could not save to Creative Portfolio: ${lastDbError}`
+          : 'Could not confirm Creative Portfolio update in database.',
+      };
+    }
+  }
+
+  // 4. Also create Creative Photo Pit mirror rows in `nexus_posts` (non-blocking for Portfolio visibility)
+  const duplicatedPosts: any[] = [];
+  for (let i = 0; i < newSlides.length; i++) {
+    const slide = newSlides[i];
+    const newUuid =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : 'c' + Date.now().toString(16) + '-4000-8000-8000-' + Math.floor(Math.random() * 1e12).toString(16).padStart(12, '0');
+
+    const postData = {
+      id: newUuid,
+      profile_id: resolvedCreativeRowId,
+      user_id: currentUserId,
+      workspace_type: 'creative',
+      workspaceType: 'creative',
+      author: {
+        id: resolvedCreativeRowId,
+        name: creativeName || 'Creative Studio',
+        avatar: creativeAvatar,
+        role: 'Creative Pro',
+        isYou: true,
+      },
+      content: slide.title || `Showcase work from "${sourceFolder}"`,
+      timestamp: new Date().toISOString(),
+      image: slide.imageUrl,
+      media_url: slide.imageUrl,
+      images: [slide.imageUrl],
+      gallery_folder: targetFolder,
+      is_gallery_only: !duplicateBroadcastFeed,
+      post_to_feed: duplicateBroadcastFeed,
+      hidden_from_feed: !duplicateBroadcastFeed,
+      gallery_only: !duplicateBroadcastFeed,
+      reactions: [{ type: 'flame', count: 0, active: false }],
+    };
+    duplicatedPosts.push(postData);
+
+    if (supabase) {
+      try {
+        await supabase.from('nexus_posts').upsert(
+          [
+            {
+              id: newUuid,
+              profile_id: resolvedCreativeRowId,
+              workspace_type: 'creative',
+              content: postData.content,
+              media_url: slide.imageUrl,
+              data: postData,
+              created_at: new Date().toISOString(),
+            },
+          ],
+          { onConflict: 'id' }
+        );
+      } catch (e) {
+        console.warn('[copyPhotoPitItemsToCreativePortfolio] Non-fatal nexus_posts mirror warning:', e);
+      }
+    }
+  }
+
+  // 5. Sync scoped storage, userProfile cache, invalidate caches, and dispatch live refetch event
+  try {
+    writeScopedStorageItem('nexus_core_creative_gallery', currentUserId, JSON.stringify(nextGallery));
+    localStorage.setItem(`nexus_photo_folders_creative_${resolvedCreativeRowId}`, JSON.stringify(existingCreativeFolders));
+    localStorage.setItem(`nexus_photo_folders_creative_${currentUserId}`, JSON.stringify(existingCreativeFolders));
+
+    const cachedProfRaw = localStorage.getItem('nexus_core_user_profile');
+    if (cachedProfRaw) {
+      const parsedProf = JSON.parse(cachedProfRaw);
+      if (parsedProf && typeof parsedProf === 'object') {
+        parsedProf.creative_metadata = {
+          ...(parsedProf.creative_metadata || {}),
+          ...nextCreativeMetadata,
+        };
+        localStorage.setItem('nexus_core_user_profile', JSON.stringify(parsedProf));
+      }
+    }
+  } catch (_) {}
+
+  invalidateCreativeProfileCache(currentUserId, resolvedCreativeRowId);
+  invalidateSupabaseQueryCache('creatives:');
+  invalidateSupabaseQueryCache('profile:detail:');
+  invalidateSupabaseQueryCache('photopit:');
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(CREATIVE_PORTFOLIO_UPDATED_EVENT, {
+        detail: {
+          userId: currentUserId,
+          creativeId: resolvedCreativeRowId,
+          galleryItems: nextGallery,
+        },
+      })
+    );
+  }
+
+  return {
+    ok: true,
+    insertedCount: newSlides.length,
+    alreadyExistingCount,
+    skippedCapacityCount,
+    totalGalleryCount: nextGallery.length,
+    galleryItems: nextGallery,
+    duplicatedPosts,
+    creativeId: resolvedCreativeRowId,
+  };
 };

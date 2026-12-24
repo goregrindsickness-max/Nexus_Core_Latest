@@ -5,6 +5,8 @@ export interface ScopedSetlistSong {
   seconds: number;
   vibe?: string;
   tuningBpm?: string;
+  stageNotes?: string;
+  guestTag?: string;
 }
 
 export interface ScopedSetlist {
@@ -210,7 +212,9 @@ export function formatSetlistForClipboard(params: {
       return `${num}. --- BREAK / INTERMISSION [${dur}] ---`;
     }
     const tuning = song.tuningBpm ? ` (${song.tuningBpm})` : '';
-    return `${num}. ${song.name}${tuning} [${dur}]`;
+    const guest = song.guestTag ? ` [GUEST: ${song.guestTag}]` : '';
+    const notes = song.stageNotes ? `\n    ↳ Stage/FOH: ${song.stageNotes}` : '';
+    return `${num}. ${song.name}${tuning}${guest} [${dur}]${notes}`;
   });
 
   return [...headerParts, '', ...lines].join('\n');

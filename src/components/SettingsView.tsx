@@ -2308,19 +2308,23 @@ Powered by NEXUS CORE
 
 
       <AnimatePresence>
-        {showVariantsDbWarning && portalType !== 'creative' && (
+        {showVariantsDbWarning && (isClientAdmin(userProfile) || portalType === 'band' || portalType === 'label') && (
            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="px-5 pt-5 pb-1">
              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 flex flex-col gap-2">
                <div className="flex items-center gap-2 text-red-500">
                  <AlertCircle className="w-4 h-4 shrink-0" />
-                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider">Supabase Schema Fix Required</span>
+                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider">Inventory Sync Notice</span>
                </div>
                <p className="text-[11px] text-zinc-300 font-sans leading-relaxed">
-                 The <code>variants</code> column is missing in your Live Supabase database. Item variations will work offline, but will eventually mix together when reloading. Please run this in your Supabase SQL editor:
+                 {isClientAdmin(userProfile)
+                   ? <>The <code>variants</code> column is missing in your Live Supabase database. Item variations will work offline, but will eventually mix together when reloading. Please run this in your Supabase SQL editor:</>
+                   : 'Item variation cloud sync is awaiting a workspace database update. Your local inventory variations remain saved.'}
                </p>
-               <div className="bg-[#0a0a0c]/80 p-2 text-[10px] font-mono text-[#00ffcc] rounded mt-1 overflow-x-auto whitespace-pre border border-zinc-900/50">
-                 ALTER TABLE public.inventory ADD COLUMN IF NOT EXISTS variants JSONB;
-               </div>
+               {isClientAdmin(userProfile) && (
+                 <div className="bg-[#0a0a0c]/80 p-2 text-[10px] font-mono text-[#00ffcc] rounded mt-1 overflow-x-auto whitespace-pre border border-zinc-900/50">
+                   ALTER TABLE public.inventory ADD COLUMN IF NOT EXISTS variants JSONB;
+                 </div>
+               )}
                <button
                   onClick={() => {
                     localStorage.removeItem('NEXUS_CORE_MISSING_COLUMN_VARIANTS');
@@ -2337,7 +2341,7 @@ Powered by NEXUS CORE
 
 
       <AnimatePresence>
-        {(localStorage.getItem('NEXUS_CORE_MISSING_COLUMN_DATA') === 'true') && (
+        {(localStorage.getItem('NEXUS_CORE_MISSING_COLUMN_DATA') === 'true') && isClientAdmin(userProfile) && (
            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="px-5 pt-5 pb-1">
              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex flex-col gap-2">
                <div className="flex items-center gap-2 text-amber-500">

@@ -1289,6 +1289,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                   <img 
                     src={avatarImgSrc} 
                     alt={post.authorName} 
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => {
                       const fallback = getResilientFallback(avatarImgSrc, 'avatar');
@@ -1615,6 +1617,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                       <img
                         src={imgSrc}
                         alt={`Attached image ${idx + 1}`}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 min-h-[160px]"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/70 opacity-90 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-2.5">
@@ -2167,6 +2171,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                 <div className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center font-bold text-xs text-white overflow-hidden shrink-0 border border-zinc-700/80 mt-0.5 shadow-sm">
                   <img
                     src={topCommentAvatar}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                     alt={topCommentAuthor}
                     referrerPolicy="no-referrer"
@@ -2233,6 +2239,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                             <img
                               src={(comment as any).mediaUrl || (comment as any).media_url || (comment as any).image || (comment as any).gif}
                               alt="Comment attachment"
+                              loading="lazy"
+                              decoding="async"
                               className="w-full max-h-56 object-cover cursor-pointer hover:opacity-95 transition-opacity"
                               onClick={() => onOpenLightbox?.([(comment as any).mediaUrl || (comment as any).media_url || (comment as any).image || (comment as any).gif], 0)}
                               onError={(e) => {
@@ -2345,6 +2353,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                             <div className="w-7 h-7 rounded-full bg-zinc-800 flex items-center justify-center font-bold text-[10px] text-white overflow-hidden shrink-0 border border-zinc-700/80 mt-0.5 shadow-sm">
                               <img
                                 src={replyAvatarUrl}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                                 alt={replyAuthorName}
                                 referrerPolicy="no-referrer"
@@ -2410,6 +2420,8 @@ export const PostCard: React.FC<PostCardProps> = ({
                                         <img
                                           src={(reply as any).mediaUrl || (reply as any).media_url || (reply as any).image || (reply as any).gif}
                                           alt="Reply attachment"
+                                          loading="lazy"
+                                          decoding="async"
                                           className="w-full max-h-52 object-cover cursor-pointer hover:opacity-95 transition-opacity"
                                           onClick={() => onOpenLightbox?.([(reply as any).mediaUrl || (reply as any).media_url || (reply as any).image || (reply as any).gif], 0)}
                                         />
@@ -2567,6 +2579,8 @@ export const PostCard: React.FC<PostCardProps> = ({
               <img
                 src={attachedCommentMedia.url}
                 alt="Attachment Preview"
+                loading="lazy"
+                decoding="async"
                 className="h-20 max-w-xs object-cover rounded-lg"
               />
               <button

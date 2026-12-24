@@ -42,6 +42,7 @@ import {
   parseSingleAdmissionPrice,
   findInAppPassForEvent
 } from '../../../utils/socialFeedUtils';
+import { authFetch, getApiEndpoint } from '../../../utils/apiConfig';
 import {
   formatShowDateRange,
   getEffectiveShowEndDate,
@@ -326,7 +327,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
     // 2. Fetch authoritative messages & pinned notice from backend
     let cancelled = false;
     setIsLoadingPitWall(true);
-    fetch(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`)
+    fetch(getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`))
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (cancelled || !data) return;
@@ -459,7 +460,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
     // 2. Persist to authoritative backend endpoint
     try {
-      const res = await fetch(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`, {
+      const res = await authFetch(getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -471,6 +472,8 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
             prev.map(m => (m.id === payload.id ? data.message : m))
           );
         }
+      } else {
+        console.warn('Pit Wall server save rejected:', res.status);
       }
     } catch (err) {
       console.warn('Pit Wall server save note:', err);
@@ -513,8 +516,8 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
     );
 
     try {
-      const res = await fetch(
-        `/api/shows/${encodeURIComponent(eventKey)}/pitwall/${encodeURIComponent(messageId)}/react`,
+      const res = await authFetch(
+        getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall/${encodeURIComponent(messageId)}/react`),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -529,6 +532,8 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
             prev.map(m => (m.id === messageId ? data.message : m))
           );
         }
+      } else {
+        console.warn('Pit Wall reaction sync rejected:', res.status);
       }
     } catch (_) {}
 
@@ -558,10 +563,13 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
     });
 
     try {
-      await fetch(
-        `/api/shows/${encodeURIComponent(eventKey)}/pitwall/${encodeURIComponent(messageId)}`,
+      const delRes = await authFetch(
+        getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall/${encodeURIComponent(messageId)}`),
         { method: 'DELETE' }
       );
+      if (!delRes.ok) {
+        console.warn('Pit Wall delete rejected:', delRes.status);
+      }
     } catch (_) {}
 
     try {
@@ -591,11 +599,14 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
     setIsEditingPin(false);
 
     try {
-      await fetch(`/api/shows/${encodeURIComponent(eventKey)}/pitwall/pin`, {
+      const pinRes = await authFetch(getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall/pin`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: clean, updatedBy: senderName }),
       });
+      if (!pinRes.ok) {
+        console.warn('Pit Wall pin rejected:', pinRes.status);
+      }
     } catch (_) {}
 
     try {

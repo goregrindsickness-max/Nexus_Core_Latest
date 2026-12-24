@@ -60,8 +60,6 @@ function normalizeCreativeReviewRecord(raw: any): any {
   };
 }
 
-export type CreativePlanTierId = 'freelance_specialist' | 'crew_syndicate' | 'sovereign_creative';
-
 export const CREATIVE_GEAR_PRESETS = [
   'Photoshop',
   'Vector / Illustrator',
@@ -70,66 +68,12 @@ export const CREATIVE_GEAR_PRESETS = [
   'X32 / Sub-Mix',
 ] as const;
 
-// Creative Billing Matrix
-export const CREATIVE_BILLING_MATRIX = {
-  trialPeriodDays: 30,
-  tiers: {
-    freelance_specialist: {
-      name: 'Freelance Specialist',
-      monthlyPrice: 19.99,
-      annualMonthlyPrice: 14.99,
-      rosterArtistLimit: 1,
-      adminSeatLimit: 1,
-      features: ['portfolio_hosting', 'booking_pitch_dispatch', 'basic_accounting_metrics']
-    },
-    crew_syndicate: {
-      name: 'Production Crew Syndicate',
-      monthlyPrice: 49.99,
-      annualMonthlyPrice: 39.99,
-      rosterArtistLimit: 3,
-      adminSeatLimit: 5,
-      features: ['multi_seat_management', 'custom_contracts_invoices', 'team_calendar_sync', 'advanced_routing_filters']
-    },
-    sovereign_creative: {
-      name: 'Sovereign Creative Group',
-      monthlyPrice: 119.99,
-      annualMonthlyPrice: 89.99,
-      rosterArtistLimit: 99999,
-      adminSeatLimit: 99999,
-      features: ['priority_api_placement', 'custom_legal_templates', 'automated_splits_distribution', 'high_res_bulk_exports']
-    }
-  }
-};
-
-const CREATIVE_PLAN_RANK: Record<CreativePlanTierId, number> = {
-  freelance_specialist: 0,
-  crew_syndicate: 1,
-  sovereign_creative: 2,
-};
-
-export function resolveCreativePlanTier(
-  rawTier?: string | null,
-  fallback: CreativePlanTierId = 'crew_syndicate'
-): CreativePlanTierId {
-  const normalized = String(rawTier || '').trim().toLowerCase();
-  if (normalized === 'freelance_specialist' || normalized === 'crew_syndicate' || normalized === 'sovereign_creative') {
-    return normalized;
-  }
-  return fallback;
-}
-
-export function getCreativeTierButtonAction(
-  tierId: CreativePlanTierId,
-  activeTierId: CreativePlanTierId
-): { isCurrent: boolean; label: 'CURRENT PLAN' | 'UPGRADE' | 'SWITCH' } {
-  if (tierId === activeTierId) {
-    return { isCurrent: true, label: 'CURRENT PLAN' };
-  }
-  return {
-    isCurrent: false,
-    label: CREATIVE_PLAN_RANK[tierId] > CREATIVE_PLAN_RANK[activeTierId] ? 'UPGRADE' : 'SWITCH',
-  };
-}
+export const CREATIVE_WORKSPACE_PRICING = {
+  monthlySubscriptionFee: 0,
+  completedProjectFeePercent: 7.77,
+  creatorPayoutPercent: 92.23,
+  unlimitedCollaboratorSeats: true,
+} as const;
 
 interface CreativeSettingsTabProps {
   userProfile: UserProfile;
@@ -255,9 +199,6 @@ export default function CreativeSettingsTab({
   const [legalFullName, setLegalFullName] = useState(userProfile.creative_metadata?.legal_full_name || userProfile.creative_metadata?.legal_name || userProfile.full_name || '');
   const [legalEntityType, setLegalEntityType] = useState(userProfile.creative_metadata?.legal_entity_type || 'sole_proprietorship');
   const [taxId, setTaxId] = useState(userProfile.creative_metadata?.tax_id || '');
-
-  // Subscription states
-  const [currentPlan, setCurrentPlan] = useState<'freelance_specialist' | 'crew_syndicate' | 'sovereign_creative'>('crew_syndicate');
   const [inviteEmail, setInviteEmail] = useState('');
   const [isGenrePickerOpen, setIsGenrePickerOpen] = useState(false);
   const [genreFilter, setGenreFilter] = useState('');
@@ -415,22 +356,10 @@ export default function CreativeSettingsTab({
     loadCreativeProfileData();
   }, [userProfile?.id, (userProfile as any)?.creative_id]);
 
-  const PLAN_LIMITS: Record<CreativePlanTierId, number> = {
-    freelance_specialist: CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.adminSeatLimit,
-    crew_syndicate: CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit,
-    sovereign_creative: CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.adminSeatLimit,
-  };
-
-  const fallbackPlanTier = resolveCreativePlanTier(currentPlan, 'crew_syndicate');
-  const activeTierId = resolveCreativePlanTier(userProfile?.sub_tier, fallbackPlanTier);
-  const currentLimit = PLAN_LIMITS[activeTierId];
-  const isUnlimitedSeats = currentLimit >= 9999;
   const occupiedSeats = teamMembers.length;
-  const isLimitReached = !isUnlimitedSeats && occupiedSeats >= currentLimit;
 
-  // Invite handling
+  // Invite handling (unrestricted — Creative Workspace is free with no seat paywall)
   const handleInvite = () => {
-    if (isLimitReached) return;
     if (!inviteEmail.trim()) return;
     
     const newMember = {
@@ -861,27 +790,6 @@ export default function CreativeSettingsTab({
     persistNormalizedReviews(updated);
     showLocalToast("Response removed.");
   };
-
-  const plans = [
-    {
-      id: 'freelance_specialist',
-      title: CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.name,
-      price: `${formatCurrency(CREATIVE_BILLING_MATRIX.tiers.freelance_specialist.monthlyPrice, localePrefs.currency)} / MONTH`,
-      details: `Includes 1 secure freelance workspace seat, 1 active placement profile, basic gig bidding tools, and essential portfolio analytics.`,
-    },
-    {
-      id: 'crew_syndicate',
-      title: CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.name,
-      price: `${formatCurrency(CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.monthlyPrice, localePrefs.currency)} / MONTH`,
-      details: `Includes up to ${CREATIVE_BILLING_MATRIX.tiers.crew_syndicate.adminSeatLimit} secure collaborative workspace seats, custom billing invoices & contracts, shared team calendar, and advanced filter routing.`,
-    },
-    {
-      id: 'sovereign_creative',
-      title: CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.name,
-      price: `${formatCurrency(CREATIVE_BILLING_MATRIX.tiers.sovereign_creative.monthlyPrice, localePrefs.currency)} / MONTH`,
-      details: `Unlimited seats, unlimited placement profiles, automated co-op splits, custom legal templates, high-resolution bulk reports, and priority dispatch.`,
-    }
-  ];
 
   const toggleSection = (section: string) => {
     setExpandedSection(prev => prev === section ? null : section);
@@ -1925,15 +1833,15 @@ export default function CreativeSettingsTab({
                   
                   <div className="flex items-center gap-3 bg-[#090a0f] border border-zinc-800 px-3.5 py-2 rounded-xl shrink-0 font-mono">
                     <div className="flex flex-col">
-                      <span className="text-[8px] text-zinc-500 uppercase font-black">Seats Occupied</span>
+                      <span className="text-[8px] text-zinc-500 uppercase font-black">Active Roster</span>
                       <span className="text-sm font-black text-white tabular-nums">
-                        {occupiedSeats} / {isUnlimitedSeats ? '∞' : currentLimit}
+                        {occupiedSeats} / ∞
                       </span>
                     </div>
                     <div className="w-[1px] h-6 bg-zinc-800" />
-                    <div className={`text-[10px] uppercase font-extrabold px-1 flex items-center gap-1.5 ${isLimitReached ? 'text-rose-400' : 'text-emerald-400'}`}>
-                      <span className={`w-2 h-2 rounded-full ${isLimitReached ? 'bg-rose-500' : 'bg-emerald-400'}`} />
-                      {isLimitReached ? 'FULL CAPACITY' : 'OPEN SLOTS'}
+                    <div className="text-[10px] uppercase font-extrabold px-1 flex items-center gap-1.5 text-emerald-400">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      UNLIMITED SEATS
                     </div>
                   </div>
                 </div>
@@ -1984,119 +1892,69 @@ export default function CreativeSettingsTab({
                 </div>
 
                 {/* INVITE FORM */}
-                {!isLimitReached && (
-                  <div className="pt-2 border-t border-zinc-900/60 font-mono">
-                    <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest block mb-2">Transcribe Crew Invitation Token</span>
-                    <div className="flex flex-col sm:flex-row gap-2.5">
-                      <input
-                        type="email"
-                        className="w-full min-w-0 sm:flex-1 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl focus:outline-none focus:border-pink-500 text-xs"
-                        placeholder="e.g. collaborator@soundcrew-alliance.net"
-                        value={inviteEmail}
-                        onChange={(e) => setInviteEmail(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        onClick={handleInvite}
-                        className="w-full sm:w-auto bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md whitespace-nowrap shrink-0"
-                      >
-                        Issue Seat Invite
-                      </button>
-                    </div>
+                <div className="pt-2 border-t border-zinc-900/60 font-mono">
+                  <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-widest block mb-2">Invite Collaborator / Crew Seat</span>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      type="email"
+                      className="w-full min-w-0 sm:flex-1 bg-[#090a0f] border border-zinc-800 text-zinc-200 px-3 py-2.5 rounded-xl focus:outline-none focus:border-pink-500 text-xs"
+                      placeholder="e.g. collaborator@soundcrew-alliance.net"
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleInvite}
+                      className="w-full sm:w-auto bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-md whitespace-nowrap shrink-0"
+                    >
+                      Issue Seat Invite
+                    </button>
                   </div>
-                )}
+                </div>
               </div>
 
               <hr className="border-zinc-900" />
 
-              {/* SUBSECTION B: SUBSCRIPTION TIERS & BILLING */}
-              <div className="space-y-4 font-mono">
-                <div className="space-y-1">
-                  <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-pink-400 block">Workspace Subscription Matrices</span>
-                  <p className="text-[11px] text-zinc-400 leading-normal font-sans">
-                    Evaluate and transition between co-op platform packages. Higher-tier models unlock additional administrative seats, gig-match alerts, and high-volume media storage quotas.
+              {/* SUBSECTION B: FREE WORKSPACE + 7.77% TRANSACTION FEE MODEL */}
+              <div className="space-y-3.5 font-mono">
+                <div className="bg-[#090a0f] border border-pink-500/30 rounded-xl p-4 space-y-3.5">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5">
+                    <div className="space-y-1 text-left min-w-0">
+                      <span className="text-[8.5px] uppercase tracking-widest text-pink-400 font-black block">
+                        Creative Workspace Pricing Model
+                      </span>
+                      <h4 className="text-sm font-black text-white uppercase flex items-center gap-2">
+                        <Zap className="w-4 h-4 text-pink-400 shrink-0" />
+                        Free Workspace · {CREATIVE_WORKSPACE_PRICING.completedProjectFeePercent}% Completed-Project Fee
+                      </h4>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[9px] font-black px-2.5 py-1 rounded-lg uppercase tracking-wider shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      $0 / Month · No Subscription
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-300 leading-relaxed font-sans">
+                    Your Creative Workspace, Portfolio, Bookings, Service Packages, and collaborator seat roster are completely free with no monthly plans or seat caps. Nexus Core only takes a flat <strong className="text-white">{CREATIVE_WORKSPACE_PRICING.completedProjectFeePercent}%</strong> platform fee on completed paid projects and payout-protected orders—you keep <strong className="text-emerald-300">{CREATIVE_WORKSPACE_PRICING.creatorPayoutPercent}%</strong> via Stripe Connect or PayPal.
                   </p>
-                </div>
 
-                {/* ACTIVE TIER OVERVIEW */}
-                <div className="bg-[#090a0f] border border-pink-500/30 rounded-xl p-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                  <div className="space-y-1 text-left min-w-0">
-                    <span className="text-[8px] uppercase tracking-wider text-zinc-500 font-black">ACTIVE MEMBERSHIP TIER</span>
-                    <h4 className="text-sm font-black text-white uppercase flex items-center gap-2">
-                      <Zap className="w-4 h-4 text-pink-400 shrink-0" />
-                      {CREATIVE_BILLING_MATRIX.tiers[activeTierId].name}
-                    </h4>
-                    <p className="text-[10.5px] text-zinc-400 leading-normal font-sans max-w-lg">
-                      Your account is set to the {CREATIVE_BILLING_MATRIX.tiers[activeTierId].name} package ({isUnlimitedSeats ? 'unlimited seats' : `up to ${currentLimit} ${currentLimit === 1 ? 'seat' : 'seats'}`}), renewing on the first of each month.
-                    </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <div className="bg-[#10121a] border border-zinc-800/80 rounded-lg p-3">
+                      <span className="text-[8.5px] uppercase tracking-widest text-zinc-500 block font-bold">Monthly Cost</span>
+                      <span className="text-sm font-black text-emerald-400 block mt-0.5">$0 / mo</span>
+                      <span className="text-[10px] text-zinc-400 font-sans">All tools &amp; seats included</span>
+                    </div>
+                    <div className="bg-[#10121a] border border-zinc-800/80 rounded-lg p-3">
+                      <span className="text-[8.5px] uppercase tracking-widest text-zinc-500 block font-bold">Platform Fee</span>
+                      <span className="text-sm font-black text-pink-400 block mt-0.5">{CREATIVE_WORKSPACE_PRICING.completedProjectFeePercent}%</span>
+                      <span className="text-[10px] text-zinc-400 font-sans">Only on completed paid jobs</span>
+                    </div>
+                    <div className="bg-[#10121a] border border-zinc-800/80 rounded-lg p-3">
+                      <span className="text-[8.5px] uppercase tracking-widest text-zinc-500 block font-bold">Creator Payout</span>
+                      <span className="text-sm font-black text-white block mt-0.5">{CREATIVE_WORKSPACE_PRICING.creatorPayoutPercent}%</span>
+                      <span className="text-[10px] text-zinc-400 font-sans">Direct Stripe / PayPal release</span>
+                    </div>
                   </div>
-
-                  <div className="flex flex-col text-left sm:text-right shrink-0">
-                    <span className="text-[8px] uppercase tracking-wider text-zinc-500 font-black">Renewal Cycle Status</span>
-                    <span className="text-[10px] text-emerald-400 uppercase font-black tracking-widest mt-0.5">● Active / Trial Cycle</span>
-                  </div>
-                </div>
-
-                {/* THREE PLANS GRID */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1 text-left font-sans">
-                  {plans.map((p, pIdx) => {
-                    const tierId = p.id as CreativePlanTierId;
-                    const tierAction = getCreativeTierButtonAction(tierId, activeTierId);
-                    return (
-                      <div 
-                        key={`${p.id}-${pIdx}`}
-                        className={`p-3 sm:p-4 rounded-xl border flex flex-col justify-between gap-3 transition-all relative overflow-hidden ${
-                          tierAction.isCurrent 
-                            ? 'border-pink-500/80 bg-pink-500/10 shadow-[0_0_15px_rgba(236,72,153,0.12)]' 
-                            : 'border-zinc-800/90 bg-[#090a0f] hover:border-zinc-700'
-                        }`}
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[9.5px] font-mono font-bold text-zinc-500 uppercase tracking-widest">CO-OP LICENSE</span>
-                            {tierAction.isCurrent && (
-                              <span className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[8.5px] font-black px-2 py-0.5 rounded uppercase tracking-wider font-mono shrink-0">
-                                CURRENT PLAN
-                              </span>
-                            )}
-                          </div>
-                          <h5 className="text-xs font-black text-white uppercase font-mono">{p.title}</h5>
-                          <p className="text-[11px] text-zinc-400 leading-snug">
-                            {p.details}
-                          </p>
-                        </div>
-
-                        <div className="space-y-2.5 pt-2.5 border-t border-zinc-800/70 font-mono">
-                          <span className="text-xs font-black text-white block">{p.price}</span>
-                          {tierAction.isCurrent ? (
-                            <div className="w-full py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[9.5px] font-black uppercase tracking-widest rounded-xl text-center">
-                              CURRENT PLAN
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCurrentPlan(tierId);
-                                setUserProfile({ ...userProfile, sub_tier: tierId });
-                                showLocalToast(
-                                  tierAction.label === 'UPGRADE'
-                                    ? `Upgraded license to ${p.title}.`
-                                    : `Switched license to ${p.title}.`
-                                );
-                              }}
-                              className={`w-full py-2 text-[9.5px] font-black uppercase tracking-widest rounded-xl transition-all cursor-pointer text-center ${
-                                tierAction.label === 'UPGRADE'
-                                  ? 'bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white'
-                                  : 'bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200'
-                              }`}
-                            >
-                              {tierAction.label}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
                 </div>
               </div>
 

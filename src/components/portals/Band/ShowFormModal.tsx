@@ -96,6 +96,7 @@ export default function ShowFormModal({
   const [currency, setCurrency] = useState<string>(localePrefs.currency || 'USD');
   const [taxRate, setTaxRate] = useState<number>(0);
   const [taxInclusive, setTaxInclusive] = useState<boolean>(false);
+  const [isCashless, setIsCashless] = useState<boolean>(false);
   const [venueCutPercentage, setVenueCutPercentage] = useState<number>(0);
   const [merchSpaceFee, setMerchSpaceFee] = useState<number>(0);
   const [sellerCost, setSellerCost] = useState<number>(0);
@@ -208,6 +209,7 @@ export default function ShowFormModal({
       );
       setTaxRate(editingShow.tax_rate || 0);
       setTaxInclusive(Boolean(editingShow.tax_inclusive));
+      setIsCashless(Boolean(editingShow.is_cashless ?? extraNotes.is_cashless));
 
       setShowType(normalizeHydratedShowType(editingShow.show_type));
       setExpectedAttendance((editingShow.expected_attendance as any) || '100-300');
@@ -299,6 +301,7 @@ export default function ShowFormModal({
       setCurrency(localePrefs.currency || 'USD');
       setTaxRate(0);
       setTaxInclusive(false);
+      setIsCashless(false);
       setExpectedAttendance('100-300');
       setGuestList([]);
       setMerchSpaceFee(0);
@@ -783,6 +786,11 @@ export default function ShowFormModal({
     } else {
       delete mergedExtra.guest_list;
     }
+    if (isCashless) {
+      mergedExtra.is_cashless = true;
+    } else {
+      delete mergedExtra.is_cashless;
+    }
 
     const serializedNotes =
       Object.keys(mergedExtra).length === 0
@@ -846,6 +854,7 @@ export default function ShowFormModal({
       settlement_currency: canonicalCurrency,
       tax_rate: Number(taxRate) || 0,
       tax_inclusive: taxInclusive,
+      is_cashless: isCashless,
       show_type: showType,
       expected_attendance: expectedAttendance,
       guest_list: guestList,
@@ -1102,6 +1111,8 @@ export default function ShowFormModal({
                 setTaxRate={setTaxRate}
                 taxInclusive={taxInclusive}
                 setTaxInclusive={setTaxInclusive}
+                isCashless={isCashless}
+                setIsCashless={setIsCashless}
                 venueCutPercentage={venueCutPercentage}
                 setVenueCutPercentage={setVenueCutPercentage}
                 merchSpaceFee={merchSpaceFee}

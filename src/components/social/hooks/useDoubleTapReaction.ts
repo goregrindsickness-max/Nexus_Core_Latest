@@ -65,6 +65,11 @@ export function useDoubleTapReaction(options: UseDoubleTapReactionOptions = {}) 
     if (timeDiff >= 150 && timeDiff <= 1500) {
       const nextState = !traysHiddenOnMobile;
       setTraysHiddenOnMobile(nextState);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('nexus_trays_hidden_changed', { detail: { hidden: nextState } })
+        );
+      }
 
       if (nextState) {
         triggerNotification?.("🙈 Pullout trays & Scene Radio hidden");

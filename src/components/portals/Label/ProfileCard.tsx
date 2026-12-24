@@ -1620,13 +1620,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     (typeof prof?.band_name === 'string' && prof.band_name.trim()) ||
                     prof?.is_musician === true ||
                     prof?.isMusician === true ||
-                    (prof?.role && typeof prof.role === 'string' && (
-                      prof.role.toLowerCase() === 'musician' ||
-                      prof.role.toLowerCase().includes('guitar') ||
-                      prof.role.toLowerCase().includes('drum') ||
-                      prof.role.toLowerCase().includes('vocal') ||
-                      prof.role.toLowerCase().includes('bass')
-                    )) ||
+                    (() => {
+                      const roleLower = String(prof?.role || '').toLowerCase();
+                      return (
+                        roleLower === 'musician' ||
+                        roleLower.includes('guitar') ||
+                        roleLower.includes('drum') ||
+                        roleLower.includes('vocal') ||
+                        roleLower.includes('bass')
+                      );
+                    })() ||
                     (isTargetSelf && ((userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || '')) || (typeof userProfile?.band_name === 'string' && userProfile.band_name.trim()) || userProfile?.band_profile_id)) ||
                     (isTargetSelf && isMiguelProfile)
                   );

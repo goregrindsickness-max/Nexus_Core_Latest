@@ -145,8 +145,6 @@ export interface FeedTopHeaderProps {
   setLeftDrawerOpen: (val: boolean) => void;
   activeTab: string;
   setActiveTab: (val: any) => void;
-  showSceneRadio: boolean;
-  setShowSceneRadio: React.Dispatch<React.SetStateAction<boolean>>;
   globalSearchQuery: string;
   setGlobalSearchQuery: (val: string) => void;
   searchResults?: any[];
@@ -193,8 +191,6 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
   setLeftDrawerOpen,
   activeTab,
   setActiveTab,
-  showSceneRadio,
-  setShowSceneRadio,
   globalSearchQuery,
   setGlobalSearchQuery,
   searchResults = [],
@@ -852,7 +848,18 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       portalRole={portalRole}
                       setPortalRole={setPortalRole}
                       switchRole={switchRole}
-                      setActiveTab={setActiveTab}
+                      setActiveTab={(targetTab: string) => {
+                        if (targetTab === 'social') {
+                          setActiveTab('feed');
+                          onNavigateToTab?.('social');
+                        } else if (onNavigateToTab) {
+                          onNavigateToTab(targetTab);
+                        } else if (typeof window !== 'undefined') {
+                          window.dispatchEvent(
+                            new CustomEvent('nexus_navigate_tab', { detail: targetTab })
+                          );
+                        }
+                      }}
                       setDashboardV2ActiveNav={setDashboardV2ActiveNav}
                       activeBand={activeBand}
                       activeBandId={activeBandId}

@@ -3037,14 +3037,14 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                       <Volume2 className="w-3.5 h-3.5 animate-pulse" />
                       <span>Audio Track</span>
                     </div>
-                    <audio controls src={post.media_url} className="w-full h-9 rounded-lg accent-rose-500" />
+                    <audio controls preload="none" src={post.media_url} className="w-full h-9 rounded-lg accent-rose-500" />
                   </div>
                 )}
 
                 {/* Video File Player */}
                 {isVideo && post.media_url && (
                   <div className="my-3 rounded-xl overflow-hidden border border-zinc-800 bg-black">
-                    <video controls src={post.media_url} className="w-full max-h-80 object-contain" />
+                    <video controls preload="none" src={post.media_url} className="w-full max-h-80 object-contain" />
                   </div>
                 )}
 

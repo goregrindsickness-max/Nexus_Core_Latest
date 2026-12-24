@@ -106,9 +106,6 @@ export interface FeedSideDrawersProps {
   deleteNotif: (id: string) => void;
   setSelectedChatId: (id: string | null) => void;
 
-  // Scene Radio Player Props
-  showSceneRadio: boolean;
-  setShowSceneRadio: React.Dispatch<React.SetStateAction<boolean>>;
   activeTab: string;
   selectedChatId: string | null;
   traysHiddenOnMobile: boolean;
@@ -215,8 +212,6 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
   deleteNotif,
   setSelectedChatId,
 
-  showSceneRadio,
-  setShowSceneRadio,
   activeTab,
   selectedChatId,
   traysHiddenOnMobile,

@@ -45,6 +45,8 @@ export interface SetlistSong {
   seconds: number;
   vibe?: string;
   tuningBpm?: string;
+  stageNotes?: string;
+  guestTag?: string;
 }
 
 export interface Setlist {
@@ -370,6 +372,8 @@ export default function SetlistsView({
   const [editSongMin, setEditSongMin] = useState(0);
   const [editSongSec, setEditSongSec] = useState(0);
   const [editSongTuningBpm, setEditSongTuningBpm] = useState('');
+  const [editSongStageNotes, setEditSongStageNotes] = useState('');
+  const [editSongGuestTag, setEditSongGuestTag] = useState('');
 
   // Swap band state immediately when activeBandId switches (strict band isolation)
   useEffect(() => {
@@ -936,12 +940,16 @@ export default function SetlistsView({
     setEditSongMin(song.minutes);
     setEditSongSec(song.seconds);
     setEditSongTuningBpm(song.tuningBpm || '');
+    setEditSongStageNotes(song.stageNotes || '');
+    setEditSongGuestTag(song.guestTag || '');
     playSetlistSynthSound('edit');
   };
 
   const saveEditingSetlistSong = () => {
     if (!editingSongInSetId) return;
     const trimmedTuning = editSongTuningBpm.trim();
+    const trimmedStageNotes = editSongStageNotes.trim();
+    const trimmedGuestTag = editSongGuestTag.trim();
     const list = activeSetlist.songs.map((s) => {
       if (s.id === editingSongInSetId) {
         return {
@@ -950,6 +958,8 @@ export default function SetlistsView({
           minutes: Math.max(0, editSongMin),
           seconds: Math.max(0, Math.min(59, editSongSec)),
           tuningBpm: trimmedTuning || undefined,
+          stageNotes: trimmedStageNotes || undefined,
+          guestTag: trimmedGuestTag || undefined,
         };
       }
       return s;
@@ -1605,6 +1615,22 @@ export default function SetlistsView({
                               className="sm:w-36 bg-black border border-zinc-800 focus:border-cyan-400 rounded-lg px-2.5 py-1.5 text-xs text-cyan-200 placeholder:text-zinc-500 font-mono focus:outline-none"
                             />
                           </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={editSongStageNotes}
+                              onChange={(e) => setEditSongStageNotes(e.target.value)}
+                              placeholder="Stage / FOH cue (e.g. strobe blackout, drop mic, sample cue)"
+                              className="flex-1 bg-black border border-zinc-800 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-amber-200 placeholder:text-zinc-500 font-mono focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={editSongGuestTag}
+                              onChange={(e) => setEditSongGuestTag(e.target.value)}
+                              placeholder="Guest tag (e.g. feat. Alex)"
+                              className="sm:w-44 bg-black border border-zinc-800 focus:border-fuchsia-400 rounded-lg px-2.5 py-1.5 text-xs text-fuchsia-200 placeholder:text-zinc-500 font-mono focus:outline-none"
+                            />
+                          </div>
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
                               <input
@@ -1692,8 +1718,18 @@ export default function SetlistsView({
                                   {song.tuningBpm}
                                 </span>
                               )}
+                              {song.guestTag && (
+                                <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-fuchsia-950/50 border border-fuchsia-500/40 text-fuchsia-300">
+                                  GUEST: {song.guestTag}
+                                </span>
+                              )}
                               {renderVibeBadge(song.vibe)}
                             </div>
+                            {song.stageNotes && (
+                              <p className="text-[10px] font-mono text-amber-300/90 leading-snug truncate">
+                                FOH/Stage: {song.stageNotes}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -2331,33 +2367,55 @@ export default function SetlistsView({
                             : 'border-zinc-300 text-zinc-900'
                         }`}
                       >
-                        <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
-                          <span
-                            className={`font-mono font-black text-base sm:text-lg tabular-nums ${
-                              stageViewTheme === 'dark' ? 'text-purple-400' : 'text-zinc-500'
-                            }`}
-                          >
-                            {String(i + 1).padStart(2, '0')}.
-                          </span>
-                          <span
-                            className={`font-black tracking-wide uppercase ${
-                              isBreak
-                                ? 'text-base sm:text-lg italic'
-                                : 'text-xl sm:text-2xl leading-tight'
-                            }`}
-                          >
-                            {isBreak ? '⚡ BREAK / INTERMISSION' : song.name}
-                          </span>
-                          {song.tuningBpm && !isBreak && (
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
                             <span
-                              className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
-                                stageViewTheme === 'dark'
-                                  ? 'bg-cyan-950/60 border-cyan-500/45 text-cyan-200'
-                                  : 'bg-zinc-200 border-zinc-400 text-zinc-800'
+                              className={`font-mono font-black text-base sm:text-lg tabular-nums ${
+                                stageViewTheme === 'dark' ? 'text-purple-400' : 'text-zinc-500'
                               }`}
                             >
-                              {song.tuningBpm}
+                              {String(i + 1).padStart(2, '0')}.
                             </span>
+                            <span
+                              className={`font-black tracking-wide uppercase ${
+                                isBreak
+                                  ? 'text-base sm:text-lg italic'
+                                  : 'text-xl sm:text-2xl leading-tight'
+                              }`}
+                            >
+                              {isBreak ? '⚡ BREAK / INTERMISSION' : song.name}
+                            </span>
+                            {song.tuningBpm && !isBreak && (
+                              <span
+                                className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                                  stageViewTheme === 'dark'
+                                    ? 'bg-cyan-950/60 border-cyan-500/45 text-cyan-200'
+                                    : 'bg-zinc-200 border-zinc-400 text-zinc-800'
+                                }`}
+                              >
+                                {song.tuningBpm}
+                              </span>
+                            )}
+                            {song.guestTag && !isBreak && (
+                              <span
+                                className={`text-xs font-mono font-bold px-2 py-0.5 rounded border uppercase ${
+                                  stageViewTheme === 'dark'
+                                    ? 'bg-fuchsia-950/70 border-fuchsia-500/55 text-fuchsia-200'
+                                    : 'bg-zinc-900 border-zinc-900 text-white'
+                                }`}
+                              >
+                                GUEST: {song.guestTag}
+                              </span>
+                            )}
+                          </div>
+                          {song.stageNotes && !isBreak && (
+                            <p
+                              className={`pl-8 text-xs sm:text-sm font-mono font-semibold leading-snug ${
+                                stageViewTheme === 'dark' ? 'text-amber-300' : 'text-zinc-700'
+                              }`}
+                            >
+                              FOH / STAGE: {song.stageNotes}
+                            </p>
                           )}
                         </div>
                         <span

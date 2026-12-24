@@ -1916,7 +1916,7 @@ export async function uploadStoryMediaToStorage(
             const finalPath = uploadData.path || currentPath;
             const { data: publicUrlData } = client.storage.from(targetBucket).getPublicUrl(finalPath);
             if (publicUrlData?.publicUrl && !publicUrlData.publicUrl.startsWith('data:')) {
-              return `${publicUrlData.publicUrl}?t=${timestamp}`;
+              return publicUrlData.publicUrl;
             }
           }
         } catch (innerErr) {

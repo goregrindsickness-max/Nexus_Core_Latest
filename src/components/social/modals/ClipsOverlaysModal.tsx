@@ -186,9 +186,9 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                         >
                           <div className="w-full sm:w-20 h-32 sm:h-20 bg-zinc-900 rounded-lg shrink-0 relative overflow-hidden flex items-center justify-center">
                             {clip.thumbnailUrl ? (
-                              <img src={clip.thumbnailUrl} className="w-full h-full object-cover opacity-80" alt="" />
+                              <img src={clip.thumbnailUrl} loading="lazy" decoding="async" className="w-full h-full object-cover opacity-80" alt="" />
                             ) : clip.videoUrl ? (
-                              <video src={clip.videoUrl} className="w-full h-full object-cover opacity-80" muted playsInline />
+                              <video src={clip.videoUrl} preload="none" className="w-full h-full object-cover opacity-80" muted playsInline />
                             ) : (
                               <PlayCircle className="w-6 h-6 text-zinc-500" />
                             )}

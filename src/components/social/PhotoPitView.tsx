@@ -46,6 +46,11 @@ import {
   loadSavedPhotoPitFolders,
   persistPhotoPitFolders,
   normalizeFolderName,
+  arePhotoPitFoldersEqual,
+  isSystemPhotoPitFolder,
+  pruneEmptyGhostFolders,
+  purgeDeletedFolderFromAllCaches,
+  copyPhotoPitItemsToCreativePortfolio,
   MOCK_FOLDERS_TO_REMOVE,
   resolvePhotoPitScope,
   isPostInPhotoPitVault,
@@ -256,6 +261,8 @@ const PhotoPitLightboxStage: React.FC<{
       <img
         src={imageUrl}
         alt="Photo Pit View"
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className={`max-w-full max-h-[80vh] object-contain select-none animate-fade-in ${
           scale > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
@@ -332,6 +339,9 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   const [gallerySearchQuery, setGallerySearchQuery] = useState('');
   const [galleryLimit, setGalleryLimit] = useState(24);
   const [dbUserPosts, setDbUserPosts] = useState<any[]>([]);
+  const [hasHydratedPosts, setHasHydratedPosts] = useState<boolean>(false);
+  const sessionCreatedFoldersRef = useRef<Set<string>>(new Set());
+  const prunedGhostSyncKeyRef = useRef<string>('');
   const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(() => new Set());
   const [gridFitMode, setGridFitMode] = useState<'cover' | 'contain'>(() => {
     try {
@@ -359,13 +369,15 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
   // Re-scope folders & folder selection cleanly when switching between Personal / Industry Pro / Bands
   useEffect(() => {
+    setHasHydratedPosts(false);
+    prunedGhostSyncKeyRef.current = '';
     setFoldersList(loadSavedFolders(userProfile, portalRole, activeBand));
     setSelectedFolder('All Photos');
     setSelectedGalleryItem(null);
     setBrokenImageUrls(new Set());
   }, [scopeKey]);
 
-  // Merge newly hydrated cloud photo_folders without resurrecting deleted folders
+  // Merge newly hydrated cloud photo_folders without resurrecting deleted or empty ghost folders
   useEffect(() => {
     const deletedSet = new Set(readDeletedPhotoPitFolders(scopeKey, currentUserId));
     const hydrated = loadSavedFolders(userProfile, portalRole, activeBand);
@@ -377,7 +389,12 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       let changed = filteredPrev.length !== prev.length;
       hydrated.forEach((f) => {
         const lower = normalizeFolderName(f).toLowerCase();
-        if (deletedSet.has(lower)) return;
+        if (!lower || deletedSet.has(lower)) return;
+        // Only auto-merge system folders or session-created folders before posts finish hydrating;
+        // non-empty custom folders are synced cleanly from actual posts once hydrated.
+        if (!isSystemPhotoPitFolder(f) && !sessionCreatedFoldersRef.current.has(lower)) {
+          return;
+        }
         if (!merged.some((existing) => normalizeFolderName(existing).toLowerCase() === lower)) {
           merged.push(f);
           changed = true;
@@ -610,6 +627,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
       if (isMounted) {
         setDbUserPosts(combinedUserPosts);
+        setHasHydratedPosts(true);
       }
     };
     fetchUserMediaPosts();
@@ -919,12 +937,41 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     return acc;
   }, [allUserPosts, userProfile, currentUserId, activeBand, scopeKey, isBandWorkspace, isCreativeWorkspace, isPromoterWorkspace, activeBandId, activeBandName, workspaceType, brokenImageUrls]);
 
+  // Prune any empty ghost custom folders once posts have hydrated (never re-insert 0-file folders on mount/fallback)
+  useEffect(() => {
+    if (!hasHydratedPosts) return;
+    const { folders: cleanedFolders, pruned } = pruneEmptyGhostFolders(
+      foldersList,
+      galleryItems,
+      sessionCreatedFoldersRef.current
+    );
+    if (pruned.length === 0) return;
+
+    const pruneSig = `${scopeKey}::${pruned.map((f) => f.toLowerCase()).sort().join('|')}`;
+    if (prunedGhostSyncKeyRef.current === pruneSig) return;
+    prunedGhostSyncKeyRef.current = pruneSig;
+
+    setFoldersList(cleanedFolders);
+    if (pruned.some((f) => arePhotoPitFoldersEqual(f, selectedFolder))) {
+      setSelectedFolder('All Photos');
+    }
+
+    // Purge pruned empty ghost folders from local caches & Supabase so they never resurrect on reload
+    Promise.all(
+      pruned.map((ghostName) => purgeDeletedFolderFromAllCaches(ghostName, vaultScope, currentUserId))
+    )
+      .then(() =>
+        persistPhotoPitFolders(cleanedFolders, userProfile, portalRole, setUserProfile, activeBand)
+      )
+      .catch(() => {});
+  }, [hasHydratedPosts, foldersList, galleryItems, scopeKey, currentUserId, selectedFolder]);
+
   // Calculate photo counts per folder
   const folderCounts = foldersList.reduce((acc: Record<string, number>, folder) => {
     if (folder.toLowerCase() === 'all photos') {
       acc[folder] = galleryItems.length;
     } else {
-      acc[folder] = galleryItems.filter((item: any) => item.folder && item.folder.toLowerCase() === folder.toLowerCase()).length;
+      acc[folder] = galleryItems.filter((item: any) => item.folder && arePhotoPitFoldersEqual(item.folder, folder)).length;
     }
     return acc;
   }, {});
@@ -1194,7 +1241,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     }
   };
 
-  // Duplicate Album to Creative Workspace Handler
+  // Duplicate Album to Creative Workspace Portfolio Handler
   const handleDuplicateAlbumToCreative = async () => {
     if (!albumToDuplicate) return;
     setIsDuplicating(true);
@@ -1206,112 +1253,109 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       // Find all photos belonging to the source folder
       const sourcePhotos = galleryItems.filter((item: any) => {
         if (sourceFolder === 'All Photos') return true;
-        return (item.folder || '').toLowerCase() === sourceFolder.toLowerCase();
+        return arePhotoPitFoldersEqual(item.folder, sourceFolder);
       });
 
       if (sourcePhotos.length === 0) {
-        triggerNotification?.(`⚠️ No photos found in "${sourceFolder}" to duplicate.`);
+        triggerNotification?.(`⚠️ No photos found in "${sourceFolder}" to copy.`);
         setIsDuplicating(false);
         return;
       }
 
-      const targetCreativeId = userProfile?.creative_id || (userProfile as any)?.registered_creative_id || currentUserId || 'creative_vault';
-      const creativeName = userProfile?.creative_metadata?.business_name || (userProfile as any)?.creative_name || (userProfile as any)?.creative_business_name || userProfile?.name || 'Creative Studio';
-      const creativeAvatar = userProfile?.creative_avatar || userProfile?.creative_metadata?.creative_avatar || profileAvatarUrl || userProfile?.avatar || userProfile?.avatar_url || '';
+      const creativeName =
+        userProfile?.creative_metadata?.business_name ||
+        (userProfile as any)?.creative_name ||
+        (userProfile as any)?.creative_business_name ||
+        userProfile?.name ||
+        'Creative Studio';
+      const creativeAvatar =
+        userProfile?.creative_avatar ||
+        userProfile?.creative_metadata?.creative_avatar ||
+        profileAvatarUrl ||
+        userProfile?.avatar ||
+        userProfile?.avatar_url ||
+        '';
 
-      const supabase = getSupabase();
-      const duplicatedPostObjs: any[] = [];
+      const result = await copyPhotoPitItemsToCreativePortfolio({
+        sourcePhotos: sourcePhotos.map((item: any) => ({
+          url: item.url,
+          content: item.content,
+          folder: item.folder,
+          timestamp: item.timestamp,
+        })),
+        sourceFolder,
+        targetFolder,
+        userProfile,
+        currentUserId,
+        creativeName,
+        creativeAvatar,
+        duplicateBroadcastFeed,
+      });
 
-      for (let i = 0; i < sourcePhotos.length; i++) {
-        const item = sourcePhotos[i];
-        const newUuid = typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : 'c' + Date.now().toString(16) + '-4000-8000-8000-' + Math.floor(Math.random() * 1e12).toString(16).padStart(12, '0');
-
-        const postData = {
-          id: newUuid,
-          profile_id: targetCreativeId,
-          user_id: currentUserId,
-          workspace_type: 'creative',
-          workspaceType: 'creative',
-          author: {
-            id: targetCreativeId,
-            name: creativeName,
-            avatar: creativeAvatar,
-            role: 'Creative Pro',
-            isYou: true
-          },
-          content: item.content || `Showcase work from "${sourceFolder}"`,
-          timestamp: new Date().toISOString(),
-          image: item.url,
-          media_url: item.url,
-          images: [item.url],
-          gallery_folder: targetFolder,
-          is_gallery_only: !duplicateBroadcastFeed,
-          post_to_feed: duplicateBroadcastFeed,
-          hidden_from_feed: !duplicateBroadcastFeed,
-          gallery_only: !duplicateBroadcastFeed,
-          reactions: [{ type: 'flame', count: 0, active: false }]
-        };
-
-        duplicatedPostObjs.push(postData);
-
-        if (supabase) {
-          try {
-            const { error: dupError } = await supabase.from('nexus_posts').upsert([{
-              id: newUuid,
-              profile_id: targetCreativeId,
-              content: postData.content,
-              media_url: item.url,
-              data: postData,
-              created_at: new Date().toISOString()
-            }], { onConflict: 'id' });
-            if (dupError) {
-              console.warn("Failed duplicating post row to Supabase:", dupError);
-            }
-          } catch (e) {
-            console.warn("Failed duplicating post row to Supabase:", e);
-          }
-        }
+      if (!result.ok) {
+        triggerNotification?.(`⚠️ ${result.errorMessage || 'Failed to copy photos to Creative Portfolio.'}`);
+        return;
       }
 
-      // Persist target folder into Creative workspace photo folders
-      const creativeFolderKey1 = `nexus_photo_folders_creative_${targetCreativeId}`;
-      const creativeFolderKey2 = `nexus_photo_folders_${targetCreativeId}`;
-      
-      const updateStoredFolders = (key: string) => {
-        try {
-          const raw = localStorage.getItem(key);
-          let list = raw ? JSON.parse(raw) : ['All Photos', 'Profile Pics', 'Cover Images'];
-          if (!list.includes(targetFolder)) {
-            list.push(targetFolder);
-            localStorage.setItem(key, JSON.stringify(list));
-          }
-        } catch (e) {}
-      };
-      updateStoredFolders(creativeFolderKey1);
-      updateStoredFolders(creativeFolderKey2);
-      invalidateSupabaseQueryCache('photopit:');
+      // Sync React userProfile state so switching straight to Creative Workspace → PORTFOLIO reflects new slides immediately
+      if (setUserProfile && userProfile) {
+        const existingCreativeFolders: string[] = Array.isArray(userProfile?.creative_metadata?.photo_folders)
+          ? [...userProfile.creative_metadata.photo_folders]
+          : ['All Photos', 'Profile Pics', 'Cover Images'];
+        if (!existingCreativeFolders.some((f) => arePhotoPitFoldersEqual(f, targetFolder))) {
+          existingCreativeFolders.push(targetFolder);
+        }
+        setUserProfile({
+          ...userProfile,
+          creative_id: result.creativeId || userProfile.creative_id,
+          creative_metadata: {
+            ...(userProfile.creative_metadata || {}),
+            gallery_items: result.galleryItems,
+            photo_folders: existingCreativeFolders,
+          },
+        });
+      }
 
-      // If user is currently in creative workspace portal, update live views
-      if (portalRole === 'creative') {
-        if (!foldersList.includes(targetFolder)) {
+      // If user is currently in creative workspace portal, update live Photo Pit views too
+      if (portalRole === 'creative' && result.duplicatedPosts.length > 0) {
+        if (!foldersList.some((f) => arePhotoPitFoldersEqual(f, targetFolder))) {
+          sessionCreatedFoldersRef.current.add(targetFolder.toLowerCase());
           saveFolders([...foldersList, targetFolder]);
         }
-        setDbUserPosts((prev) => [...duplicatedPostObjs, ...prev]);
+        setDbUserPosts((prev) => [...result.duplicatedPosts, ...prev]);
       }
 
       setAlbumToDuplicate(null);
-      triggerNotification?.(`✅ Duplicated ${duplicatedPostObjs.length} photo${duplicatedPostObjs.length === 1 ? '' : 's'} to Creative "${targetFolder}".`);
-    } catch (err) {
-      console.error("Failed to duplicate album to Creative Workspace:", err);
-      triggerNotification?.("⚠️ Error duplicating album to Creative Workspace.");
+
+      // Only show success toast after confirming non-zero inserted rows (or accurate already-exists status)
+      if (result.insertedCount > 0) {
+        const dupNote =
+          result.alreadyExistingCount > 0
+            ? ` (${result.alreadyExistingCount} already in Portfolio)`
+            : '';
+        const capNote =
+          result.skippedCapacityCount > 0
+            ? ` (${result.skippedCapacityCount} skipped at 24-slide cap)`
+            : '';
+        triggerNotification?.(
+          `✅ Copied ${result.insertedCount} photo${result.insertedCount === 1 ? '' : 's'} to your Creative Portfolio${dupNote}${capNote}.`
+        );
+      } else if (result.alreadyExistingCount > 0) {
+        triggerNotification?.(
+          `All ${result.alreadyExistingCount} photo${result.alreadyExistingCount === 1 ? '' : 's'} from "${sourceFolder}" are already in your Creative Portfolio.`
+        );
+      } else {
+        triggerNotification?.('⚠️ No photos were added to your Creative Portfolio.');
+      }
+    } catch (err: any) {
+      console.error('Failed to copy album to Creative Workspace Portfolio:', err);
+      triggerNotification?.(`⚠️ Error copying album to Creative Portfolio: ${err?.message || 'Please retry.'}`);
     } finally {
       setIsDuplicating(false);
     }
   };
 
-  // Delete folder function (tombstone-first, persists removal to Supabase, clears orphaned tags, surfaces errors)
+  // Delete folder function (tombstone-first, purges all scoped + legacy caches, matches Supabase PK id, surfaces errors)
   const handleDeleteFolder = async (folderName: string) => {
     const normalizedTarget = normalizeFolderName(folderName);
     if (!normalizedTarget || normalizedTarget.toLowerCase() === 'all photos') {
@@ -1321,9 +1365,10 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
     }
 
     const targetLower = normalizedTarget.toLowerCase();
+    sessionCreatedFoldersRef.current.delete(targetLower);
 
-    // 1. Record tombstone FIRST across scoped + legacy keys so no effect can resurrect this folder mid-flight
-    recordDeletedPhotoPitFolder(scopeKey, normalizedTarget, currentUserId);
+    // 1. Record tombstone & purge deleted folder from ALL scoped + legacy localStorage & IndexedDB caches FIRST
+    await purgeDeletedFolderFromAllCaches(normalizedTarget, vaultScope, currentUserId);
 
     // 2. Optimistically remove from local state and close dialog
     const updated = foldersList.filter(
@@ -1367,10 +1412,6 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       if (supabase && currentUserId) {
         for (const mp of matchingPosts) {
           if (!mp?.id || String(mp.id).startsWith('profile_') || String(mp.id).startsWith('idb_')) continue;
-          const ownerId =
-            mp.profile_id && activeBandId && mp.profile_id === activeBandId
-              ? activeBandId
-              : mp.profile_id || currentUserId;
           const nextData = {
             ...(mp.data && typeof mp.data === 'object' ? mp.data : mp),
             gallery_folder: 'All Photos',
@@ -1380,8 +1421,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
             const { error: postUpdErr } = await supabase
               .from('nexus_posts')
               .update({ data: nextData })
-              .eq('id', mp.id)
-              .eq('profile_id', ownerId);
+              .eq('id', mp.id);
             if (postUpdErr) {
               console.warn('[handleDeleteFolder] Could not reassign post folder in Supabase:', postUpdErr);
             }
@@ -1972,6 +2012,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
       return;
     }
     unrecordDeletedPhotoPitFolder(scopeKey, trimmed, currentUserId);
+    sessionCreatedFoldersRef.current.add(trimmed.toLowerCase());
     const updated = [...foldersList, trimmed];
     setSelectedFolder(trimmed);
     setNewFolderName('');
@@ -2107,6 +2148,8 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 key={`pit_hero_bg_${bIdx}`}
                 src={src}
                 alt=""
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
@@ -2358,7 +2401,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 >
                   {latestImg ? (
                     <>
-                      <img src={latestImg} alt="" className="absolute inset-0 w-full h-full object-cover opacity-20 group-hover:scale-105 group-hover:opacity-35 transition-all duration-500" />
+                      <img src={latestImg} alt="" loading="lazy" decoding="async" className="absolute inset-0 w-full h-full object-cover opacity-20 group-hover:scale-105 group-hover:opacity-35 transition-all duration-500" />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#07090d] via-[#07090d]/85 to-transparent" />
                     </>
                   ) : (
@@ -2536,6 +2579,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   src={item.url}
                   alt={item.content || 'Photo Pit asset'}
                   loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     e.currentTarget.onerror = null;
@@ -2674,7 +2718,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 <div className="grid grid-cols-4 gap-2 max-h-36 overflow-y-auto p-1 bg-zinc-950/80 rounded-2xl border border-zinc-900">
                   {pendingPhotos.map((photo, idx) => (
                     <div key={`pending-photo-${idx}`} className="relative aspect-square bg-zinc-900 rounded-xl overflow-hidden border border-zinc-850 group">
-                      <img src={photo} alt="" className="w-full h-full object-cover" />
+                      <img src={photo} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                       {!isSubmittingPhotos && (
                         <button
                           type="button"
@@ -3015,7 +3059,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center font-bold text-rose-500 overflow-hidden text-xs shrink-0">
                       {selectedGalleryItem.authorAvatar ? (
-                        <img src={selectedGalleryItem.authorAvatar} alt="" className="w-full h-full object-cover" />
+                        <img src={selectedGalleryItem.authorAvatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                       ) : (
                         selectedGalleryItem.authorName.charAt(0).toUpperCase()
                       )}
@@ -3281,7 +3325,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
               {photoToDelete.url && (
                 <div className="w-full h-32 bg-black rounded-xl border border-zinc-850 overflow-hidden relative">
-                  <img src={photoToDelete.url} alt="" className="w-full h-full object-cover" />
+                  <img src={photoToDelete.url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                 </div>
               )}
 

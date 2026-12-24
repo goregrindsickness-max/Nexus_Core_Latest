@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, Sparkles, ArrowRight } from 'lucide-react';
 import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces } from '../../types';
 import { getSupabase } from '../../lib/supabaseClient';
@@ -81,6 +81,9 @@ function readFallbackBands(userProfile: any): any[] {
   }
   return [];
 }
+
+// Guard against repeated Storage .list() calls for the same user across re-mounts/state updates
+const recoveredPersonalAvatarAttemptedUids = new Set<string>();
 
 export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
   userProfile,
@@ -188,21 +191,39 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     };
   }, [userProfile, activeBand, resolvedBands]);
 
+  const userProfileRef = useRef(userProfile);
+  const activeBandRef = useRef(activeBand);
+  const resolvedBandsRef = useRef(resolvedBands);
+  userProfileRef.current = userProfile;
+  activeBandRef.current = activeBand;
+  resolvedBandsRef.current = resolvedBands;
+
+  const userProfileId = String(userProfile?.id || '').trim();
+  const currentActiveBandId = String(activeBand?.id || activeBandId || '').trim();
+
   // Asynchronously recover personal avatar from IndexedDB / Supabase DB / Storage / Posts
   // on fresh devices or APKs where localStorage is clean or profiles.avatar_url was overwritten.
   useEffect(() => {
+    const latestProfile = userProfileRef.current;
+    const latestActiveBand = activeBandRef.current;
+    const latestResolvedBands = resolvedBandsRef.current;
+
     const needsCloudRecovery = !syncPersonalAvatar || syncPersonalAvatar === MIGUEL_DEFAULT_AVATAR;
     if (!needsCloudRecovery) {
       setRecoveredPersonalAvatarUrl(null);
       return;
     }
-    const uid = String(userProfile?.id || '').trim();
+    const uid = userProfileId;
     if (!uid || uid === 'guest') {
-      if (!syncPersonalAvatar && isMiguelNameOrProfile(userProfile)) {
+      if (!syncPersonalAvatar && isMiguelNameOrProfile(latestProfile)) {
         setRecoveredPersonalAvatarUrl(MIGUEL_DEFAULT_AVATAR);
       }
       return;
     }
+    if (recoveredPersonalAvatarAttemptedUids.has(uid)) {
+      return;
+    }
+    recoveredPersonalAvatarAttemptedUids.add(uid);
 
     let cancelled = false;
     const persistRecoveredLocal = (verifiedUrl: string) => {
@@ -233,7 +254,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     const recoverPersonalAvatar = async () => {
       const tryCandidate = (cand?: string | null, persist = true): boolean => {
         if (!cand || cancelled) return false;
-        const verified = resolvePersonalPortalAvatar(userProfile, cand, activeBand, resolvedBands);
+        const verified = resolvePersonalPortalAvatar(latestProfile, cand, latestActiveBand, latestResolvedBands);
         if (verified && verified !== MIGUEL_DEFAULT_AVATAR) {
           setRecoveredPersonalAvatarUrl(verified);
           if (persist) persistRecoveredLocal(verified);
@@ -379,7 +400,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       }
 
       // 6. Clean owner fallback when no custom personal photo exists on this device or cloud
-      if (!cancelled && !syncPersonalAvatar && isMiguelNameOrProfile(userProfile)) {
+      if (!cancelled && !syncPersonalAvatar && isMiguelNameOrProfile(latestProfile)) {
         setRecoveredPersonalAvatarUrl(MIGUEL_DEFAULT_AVATAR);
       }
     };
@@ -388,7 +409,7 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [syncPersonalAvatar, userProfile, activeBand, resolvedBands]);
+  }, [syncPersonalAvatar, userProfileId, currentActiveBandId]);
 
   const effectivePersonalAvatarUrl =
     recoveredPersonalAvatarUrl ||
@@ -444,6 +465,8 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
         );
         if (navTarget !== 'social') {
           window.dispatchEvent(new CustomEvent('nexus_navigate', { detail: navTarget }));
+        } else {
+          window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
         }
         window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: navTarget }));
       } catch {

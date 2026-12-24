@@ -12,7 +12,7 @@ import {
 import { Band, InventoryItem, LoyaltyMember, StagedDistroItem } from '../../../types';
 import { enqueueOfflineAction, generateUUID, getSupabase } from '../../../supabase';
 import DevBandDistroDeck from './DevBandDistroDeck';
-import { authFetch } from '../../../utils/apiConfig';
+import { authFetch, getApiEndpoint } from '../../../utils/apiConfig';
 import { StreetTeamHub } from '../../streetTeam/StreetTeamHub';
 import {
   BandVipOfferConfig,
@@ -569,7 +569,7 @@ export default function PromoHubView({
     let syncedRemote = false;
     if (activeBandId && navigator.onLine) {
       try {
-        const signupResp = await fetch('/api/vip/public-signup', {
+        const signupResp = await fetch(getApiEndpoint('/api/vip/public-signup'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -712,7 +712,7 @@ export default function PromoHubView({
     if (activeBandId && navigator.onLine) {
       if (trimmedEmail && cleanPhone.length >= 7) {
         try {
-          const resp = await fetch('/api/vip/public-signup', {
+          const resp = await fetch(getApiEndpoint('/api/vip/public-signup'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

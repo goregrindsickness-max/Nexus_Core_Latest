@@ -1303,9 +1303,9 @@ export default function App() {
       if (e.detail) {
         setUserProfile(e.detail);
         const ws = normalizeWorkspaceKey(e.detail.active_workspace || e.detail.account_type);
+        const existingPref = ws ? loadWorkspacePreference(e.detail?.id) : null;
+        const isSameWorkspace = Boolean(ws && existingPref?.workspace === ws);
         if (ws) {
-          const existingPref = loadWorkspacePreference(e.detail?.id);
-          const isSameWorkspace = existingPref?.workspace === ws;
           const nextTab = isSameWorkspace
             ? (activeTab === 'social' ? 'social' : (existingPref?.tab || mapWorkspaceToDefaultTab(ws)))
             : mapWorkspaceToDefaultTab(ws);
@@ -1322,7 +1322,14 @@ export default function App() {
             }
           } catch (_) {}
         }
-        if (activeTab === 'social') return;
+        if (ws === 'industry_pro' || ws === 'fan_only') {
+          setActiveTab('social');
+          if (!isSameWorkspace) {
+            window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
+          }
+          return;
+        }
+        if (activeTab === 'social' && isSameWorkspace) return;
         if (ws === 'band') {
           setActiveTab('home-v2');
           setDashboardV2ActiveNav('EVENTS');
@@ -1332,8 +1339,6 @@ export default function App() {
           setActiveTab('creative' as any);
         } else if (ws === 'label') {
           setActiveTab('label' as any);
-        } else if (ws === 'industry_pro' || ws === 'fan_only') {
-          setActiveTab('social');
         }
       }
     };
@@ -6576,8 +6581,6 @@ list.push({
               setBands={setBands}
               activeBand={activeBand}
               activeBandId={activeBandId}
-              showSceneRadio={showSceneRadio}
-              setShowSceneRadio={setShowSceneRadio}
               onLogout={() => {
                 clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
               }}
@@ -6629,8 +6632,6 @@ list.push({
               activeBand={activeBand}
               activeBandId={activeBandId}
               setActiveBandId={setActiveBandId}
-              showSceneRadio={showSceneRadio}
-              setShowSceneRadio={setShowSceneRadio}
               onLogout={() => {
                 clearWorkspacePreference(); localStorage.removeItem('nexus_core_user_profile'); setUserProfile(null); window.location.reload();
               }}
@@ -7256,8 +7257,8 @@ list.push({
         activeBand={activeBand}
       />
 
-      {/* Scene Radio Player (Scoped strictly to the Social Feed) */}
-      {(activeTab as string) === 'social' && !isLoggedOut && !showSplash && userProfile && (
+      {/* Persistent Cross-Portal Scene Radio Player (auto-tucks to compact Mini-Pill on non-Social portals) */}
+      {!isLoggedOut && !showSplash && userProfile && (
         <SceneRadioPlayer
           showSceneRadio={showSceneRadio}
           setShowSceneRadio={setShowSceneRadio}

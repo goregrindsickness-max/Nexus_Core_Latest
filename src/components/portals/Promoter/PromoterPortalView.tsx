@@ -1674,7 +1674,7 @@ export default function PromoterPortalView({
           ? [
               {
                 id: String(Date.now()),
-                band_id: (bands || []).find((b) => b.name.toLowerCase() === heldBand.toLowerCase())?.id || `external_${Date.now()}`,
+                band_id: (bands || []).find((b) => String(b?.name || '').toLowerCase() === String(heldBand || '').toLowerCase())?.id || `external_${Date.now()}`,
                 band_name: heldBand,
                 day: 1,
                 status: 'pending',
@@ -3764,7 +3764,7 @@ export default function PromoterPortalView({
           return t.includes(targetSubClean) || targetSubClean.includes(t);
         });
 
-        const nameMatch = beacon.band_name.toLowerCase().replace(/[\s_/\\-]/g, '').includes(targetSubClean);
+        const nameMatch = String(beacon?.band_name || '').toLowerCase().replace(/[\s_/\\-]/g, '').includes(targetSubClean);
 
         if (!hasTagMatch && !nameMatch) return false;
       }
@@ -3778,8 +3778,8 @@ export default function PromoterPortalView({
 
     // 3. Content aware location matchmaking with partial mapping to handle abbreviations and regional cities
     if (!promoterRegion) return true;
-    const cleanInput = promoterRegion.trim().toLowerCase();
-    const cleanTarget = beacon.target_region.toLowerCase();
+    const cleanInput = String(promoterRegion || '').trim().toLowerCase();
+    const cleanTarget = String(beacon?.target_region || '').toLowerCase();
     
     if (cleanTarget.includes(cleanInput) || cleanInput.includes(cleanTarget)) {
       return true;
@@ -3841,22 +3841,21 @@ export default function PromoterPortalView({
 
   const allAvailableFormBands = [
     ...bands.map(b => ({ id: b.id, name: b.name, genre: b.genre || 'Extreme Metal', isSeed: false, musicLink: b.music_link })),
-    { id: 'void_walkers', name: 'Void Walkers', genre: 'Death Metal (Seed)', isSeed: true, musicLink: 'https://open.spotify.com/artist/dummy' },
-    { id: 'dying_fetus', name: 'Dying Fetus', genre: 'Brutal Death Metal (Seed)', isSeed: true, musicLink: 'https://open.spotify.com/artist/dummy2' }
+    { id: 'void_walkers', name: 'Void Walkers', genre: 'Death Metal (Seed)', isSeed: true, musicLink: 'https://open.spotify.com/artist/dummy' }
   ];
 
-  const activeBeaconBandNames = new Set(matchedBeacons.map(mb => mb.band_name.trim().toLowerCase()));
+  const activeBeaconBandNames = new Set(matchedBeacons.map(mb => String(mb?.band_name || '').trim().toLowerCase()));
 
   const filteredFormBands = allAvailableFormBands.filter(item => {
     if (bandSearchQuery.trim()) {
       const q = bandSearchQuery.toLowerCase();
-      const matchName = item?.name.toLowerCase().includes(q);
-      const matchGenre = item.genre.toLowerCase().includes(q);
+      const matchName = String(item?.name || '').toLowerCase().includes(q);
+      const matchGenre = String(item?.genre || '').toLowerCase().includes(q);
       if (!matchName && !matchGenre) return false;
     }
 
     if (filterByActiveBeacons) {
-      return activeBeaconBandNames.has(item?.name.toLowerCase());
+      return activeBeaconBandNames.has(String(item?.name || '').toLowerCase());
     }
 
     return true;
@@ -3890,7 +3889,7 @@ export default function PromoterPortalView({
 
   // Launch In-App Proposal setup pre-populated from matched signal beacon
   const handleFormulateOfferFromBeacon = (beacon: RoutingBeacon) => {
-    const matchedBand = bands.find(b => b.name.toLowerCase() === beacon.band_name.toLowerCase());
+    const matchedBand = bands.find(b => String(b?.name || '').toLowerCase() === String(beacon?.band_name || '').toLowerCase());
     const prefill = {
       bandId: matchedBand ? matchedBand.id : bands[0]?.id || '',
       bandName: beacon.band_name,
@@ -4474,7 +4473,7 @@ export default function PromoterPortalView({
         <motion.div key="modal-backdrop-promoterportalview-1" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]" onClick={() => setRoleMenuOpen(false)} />
                 
                 {/* Switcher Dropdown popup */}
-                <div className="fixed top-[92px] right-4 sm:right-6 w-80 max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
+                <div className="fixed top-[calc(5.5rem+env(safe-area-inset-top))] right-4 sm:right-6 w-80 max-w-[calc(100vw-24px)] max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
                   <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
                     {resolvePromoterLogo(userProfile) ? (
                       <img src={resolvePromoterLogo(userProfile)} className="w-10 h-10 rounded-full object-cover border border-yellow-500/40 shrink-0" alt="" referrerPolicy="no-referrer" />
@@ -4577,6 +4576,7 @@ export default function PromoterPortalView({
                       userProfile={userProfile}
                       setUserProfile={setUserProfile}
                       portalRole="promoter"
+                      setActiveTab={setPortalActiveTab}
                       activeBand={activeBand}
                       activeBandId={activeBandId}
                       setActiveBandId={setActiveBandId}

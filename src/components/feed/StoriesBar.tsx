@@ -253,18 +253,30 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 } hover:scale-[1.03] active:scale-[0.98] focus:outline-none focus:ring-2`}
               >
                 {isVideo ? (
-                  <video
-                    src={story.video || rawMedia}
-                    muted
-                    loop
-                    autoPlay
-                    playsInline
-                    className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover:scale-105 transition-transform duration-500 pointer-events-none"
-                  />
+                  story.image && !/\.(mp4|webm|mov)(\?|$)/i.test(story.image) ? (
+                    <img
+                      src={story.image}
+                      alt={story.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover:scale-105 transition-transform duration-500 pointer-events-none"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <video
+                      src={story.video || rawMedia}
+                      preload="none"
+                      muted
+                      playsInline
+                      className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover:scale-105 transition-transform duration-500 pointer-events-none"
+                    />
+                  )
                 ) : (
                   <img
                     src={story.image || rawMedia || ''}
                     alt={story.name}
+                    loading="lazy"
+                    decoding="async"
                     className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover:scale-105 transition-transform duration-500 pointer-events-none"
                     referrerPolicy="no-referrer"
                   />
@@ -286,6 +298,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     story?.avatar.startsWith('data:')) ? (
                     <img
                       src={story?.avatar}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                       alt=""
                       referrerPolicy="no-referrer"

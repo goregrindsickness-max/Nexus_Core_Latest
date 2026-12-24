@@ -13,7 +13,9 @@ import {
   Layers,
   FileText,
   Download,
-  Smartphone
+  Smartphone,
+  Copy,
+  Check
 } from 'lucide-react';
 import { Show, Sale } from '../../../types';
 import {
@@ -57,6 +59,7 @@ export default function DaySheetPrintView({
   const [portalElement, setPortalElement] = useState<HTMLElement | null>(null);
   const [zoomScale, setZoomScale] = useState<number>(0.55);
   const [viewMode, setViewMode] = useState<'mobile' | 'document'>('mobile');
+  const [copiedDaySheet, setCopiedDaySheet] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -627,6 +630,72 @@ export default function DaySheetPrintView({
     } catch (e) {
       console.error(e);
       triggerNotification("Failed to package & download Day-Sheet.");
+    }
+  };
+
+  const buildDaySheetClipboardText = (): string => {
+    const locationStr = [show.city || 'Unknown City', show.state_province, show.country]
+      .filter(Boolean)
+      .join(', ');
+    const lines: string[] = [
+      `=== ${activeBandName.toUpperCase()} — DAY SHEET ===`,
+      `Date: ${formattedDate()}${tzShort ? ` (${tzShort})` : ''}`,
+      `Venue: ${show.name} — ${locationStr}`,
+      ...(show.venue_address ? [`Address: ${show.venue_address}`] : []),
+      ...(show.promoter_contact ? [`Promoter / Contact: ${show.promoter_contact}`] : []),
+      '',
+      'SCHEDULE:',
+      `• Load-In: ${formatTimePrint(show.load_in_time)}`,
+      `• Soundcheck: ${formatTimePrint(show.soundcheck_time)}`,
+      `• Doors: ${formatTimePrint(show.doors_time)}`,
+      `• Set Time: ${formatTimePrint(show.set_time)}`,
+      ...(show.merch_call_time ? [`• Merch Call: ${formatTimePrint(show.merch_call_time)}`] : []),
+      `• Curfew: ${formatTimePrint(show.curfew_time)}`,
+    ];
+
+    if (Array.isArray(show.support_lineup) && show.support_lineup.length > 0) {
+      lines.push('', 'RUNNING ORDER:');
+      show.support_lineup.forEach((b: any, idx: number) => {
+        const bandLabel = typeof b === 'string' ? b : b?.name || b?.band_name || 'Support Act';
+        const setLabel = typeof b === 'object' && b?.set_time ? ` (${formatTimePrint(b.set_time)})` : '';
+        lines.push(`  ${idx + 1}. ${bandLabel}${setLabel}`);
+      });
+    }
+
+    const logistics: string[] = [];
+    if (show.wifi_network) {
+      logistics.push(`Wi-Fi: ${show.wifi_network}${show.wifi_password ? ` / PW: ${show.wifi_password}` : ''}`);
+    }
+    if (show.parking_arrangements) logistics.push(`Parking: ${show.parking_arrangements}`);
+    if (show.dinner_arrangements) logistics.push(`Hospitality: ${show.dinner_arrangements}`);
+    if (show.emergency_medical_info) logistics.push(`Medical: ${show.emergency_medical_info}`);
+    if (logistics.length > 0) {
+      lines.push('', 'LOGISTICS:', ...logistics.map((l) => `• ${l}`));
+    }
+
+    return lines.join('\n');
+  };
+
+  const handleCopyDaySheet = async () => {
+    const text = buildDaySheetClipboardText();
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedDaySheet(true);
+      triggerNotification('Day Sheet copied to clipboard for group chat!');
+      setTimeout(() => setCopiedDaySheet(false), 2200);
+    } catch {
+      triggerNotification('Unable to access clipboard — try again or download sheet.');
     }
   };
 
@@ -1492,9 +1561,17 @@ export default function DaySheetPrintView({
           {/* PRINT & CLOSING OPERATIONS PANEL */}
           <div className="w-full flex flex-col sm:flex-row gap-3 pt-5 mt-5 border-t border-zinc-800/80">
             <button
+              onClick={handleCopyDaySheet}
+              type="button"
+              className="bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/45 text-emerald-300 px-5 py-3.5 transition rounded-xl font-mono text-xs font-bold uppercase flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {copiedDaySheet ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              {copiedDaySheet ? 'Copied!' : 'Copy Day Sheet'}
+            </button>
+            <button
               onClick={handlePrint}
               type="button"
-              className="bg-[#181d26] hover:bg-[#212733] border border-zinc-850 text-zinc-300 px-6 py-3.5 transition rounded-xl font-mono text-xs uppercase flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="bg-[#181d26] hover:bg-[#212733] border border-zinc-850 text-zinc-300 px-5 py-3.5 transition rounded-xl font-mono text-xs uppercase flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Printer className="w-4 h-4" />
               System Print Dialog

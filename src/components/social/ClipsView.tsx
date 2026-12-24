@@ -659,7 +659,7 @@ const SingleClipPlayerCard: React.FC<{
               className="w-full h-full object-contain sm:object-cover pb-12"
               loop
               playsInline
-              preload={isActive ? 'auto' : isAdjacent ? 'metadata' : 'none'}
+              preload={isActive ? 'metadata' : 'none'}
               onWaiting={() => setIsBuffering(true)}
               onLoadedMetadata={() => {
                 const v = videoRef.current;

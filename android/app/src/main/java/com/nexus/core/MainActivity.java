@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,6 +25,8 @@ import android.webkit.GeolocationPermissions;
 import android.webkit.WebChromeClient;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -377,7 +380,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        hideSystemBars();
+        configureSystemBars();
 
         // Configure CookieManager to accept third-party cookies for embedded players like Bandcamp
         try {
@@ -592,23 +595,49 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {}
     }
 
-    private void hideSystemBars() {
+    private void configureSystemBars() {
         try {
             Window window = getWindow();
             if (window == null) return;
-            WindowCompat.setDecorFitsSystemWindows(window, false);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                WindowManager.LayoutParams lp = window.getAttributes();
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                window.setAttributes(lp);
-            }
+
+            final int obsidianColor = Color.parseColor("#090A0F");
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+
+            // Keep WebView safely below the status bar and above the navigation bar (no top nav overlap)
+            WindowCompat.setDecorFitsSystemWindows(window, true);
+            window.setStatusBarColor(obsidianColor);
+            window.setNavigationBarColor(obsidianColor);
+
             View decorView = window.getDecorView();
+            decorView.setBackgroundColor(obsidianColor);
+
+            // Android 15 (API 35+) edge-to-edge fallback: pad content container by system bar insets
+            // so the #090A0F status bar remains visible and never overlaps the top app header
+            View contentView = findViewById(android.R.id.content);
+            if (contentView != null) {
+                contentView.setBackgroundColor(obsidianColor);
+                if (Build.VERSION.SDK_INT >= 35) {
+                    ViewCompat.setOnApplyWindowInsetsListener(contentView, (v, windowInsets) -> {
+                        Insets bars = windowInsets.getInsets(
+                            WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                        );
+                        v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                        return WindowInsetsCompat.CONSUMED;
+                    });
+                    ViewCompat.requestApplyInsets(contentView);
+                }
+            }
+
             WindowInsetsControllerCompat windowInsetsController = WindowCompat.getInsetsController(window, decorView);
             if (windowInsetsController != null) {
-                windowInsetsController.setSystemBarsBehavior(
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                windowInsetsController.show(
+                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars()
                 );
-                windowInsetsController.hide(WindowInsetsCompat.Type.systemBars());
+                // Light status bar = false => white icons/clock on #090A0F dark obsidian background
+                windowInsetsController.setAppearanceLightStatusBars(false);
+                windowInsetsController.setAppearanceLightNavigationBars(false);
             }
         } catch (Exception ignored) {}
     }
@@ -617,14 +646,14 @@ public class MainActivity extends BridgeActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
-            hideSystemBars();
+            configureSystemBars();
         }
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        hideSystemBars();
+        configureSystemBars();
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().onResume();
             this.bridge.getWebView().resumeTimers();

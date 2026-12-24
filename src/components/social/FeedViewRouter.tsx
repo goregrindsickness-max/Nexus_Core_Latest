@@ -188,17 +188,27 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     getPostAuthorDisplayName,
   } = props;
 
+  const rawTab = String(activeTab || '').trim().toLowerCase();
+  const effectiveTab =
+    rawTab === 'shop' || rawTab === 'forum' || rawTab === 'messages'
+      ? rawTab
+      : rawTab === 'gallery' || rawTab === 'photopit'
+      ? 'gallery'
+      : rawTab === 'reels' || rawTab === 'clips'
+      ? 'clips'
+      : 'feed';
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     window.dispatchEvent(
       new CustomEvent('nexus_social_subtab_changed', {
         detail: {
-          subTab: activeTab,
-          ...(activeTab !== 'messages' ? { activeThreadId: null } : {}),
+          subTab: effectiveTab,
+          ...(effectiveTab !== 'messages' ? { activeThreadId: null } : {}),
         },
       })
     );
-  }, [activeTab]);
+  }, [effectiveTab]);
 
   const [selectedForumThreadId, setSelectedForumThreadId] = useState<string | null>(() => {
     try {
@@ -1164,7 +1174,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
 
   return (
     <>
-          {activeTab === 'feed' && (
+          {effectiveTab === 'feed' && (
             <>
               {/* Scene Creator Box (A/B Test: Trigger bar rendered above Upcoming Shows; modal renders full-screen edge-to-edge CreatePostModal) */}
               {ENABLE_COMPACT_COMPOSER_STRIP_AB_TEST ? (
@@ -1715,10 +1725,10 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       )}
 
       {/* SHOP VIEW */}
-      {activeTab === 'shop' && (
+      {effectiveTab === 'shop' && (
         <Suspense fallback={<LazyTabFallback />}>
           <StorefrontView
-            activeTab={activeTab}
+            activeTab={effectiveTab}
             shopBrandFilter={shopBrandFilter}
             setShopBrandFilter={setShopBrandFilter}
             portalRole={portalRole}
@@ -1765,7 +1775,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       )}
 
       {/* FORUM VIEW */}
-      {activeTab === 'forum' && (
+      {effectiveTab === 'forum' && (
         <Suspense fallback={<LazyTabFallback />}>
           <ForumView
             userProfile={userProfile}
@@ -1784,7 +1794,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       )}
 
       {/* MESSENGER INBOX VIEW */}
-      {activeTab === 'messages' && (
+      {effectiveTab === 'messages' && (
         <div className="w-full flex-1 min-h-0 animate-in fade-in duration-300 flex flex-col overflow-hidden">
           <Suspense fallback={<LazyTabFallback />}>
             <InboxTerminal
@@ -1819,7 +1829,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       )}
 
       {/* MEDIA GALLERY / PHOTO PIT VIEW */}
-      {(activeTab === 'gallery' || activeTab === 'photopit') && (
+      {effectiveTab === 'gallery' && (
         <Suspense fallback={<LazyTabFallback />}>
           <PhotoPitView
             userProfile={userProfile}
@@ -1845,7 +1855,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       )}
 
       {/* REELS / CLIPS VIEW */}
-      {(activeTab === 'reels' || activeTab === 'clips') && (
+      {effectiveTab === 'clips' && (
         <Suspense fallback={<LazyTabFallback />}>
           <ClipsView
             userProfile={userProfile}

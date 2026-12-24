@@ -51,6 +51,7 @@ import {
   isItemEmbargoed,
 } from './CreativeWorkflowPanels';
 import PhotoPitPortfolioImportModal, { ImportedPortfolioSlide } from './PhotoPitPortfolioImportModal';
+import { CREATIVE_PORTFOLIO_UPDATED_EVENT } from '../../social/utils/photoPitAlbums';
 import {
   ActiveWorkQueuePanel,
   SentPitchesPanel,
@@ -1930,6 +1931,22 @@ export default function CreativeDashboardViewV2({
           creativeRow = await autoSyncCreativeProfile(userProfile);
         }
 
+        let mergedCloudGallery: any[] = [];
+        const appendUniqueGallerySlides = (list: any) => {
+          if (!Array.isArray(list)) return;
+          const seen = new Set(
+            mergedCloudGallery
+              .map((g) => normalizeImageUrl(String(g?.imageUrl || g?.url || '')))
+              .filter(Boolean)
+          );
+          list.forEach((slide: any) => {
+            const norm = normalizeImageUrl(String(slide?.imageUrl || slide?.url || ''));
+            if (!norm || seen.has(norm)) return;
+            seen.add(norm);
+            mergedCloudGallery.push(slide);
+          });
+        };
+
         if (creativeRow) {
           if (creativeRow.business_name || creativeRow.creative_name || creativeRow.name) {
             setBusinessName(creativeRow.business_name || creativeRow.creative_name || creativeRow.name || '');
@@ -1965,12 +1982,14 @@ export default function CreativeDashboardViewV2({
           if (Array.isArray(creativeRow.genres) && creativeRow.genres.length > 0) setGenreTags(creativeRow.genres);
           if (Array.isArray(creativeRow.blocked_dates) && creativeRow.blocked_dates.length > 0) setManualBlockedDates(creativeRow.blocked_dates);
           if (Array.isArray(creativeRow.portfolio_items) && creativeRow.portfolio_items.length > 0) setPortfolioItems(creativeRow.portfolio_items);
-          if (Array.isArray(creativeRow.gallery_items) && creativeRow.gallery_items.length > 0) setGalleryItems(creativeRow.gallery_items);
+          if (Array.isArray(creativeRow.gallery_items) && creativeRow.gallery_items.length > 0) {
+            appendUniqueGallerySlides(creativeRow.gallery_items);
+          }
           if (Array.isArray(creativeRow.pitch_templates) && creativeRow.pitch_templates.length > 0) setPitchTemplates(creativeRow.pitch_templates);
           if (creativeRow.avatar_url) setAvatarUrl(creativeRow.avatar_url);
         }
 
-        // Authoritative hydration of Active Work custom_jobs, sent_pitches, and contract_workflows from profiles.creative_metadata
+        // Authoritative hydration of Active Work custom_jobs, sent_pitches, contract_workflows, and gallery_items from profiles.creative_metadata
         const supabase = getSupabase();
         if (supabase && userProfile?.id) {
           const { data: profileMetaRow } = await supabase
@@ -1980,6 +1999,9 @@ export default function CreativeDashboardViewV2({
             .maybeSingle();
           const meta = (profileMetaRow as any)?.creative_metadata;
           if (meta && typeof meta === 'object') {
+            if (Array.isArray(meta.gallery_items) && meta.gallery_items.length > 0) {
+              appendUniqueGallerySlides(meta.gallery_items);
+            }
             if (Array.isArray(meta.custom_jobs)) {
               setCustomJobs(meta.custom_jobs);
               try {
@@ -2011,12 +2033,30 @@ export default function CreativeDashboardViewV2({
             }
           }
         }
+
+        if (mergedCloudGallery.length > 0) {
+          setGalleryItems(mergedCloudGallery);
+        }
       } catch (err) {
         console.warn('Creative ledger query bypass:', err);
       }
     }
 
     loadCreativeLedger();
+
+    const handlePortfolioUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      if (detail?.userId && userProfile?.id && detail.userId !== userProfile.id) return;
+      if (Array.isArray(detail?.galleryItems)) {
+        setGalleryItems(detail.galleryItems);
+      }
+      invalidateCreativeProfileCache(userProfile?.id, upAny?.creative_id);
+      loadCreativeLedger();
+    };
+    window.addEventListener(CREATIVE_PORTFOLIO_UPDATED_EVENT, handlePortfolioUpdated);
+    return () => {
+      window.removeEventListener(CREATIVE_PORTFOLIO_UPDATED_EVENT, handlePortfolioUpdated);
+    };
   }, [userProfile?.id, upAny?.creative_id]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2240,11 +2280,12 @@ export default function CreativeDashboardViewV2({
           pitch_templates: updatedMetadata.pitch_templates,
         }, creativeIdToUse, userProfile.id);
 
-        await executeWithSchemaResilience(
-          async (payload) => supabase.from('creatives').upsert(payload, { onConflict: 'id' }),
+        const creativeRes = await executeWithSchemaResilience(
+          async (payload) => supabase.from('creatives').upsert(payload, { onConflict: 'id' }).select('id'),
           creativePayload
         );
         invalidateCreativeProfileCache(userProfile.id, creativeIdToUse);
+        invalidateSupabaseQueryCache('creatives:');
 
         const globalProfilePayload = extractGlobalProfilePayload({
           id: userProfile.id,
@@ -2255,14 +2296,25 @@ export default function CreativeDashboardViewV2({
           creative_metadata: updatedMetadata,
         }, userProfile.id);
 
-        await executeWithSchemaResilience(
-          async (p) => supabase.from('profiles').update(p).eq('id', userProfile.id),
+        const profileRes = await executeWithSchemaResilience(
+          async (p) => supabase.from('profiles').update(p).eq('id', userProfile.id).select('id'),
           globalProfilePayload
         );
-      } catch (err) {
+        invalidateSupabaseQueryCache('profile:detail:');
+
+        const creativeOk = !creativeRes?.error && (!Array.isArray(creativeRes?.data) || creativeRes.data.length > 0);
+        const profileOk = !profileRes?.error && (!Array.isArray(profileRes?.data) || profileRes.data.length > 0);
+        if (!creativeOk && !profileOk) {
+          const errMsg = creativeRes?.error?.message || profileRes?.error?.message || 'Database update affected 0 rows.';
+          return { ok: false, errorMessage: errMsg };
+        }
+        return { ok: true };
+      } catch (err: any) {
         console.error('Failed to update Supabase creative profile:', err);
+        return { ok: false, errorMessage: err?.message || 'Failed to sync Creative profile.' };
       }
     }
+    return { ok: true };
   };
 
   const handleAddPortfolio = async (e: React.FormEvent) => {
@@ -2335,6 +2387,7 @@ export default function CreativeDashboardViewV2({
         .from('flyers')
         .upload(storagePath, file, {
           contentType: file.type || 'application/octet-stream',
+          cacheControl: '31536000',
           upsert: true,
         });
       if (!error) {
@@ -2513,7 +2566,23 @@ export default function CreativeDashboardViewV2({
     setGalleryItems(nextGallery);
     setActiveSlideIndex(firstImportedIdx);
     setEditingSlideId(null);
-    await handleSaveProfile({ gallery_items: nextGallery });
+    const saveResult = await handleSaveProfile({ gallery_items: nextGallery });
+    if (saveResult && !saveResult.ok) {
+      safeTriggerNotification(`⚠️ Could not save imported slides to cloud: ${saveResult.errorMessage || 'Please retry.'}`);
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(CREATIVE_PORTFOLIO_UPDATED_EVENT, {
+          detail: {
+            userId: userProfile?.id,
+            creativeId: upAny?.creative_id || upAny?.registered_creative_id || userProfile?.id,
+            galleryItems: nextGallery,
+          },
+        })
+      );
+    }
 
     const skippedNote = skippedDupes > 0 ? ` (${skippedDupes} duplicate${skippedDupes === 1 ? '' : 's'} skipped)` : '';
     safeTriggerNotification(
@@ -2728,7 +2797,7 @@ export default function CreativeDashboardViewV2({
     {
       id: 'payouts',
       title: 'Connect Stripe Payouts',
-      desc: isPayoutsConnected ? 'Payout channel active' : 'Enable direct escrow disbursements',
+      desc: isPayoutsConnected ? 'Payout channel active' : 'Enable direct payout protection disbursements',
       done: isPayoutsConnected,
       actionLabel: 'Connect',
       onAction: () => {
@@ -2999,7 +3068,7 @@ export default function CreativeDashboardViewV2({
                 className="w-8 h-8 rounded-full bg-fuchsia-950/40 border border-fuchsia-500/50 flex items-center justify-center font-black text-fuchsia-500 focus:outline-none focus:ring-2 focus:ring-fuchsia-500 transition-all active:scale-95 overflow-hidden shadow-md cursor-pointer hover:border-fuchsia-400"
               >
                 {creativeAvatarSrc ? (
-                  <img src={creativeAvatarSrc} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                  <img src={creativeAvatarSrc} loading="lazy" decoding="async" className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                 ) : (
                   <Globe className="w-4 h-4 text-fuchsia-500" />
                 )}
@@ -3016,7 +3085,7 @@ export default function CreativeDashboardViewV2({
                         <label className="relative shrink-0 cursor-pointer group">
                           <div className="w-10 h-10 rounded-full border border-zinc-800 bg-zinc-900/90 overflow-hidden flex items-center justify-center font-bold text-fuchsia-500 text-sm font-mono uppercase relative">
                             {creativeAvatarSrc ? (
-                              <img src={creativeAvatarSrc} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                              <img src={creativeAvatarSrc} loading="lazy" decoding="async" className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                             ) : (
                               <Globe className="w-4 h-4 text-fuchsia-500" />
                             )}
@@ -3103,8 +3172,10 @@ export default function CreativeDashboardViewV2({
                   if (item.id === 'SOCIAL') {
                     if (setPortalActiveTab) {
                       setPortalActiveTab('social');
-                      return;
+                    } else if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('nexus_navigate_tab', { detail: 'social' }));
                     }
+                    return;
                   }
                   setActiveTab(item.id as any);
                   setSubTab('');
@@ -3188,7 +3259,7 @@ export default function CreativeDashboardViewV2({
       
       <section className="min-h-[500px] w-full">
 
-          {activeTab === 'JOBS' && (
+          {(activeTab === 'JOBS' || !['JOBS', 'PACKAGES', 'PORTFOLIO', 'BOOKINGS', 'TEAMS', 'SETTINGS'].includes(activeTab)) && (
             <div className="space-y-4 sm:space-y-5">
               {/* UNIFIED RESPONSIVE OBSIDIAN HERO CARD */}
               <div
@@ -3201,6 +3272,8 @@ export default function CreativeDashboardViewV2({
                     <img
                       src={creativeBannerSrc}
                       alt="Creative Studio Banner"
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover opacity-25"
                       referrerPolicy="no-referrer"
                     />
@@ -3223,6 +3296,8 @@ export default function CreativeDashboardViewV2({
                             <img
                               src={creativeAvatarSrc}
                               alt="Creative Studio Logo"
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300"
                               referrerPolicy="no-referrer"
                             />
@@ -4278,18 +4353,22 @@ export default function CreativeDashboardViewV2({
                             );
                           }
                           if ((item as any).mediaType === 'video') {
-                            return <video src={item.imageUrl} className="absolute inset-0 w-full h-full object-cover filter brightness-[0.45] transition-all duration-700 group-hover:brightness-[0.35]" autoPlay muted loop playsInline />;
+                            return <video src={item.imageUrl} preload="none" className="absolute inset-0 w-full h-full object-cover filter brightness-[0.45] transition-all duration-700 group-hover:brightness-[0.35]" muted loop playsInline />;
                           } else if ((item as any).mediaType === 'audio') {
                             return (
                               <div className="absolute inset-0 flex items-center justify-center bg-[#090a0f] p-6 flex-col">
-                                <audio src={item.imageUrl} controls className="w-full max-w-sm z-20" onClick={e => e.stopPropagation()} />
+                                <audio src={item.imageUrl} controls preload="none" className="w-full max-w-sm z-20" onClick={e => e.stopPropagation()} />
                               </div>
                             );
                           }
                           return (
-                            <div 
-                              className="absolute inset-0 bg-cover bg-center filter brightness-[0.45] transition-all duration-700 group-hover:brightness-[0.35] group-hover:scale-105" 
-                              style={{ backgroundImage: `url('${item.imageUrl}')` }} 
+                            <img
+                              src={item.imageUrl}
+                              alt={item.title || 'Portfolio slide'}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover filter brightness-[0.45] transition-all duration-700 group-hover:brightness-[0.35] group-hover:scale-105"
                             />
                           );
                         })()}
@@ -4553,7 +4632,7 @@ export default function CreativeDashboardViewV2({
                             >
                               {(() => {
                                 if ((item as any).mediaType === 'video') {
-                                  return <video src={item.imageUrl} className="absolute inset-0 w-full h-full object-cover brightness-[0.4] group-hover:scale-105 transition-all duration-300 pointer-events-none" />;
+                                  return <video src={item.imageUrl} preload="none" muted playsInline className="absolute inset-0 w-full h-full object-cover brightness-[0.4] group-hover:scale-105 transition-all duration-300 pointer-events-none" />;
                                 }
                                 if ((item as any).mediaType === 'audio') {
                                   return (
@@ -4562,7 +4641,7 @@ export default function CreativeDashboardViewV2({
                                     </div>
                                   );
                                 }
-                                return <div className="absolute inset-0 bg-cover bg-center brightness-[0.4] group-hover:scale-105 transition-all duration-300" style={{ backgroundImage: `url('${item.imageUrl}')` }} />;
+                                return <img src={item.imageUrl} alt={item.title || ''} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="absolute inset-0 w-full h-full object-cover brightness-[0.4] group-hover:scale-105 transition-all duration-300 pointer-events-none" />;
                               })()}
                               <div className="absolute inset-0 bg-zinc-950/20 group-hover:bg-transparent transition-colors z-0" />
                               {isItemEmbargoed(item as any) && (
@@ -4985,7 +5064,7 @@ export default function CreativeDashboardViewV2({
                   ) : (
                     <div className="p-8 text-center bg-black/40 border border-dashed border-zinc-800 rounded-xl space-y-1.5">
                       <p className="text-[10.5px] text-zinc-400 font-bold uppercase tracking-wider">No verified client reviews yet</p>
-                      <p className="text-[10px] text-zinc-600 font-sans">Completed bookings and escrow releases unlock verified client endorsements here.</p>
+                      <p className="text-[10px] text-zinc-600 font-sans">Completed bookings and payout releases unlock verified client endorsements here.</p>
                     </div>
                   )}
                 </div>
@@ -5814,7 +5893,7 @@ export default function CreativeDashboardViewV2({
                                           return (
                                             <div className="space-y-2 font-mono text-center flex flex-col items-center">
                                               <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-black block">
-                                                {realMilestones ? '📍 Contract Milestones' : '🔒 Stripe Escrow Funding Status'}
+                                                {realMilestones ? '📍 Contract Milestones' : '🔒 Stripe Payout Protection Status'}
                                               </span>
                                               {realMilestones ? (
                                                 realMilestones.map((ms, mIdx) => {
@@ -5844,7 +5923,7 @@ export default function CreativeDashboardViewV2({
                                                   }`}
                                                 >
                                                   <span className="text-zinc-300">
-                                                    {funded ? 'Stripe Escrow Confirmed' : 'Awaiting Client Stripe Funding'}
+                                                    {funded ? 'Payout Protection Confirmed' : 'Awaiting Client Stripe Funding'}
                                                   </span>
                                                   <span className={funded ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
                                                     {funded
@@ -5904,7 +5983,7 @@ export default function CreativeDashboardViewV2({
                                             onSubmitVerification={async () => {
                                               const wf = contractWorkflows[prop.id];
                                               if (!isProposalEscrowFunded(prop)) {
-                                                safeTriggerNotification('⚠️ Awaiting client Stripe funding before escrow payout can be released.');
+                                                safeTriggerNotification('⚠️ Awaiting client Stripe funding before protected payout can be released.');
                                                 return;
                                               }
                                               if (!wf?.finalApproved) {

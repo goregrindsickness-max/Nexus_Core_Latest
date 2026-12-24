@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, MessageSquare, Send, ShoppingCart, Trash2, Reply } from 'lucide-react';
+import { authFetch, getApiEndpoint } from '../../../utils/apiConfig';
 
 export interface FanPitWallDrawerProps {
   activePitWallShow: any | null;
@@ -37,7 +38,7 @@ export const FanPitWallDrawer: React.FC<FanPitWallDrawerProps> = ({
     if (!activePitWallShow) return;
     setReplyingTo(null);
     let cancelled = false;
-    fetch(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`)
+    fetch(getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data && Array.isArray(data.messages)) {
@@ -92,25 +93,41 @@ export const FanPitWallDrawer: React.FC<FanPitWallDrawerProps> = ({
     setNewPitWallMessage('');
     setReplyingTo(null);
 
+    let synced = false;
     try {
-      await fetch(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`, {
+      const res = await authFetch(getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-    } catch (_) {}
+      synced = res.ok;
+      if (!res.ok) {
+        console.warn('[FanPitWallDrawer] Pit Wall post failed:', res.status);
+      }
+    } catch (err) {
+      console.warn('[FanPitWallDrawer] Pit Wall post error:', err);
+    }
 
-    triggerNotification?.('✨ Posted to Venue Pit Wall!');
+    if (synced) {
+      triggerNotification?.('✨ Posted to Venue Pit Wall!');
+    } else {
+      triggerNotification?.('Could not sync Pit Wall post. Please try again.');
+    }
   };
 
   const handleDeleteMessage = async (messageId: string) => {
     setPitWallMessages((prev) => prev.filter((m) => m.id !== messageId));
     try {
-      await fetch(
-        `/api/shows/${encodeURIComponent(eventKey)}/pitwall/${encodeURIComponent(messageId)}`,
+      const res = await authFetch(
+        getApiEndpoint(`/api/shows/${encodeURIComponent(eventKey)}/pitwall/${encodeURIComponent(messageId)}`),
         { method: 'DELETE' }
       );
-    } catch (_) {}
+      if (!res.ok) {
+        console.warn('[FanPitWallDrawer] Pit Wall delete failed:', res.status);
+      }
+    } catch (err) {
+      console.warn('[FanPitWallDrawer] Pit Wall delete error:', err);
+    }
   };
 
   return (

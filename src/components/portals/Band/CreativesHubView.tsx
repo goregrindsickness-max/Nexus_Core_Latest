@@ -1851,7 +1851,7 @@ export default function CreativesHubView({
                   return (
                     <div className="w-full max-w-md p-8 bg-[#090a0f] border border-zinc-800 rounded-2xl flex flex-col items-center gap-4">
                       <Music className="w-12 h-12 text-emerald-400" />
-                      <audio src={url} controls className="w-full" />
+                      <audio src={url} controls preload="none" className="w-full" />
                     </div>
                   );
                 }
@@ -2096,15 +2096,17 @@ export default function CreativesHubView({
                               <video
                                 src={item.imageUrl}
                                 className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-transform duration-300 group-hover:scale-105 pointer-events-none"
-                                autoPlay
                                 muted
                                 loop
                                 playsInline
+                                preload="none"
                               />
                             ) : hasRealImage ? (
                               <img
                                 src={item.imageUrl}
                                 alt={`${item.talent.name} showcase`}
+                                loading="lazy"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 onError={() =>
                                   setBrokenImageIds((prev) => ({ ...prev, [item.id]: true }))

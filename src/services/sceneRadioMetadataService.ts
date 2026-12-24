@@ -6,14 +6,12 @@
  * 
  * Strategy:
  * 1. Persistent client storage (localStorage / memory cache)
- * 2. Direct Supabase database cache (nexus_notifications / playlist_cache_*)
+ * 2. Backend playlist cache (/api/playlist/:playlistId)
  * 3. Direct client-side oEmbed / noembed resolver (CORS-friendly, no Node backend required)
  * 4. Local fallback catalog (FRONTEND_FALLBACK_PLAYLISTS)
  */
 
 import { FRONTEND_FALLBACK_PLAYLISTS } from '../data/socialFeedMockData';
-import { getRawSupabase } from './clientService';
-import { ensureUUID } from './schemaResilienceService';
 import { authFetch } from '../utils/apiConfig';
 
 export interface RadioTrackMeta {
@@ -171,8 +169,13 @@ export async function getPlaylistTracksResilient(playlistId: string): Promise<Ra
 
     if (response.ok) {
       const json = await response.json();
-      if (json && Array.isArray(json.videos) && json.videos.length >= Math.max(expectedMinCount, 1)) {
-        const serverTracks: RadioTrackMeta[] = json.videos;
+      const rawTracks = Array.isArray(json?.tracks)
+        ? json.tracks
+        : Array.isArray(json?.videos)
+        ? json.videos
+        : [];
+      if (rawTracks.length >= Math.max(expectedMinCount, 1)) {
+        const serverTracks: RadioTrackMeta[] = rawTracks;
         try {
           localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + playlistId, JSON.stringify(serverTracks));
         } catch {}

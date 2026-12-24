@@ -768,7 +768,7 @@ export function useFeedLocalCache({
     return () => {
       active = false;
     };
-  }, [portalRole, resolvedEntityId, userProfile?.id, defaultFeed]);
+  }, [portalRole, userProfile?.active_workspace, resolvedEntityId, userProfile?.id, defaultFeed]);
 
   // Real-time syncing for posts and comments
   useEffect(() => {

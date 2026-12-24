@@ -31,10 +31,8 @@ import {
   parseBudgetAmount,
 } from '../components/portals/Creative/CreativeAlliancesView';
 import {
-  CREATIVE_BILLING_MATRIX,
   CREATIVE_GEAR_PRESETS,
-  resolveCreativePlanTier,
-  getCreativeTierButtonAction,
+  CREATIVE_WORKSPACE_PRICING,
 } from '../components/portals/Creative/CreativeSettingsTab';
 import { computeSettingsSectionNumbers } from '../components/SettingsView';
 import { CREATIVE_HELP_TOPIC_IDS } from '../components/HelpDeskView';
@@ -256,27 +254,12 @@ describe('Creatives Hub Band Scoping & Helpers', () => {
     expect(parseBudgetAmount('TBD')).toBe(0);
   });
 
-  it('normalizes Creative seat license tiers, computes sequential settings section numbers, and scopes Creative Help & Gear presets', () => {
-    // Non-creative or unknown sub_tier must fall back to crew_syndicate (5 seats), preventing 1/1 FULL CAPACITY bug
-    expect(resolveCreativePlanTier('pro')).toBe('crew_syndicate');
-    expect(resolveCreativePlanTier('free')).toBe('crew_syndicate');
-    expect(resolveCreativePlanTier(undefined)).toBe('crew_syndicate');
-    expect(resolveCreativePlanTier('freelance_specialist')).toBe('freelance_specialist');
-    expect(resolveCreativePlanTier('sovereign_creative')).toBe('sovereign_creative');
-    expect(CREATIVE_BILLING_MATRIX.tiers[resolveCreativePlanTier('pro')].adminSeatLimit).toBe(5);
-
-    // Tier CTA labels distinguish CURRENT PLAN, UPGRADE, and SWITCH
-    expect(getCreativeTierButtonAction('crew_syndicate', 'crew_syndicate')).toEqual({
-      isCurrent: true,
-      label: 'CURRENT PLAN',
-    });
-    expect(getCreativeTierButtonAction('sovereign_creative', 'crew_syndicate')).toEqual({
-      isCurrent: false,
-      label: 'UPGRADE',
-    });
-    expect(getCreativeTierButtonAction('freelance_specialist', 'crew_syndicate')).toEqual({
-      isCurrent: false,
-      label: 'SWITCH',
+  it('enforces Free + 7.77% Creative Workspace pricing with unlimited seats, computes sequential settings section numbers, and scopes Creative Help & Gear presets', () => {
+    expect(CREATIVE_WORKSPACE_PRICING).toEqual({
+      monthlySubscriptionFee: 0,
+      completedProjectFeePercent: 7.77,
+      creatorPayoutPercent: 92.23,
+      unlimitedCollaboratorSeats: true,
     });
 
     // Sequential numbering in SettingsView when Processors and POS Tools are hidden in Creative Workspace

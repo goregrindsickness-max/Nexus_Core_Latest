@@ -3229,7 +3229,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     <span>Print / Master Ready · {turnaroundEst}</span>
                   </span>
                   <span className="text-emerald-400 font-bold flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 shrink-0" /> Escrow Protected
+                    <ShieldCheck className="w-3 h-3 shrink-0" /> Payout Protection
                   </span>
                 </div>
               </div>
@@ -3743,7 +3743,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         {selectedBookingPackage.revisionsCount === 1 ? '' : 's'}
                       </span>
                       <span className="text-emerald-400 font-bold inline-flex items-center gap-1">
-                        <ShieldCheck className="w-3 h-3" /> Escrow Protected
+                        <ShieldCheck className="w-3 h-3" /> Payout Protection
                       </span>
                     </div>
                   </div>

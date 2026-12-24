@@ -1,0 +1,1926 @@
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Capacitor } from '@capacitor/core';
+import {
+  isProfileFollowedGlobally,
+  saveFollowStateGlobally,
+  FOLLOW_EVENT_NAME,
+} from '../../../utils/followSyncService';
+import { getSupabase } from '../../../supabase';
+import { batchResolveBandsAndProfilesByName } from '../../../lib/supabaseQueryCache';
+import { RADIO_PLAYLISTS, FRONTEND_FALLBACK_PLAYLISTS } from '../../../data/socialFeedMockData';
+import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
+import {
+  getPlaylistTracksResilient,
+  enrichTrackBatchDirect,
+  persistSingleTrackMeta,
+  resolveNativeAudioStreamUrl,
+} from '../../../services/sceneRadioMetadataService';
+import {
+  initGlobalMediaInterceptors,
+  SCENE_RADIO_PAUSE_EVENT,
+  LEGACY_RADIO_PAUSE_EVENT,
+  markSceneRadioUserActive,
+  isSceneRadioImmune,
+} from '../utils/mediaPlaybackCoordinator';
+import {
+  persistentAudioService,
+  getSilentAudioCarrier,
+} from '../../../services/persistentAudioService';
+
+export type RadioGenreKey = keyof typeof RADIO_PLAYLISTS;
+
+export interface RadioTrack {
+  videoId: string;
+  title: string;
+  author?: string;
+  thumbnailUrl?: string;
+  audioUrl?: string;
+}
+
+export interface MatchedBandProfile {
+  id: string;
+  raw_id: string;
+  band_id?: string;
+  user_id?: string;
+  name: string;
+  role: string;
+  category: string;
+  genre?: string;
+  location?: string;
+  desc?: string;
+  avatar?: string;
+  image?: string;
+  banner?: string;
+  isBandProfile?: boolean;
+  isRealBand?: boolean;
+  isSynthetic?: boolean;
+}
+
+export interface SceneRadioPlayerProps {
+  showSceneRadio?: boolean;
+  setShowSceneRadio?: (val: boolean) => void;
+  activeTab?: string;
+  socialSubTab?: string | null;
+  selectedChatId?: string | null;
+  traysHiddenOnMobile?: boolean;
+  triggerNotification?: (msg: string) => void;
+  portalRole?: string;
+  userProfile?: any;
+}
+
+export interface RoleAccentTheme {
+  name: string;
+  primaryBg: string;
+  activeBadge: string;
+  subtleBg: string;
+  text: string;
+  textBright: string;
+  border: string;
+  ring: string;
+  glow: string;
+  progressFromTo: string;
+  playButton: string;
+  playIcon: string;
+  dotBg: string;
+  accentHex: string;
+}
+
+export const SCENE_RADIO_TRAYS_EVENT = 'nexus_trays_hidden_changed';
+
+const KNOWN_LABEL_CHANNELS = [
+  'nuclear blast',
+  'metal blade',
+  'unique leader',
+  'century media',
+  'napalm records',
+  'relapse records',
+  'season of mist',
+  'profound lore',
+  'dark descent',
+  'debemur morti',
+  'indie recordings',
+  'goregrind',
+  'slam worldwide',
+  'death metal promotion',
+  'hardcore worldwide',
+  'brutal death metal',
+  'chugcore',
+  'beheadingthetraitor',
+  'the artisan era',
+  'willowtip',
+  'new standard elite',
+  'comatose music',
+  'prosthetic records',
+  'earache',
+  'roadrunner',
+  'rise records',
+  'sharptone',
+  'sumerian',
+  'fearless records',
+  'solid state',
+  '20 buck spin',
+  'maggot stomp',
+  'closed casket',
+  'vevo',
+  'official',
+  'records',
+  'recordings',
+  'entertainment',
+  'music',
+  'promotion',
+  'worldwide',
+  'channel',
+];
+
+const decodeHtmlEntities = (input: string): string =>
+  input
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>');
+
+const isKnownLabelOrAggregator = (channelName: string): boolean => {
+  const lower = String(channelName || '').trim().toLowerCase();
+  if (!lower) return true;
+  if (
+    lower === 'unknown artist' ||
+    lower === 'scene artist' ||
+    lower === 'scene radio' ||
+    lower === 'various artists'
+  ) {
+    return true;
+  }
+  return KNOWN_LABEL_CHANNELS.some((lbl) => lower.includes(lbl));
+};
+
+const isPlaceholderTrackTitle = (title: string): boolean => {
+  const t = String(title || '').trim();
+  if (!t) return true;
+  return (
+    /^track\s+\d+$/i.test(t) ||
+    /^loading\s+track/i.test(t) ||
+    /^unknown\s+track$/i.test(t) ||
+    /^scene\s+(radio\s+stream|track)$/i.test(t)
+  );
+};
+
+const stripYouTubeTitleNoise = (rawTitle: string): string =>
+  decodeHtmlEntities(rawTitle)
+    .replace(
+      /\[(OFFICIAL|AUDIO|MUSIC VIDEO|LYRIC VIDEO|LYRICS|HD|4K|VISUALIZER|FULL ALBUM|TOP TRACKS|REMASTERED|PLAYTHROUGH|GUITAR|DRUM|VOCAL|LIVE|HQ|STREAM).*?\]/gi,
+      ''
+    )
+    .replace(
+      /\((OFFICIAL|AUDIO|MUSIC VIDEO|LYRIC VIDEO|LYRICS|HD|4K|VISUALIZER|FULL ALBUM|TOP TRACKS|REMASTERED|PLAYTHROUGH|GUITAR|DRUM|VOCAL|LIVE|HQ|STREAM).*?\)/gi,
+      ''
+    )
+    .trim();
+
+const normalizeArtistExact = (value: string): string =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^the\s+/i, '')
+    .replace(/[^a-z0-9]/g, '');
+
+const isExactArtistMatch = (
+  candidate: string | null | undefined,
+  target: string
+): boolean => {
+  const a = String(candidate || '').trim().toLowerCase();
+  const b = String(target || '').trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const normA = normalizeArtistExact(a);
+  const normB = normalizeArtistExact(b);
+  return normA.length >= 2 && normA === normB;
+};
+
+/**
+ * Parses the real artist segment from track.title before the first - / – / — delimiter,
+ * falling back to track.author only if it is not a known label or aggregator channel.
+ */
+export const extractBandNameFromTrack = (track: any): string => {
+  if (!track) return '';
+  const rawTitle = String(track.title || '').trim();
+  const rawAuthor = decodeHtmlEntities(String(track.author || '').trim());
+
+  if (!isPlaceholderTrackTitle(rawTitle)) {
+    const cleanedTitle = stripYouTubeTitleNoise(rawTitle);
+
+    // 1. Prefer spaced delimiters so hyphenated band names stay intact (e.g. "Aeon - Aeons Black")
+    const spacedMatch = cleanedTitle.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+    if (spacedMatch && spacedMatch[1]) {
+      const artistCandidate = spacedMatch[1]
+        .replace(/^\d{1,2}\.\s*/, '')
+        .replace(/^["'“”]+|["'“”]+$/g, '')
+        .trim();
+      if (artistCandidate.length >= 2 && !isKnownLabelOrAggregator(artistCandidate)) {
+        return artistCandidate;
+      }
+    }
+
+    // 2. Fallback to tight dash delimiters (e.g. "Aeon-Aeons Black" or "Aeon–Aeons Black")
+    const tightMatch = cleanedTitle.match(/^([^-–—]+?)\s*[-–—]\s*(.+)$/);
+    if (tightMatch && tightMatch[1] && tightMatch[2]) {
+      const artistCandidate = tightMatch[1]
+        .replace(/^\d{1,2}\.\s*/, '')
+        .replace(/^["'“”]+|["'“”]+$/g, '')
+        .trim();
+      const songCandidate = tightMatch[2].trim();
+      if (
+        artistCandidate.length >= 2 &&
+        songCandidate.length >= 2 &&
+        !isKnownLabelOrAggregator(artistCandidate)
+      ) {
+        return artistCandidate;
+      }
+    }
+  }
+
+  // 3. Fallback to track.author only when it's not a known label/aggregator channel
+  if (rawAuthor) {
+    const cleanedAuthor = rawAuthor
+      .replace(/\s*[-–—]\s*Topic$/i, '')
+      .replace(/VEVO$/i, '')
+      .trim();
+    if (cleanedAuthor.length >= 2 && !isKnownLabelOrAggregator(cleanedAuthor)) {
+      return cleanedAuthor;
+    }
+  }
+
+  return '';
+};
+
+export const extractTrackSongTitle = (track: any): string => {
+  if (!track) return '';
+  const rawTitle = String(track.title || '').trim();
+  if (!rawTitle || isPlaceholderTrackTitle(rawTitle)) return rawTitle;
+  const cleanedTitle = stripYouTubeTitleNoise(rawTitle);
+  const spacedMatch = cleanedTitle.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (spacedMatch && spacedMatch[2]?.trim()) {
+    return spacedMatch[2].trim();
+  }
+  const tightMatch = cleanedTitle.match(/^([^-–—]+?)\s*[-–—]\s*(.+)$/);
+  if (tightMatch && tightMatch[1]?.trim().length >= 2 && tightMatch[2]?.trim().length >= 2) {
+    return tightMatch[2].trim();
+  }
+  return cleanedTitle;
+};
+
+/**
+ * Obsidian (#090a0f) + pink-500 / fuchsia-500 + emerald-500 theme palette for Scene Radio.
+ * Keeps emerald strictly for live playback & active status dots, and pink/fuchsia for controls.
+ */
+export const getRoleAccentTheme = (
+  _portalRole?: string,
+  _activeWorkspace?: string
+): RoleAccentTheme => ({
+  name: 'obsidian-pink',
+  primaryBg:
+    'bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white font-semibold shadow-md shadow-pink-950/50',
+  activeBadge: 'bg-pink-500/15 text-pink-300 border-pink-500/40',
+  subtleBg: 'bg-pink-500/10 border-pink-500/30 text-pink-300',
+  text: 'text-pink-400',
+  textBright: 'text-fuchsia-300',
+  border: 'border-pink-500/30',
+  ring: 'ring-pink-500/50',
+  glow: 'shadow-[0_8px_32px_rgba(236,72,153,0.2)]',
+  progressFromTo: 'from-pink-500 via-fuchsia-500 to-pink-400',
+  playButton:
+    'bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-400 hover:to-fuchsia-400 text-white shadow-lg shadow-pink-950/60',
+  playIcon: 'fill-white text-white',
+  dotBg: 'bg-emerald-500',
+  accentHex: '#ec4899',
+});
+
+export const formatRadioTime = (seconds: number): string => {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+};
+
+export const filterQueueTracks = (
+  tracks: RadioTrack[],
+  query: string
+): Array<RadioTrack & { originalIndex: number }> => {
+  const normalized = String(query || '').trim().toLowerCase();
+  return tracks
+    .map((video, idx) => ({ ...video, originalIndex: idx }))
+    .filter((v) => {
+      if (!normalized) return true;
+      const title = String(v?.title || '').toLowerCase();
+      const author = String(v?.author || '').toLowerCase();
+      return title.includes(normalized) || author.includes(normalized);
+    });
+};
+
+export const isNativeAndroidRuntime = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+      return true;
+    }
+  } catch {
+    // ignore Capacitor detection errors in web/test environments
+  }
+  return Boolean((window as any).NexusNativeAudio?.requestBatteryExemption);
+};
+
+const getRandomRadioGenre = (): RadioGenreKey => {
+  const genreKeys = Object.keys(RADIO_PLAYLISTS) as RadioGenreKey[];
+  const randomIndex = Math.floor(Math.random() * genreKeys.length);
+  return genreKeys[randomIndex] || 'brutal';
+};
+
+const getRandomTrackIndex = (max: number, excludeIndex?: number): number => {
+  if (max <= 1) return 0;
+  let randIdx = Math.floor(Math.random() * max);
+  if (excludeIndex !== undefined && randIdx === excludeIndex && max > 1) {
+    randIdx = (randIdx + 1) % max;
+  }
+  return randIdx;
+};
+
+const resolveTrackArtworkUrl = (track?: RadioTrack | null): string => {
+  if (
+    track?.thumbnailUrl &&
+    typeof track.thumbnailUrl === 'string' &&
+    track.thumbnailUrl.trim().length > 5
+  ) {
+    return track.thumbnailUrl.trim();
+  }
+  if (track?.videoId) {
+    return `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg`;
+  }
+  return '/icon-512.png';
+};
+
+export function useSceneRadioPlayer({
+  showSceneRadio: externalShowSceneRadio,
+  setShowSceneRadio: externalSetShowSceneRadio,
+  activeTab = 'social',
+  socialSubTab = null,
+  selectedChatId = null,
+  traysHiddenOnMobile: externalTraysHidden = false,
+  triggerNotification,
+  portalRole = 'band',
+  userProfile,
+}: SceneRadioPlayerProps) {
+  const theme = useMemo(
+    () => getRoleAccentTheme(portalRole, userProfile?.active_workspace),
+    [portalRole, userProfile?.active_workspace]
+  );
+
+  const [internalShowSceneRadio, setInternalShowSceneRadio] = useState(true);
+  const showSceneRadio =
+    externalShowSceneRadio !== undefined ? externalShowSceneRadio : internalShowSceneRadio;
+  const setShowSceneRadio = externalSetShowSceneRadio || setInternalShowSceneRadio;
+
+  const [syncedSubTab, setSyncedSubTab] = useState<string | null>(socialSubTab);
+  const [syncedChatId, setSyncedChatId] = useState<string | null>(selectedChatId);
+  const [syncedTraysHidden, setSyncedTraysHidden] = useState<boolean>(externalTraysHidden);
+  const [userForceUntucked, setUserForceUntucked] = useState(false);
+
+  const [sceneRadioPlaying, setSceneRadioPlaying] = useState(false);
+  const [pauseToastMessage, setPauseToastMessage] = useState<string | null>(null);
+  const [selectedRadioGenre, setSelectedRadioGenre] =
+    useState<RadioGenreKey>(getRandomRadioGenre);
+  const [isRadioExpanded, setIsRadioExpanded] = useState(false);
+
+  const [userSelectedTrack, setUserSelectedTrack] = useState<boolean>(false);
+  const userSelectedTrackRef = useRef<boolean>(false);
+  const currentVideoIndexRef = useRef<number>(0);
+  const trackHistoryRef = useRef<number[]>([]);
+  const isShuffleRef = useRef<boolean>(true);
+  const [isShuffle, setIsShuffle] = useState<boolean>(true);
+  const wasPlayingWhenHiddenRef = useRef<boolean>(false);
+
+  const [playlistVideos, setPlaylistVideos] = useState<RadioTrack[]>([]);
+  const playlistVideosRef = useRef<RadioTrack[]>([]);
+  const [currentVideoIndex, setCurrentVideoIndex] = useState<number>(0);
+  const [isLoadingPlaylist, setIsLoadingPlaylist] = useState(false);
+  const [radioPlayerError, setRadioPlayerError] = useState<string | null>(null);
+  const [showVideo, setShowVideo] = useState(false);
+  const [searchPlaylistQuery, setSearchPlaylistQuery] = useState('');
+
+  const [matchedBandProfile, setMatchedBandProfile] = useState<MatchedBandProfile | null>(null);
+  const [isFollowingMatched, setIsFollowingMatched] = useState<boolean>(false);
+  const lastQueriedArtistRef = useRef<string>('');
+
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const isScrubbingRef = useRef<boolean>(false);
+  const [radioVolume, setRadioVolume] = useState<number>(100);
+  const radioVolumeRef = useRef<number>(100);
+  const [isTucked, setIsTucked] = useState<boolean>(false);
+
+  const ytPlayerRef = useRef<any>(null);
+  const isYtPlayerReadyRef = useRef<boolean>(false);
+  const ytInitRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showVideoRef = useRef<boolean>(showVideo);
+  const selectedRadioGenreRef = useRef<RadioGenreKey>(selectedRadioGenre);
+  const hasUserInteractedWithRadio = useRef(false);
+  const userInitiatedPauseRef = useRef<boolean>(false);
+  const currentNativeStreamUrlRef = useRef<string | null>(null);
+  const sceneRadioPlayingRef = useRef(sceneRadioPlaying);
+  const triggerNotificationRef = useRef(triggerNotification);
+  const lastPauseToastTimeRef = useRef<number>(0);
+  const prevPlayingRef = useRef<boolean>(false);
+  const prevGenreRef = useRef<string>(selectedRadioGenre);
+
+  const isNativeAndroid = useMemo(() => isNativeAndroidRuntime(), []);
+
+  useEffect(() => {
+    setSyncedSubTab(socialSubTab);
+    setUserForceUntucked(false);
+  }, [socialSubTab]);
+
+  useEffect(() => {
+    setSyncedChatId(selectedChatId);
+    if (selectedChatId) setUserForceUntucked(false);
+  }, [selectedChatId]);
+
+  useEffect(() => {
+    setSyncedTraysHidden(externalTraysHidden);
+  }, [externalTraysHidden]);
+
+  useEffect(() => {
+    // Reset force-untuck when switching portals/tabs so non-Social portals cleanly auto-tuck
+    setUserForceUntucked(false);
+  }, [activeTab]);
+
+  useEffect(() => {
+    const handleSubTabChange = (e: any) => {
+      const detail = e?.detail || {};
+      if (typeof detail.subTab === 'string') {
+        setSyncedSubTab(detail.subTab);
+        setUserForceUntucked(false);
+        if (detail.subTab !== 'messages') {
+          setSyncedChatId(null);
+        }
+      }
+      if ('activeThreadId' in detail) {
+        setSyncedChatId(detail.activeThreadId || null);
+        if (detail.activeThreadId) setUserForceUntucked(false);
+      }
+    };
+    const handleTraysToggle = (e: any) => {
+      if (typeof e?.detail?.hidden === 'boolean') {
+        setSyncedTraysHidden(e.detail.hidden);
+      }
+    };
+    window.addEventListener('nexus_social_subtab_changed', handleSubTabChange);
+    window.addEventListener(SCENE_RADIO_TRAYS_EVENT, handleTraysToggle);
+    return () => {
+      window.removeEventListener('nexus_social_subtab_changed', handleSubTabChange);
+      window.removeEventListener(SCENE_RADIO_TRAYS_EVENT, handleTraysToggle);
+    };
+  }, []);
+
+  useEffect(() => {
+    userSelectedTrackRef.current = userSelectedTrack;
+  }, [userSelectedTrack]);
+
+  useEffect(() => {
+    isShuffleRef.current = isShuffle;
+  }, [isShuffle]);
+
+  useEffect(() => {
+    currentVideoIndexRef.current = currentVideoIndex;
+  }, [currentVideoIndex]);
+
+  useEffect(() => {
+    playlistVideosRef.current = playlistVideos;
+  }, [playlistVideos]);
+
+  useEffect(() => {
+    sceneRadioPlayingRef.current = sceneRadioPlaying;
+  }, [sceneRadioPlaying]);
+
+  useEffect(() => {
+    triggerNotificationRef.current = triggerNotification;
+  }, [triggerNotification]);
+
+  useEffect(() => {
+    radioVolumeRef.current = radioVolume;
+  }, [radioVolume]);
+
+  useEffect(() => {
+    isScrubbingRef.current = isScrubbing;
+  }, [isScrubbing]);
+
+  useEffect(() => {
+    showVideoRef.current = showVideo;
+  }, [showVideo]);
+
+  useEffect(() => {
+    selectedRadioGenreRef.current = selectedRadioGenre;
+  }, [selectedRadioGenre]);
+
+  const showToast = useCallback((message: string) => {
+    if (triggerNotificationRef.current) {
+      triggerNotificationRef.current(message);
+    } else {
+      setPauseToastMessage(message);
+      setTimeout(() => setPauseToastMessage(null), 2800);
+    }
+  }, []);
+
+  const currentTrack = playlistVideos[currentVideoIndex] || null;
+  const parsedArtistName = useMemo(() => {
+    const parsed = extractBandNameFromTrack(currentTrack);
+    return parsed || null;
+  }, [currentTrack?.videoId, currentTrack?.title, currentTrack?.author]);
+
+  // Resolve strictly matched Nexus band/profile from Supabase when the track changes
+  useEffect(() => {
+    let active = true;
+    const trackKey = `${currentTrack?.videoId || ''}::${(parsedArtistName || '').toLowerCase()}`;
+
+    // Immediately clear any previous track's matched profile so a prior band never lingers
+    setMatchedBandProfile(null);
+    setIsFollowingMatched(false);
+
+    if (!currentTrack || !parsedArtistName || parsedArtistName.trim().length < 2) {
+      lastQueriedArtistRef.current = '';
+      return;
+    }
+
+    const searchArtistName = parsedArtistName.trim();
+    const cleanQuery = searchArtistName.toLowerCase();
+    lastQueriedArtistRef.current = trackKey;
+
+    const resolveMatchedProfile = async () => {
+      const client = getSupabase();
+      if (!client) {
+        return;
+      }
+
+      try {
+        const lookupVariants = new Set<string>([searchArtistName]);
+        if (/^the\s+/i.test(searchArtistName)) {
+          const stripped = searchArtistName.replace(/^the\s+/i, '').trim();
+          if (stripped.length >= 2) lookupVariants.add(stripped);
+        } else {
+          lookupVariants.add(`The ${searchArtistName}`);
+        }
+
+        const { bandsByName, profilesByName } = await batchResolveBandsAndProfilesByName(
+          client,
+          Array.from(lookupVariants)
+        );
+        if (!active) return;
+
+        // Strictly verify exact case-insensitive or normalized alphanumeric equality (never loose substring hits)
+        let matchedBand = bandsByName.get(cleanQuery);
+        if (matchedBand && !isExactArtistMatch(matchedBand.band_name, searchArtistName)) {
+          matchedBand = undefined;
+        }
+        if (!matchedBand) {
+          for (const candidate of bandsByName.values()) {
+            if (isExactArtistMatch(candidate?.band_name, searchArtistName)) {
+              matchedBand = candidate;
+              break;
+            }
+          }
+        }
+
+        if (active && matchedBand) {
+          const b = matchedBand;
+          const prof: MatchedBandProfile = {
+            id: `db-band-${b.id}`,
+            raw_id: b.id,
+            band_id: b.id,
+            user_id: b.creator_id,
+            name: b.band_name,
+            role: 'Band',
+            category: 'bands',
+            genre: Array.isArray(b.micro_genres)
+              ? b.micro_genres.join(' / ')
+              : b.micro_genres || 'Death Metal',
+            location: [b.city, b.state_province, b.country].filter(Boolean).join(', '),
+            desc: b.bio || `${b.band_name} on Nexus Network`,
+            avatar: b.logo_url || b.cover_url || b.avatar_url || '',
+            image: b.logo_url || b.cover_url || b.avatar_url || '',
+            banner: b.cover_url || '',
+            isBandProfile: true,
+            isRealBand: true,
+          };
+          setMatchedBandProfile(prof);
+          setIsFollowingMatched(isProfileFollowedGlobally(prof));
+          return;
+        }
+
+        let matchedProfile = profilesByName.get(cleanQuery);
+        const isValidProfileMatch = (p: any): boolean =>
+          Boolean(
+            p &&
+              (isExactArtistMatch(p.band_name, searchArtistName) ||
+                isExactArtistMatch(p.full_name, searchArtistName) ||
+                isExactArtistMatch(String(p.console_handle || '').replace(/^@+/, ''), searchArtistName))
+          );
+
+        if (matchedProfile && !isValidProfileMatch(matchedProfile)) {
+          matchedProfile = undefined;
+        }
+        if (!matchedProfile) {
+          for (const candidate of profilesByName.values()) {
+            if (isValidProfileMatch(candidate)) {
+              matchedProfile = candidate;
+              break;
+            }
+          }
+        }
+
+        if (active && matchedProfile) {
+          const p = matchedProfile;
+          const profName = p.band_name || p.full_name || p.console_handle || searchArtistName;
+          const prof: MatchedBandProfile = {
+            id: `db-p-${p.id}`,
+            raw_id: p.id,
+            user_id: p.id,
+            name: profName,
+            role: p.role || 'Band',
+            category: 'bands',
+            desc: p.bio || 'Artist Profile on Nexus',
+            avatar: p.avatar_url || p.band_metadata?.logo_url || '',
+            image: p.avatar_url || p.band_metadata?.logo_url || '',
+            banner: p.banner_url || '',
+          };
+          setMatchedBandProfile(prof);
+          setIsFollowingMatched(isProfileFollowedGlobally(prof));
+          return;
+        }
+
+        // No exact Nexus profile exists — keep matchedBandProfile null so we never attach a wrong band
+        if (active) {
+          setMatchedBandProfile(null);
+          setIsFollowingMatched(false);
+        }
+      } catch {
+        if (active) {
+          setMatchedBandProfile(null);
+          setIsFollowingMatched(false);
+        }
+      }
+    };
+
+    resolveMatchedProfile();
+    return () => {
+      active = false;
+    };
+  }, [
+    currentTrack?.videoId,
+    currentTrack?.title,
+    currentTrack?.author,
+    parsedArtistName,
+    currentVideoIndex,
+    playlistVideos,
+    selectedRadioGenre,
+  ]);
+
+  const handleToggleFollowMatched = useCallback(() => {
+    if (!matchedBandProfile) return;
+    const nextState = !isFollowingMatched;
+    setIsFollowingMatched(nextState);
+    saveFollowStateGlobally(matchedBandProfile, nextState);
+  }, [matchedBandProfile, isFollowingMatched]);
+
+  const handleOpenMatchedProfile = useCallback(() => {
+    if (!matchedBandProfile) return;
+    setIsRadioExpanded(false);
+    window.dispatchEvent(
+      new CustomEvent('nexus_open_public_profile', {
+        detail: { profile: matchedBandProfile },
+      })
+    );
+    window.dispatchEvent(
+      new CustomEvent('openPublicProfile', {
+        detail: { profile: matchedBandProfile },
+      })
+    );
+  }, [matchedBandProfile]);
+
+  useEffect(() => {
+    const syncFollow = () => {
+      if (matchedBandProfile) {
+        setIsFollowingMatched(isProfileFollowedGlobally(matchedBandProfile));
+      }
+    };
+    syncFollow();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(FOLLOW_EVENT_NAME, syncFollow);
+      window.addEventListener('storage', syncFollow);
+      return () => {
+        window.removeEventListener(FOLLOW_EVENT_NAME, syncFollow);
+        window.removeEventListener('storage', syncFollow);
+      };
+    }
+  }, [matchedBandProfile]);
+
+  const applyVolume = useCallback((val: number) => {
+    const clamped = Math.max(0, Math.min(100, val));
+    setRadioVolume(clamped);
+    radioVolumeRef.current = clamped;
+    persistentAudioService.setVolume(clamped / 100);
+    if (ytPlayerRef.current) {
+      try {
+        if (clamped === 0) {
+          ytPlayerRef.current.mute?.();
+        } else {
+          ytPlayerRef.current.unMute?.();
+        }
+        if (typeof ytPlayerRef.current.setVolume === 'function') {
+          ytPlayerRef.current.setVolume(clamped);
+        }
+      } catch {
+        // ignore YT API errors
+      }
+    }
+  }, []);
+
+  const handleRadioVolumeChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      applyVolume(parseInt(e.target.value, 10));
+    },
+    [applyVolume]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    applyVolume(radioVolumeRef.current > 0 ? 0 : 100);
+  }, [applyVolume]);
+
+  const handleShareTrackPost = useCallback(
+    (track?: RadioTrack | null) => {
+      if (!track || !track.videoId) return;
+      const genreName = RADIO_PLAYLISTS[selectedRadioGenre]?.name || 'Scene Radio';
+      const parsedArtist = extractBandNameFromTrack(track);
+      const parsedSongTitle = extractTrackSongTitle(track) || track.title;
+      const shareAuthor = parsedArtist || track.author || 'Scene Artist';
+      const thumbnailUrl = resolveTrackArtworkUrl(track);
+      const playlistId = RADIO_PLAYLISTS[selectedRadioGenre]?.playlistId;
+      const ytUrl = playlistId
+        ? `https://www.youtube.com/watch?v=${track.videoId}&list=${playlistId}`
+        : `https://www.youtube.com/watch?v=${track.videoId}`;
+
+      window.dispatchEvent(
+        new CustomEvent('nexus_share_radio_track', {
+          detail: {
+            videoId: track.videoId,
+            title: parsedSongTitle,
+            artist: shareAuthor,
+            author: shareAuthor,
+            youtubeUrl: ytUrl,
+            thumbnailUrl,
+            genreName,
+          },
+        })
+      );
+
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(ytUrl).catch(() => {});
+      }
+
+      setShowVideo(false);
+      setIsRadioExpanded(false);
+      showToast('Ready to post to your feed');
+    },
+    [selectedRadioGenre, showToast]
+  );
+
+  // Poll current playback position & duration
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | null = null;
+    if (sceneRadioPlaying) {
+      const pollProgress = () => {
+        if (persistentAudioService.isPlayingNativeFallback()) {
+          const cur = persistentAudioService.getCurrentTime() || 0;
+          const dur = persistentAudioService.getDuration() || 0;
+          if (!isScrubbingRef.current) setCurrentTime(cur);
+          if (dur > 0) setDuration(dur);
+          return;
+        }
+        if (ytPlayerRef.current && typeof ytPlayerRef.current.getCurrentTime === 'function') {
+          try {
+            const cur = ytPlayerRef.current.getCurrentTime() || 0;
+            const dur = ytPlayerRef.current.getDuration() || 0;
+            if (!isScrubbingRef.current) setCurrentTime(cur);
+            if (dur > 0) {
+              setDuration(dur);
+              persistentAudioService.updateMediaSessionPosition(cur, dur);
+            }
+          } catch {
+            // ignore API timing glitches
+          }
+        }
+      };
+      pollProgress();
+      interval = setInterval(pollProgress, 400);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [sceneRadioPlaying]);
+
+  const handleSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const seekTime = parseFloat(e.target.value);
+    setCurrentTime(seekTime);
+    if (persistentAudioService.isPlayingNativeFallback()) {
+      persistentAudioService.seek(seekTime);
+    } else if (ytPlayerRef.current && typeof ytPlayerRef.current.seekTo === 'function') {
+      ytPlayerRef.current.seekTo(seekTime, true);
+    }
+  }, []);
+
+  // Load YouTube Iframe API once
+  useEffect(() => {
+    const win = window as any;
+    if (!win.YT) {
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      const firstScriptTag = document.getElementsByTagName('script')[0];
+      if (firstScriptTag && firstScriptTag.parentNode) {
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+      } else {
+        document.head.appendChild(tag);
+      }
+    }
+  }, []);
+
+  // Global media listener & interceptor to auto-pause Scene Radio when other audible media plays
+  useEffect(() => {
+    const cleanupInterceptors = initGlobalMediaInterceptors();
+
+    const pauseSceneRadio = () => {
+      if (isSceneRadioImmune()) return;
+
+      let isPlaying = sceneRadioPlayingRef.current;
+      if (
+        !isPlaying &&
+        ytPlayerRef.current &&
+        typeof ytPlayerRef.current.getPlayerState === 'function'
+      ) {
+        try {
+          const state = ytPlayerRef.current.getPlayerState();
+          if (state === 1 || state === 3) isPlaying = true;
+        } catch {
+          // ignore
+        }
+      }
+
+      if (isPlaying) {
+        userInitiatedPauseRef.current = true;
+        sceneRadioPlayingRef.current = false;
+        if (ytPlayerRef.current && typeof ytPlayerRef.current.pauseVideo === 'function') {
+          try {
+            ytPlayerRef.current.pauseVideo();
+          } catch {
+            // ignore
+          }
+        }
+        persistentAudioService.pause();
+        try {
+          (window as any).NexusNativeAudio?.pauseForegroundAudio?.();
+        } catch {
+          // ignore
+        }
+        setSceneRadioPlaying(false);
+
+        const now = Date.now();
+        if (now - lastPauseToastTimeRef.current > 1200) {
+          lastPauseToastTimeRef.current = now;
+          setPauseToastMessage('Scene Radio paused');
+          setTimeout(() => setPauseToastMessage(null), 2600);
+        }
+      }
+    };
+
+    window.addEventListener(SCENE_RADIO_PAUSE_EVENT, pauseSceneRadio);
+    window.addEventListener(LEGACY_RADIO_PAUSE_EVENT, pauseSceneRadio);
+    document.addEventListener(SCENE_RADIO_PAUSE_EVENT, pauseSceneRadio);
+
+    return () => {
+      cleanupInterceptors();
+      window.removeEventListener(SCENE_RADIO_PAUSE_EVENT, pauseSceneRadio);
+      window.removeEventListener(LEGACY_RADIO_PAUSE_EVENT, pauseSceneRadio);
+      document.removeEventListener(SCENE_RADIO_PAUSE_EVENT, pauseSceneRadio);
+    };
+  }, []);
+
+  const enrichPlaylistBatch = async (playlistId: string, nativeIds: string[]) => {
+    if (!playlistId || nativeIds.length === 0) return;
+
+    try {
+      await enrichTrackBatchDirect(
+        playlistId,
+        nativeIds,
+        playlistVideosRef.current.map((t) => ({
+          videoId: t.videoId,
+          title: t.title,
+          author: t.author || 'Unknown Artist',
+          thumbnailUrl: t.thumbnailUrl || `https://img.youtube.com/vi/${t.videoId}/hqdefault.jpg`,
+          audioUrl: t.audioUrl,
+        })),
+        (updatedList) => {
+          setPlaylistVideos(updatedList);
+        }
+      );
+    } catch (e) {
+      console.warn('[RADIO PLAYER] Direct batch enrichment note:', e);
+    }
+
+    try {
+      const token = await getSupabaseAccessToken();
+      if (!token) return;
+      const resp = await authFetch(`/api/playlist/${playlistId}/enrich`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoIds: nativeIds }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const serverTracks = Array.isArray(data?.tracks)
+          ? data.tracks
+          : Array.isArray(data?.videos)
+          ? data.videos
+          : [];
+        if (serverTracks.length > 0) {
+          setPlaylistVideos(serverTracks);
+        }
+      }
+    } catch {
+      // Expected in standalone APK where no local Node server is running
+    }
+  };
+
+  const syncPlaylistData = (nativeIds: string[], currentIndex: number) => {
+    if (nativeIds.length === 0) return;
+    const currentPlaylistId = RADIO_PLAYLISTS[selectedRadioGenreRef.current].playlistId;
+
+    setPlaylistVideos((prev) => {
+      const isStale = prev.length > 0 && !nativeIds.includes(prev[0].videoId);
+      const baseList = isStale ? [] : prev;
+      let merged = [...baseList];
+      if (nativeIds.length > merged.length) {
+        merged = nativeIds.map((id: string, i: number) => {
+          const existing = baseList.find((v) => v.videoId === id);
+          if (existing) return existing;
+          return {
+            videoId: id,
+            title: `Track ${i + 1}`,
+            author: 'Unknown Artist',
+            thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`,
+          };
+        });
+      }
+
+      if (ytPlayerRef.current && ytPlayerRef.current.getVideoData) {
+        const videoData = ytPlayerRef.current.getVideoData();
+        if (currentIndex >= 0 && videoData && videoData.title && merged[currentIndex]) {
+          const updatedTrack: RadioTrack = {
+            ...merged[currentIndex],
+            title: videoData.title,
+            author: videoData.author || merged[currentIndex].author || 'Scene Artist',
+            videoId: videoData.video_id || merged[currentIndex].videoId,
+          };
+          merged[currentIndex] = updatedTrack;
+
+          if (videoData.title && !videoData.title.startsWith('Track ')) {
+            persistSingleTrackMeta(currentPlaylistId, {
+              videoId: updatedTrack.videoId,
+              title: updatedTrack.title,
+              author: updatedTrack.author || 'Scene Artist',
+              thumbnailUrl:
+                updatedTrack.thumbnailUrl ||
+                `https://img.youtube.com/vi/${updatedTrack.videoId}/hqdefault.jpg`,
+            });
+            getSupabaseAccessToken()
+              .then((token) => {
+                if (!token) return;
+                authFetch(`/api/playlist/${currentPlaylistId}/tracks`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    videoId: updatedTrack.videoId,
+                    title: updatedTrack.title,
+                    author: updatedTrack.author || 'Scene Artist',
+                    thumbnailUrl:
+                      updatedTrack.thumbnailUrl ||
+                      `https://img.youtube.com/vi/${updatedTrack.videoId}/hqdefault.jpg`,
+                  }),
+                }).catch(() => {});
+              })
+              .catch(() => {});
+          }
+        }
+      }
+      return merged;
+    });
+
+    if (currentIndex >= 0) {
+      setCurrentVideoIndex(currentIndex);
+      currentVideoIndexRef.current = currentIndex;
+    }
+  };
+
+  const initYoutubePlayer = (playlistId: string, startIndex?: number) => {
+    if (ytInitRetryTimerRef.current) {
+      clearTimeout(ytInitRetryTimerRef.current);
+      ytInitRetryTimerRef.current = null;
+    }
+
+    const win = window as any;
+    const hostEl = typeof document !== 'undefined' ? document.getElementById('youtube-radio-player') : null;
+    if (!win.YT || !win.YT.Player || !hostEl) {
+      ytInitRetryTimerRef.current = setTimeout(() => {
+        ytInitRetryTimerRef.current = null;
+        initYoutubePlayer(playlistId, startIndex);
+      }, 450);
+      return;
+    }
+
+    isYtPlayerReadyRef.current = false;
+
+    if (ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.destroy();
+        ytPlayerRef.current = null;
+      } catch (err) {
+        console.warn('[RADIO PLAYER] Reusing player failed, destroying...', err);
+      }
+    }
+
+    try {
+      ytPlayerRef.current = new win.YT.Player('youtube-radio-player', {
+        height: '100%',
+        width: '100%',
+        playerVars: {
+          autoplay: 0,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          rel: 0,
+          modestbranding: 1,
+          iv_load_policy: 3,
+          enablejsapi: 1,
+          playsinline: 1,
+          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+          listType: 'playlist',
+          list: playlistId,
+        },
+        events: {
+          onReady: () => {
+            isYtPlayerReadyRef.current = true;
+            if (ytPlayerRef.current) {
+              try {
+                if (radioVolumeRef.current === 0) {
+                  ytPlayerRef.current.mute?.();
+                } else {
+                  ytPlayerRef.current.unMute?.();
+                }
+                ytPlayerRef.current.setVolume?.(radioVolumeRef.current);
+              } catch {
+                // ignore
+              }
+            }
+            if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlaylist === 'function') {
+              if (typeof ytPlayerRef.current.setShuffle === 'function') {
+                ytPlayerRef.current.setShuffle(isShuffleRef.current);
+              }
+              const ids = ytPlayerRef.current.getPlaylist() || [];
+              if (ids.length > 0) {
+                let targetIndex = 0;
+                if (!userSelectedTrackRef.current) {
+                  targetIndex =
+                    startIndex !== undefined && startIndex < ids.length
+                      ? startIndex
+                      : getRandomTrackIndex(ids.length);
+                } else {
+                  targetIndex = Math.min(currentVideoIndexRef.current, ids.length - 1);
+                }
+                syncPlaylistData(ids, targetIndex);
+                enrichPlaylistBatch(playlistId, ids);
+
+                if (sceneRadioPlayingRef.current) {
+                  setTimeout(() => {
+                    if (!sceneRadioPlayingRef.current || !ytPlayerRef.current) return;
+                    try {
+                      if (typeof ytPlayerRef.current.playVideoAt === 'function') {
+                        ytPlayerRef.current.playVideoAt(targetIndex);
+                      } else if (typeof ytPlayerRef.current.playVideo === 'function') {
+                        ytPlayerRef.current.playVideo();
+                      }
+                    } catch (err) {
+                      console.error('[RADIO PLAYER] Error auto-starting after onReady:', err);
+                    }
+                  }, 250);
+                }
+              } else if (sceneRadioPlayingRef.current) {
+                const curTrack = playlistVideosRef.current[currentVideoIndexRef.current];
+                try {
+                  if (curTrack?.videoId && typeof ytPlayerRef.current.loadVideoById === 'function') {
+                    ytPlayerRef.current.loadVideoById(curTrack.videoId);
+                  } else if (typeof ytPlayerRef.current.playVideo === 'function') {
+                    ytPlayerRef.current.playVideo();
+                  }
+                } catch (err) {
+                  console.error('[RADIO PLAYER] Fallback onReady play failed:', err);
+                }
+              }
+            } else if (sceneRadioPlayingRef.current && ytPlayerRef.current?.playVideo) {
+              try {
+                ytPlayerRef.current.playVideo();
+              } catch {
+                // ignore
+              }
+            }
+          },
+          onStateChange: (event: any) => {
+            if (event.data === 1) {
+              userInitiatedPauseRef.current = false;
+              sceneRadioPlayingRef.current = true;
+              setSceneRadioPlaying(true);
+              setRadioPlayerError(null);
+              wasPlayingWhenHiddenRef.current = false;
+              persistentAudioService.restoreCarrierMode();
+            } else if (event.data === 2) {
+              if (!userInitiatedPauseRef.current && sceneRadioPlayingRef.current && !showVideoRef.current) {
+                wasPlayingWhenHiddenRef.current = true;
+                try {
+                  ytPlayerRef.current?.playVideo?.();
+                } catch {
+                  // ignore
+                }
+
+                setTimeout(() => {
+                  if (!userInitiatedPauseRef.current && sceneRadioPlayingRef.current) {
+                    let ytState = -1;
+                    try {
+                      ytState = ytPlayerRef.current?.getPlayerState?.() ?? -1;
+                    } catch {
+                      // ignore
+                    }
+                    if (ytState !== 1) {
+                      const curTrack = playlistVideosRef.current[currentVideoIndexRef.current];
+                      const fallbackUrl = currentNativeStreamUrlRef.current || curTrack?.audioUrl;
+                      if (fallbackUrl) {
+                        persistentAudioService.activateNativeStreamFallback(
+                          fallbackUrl,
+                          radioVolumeRef.current / 100
+                        );
+                      } else if (curTrack) {
+                        resolveNativeAudioStreamUrl(curTrack)
+                          .then((url) => {
+                            if (url && sceneRadioPlayingRef.current && !userInitiatedPauseRef.current) {
+                              currentNativeStreamUrlRef.current = url;
+                              persistentAudioService.activateNativeStreamFallback(
+                                url,
+                                radioVolumeRef.current / 100
+                              );
+                            }
+                          })
+                          .catch(() => {});
+                      }
+                    }
+                  }
+                }, 350);
+                return;
+              }
+              wasPlayingWhenHiddenRef.current = false;
+              sceneRadioPlayingRef.current = false;
+              setSceneRadioPlaying(false);
+            } else if (event.data === 0) {
+              if (!userSelectedTrackRef.current) {
+                if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlaylist === 'function') {
+                  const ids = ytPlayerRef.current.getPlaylist() || [];
+                  if (ids.length > 1) {
+                    const currentIdx =
+                      ytPlayerRef.current.getPlaylistIndex() ?? currentVideoIndexRef.current;
+                    trackHistoryRef.current.push(currentIdx);
+                    if (trackHistoryRef.current.length > 25) trackHistoryRef.current.shift();
+                    const nextRandIdx = getRandomTrackIndex(ids.length, currentIdx);
+                    setTimeout(() => {
+                      ytPlayerRef.current?.playVideoAt?.(nextRandIdx);
+                    }, 300);
+                  } else if (typeof ytPlayerRef.current.nextVideo === 'function') {
+                    ytPlayerRef.current.nextVideo();
+                  }
+                }
+              }
+            }
+
+            if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlaylist === 'function') {
+              const nativeIds = ytPlayerRef.current.getPlaylist() || [];
+              const nativeIndex = ytPlayerRef.current.getPlaylistIndex();
+              if (nativeIds.length > 0) {
+                syncPlaylistData(nativeIds, nativeIndex);
+              }
+            }
+          },
+          onError: (event: any) => {
+            let errorMsg = 'Skipping restricted track...';
+            if (event.data === 101 || event.data === 150) {
+              errorMsg = 'Embedding restricted by video owner. Skipping to next track...';
+            } else if (event.data === 100) {
+              errorMsg = 'Track unavailable. Skipping...';
+            } else if (event.data === 2 || event.data === 5) {
+              errorMsg = 'Player error. Skipping...';
+            }
+            setRadioPlayerError(errorMsg);
+
+            setTimeout(() => {
+              if (
+                !userSelectedTrackRef.current &&
+                ytPlayerRef.current &&
+                typeof ytPlayerRef.current.getPlaylist === 'function'
+              ) {
+                const ids = ytPlayerRef.current.getPlaylist() || [];
+                if (ids.length > 1 && typeof ytPlayerRef.current.playVideoAt === 'function') {
+                  const curIdx =
+                    ytPlayerRef.current.getPlaylistIndex() ?? currentVideoIndexRef.current;
+                  const nextRandIdx = getRandomTrackIndex(ids.length, curIdx);
+                  ytPlayerRef.current.playVideoAt(nextRandIdx);
+                } else if (typeof ytPlayerRef.current.nextVideo === 'function') {
+                  ytPlayerRef.current.nextVideo();
+                }
+              } else if (ytPlayerRef.current && typeof ytPlayerRef.current.nextVideo === 'function') {
+                ytPlayerRef.current.nextVideo();
+              }
+              setTimeout(() => setRadioPlayerError(null), 1200);
+            }, 400);
+          },
+        },
+      });
+    } catch (e) {
+      console.error('[RADIO PLAYER] Error initializing YT Player:', e);
+    }
+  };
+
+  const togglePlayPause = useCallback(() => {
+    hasUserInteractedWithRadio.current = true;
+    const wasPlaying = sceneRadioPlayingRef.current;
+
+    if (wasPlaying) {
+      userInitiatedPauseRef.current = true;
+      sceneRadioPlayingRef.current = false;
+      setSceneRadioPlaying(false);
+      try {
+        ytPlayerRef.current?.pauseVideo?.();
+      } catch (err) {
+        console.error('[RADIO PLAYER] Error pausing YT player:', err);
+      }
+      persistentAudioService.pause();
+      try {
+        (window as any).NexusNativeAudio?.pauseForegroundAudio?.();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // Starting playback
+    userInitiatedPauseRef.current = false;
+    markSceneRadioUserActive(3000);
+    sceneRadioPlayingRef.current = true;
+    setSceneRadioPlaying(true);
+
+    if (!ytPlayerRef.current || typeof ytPlayerRef.current.playVideo !== 'function') {
+      const playlistId = RADIO_PLAYLISTS[selectedRadioGenreRef.current].playlistId;
+      showToast('Connecting Scene Radio stream...');
+      initYoutubePlayer(playlistId, currentVideoIndexRef.current);
+      return;
+    }
+
+    if (!isYtPlayerReadyRef.current) {
+      showToast('Player warming up — starting stream...');
+      return;
+    }
+
+    try {
+      if (radioVolumeRef.current === 0) {
+        ytPlayerRef.current.mute?.();
+      } else {
+        ytPlayerRef.current.unMute?.();
+      }
+      ytPlayerRef.current.setVolume?.(radioVolumeRef.current);
+      ytPlayerRef.current.playVideo();
+
+      if (persistentAudioService.isPlayingNativeFallback()) {
+        persistentAudioService.resume();
+      }
+    } catch (err) {
+      console.error('[RADIO PLAYER] Error calling play on YT player:', err);
+      const curTrack = playlistVideosRef.current[currentVideoIndexRef.current];
+      const fallbackUrl = currentNativeStreamUrlRef.current || curTrack?.audioUrl;
+      if (fallbackUrl) {
+        persistentAudioService.activateNativeStreamFallback(
+          fallbackUrl,
+          radioVolumeRef.current / 100
+        );
+        showToast('Switched to backup audio stream');
+      } else {
+        showToast('Player not ready — reconnecting Scene Radio...');
+        const playlistId = RADIO_PLAYLISTS[selectedRadioGenreRef.current].playlistId;
+        initYoutubePlayer(playlistId, currentVideoIndexRef.current);
+      }
+    }
+  }, [showToast]);
+
+  const handleNextSong = useCallback(() => {
+    hasUserInteractedWithRadio.current = true;
+    userInitiatedPauseRef.current = false;
+    sceneRadioPlayingRef.current = true;
+    setSceneRadioPlaying(true);
+    markSceneRadioUserActive(3000);
+    const list = playlistVideosRef.current;
+
+    if (!userSelectedTrackRef.current && list.length > 1) {
+      trackHistoryRef.current.push(currentVideoIndexRef.current);
+      if (trackHistoryRef.current.length > 25) trackHistoryRef.current.shift();
+
+      const nextIdx = getRandomTrackIndex(list.length, currentVideoIndexRef.current);
+      setCurrentVideoIndex(nextIdx);
+      currentVideoIndexRef.current = nextIdx;
+      if (ytPlayerRef.current) {
+        if (typeof ytPlayerRef.current.getPlaylist === 'function') {
+          const ids = ytPlayerRef.current.getPlaylist() || [];
+          const targetId = list[nextIdx]?.videoId;
+          const idxInYt = ids.indexOf(targetId);
+          if (idxInYt !== -1 && typeof ytPlayerRef.current.playVideoAt === 'function') {
+            ytPlayerRef.current.playVideoAt(idxInYt);
+            return;
+          }
+        }
+        if (typeof ytPlayerRef.current.playVideoAt === 'function') {
+          ytPlayerRef.current.playVideoAt(nextIdx);
+          return;
+        }
+      }
+    } else {
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.nextVideo === 'function') {
+        ytPlayerRef.current.nextVideo();
+      } else {
+        setCurrentVideoIndex((prevIndex) => (prevIndex + 1) % Math.max(list.length, 1));
+      }
+    }
+  }, []);
+
+  const handlePrevSong = useCallback(() => {
+    hasUserInteractedWithRadio.current = true;
+    userInitiatedPauseRef.current = false;
+    sceneRadioPlayingRef.current = true;
+    setSceneRadioPlaying(true);
+    markSceneRadioUserActive(3000);
+    const list = playlistVideosRef.current;
+
+    if (!userSelectedTrackRef.current && list.length > 1) {
+      const prevIdx =
+        trackHistoryRef.current.length > 0
+          ? trackHistoryRef.current.pop()!
+          : getRandomTrackIndex(list.length, currentVideoIndexRef.current);
+      setCurrentVideoIndex(prevIdx);
+      currentVideoIndexRef.current = prevIdx;
+      if (ytPlayerRef.current) {
+        if (typeof ytPlayerRef.current.getPlaylist === 'function') {
+          const ids = ytPlayerRef.current.getPlaylist() || [];
+          const targetId = list[prevIdx]?.videoId;
+          const idxInYt = ids.indexOf(targetId);
+          if (idxInYt !== -1 && typeof ytPlayerRef.current.playVideoAt === 'function') {
+            ytPlayerRef.current.playVideoAt(idxInYt);
+            return;
+          }
+        }
+        if (typeof ytPlayerRef.current.playVideoAt === 'function') {
+          ytPlayerRef.current.playVideoAt(prevIdx);
+          return;
+        }
+      }
+    } else {
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.previousVideo === 'function') {
+        ytPlayerRef.current.previousVideo();
+      } else {
+        setCurrentVideoIndex(
+          (prevIndex) => (prevIndex - 1 + Math.max(list.length, 1)) % Math.max(list.length, 1)
+        );
+      }
+    }
+  }, []);
+
+  // Pre-resolve native audio stream URL for current track (does NOT depend on radioVolume)
+  useEffect(() => {
+    let active = true;
+    const curTrack = playlistVideos[currentVideoIndex];
+    if (!curTrack) {
+      currentNativeStreamUrlRef.current = null;
+      return;
+    }
+    currentNativeStreamUrlRef.current = curTrack.audioUrl || null;
+    resolveNativeAudioStreamUrl(curTrack)
+      .then((url) => {
+        if (active && url) {
+          currentNativeStreamUrlRef.current = url;
+          if (
+            sceneRadioPlayingRef.current &&
+            (persistentAudioService.isPlayingNativeFallback() ||
+              (typeof document !== 'undefined' && document.hidden))
+          ) {
+            let ytState = -1;
+            try {
+              ytState = ytPlayerRef.current?.getPlayerState?.() ?? -1;
+            } catch {
+              // ignore
+            }
+            if (ytState !== 1) {
+              persistentAudioService.activateNativeStreamFallback(
+                url,
+                radioVolumeRef.current / 100
+              );
+            }
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentVideoIndex, playlistVideos, selectedRadioGenre]);
+
+  // Synchronize playback state with persistentAudioService & window.NexusNativeAudio
+  useEffect(() => {
+    const curTrack = playlistVideos[currentVideoIndex];
+    const genreName = RADIO_PLAYLISTS[selectedRadioGenre]?.name || 'Scene Radio';
+    const title = curTrack?.title || `${genreName} Radio Track`;
+    const artist = curTrack?.author || `Nexus Radio (${genreName})`;
+    const artwork = resolveTrackArtworkUrl(curTrack);
+    const nativeBridge = typeof window !== 'undefined' ? (window as any).NexusNativeAudio : null;
+
+    if (sceneRadioPlaying) {
+      const isStartingOrStationChange =
+        !prevPlayingRef.current || prevGenreRef.current !== selectedRadioGenre;
+      try {
+        if (nativeBridge) {
+          nativeBridge.setAudioActive?.(true);
+          if (isStartingOrStationChange) {
+            if (typeof nativeBridge.startForegroundAudioWithArtwork === 'function') {
+              nativeBridge.startForegroundAudioWithArtwork(title, artist, genreName, artwork);
+            } else if (typeof nativeBridge.startForegroundAudio === 'function') {
+              nativeBridge.startForegroundAudio(title, artist, genreName);
+            }
+          } else if (typeof nativeBridge.updateMetadataWithArtwork === 'function') {
+            nativeBridge.updateMetadataWithArtwork(title, artist, genreName, artwork);
+          } else if (typeof nativeBridge.updateMetadata === 'function') {
+            nativeBridge.updateMetadata(title, artist);
+          } else if (typeof nativeBridge.startForegroundAudio === 'function') {
+            nativeBridge.startForegroundAudio(title, artist, genreName);
+          }
+        }
+      } catch {
+        // ignore native bridge errors on web
+      }
+
+      persistentAudioService.play(
+        {
+          id: curTrack?.videoId || `radio_${selectedRadioGenre}_${currentVideoIndex}`,
+          title,
+          artist,
+          album: 'Scene Radio',
+          genre: genreName,
+          artworkUrl: artwork,
+          audioUrl: curTrack?.audioUrl || getSilentAudioCarrier(),
+          fallbackStreamUrl: currentNativeStreamUrlRef.current || undefined,
+          isLiveStream: true,
+        },
+        {
+          onNext: () => handleNextSong(),
+          onPrevious: () => handlePrevSong(),
+          onPlay: () => {
+            if (!sceneRadioPlayingRef.current) togglePlayPause();
+          },
+          onPause: () => {
+            if (sceneRadioPlayingRef.current) togglePlayPause();
+          },
+        }
+      );
+    } else if (prevPlayingRef.current) {
+      persistentAudioService.pause();
+      try {
+        nativeBridge?.pauseForegroundAudio?.();
+      } catch {
+        // ignore
+      }
+    }
+
+    prevPlayingRef.current = sceneRadioPlaying;
+    prevGenreRef.current = selectedRadioGenre;
+  }, [
+    sceneRadioPlaying,
+    currentVideoIndex,
+    playlistVideos,
+    selectedRadioGenre,
+    handleNextSong,
+    handlePrevSong,
+    togglePlayPause,
+  ]);
+
+  // Stop foreground audio and clear pending init retries on component unmount
+  useEffect(() => {
+    return () => {
+      if (ytInitRetryTimerRef.current) {
+        clearTimeout(ytInitRetryTimerRef.current);
+        ytInitRetryTimerRef.current = null;
+      }
+      try {
+        (window as any).NexusNativeAudio?.stopForegroundAudio?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  // Native audio interruption & transport listener (no radioVolume dep!)
+  useEffect(() => {
+    const handleNativeInterruption = (e: any) => {
+      const action = e.detail?.action;
+
+      if (action === 'pause' && sceneRadioPlayingRef.current) {
+        if (isSceneRadioImmune()) return;
+        userInitiatedPauseRef.current = true;
+        sceneRadioPlayingRef.current = false;
+        try {
+          ytPlayerRef.current?.pauseVideo?.();
+        } catch {
+          // ignore
+        }
+        persistentAudioService.pause();
+        try {
+          (window as any).NexusNativeAudio?.pauseForegroundAudio?.();
+        } catch {
+          // ignore
+        }
+        setSceneRadioPlaying(false);
+      } else if ((action === 'resume' || action === 'play') && !sceneRadioPlayingRef.current) {
+        userInitiatedPauseRef.current = false;
+        sceneRadioPlayingRef.current = true;
+        markSceneRadioUserActive(3000);
+        setSceneRadioPlaying(true);
+        try {
+          ytPlayerRef.current?.playVideo?.();
+        } catch {
+          // ignore
+        }
+        if (typeof document !== 'undefined' && document.hidden && currentNativeStreamUrlRef.current) {
+          persistentAudioService.activateNativeStreamFallback(
+            currentNativeStreamUrlRef.current,
+            radioVolumeRef.current / 100
+          );
+        } else {
+          persistentAudioService.resume();
+        }
+      } else if (action === 'next') {
+        handleNextSong();
+      } else if (action === 'previous') {
+        handlePrevSong();
+      } else if (action === 'seek') {
+        const seekSec = Math.max(0, (Number(e.detail?.positionMs) || 0) / 1000);
+        setCurrentTime(seekSec);
+        if (persistentAudioService.isPlayingNativeFallback()) {
+          persistentAudioService.seek(seekSec);
+        } else {
+          try {
+            ytPlayerRef.current?.seekTo?.(seekSec, true);
+          } catch {
+            // ignore
+          }
+        }
+      } else if (action === 'stop') {
+        userInitiatedPauseRef.current = true;
+        sceneRadioPlayingRef.current = false;
+        try {
+          ytPlayerRef.current?.pauseVideo?.();
+        } catch {
+          // ignore
+        }
+        persistentAudioService.stop();
+        try {
+          (window as any).NexusNativeAudio?.stopForegroundAudio?.();
+        } catch {
+          // ignore
+        }
+        setSceneRadioPlaying(false);
+      }
+    };
+
+    window.addEventListener('nexus_native_audio_interruption', handleNativeInterruption);
+    return () => {
+      window.removeEventListener('nexus_native_audio_interruption', handleNativeInterruption);
+    };
+  }, [handleNextSong, handlePrevSong]);
+
+  // Keep audio playback seamless across visibility / background transitions
+  useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined') return;
+      if (document.hidden && sceneRadioPlayingRef.current && !userInitiatedPauseRef.current) {
+        try {
+          (window as any).NexusNativeAudio?.setAudioActive?.(true);
+          ytPlayerRef.current?.playVideo?.();
+        } catch {
+          // ignore
+        }
+
+        setTimeout(() => {
+          if (
+            typeof document !== 'undefined' &&
+            document.hidden &&
+            sceneRadioPlayingRef.current &&
+            !userInitiatedPauseRef.current
+          ) {
+            let ytState = -1;
+            try {
+              ytState = ytPlayerRef.current?.getPlayerState?.() ?? -1;
+            } catch {
+              // ignore
+            }
+            if (ytState !== 1) {
+              const curTrack = playlistVideosRef.current[currentVideoIndexRef.current];
+              const fallbackUrl = currentNativeStreamUrlRef.current || curTrack?.audioUrl;
+              if (fallbackUrl) {
+                persistentAudioService.activateNativeStreamFallback(
+                  fallbackUrl,
+                  radioVolumeRef.current / 100
+                );
+              } else if (curTrack) {
+                resolveNativeAudioStreamUrl(curTrack)
+                  .then((url) => {
+                    if (url && sceneRadioPlayingRef.current && !userInitiatedPauseRef.current) {
+                      currentNativeStreamUrlRef.current = url;
+                      persistentAudioService.activateNativeStreamFallback(
+                        url,
+                        radioVolumeRef.current / 100
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }
+          }
+        }, 400);
+      } else if (
+        !document.hidden &&
+        (wasPlayingWhenHiddenRef.current || sceneRadioPlayingRef.current) &&
+        !userInitiatedPauseRef.current
+      ) {
+        if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlayerState === 'function') {
+          const state = ytPlayerRef.current.getPlayerState();
+          if (state !== 1 && typeof ytPlayerRef.current.playVideo === 'function') {
+            try {
+              ytPlayerRef.current.playVideo();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('blur', handleVisibilityOrFocus);
+    window.addEventListener('pagehide', handleVisibilityOrFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('blur', handleVisibilityOrFocus);
+      window.removeEventListener('pagehide', handleVisibilityOrFocus);
+    };
+  }, []);
+
+  // Select a specific track from queue
+  const handleSelectSpecificTrack = useCallback((video: RadioTrack & { originalIndex: number }) => {
+    hasUserInteractedWithRadio.current = true;
+    userInitiatedPauseRef.current = false;
+    sceneRadioPlayingRef.current = true;
+    markSceneRadioUserActive(3000);
+    setUserSelectedTrack(true);
+    userSelectedTrackRef.current = true;
+    setIsShuffle(false);
+    isShuffleRef.current = false;
+    setSceneRadioPlaying(true);
+    setCurrentVideoIndex(video.originalIndex);
+    currentVideoIndexRef.current = video.originalIndex;
+
+    if (ytPlayerRef.current) {
+      if (typeof ytPlayerRef.current.getPlaylist === 'function') {
+        const playlistIds = ytPlayerRef.current.getPlaylist() || [];
+        const targetIndex = playlistIds.indexOf(video.videoId);
+        if (targetIndex !== -1 && typeof ytPlayerRef.current.playVideoAt === 'function') {
+          ytPlayerRef.current.playVideoAt(targetIndex);
+          return;
+        }
+      }
+      ytPlayerRef.current.playVideoAt?.(video.originalIndex);
+    }
+  }, []);
+
+  const toggleShuffleMode = useCallback(() => {
+    setIsShuffle((prev) => {
+      const nextShuffle = !prev;
+      isShuffleRef.current = nextShuffle;
+      setUserSelectedTrack(!nextShuffle);
+      userSelectedTrackRef.current = !nextShuffle;
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.setShuffle === 'function') {
+        try {
+          ytPlayerRef.current.setShuffle(nextShuffle);
+        } catch {
+          // ignore
+        }
+      }
+      return nextShuffle;
+    });
+  }, []);
+
+  const handleSelectGenre = useCallback(
+    (genreKey: RadioGenreKey) => {
+      if (selectedRadioGenre !== genreKey) {
+        hasUserInteractedWithRadio.current = true;
+        markSceneRadioUserActive(3000);
+        trackHistoryRef.current = [];
+        setUserSelectedTrack(false);
+        userSelectedTrackRef.current = false;
+        setIsShuffle(true);
+        isShuffleRef.current = true;
+        setSelectedRadioGenre(genreKey);
+      }
+    },
+    [selectedRadioGenre]
+  );
+
+  const handleTuckToMiniPill = useCallback(() => {
+    setIsRadioExpanded(false);
+    setShowVideo(false);
+    setIsTucked(true);
+    setUserForceUntucked(false);
+  }, []);
+
+  const handleHideRadio = useCallback(() => {
+    setIsRadioExpanded(false);
+    setShowVideo(false);
+    if (sceneRadioPlayingRef.current) {
+      userInitiatedPauseRef.current = true;
+      sceneRadioPlayingRef.current = false;
+      try {
+        ytPlayerRef.current?.pauseVideo?.();
+      } catch {
+        // ignore
+      }
+      persistentAudioService.pause();
+      try {
+        (window as any).NexusNativeAudio?.pauseForegroundAudio?.();
+      } catch {
+        // ignore
+      }
+      setSceneRadioPlaying(false);
+    }
+    setShowSceneRadio(false);
+    showToast('Scene Radio hidden');
+  }, [setShowSceneRadio, showToast]);
+
+  const handleRestoreFromPill = useCallback(() => {
+    setIsTucked(false);
+    setUserForceUntucked(true);
+    // On non-Social portals, tapping the mini-pill opens the sheet directly so it never blocks the bottom nav dock
+    if (activeTab !== 'social' && activeTab !== 'feed') {
+      setIsRadioExpanded(true);
+    }
+  }, [activeTab]);
+
+  // Load playlist seed + resilient catalog on genre change
+  useEffect(() => {
+    let active = true;
+    const playlistId = RADIO_PLAYLISTS[selectedRadioGenre].playlistId;
+
+    setPlaylistVideos([]);
+
+    const seedVideos: RadioTrack[] = FRONTEND_FALLBACK_PLAYLISTS[playlistId] || [
+      {
+        videoId: 'JCN8qkWVu1w',
+        title: 'Scene Radio Stream',
+        author: 'Scene Artist',
+        thumbnailUrl: 'https://img.youtube.com/vi/JCN8qkWVu1w/hqdefault.jpg',
+      },
+    ];
+    const initialRandomIdx =
+      !userSelectedTrackRef.current && seedVideos.length > 1
+        ? getRandomTrackIndex(seedVideos.length)
+        : 0;
+
+    setCurrentVideoIndex(initialRandomIdx);
+    currentVideoIndexRef.current = initialRandomIdx;
+    setPlaylistVideos(seedVideos);
+
+    initYoutubePlayer(playlistId, initialRandomIdx);
+
+    const fetchPlaylist = async () => {
+      setIsLoadingPlaylist(true);
+      setRadioPlayerError(null);
+      try {
+        const tracks = await getPlaylistTracksResilient(playlistId);
+        if (active && tracks && tracks.length > 0) {
+          setPlaylistVideos(tracks);
+          if (!userSelectedTrackRef.current) {
+            const randIdx = getRandomTrackIndex(tracks.length, currentVideoIndexRef.current);
+            setCurrentVideoIndex(randIdx);
+            currentVideoIndexRef.current = randIdx;
+          }
+        }
+      } catch (err: any) {
+        console.info('[RADIO PLAYER] Using cached fallback radio playlist:', err?.message || err);
+      } finally {
+        if (active) setIsLoadingPlaylist(false);
+      }
+    };
+
+    fetchPlaylist();
+    return () => {
+      active = false;
+      if (ytInitRetryTimerRef.current) {
+        clearTimeout(ytInitRetryTimerRef.current);
+        ytInitRetryTimerRef.current = null;
+      }
+    };
+  }, [selectedRadioGenre]);
+
+  const isSocialPortal = activeTab === 'social' || activeTab === 'feed';
+  const effectiveSubTab = syncedSubTab || socialSubTab;
+  const effectiveSelectedChatId = syncedChatId || selectedChatId;
+
+  // Auto-tuck on non-Social portals (so playback persists across portals without colliding with AppNavigationBar)
+  // as well as Reels/Clips and Messages inside Social.
+  const isContextAutoTucked =
+    !isSocialPortal ||
+    effectiveSubTab === 'reels' ||
+    effectiveSubTab === 'clips' ||
+    effectiveSubTab === 'messages' ||
+    Boolean(effectiveSelectedChatId);
+
+  const isAutoTucked = isTucked || (isContextAutoTucked && !userForceUntucked);
+  const activeStation = RADIO_PLAYLISTS[selectedRadioGenre];
+  const youtubeWatchUrl = currentTrack?.videoId
+    ? `https://www.youtube.com/watch?v=${currentTrack.videoId}&list=${activeStation?.playlistId || ''}`
+    : null;
+
+  return {
+    theme,
+    showSceneRadio,
+    setShowSceneRadio,
+    isSocialPortal,
+    isAutoTucked,
+    isRadioExpanded,
+    setIsRadioExpanded,
+    traysHiddenOnMobile: syncedTraysHidden && isSocialPortal,
+    sceneRadioPlaying,
+    pauseToastMessage,
+    selectedRadioGenre,
+    activeStation,
+    playlistVideos,
+    currentVideoIndex,
+    currentTrack,
+    parsedArtistName,
+    youtubeWatchUrl,
+    isLoadingPlaylist,
+    radioPlayerError,
+    showVideo,
+    setShowVideo,
+    searchPlaylistQuery,
+    setSearchPlaylistQuery,
+    matchedBandProfile,
+    isFollowingMatched,
+    currentTime,
+    duration,
+    isScrubbing,
+    setIsScrubbing,
+    radioVolume,
+    isShuffle: !userSelectedTrack && isShuffle,
+    isNativeAndroid,
+    togglePlayPause,
+    handleNextSong,
+    handlePrevSong,
+    handleSeek,
+    handleRadioVolumeChange,
+    handleToggleMute,
+    handleSelectSpecificTrack,
+    toggleShuffleMode,
+    handleSelectGenre,
+    handleShareTrackPost,
+    handleToggleFollowMatched,
+    handleOpenMatchedProfile,
+    handleTuckToMiniPill,
+    handleHideRadio,
+    handleRestoreFromPill,
+    requestBatteryExemption: () => persistentAudioService.requestBatteryExemption(),
+  };
+}

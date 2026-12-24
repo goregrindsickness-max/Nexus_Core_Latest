@@ -27,6 +27,7 @@ import { getSupabase, generateUUID } from '../../../supabase';
 import { formatDistanceWithUnit, useLocalePreferences } from '../../../utils/localePreferences';
 import { buildVipVoucherCode } from '../../../utils/salesPosHelpers';
 import { calculateHaversineDistance, getShowCoordinates } from '../../../utils/geoUtils';
+import { getApiEndpoint } from '../../../utils/apiConfig';
 
 interface PublicVIPKioskViewProps {
   onBackToApp: () => void;
@@ -187,9 +188,10 @@ export default function PublicVIPKioskView({
     };
 
     // Submit fan signup to band-scoped server endpoint (never calls browser supabase.auth.signUp)
+    let syncedRemote = !activeBandId;
     if (activeBandId) {
       try {
-        const resp = await fetch('/api/vip/public-signup', {
+        const resp = await fetch(getApiEndpoint('/api/vip/public-signup'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -207,11 +209,14 @@ export default function PublicVIPKioskView({
         });
         const data = await resp.json().catch(() => null);
         if (resp.ok && data?.member) {
+          syncedRemote = true;
           newMember = {
             ...newMember,
             ...data.member,
             band_id: data.member.band_id || activeBandId,
           };
+        } else if (!resp.ok) {
+          console.warn('[PublicVIPKioskView] VIP signup server rejected:', resp.status, data?.error);
         }
       } catch (err) {
         console.warn('[PublicVIPKioskView] Offline fallback for VIP signup:', err);
@@ -221,7 +226,11 @@ export default function PublicVIPKioskView({
     onSignUp(newMember);
     setCurrentFan(newMember);
     setActiveTab('pass');
-    triggerLocalToast(`Welcome to the inner circle, ${newMember.name.split(' ')[0]}!`);
+    triggerLocalToast(
+      syncedRemote
+        ? `Welcome to the inner circle, ${newMember.name.split(' ')[0]}!`
+        : `Pass issued locally for ${newMember.name.split(' ')[0]} — sync pending.`
+    );
 
     // Clear Inputs
     setFanName('');

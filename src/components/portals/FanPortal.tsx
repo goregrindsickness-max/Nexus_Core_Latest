@@ -10,8 +10,6 @@ export interface FanPortalProps {
   setBands: React.Dispatch<React.SetStateAction<any[]>>;
   activeBand: any;
   activeBandId: string;
-  showSceneRadio?: boolean;
-  setShowSceneRadio?: React.Dispatch<React.SetStateAction<boolean>>;
   onLogout: () => void;
   onBack: () => void;
   onNavigateToTab: (tab: string, subNav?: string) => void;

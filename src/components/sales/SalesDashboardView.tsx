@@ -26,6 +26,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { Band, InventoryItem, Show, LoyaltyMember, UserProfile } from '../../types';
 import { getSupabase, generateUUID } from '../../supabase';
+import { authFetch, getApiEndpoint } from '../../utils/apiConfig';
 import {
   formatCurrency,
   getCurrencySymbol,
@@ -347,7 +348,24 @@ export default function SalesDashboardView({
     image_url?: string;
   }>>([]);
 
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QR' | 'CARD' | 'PAYPAL'>('CASH');
+  const isActiveShowCashless = useMemo(() => {
+    if (!activeShow) return false;
+    if (activeShow.is_cashless) return true;
+    if (typeof activeShow.additional_notes === 'string' && activeShow.additional_notes.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(activeShow.additional_notes);
+        return Boolean(parsed?.is_cashless);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }, [activeShow]);
+
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QR' | 'CARD' | 'PAYPAL'>(() =>
+    isActiveShowCashless ? 'CARD' : 'CASH'
+  );
+  const [showSoldOutSizes, setShowSoldOutSizes] = useState<boolean>(false);
   const [selectedTeamMemberId, setSelectedTeamMemberId] = useState<string>(
     () => salesReps[0]?.id || 'general-split'
   );
@@ -367,13 +385,23 @@ export default function SalesDashboardView({
   const [discountType, setDiscountType] = useState<'fixed' | '%'>('fixed');
   const [discountValue, setDiscountValue] = useState<string>('');
 
-  // Sync POS tax defaults whenever the active show changes
+  // Sync POS tax & cashless defaults whenever the active show changes
   useEffect(() => {
     const showTaxPct = Number(activeShow?.tax_rate ?? 0);
     setTaxRateOverridePct(Number.isFinite(showTaxPct) && showTaxPct >= 0 ? showTaxPct : 0);
     setTaxInclusiveMode(Boolean(activeShow?.tax_inclusive));
     setAddSalesTax(showTaxPct > 0);
-  }, [activeShow?.id, activeShow?.tax_rate, activeShow?.tax_inclusive]);
+    if (isActiveShowCashless) {
+      setPaymentMethod('CARD');
+    }
+  }, [activeShow?.id, activeShow?.tax_rate, activeShow?.tax_inclusive, isActiveShowCashless]);
+
+  // Guard: never allow CASH to stay selected on a cashless show
+  useEffect(() => {
+    if (isActiveShowCashless && paymentMethod === 'CASH') {
+      setPaymentMethod('CARD');
+    }
+  }, [isActiveShowCashless, paymentMethod]);
 
   // Tipping and crew support states (optional toggle for non-tipping regions)
   const [enableTipping, setEnableTipping] = useState<boolean>(() => {
@@ -997,7 +1025,7 @@ export default function SalesDashboardView({
       try {
         if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
         const headers = await getAuthTokenHeader();
-        const res = await fetch('/api/pos/record-sale', {
+        const res = await authFetch(getApiEndpoint('/api/pos/record-sale'), {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -1035,7 +1063,7 @@ export default function SalesDashboardView({
     setStripePosError('');
     try {
       const headers = await getAuthTokenHeader();
-      const res = await fetch('/api/pos/create-checkout', {
+      const res = await authFetch(getApiEndpoint('/api/pos/create-checkout'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1814,19 +1842,32 @@ export default function SalesDashboardView({
                       {featuredProduct.name}
                     </h3>
 
-                    {/* Dynamic Variant info line */}
+                    {/* Dynamic Variant info line (hides sold-out sizes by default) */}
                     <div className="flex items-center gap-1 mt-1 font-mono text-[10px] text-zinc-500 overflow-x-auto whitespace-nowrap">
-                      {getVariantsForProduct(featuredProduct).map((v, idx, arr) => {
-                        const isSoldOut = v.stock === 0;
-                        return (
-                          <span key={`variant-${v.name}-${idx}`} className="flex items-center gap-1">
-                            <span className={isSoldOut ? 'text-red-500 line-through font-semibold' : 'text-[#00ffcc] font-medium'}>
-                              {v.name}
+                      {(() => {
+                        const allVariants = getVariantsForProduct(featuredProduct);
+                        const displayedVariants = showSoldOutSizes
+                          ? allVariants
+                          : allVariants.filter((v) => v.stock > 0);
+                        if (displayedVariants.length === 0) {
+                          return (
+                            <span className="text-red-500 font-semibold uppercase tracking-wider">
+                              Sold Out
                             </span>
-                            {idx < arr.length - 1 && <span className="text-zinc-700 font-bold">,</span>}
-                          </span>
-                        );
-                      })}
+                          );
+                        }
+                        return displayedVariants.map((v, idx, arr) => {
+                          const isSoldOut = v.stock <= 0;
+                          return (
+                            <span key={`variant-${v.name}-${idx}`} className="flex items-center gap-1">
+                              <span className={isSoldOut ? 'text-red-500 line-through font-semibold' : 'text-[#00ffcc] font-medium'}>
+                                {v.name}
+                              </span>
+                              {idx < arr.length - 1 && <span className="text-zinc-700 font-bold">,</span>}
+                            </span>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
 
@@ -2099,49 +2140,88 @@ export default function SalesDashboardView({
               </button>
 
               <div className="p-5 flex flex-col min-h-[420px] justify-between relative z-10">
-                <div>
-                  <span className="text-[8.5px] font-mono text-violet-400 uppercase tracking-widest font-black flex items-center gap-1.5">
-                    <PackagePlus className="w-3 h-3" /> Bundle Creator
-                  </span>
-                  <h3 className="text-xs font-bold font-display text-white uppercase tracking-wider mt-0.5 pr-8">
-                    Select In-Stock Items For Bundle
-                  </h3>
-                </div>
+                {(() => {
+                  const bundleEntries = inventory.flatMap((item, itemIdx) =>
+                    getVariantsForProduct(item).map((variant, vIdx) => ({
+                      item,
+                      itemIdx,
+                      variant,
+                      vIdx,
+                      isSoldOut: variant.stock <= 0,
+                    }))
+                  );
+                  const soldOutBundleCount = bundleEntries.filter((e) => e.isSoldOut).length;
+                  const visibleBundleEntries = showSoldOutSizes
+                    ? bundleEntries
+                    : bundleEntries.filter((e) => !e.isSoldOut);
 
-                <div className="flex-1 overflow-y-auto my-3 space-y-2 max-h-[250px] pr-1">
-                  {inventory.map((item, itemIdx) => {
-                    const variants = getVariantsForProduct(item);
-                    return variants.map((variant, vIdx) => {
-                      const isSoldOut = variant.stock <= 0;
-                      const isSelected = (bundleItems || []).some(
-                        (bi) => bi.item.id === item.id && bi.variantName === variant.name
-                      );
-                      return (
-                        <button
-                          type="button"
-                          disabled={isSoldOut}
-                          key={`bundle-item-${item.id || itemIdx}-${itemIdx}-${variant.name || vIdx}-${vIdx}`}
-                          onClick={() => handleToggleBundleItem(item, variant.name, variant.stock)}
-                          className={`w-full flex items-center justify-between p-2.5 rounded-xl border transition-all text-left ${
-                            isSoldOut
-                              ? 'bg-zinc-950/60 border-zinc-900 text-zinc-600 cursor-not-allowed opacity-50'
-                              : isSelected
-                              ? 'bg-violet-500/15 border-violet-500 text-violet-100 cursor-pointer'
-                              : 'bg-[#111319] border-zinc-800 text-zinc-300 hover:border-zinc-600 cursor-pointer'
-                          }`}
-                        >
-                          <div className="flex flex-col min-w-0">
-                            <span className="text-[11px] font-bold uppercase font-display leading-tight truncate">{item?.name}</span>
-                            <span className="text-[9px] font-mono opacity-75">
-                              {variant.name} • {isSoldOut ? 'SOLD OUT' : `${variant.stock} left`}
-                            </span>
+                  return (
+                    <>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="text-[8.5px] font-mono text-violet-400 uppercase tracking-widest font-black flex items-center gap-1.5">
+                            <PackagePlus className="w-3 h-3" /> Bundle Creator
+                          </span>
+                          <h3 className="text-xs font-bold font-display text-white uppercase tracking-wider mt-0.5 pr-6">
+                            Select In-Stock Items For Bundle
+                          </h3>
+                        </div>
+                        {soldOutBundleCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowSoldOutSizes((prev) => !prev)}
+                            className={`mt-1 mr-6 shrink-0 px-2 py-1 rounded-lg border text-[9px] font-mono uppercase font-bold tracking-wider transition-colors cursor-pointer ${
+                              showSoldOutSizes
+                                ? 'bg-fuchsia-500/15 border-fuchsia-500/50 text-fuchsia-300'
+                                : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {showSoldOutSizes ? 'Hide Sold Out' : `Show Sold Out (${soldOutBundleCount})`}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto my-3 space-y-2 max-h-[250px] pr-1">
+                        {visibleBundleEntries.length === 0 ? (
+                          <div className="py-8 px-4 text-center rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60">
+                            <p className="text-[11px] font-mono text-zinc-400">
+                              No in-stock variants available on the table.
+                            </p>
                           </div>
-                          {isSelected && <Check className="w-4 h-4 text-violet-400 shrink-0" />}
-                        </button>
-                      );
-                    });
-                  })}
-                </div>
+                        ) : (
+                          visibleBundleEntries.map(({ item, itemIdx, variant, vIdx, isSoldOut }) => {
+                            const isSelected = (bundleItems || []).some(
+                              (bi) => bi.item.id === item.id && bi.variantName === variant.name
+                            );
+                            return (
+                              <button
+                                type="button"
+                                disabled={isSoldOut}
+                                key={`bundle-item-${item.id || itemIdx}-${itemIdx}-${variant.name || vIdx}-${vIdx}`}
+                                onClick={() => handleToggleBundleItem(item, variant.name, variant.stock)}
+                                className={`w-full flex items-center justify-between p-2.5 rounded-xl border transition-all text-left ${
+                                  isSoldOut
+                                    ? 'bg-zinc-950/60 border-zinc-900 text-zinc-600 cursor-not-allowed opacity-50'
+                                    : isSelected
+                                    ? 'bg-violet-500/15 border-violet-500 text-violet-100 cursor-pointer'
+                                    : 'bg-[#111319] border-zinc-800 text-zinc-300 hover:border-zinc-600 cursor-pointer'
+                                }`}
+                              >
+                                <div className="flex flex-col min-w-0">
+                                  <span className="text-[11px] font-bold uppercase font-display leading-tight truncate">{item?.name}</span>
+                                  <span className="text-[9px] font-mono opacity-75">
+                                    {variant.name} • {isSoldOut ? 'SOLD OUT' : `${variant.stock} left`}
+                                  </span>
+                                </div>
+                                {isSelected && <Check className="w-4 h-4 text-violet-400 shrink-0" />}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
 
                 <div className="space-y-3">
                   <input
@@ -2209,82 +2289,130 @@ export default function SalesDashboardView({
               </button>
 
               <div className="p-5 flex flex-col min-h-[300px] justify-between relative z-10">
-                {/* Title */}
-                <div>
-                  <span className="text-[8px] font-mono text-[#00ffcc] uppercase tracking-widest font-black block">Live Stock Panel</span>
-                  <h3 className="text-xs font-bold font-display text-white uppercase tracking-wider mt-0.5 pr-8">
-                    {pickerItem.name}
-                  </h3>
-                </div>
+                {(() => {
+                  const allPickerVariants = getVariantsForProduct(pickerItem);
+                  const soldOutCount = allPickerVariants.filter((v) => v.stock <= 0).length;
+                  const visiblePickerVariants = showSoldOutSizes
+                    ? allPickerVariants
+                    : allPickerVariants.filter((v) => v.stock > 0);
 
-                {/* Body: Variants List */}
-                <div className="space-y-2 py-4">
-                  {getVariantsForProduct(pickerItem).map((variant, index) => {
-                    const activeQty = quantitiesState[variant.name] || 0;
-                    const isSoldOut = variant.stock === 0;
-
-                    return (
-                      <div key={`sales-stat-${index}`} className="flex items-center justify-between gap-3 text-sm py-1">
-                        
-                        {/* 1. Decrement / Increment group */}
-                        <div className="flex items-center gap-1.5 bg-[#12151e]/90 border border-zinc-800 rounded-lg p-1 text-center font-mono">
-                          <button
-                            type="button"
-                            disabled={isSoldOut}
-                            onClick={() => handleModifyModalQty(variant.name, -1, variant.stock)}
-                            className={`w-5 h-5 flex items-center justify-center rounded transition-colors text-xs ${
-                              isSoldOut ? 'opacity-30 cursor-not-allowed' : 'hover:bg-zinc-800 text-zinc-400 cursor-pointer'
-                            }`}
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          
-                          <span className={`w-5 text-center text-xs font-black ${activeQty > 0 ? 'text-[#00ffcc]' : 'text-zinc-500'}`}>
-                            {activeQty}
-                          </span>
-
-                          <button
-                            type="button"
-                            disabled={isSoldOut}
-                            onClick={() => handleModifyModalQty(variant.name, 1, variant.stock)}
-                            className={`w-5 h-5 flex items-center justify-center rounded transition-colors text-xs ${
-                              isSoldOut ? 'opacity-30 cursor-not-allowed' : 'hover:bg-[#00ffcc]/20 text-[#00ffcc] cursor-pointer'
-                            }`}
-                          >
-                            <Plus className="w-3 h-3 text-[#00ffcc]" />
-                          </button>
+                  return (
+                    <>
+                      {/* Title + Compact Show Sold Out Toggle */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[8px] font-mono text-[#00ffcc] uppercase tracking-widest font-black block">Live Stock Panel</span>
+                          <h3 className="text-xs font-bold font-display text-white uppercase tracking-wider mt-0.5 pr-8 truncate">
+                            {pickerItem.name}
+                          </h3>
                         </div>
-
-                        {/* 2. Size Button tag (Matches exact style in screenshot) */}
-                        <div className="flex-grow">
-                          <span className={`inline-block px-3 py-1 rounded-lg text-xs font-mono border uppercase tracking-wider ${
-                            isSoldOut 
-                              ? 'border-red-950/60 bg-red-950/15 text-red-500/50 line-through' 
-                              : activeQty > 0 
-                                ? 'border-[#fcd34d] text-[#fcd34d] bg-[#fcd34d]/5 font-black' 
-                                : 'border-zinc-850 bg-zinc-900 text-zinc-350'
-                          }`}>
-                            {variant.name}
-                          </span>
-                        </div>
-
-                        {/* 3. Availability Text */}
-                        <div className="text-right shrink-0">
-                          {isSoldOut ? (
-                            <span className="text-[10px] font-mono font-bold text-red-500 uppercase tracking-widest bg-red-950/20 px-1.5 py-0.5 rounded border border-red-950">
-                              Sold Out!
-                            </span>
-                          ) : (
-                            <span className={`text-[10px] font-mono ${variant.stock <= 5 ? 'text-amber-400 font-bold animate-pulse' : 'text-zinc-400'}`}>
-                              {variant.stock} Left
-                            </span>
-                          )}
-                        </div>
-
                       </div>
-                    );
-                  })}
-                </div>
+
+                      {soldOutCount > 0 && (
+                        <div className="mt-2.5 flex items-center justify-between gap-2">
+                          <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider">
+                            {showSoldOutSizes
+                              ? `Showing all ${allPickerVariants.length} sizes`
+                              : `${soldOutCount} sold-out ${soldOutCount === 1 ? 'size' : 'sizes'} hidden`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowSoldOutSizes((prev) => !prev)}
+                            className={`px-2 py-0.5 rounded-md border text-[9px] font-mono uppercase font-bold tracking-wider transition-colors cursor-pointer ${
+                              showSoldOutSizes
+                                ? 'bg-fuchsia-500/15 border-fuchsia-500/50 text-fuchsia-300'
+                                : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {showSoldOutSizes ? 'Hide Sold Out' : 'Show Sold Out'}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Body: Variants List */}
+                      <div className="space-y-2 py-4">
+                        {visiblePickerVariants.length === 0 ? (
+                          <div className="py-5 px-3 text-center rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 space-y-2">
+                            <p className="text-[11px] font-mono text-zinc-400 uppercase font-bold">
+                              All sizes sold out on table
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setShowSoldOutSizes(true)}
+                              className="text-[10px] font-mono text-fuchsia-300 hover:text-fuchsia-200 underline cursor-pointer"
+                            >
+                              Show sold-out sizes ({soldOutCount})
+                            </button>
+                          </div>
+                        ) : (
+                          visiblePickerVariants.map((variant, index) => {
+                            const activeQty = quantitiesState[variant.name] || 0;
+                            const isSoldOut = variant.stock <= 0;
+
+                            return (
+                              <div key={`sales-stat-${variant.name}-${index}`} className="flex items-center justify-between gap-3 text-sm py-1">
+                                {/* 1. Decrement / Increment group */}
+                                <div className="flex items-center gap-1.5 bg-[#12151e]/90 border border-zinc-800 rounded-lg p-1 text-center font-mono">
+                                  <button
+                                    type="button"
+                                    disabled={isSoldOut}
+                                    onClick={() => handleModifyModalQty(variant.name, -1, variant.stock)}
+                                    className={`w-5 h-5 flex items-center justify-center rounded transition-colors text-xs ${
+                                      isSoldOut ? 'opacity-30 cursor-not-allowed' : 'hover:bg-zinc-800 text-zinc-400 cursor-pointer'
+                                    }`}
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+
+                                  <span className={`w-5 text-center text-xs font-black ${activeQty > 0 ? 'text-[#00ffcc]' : 'text-zinc-500'}`}>
+                                    {activeQty}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    disabled={isSoldOut}
+                                    onClick={() => handleModifyModalQty(variant.name, 1, variant.stock)}
+                                    className={`w-5 h-5 flex items-center justify-center rounded transition-colors text-xs ${
+                                      isSoldOut ? 'opacity-30 cursor-not-allowed' : 'hover:bg-[#00ffcc]/20 text-[#00ffcc] cursor-pointer'
+                                    }`}
+                                  >
+                                    <Plus className="w-3 h-3 text-[#00ffcc]" />
+                                  </button>
+                                </div>
+
+                                {/* 2. Size Button tag */}
+                                <div className="flex-grow">
+                                  <span className={`inline-block px-3 py-1 rounded-lg text-xs font-mono border uppercase tracking-wider ${
+                                    isSoldOut
+                                      ? 'border-red-950/60 bg-red-950/15 text-red-500/50 line-through'
+                                      : activeQty > 0
+                                        ? 'border-[#fcd34d] text-[#fcd34d] bg-[#fcd34d]/5 font-black'
+                                        : 'border-zinc-850 bg-zinc-900 text-zinc-350'
+                                  }`}>
+                                    {variant.name}
+                                  </span>
+                                </div>
+
+                                {/* 3. Availability Text */}
+                                <div className="text-right shrink-0">
+                                  {isSoldOut ? (
+                                    <span className="text-[10px] font-mono font-bold text-red-500 uppercase tracking-widest bg-red-950/20 px-1.5 py-0.5 rounded border border-red-950">
+                                      Sold Out!
+                                    </span>
+                                  ) : (
+                                    <span className={`text-[10px] font-mono ${variant.stock <= 5 ? 'text-amber-400 font-bold animate-pulse' : 'text-zinc-400'}`}>
+                                      {variant.stock} Left
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {/* Footer Solid button */}
                 <button
@@ -2738,19 +2866,27 @@ export default function SalesDashboardView({
 
                 {/* 3. Payment Method block */}
                 <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('CASH')}
-                      className={`p-4 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
-                        paymentMethod === 'CASH'
-                          ? 'bg-[#181d26] border-[#00ffcc] text-[#00ffcc]'
-                          : 'bg-[#111319]/80 border-zinc-850 text-emerald-500/50 hover:border-[#00ffcc]/50 hover:text-[#00ffcc]'
-                      }`}
-                    >
-                      <Coins className="w-6 h-6" />
-                      <span className="text-[11px] font-display font-bold uppercase tracking-wider">CASH</span>
-                    </button>
+                  {isActiveShowCashless && (
+                    <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-fuchsia-500/10 border border-fuchsia-500/35 text-[10px] font-mono uppercase tracking-wider text-fuchsia-300 font-bold">
+                      <span>Cashless Venue Active</span>
+                      <span className="text-zinc-400">Card / Digital Only</span>
+                    </div>
+                  )}
+                  <div className={`grid ${isActiveShowCashless ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                    {!isActiveShowCashless && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('CASH')}
+                        className={`p-4 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
+                          paymentMethod === 'CASH'
+                            ? 'bg-[#181d26] border-[#00ffcc] text-[#00ffcc]'
+                            : 'bg-[#111319]/80 border-zinc-850 text-emerald-500/50 hover:border-[#00ffcc]/50 hover:text-[#00ffcc]'
+                        }`}
+                      >
+                        <Coins className="w-6 h-6" />
+                        <span className="text-[11px] font-display font-bold uppercase tracking-wider">CASH</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

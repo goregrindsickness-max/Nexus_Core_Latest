@@ -7,6 +7,7 @@ interface DaySheetsTabProps {
   selectedStopId: string;
   setSelectedStopId: (id: string) => void;
   onCopyDaySheet: (stop: TourPackageStop) => void;
+  onCopyWeekRouting?: () => void;
   daySheetText: string;
 }
 
@@ -15,6 +16,7 @@ export const DaySheetsTab: React.FC<DaySheetsTabProps> = ({
   selectedStopId,
   setSelectedStopId,
   onCopyDaySheet,
+  onCopyWeekRouting,
   daySheetText
 }) => {
   const activeStop = stops.find(s => s.id === selectedStopId) || stops[0];
@@ -37,16 +39,28 @@ export const DaySheetsTab: React.FC<DaySheetsTabProps> = ({
           </select>
         </div>
 
-        {activeStop && (
-          <button
-            type="button"
-            onClick={() => onCopyDaySheet(activeStop)}
-            className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
-          >
-            <Copy className="w-3.5 h-3.5" />
-            Copy to Clipboard (SMS/WhatsApp)
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onCopyWeekRouting && stops.length > 0 && (
+            <button
+              type="button"
+              onClick={onCopyWeekRouting}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/45 text-emerald-300 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Copy Full Week Routing
+            </button>
+          )}
+          {activeStop && (
+            <button
+              type="button"
+              onClick={() => onCopyDaySheet(activeStop)}
+              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Copy to Clipboard (SMS/WhatsApp)
+            </button>
+          )}
+        </div>
       </div>
 
       {activeStop && (

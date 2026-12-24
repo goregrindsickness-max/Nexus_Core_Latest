@@ -24,6 +24,7 @@ import {
 import { Show, Sale } from '../../../types';
 import DaySheetPrintView from './DaySheetPrintView';
 import { getSupabase } from '../../../supabase';
+import { authFetch, getApiEndpoint } from '../../../utils/apiConfig';
 import {
   useLocalePreferences,
   formatCurrency,
@@ -140,7 +141,7 @@ export default function ShowExpandedView({
   useEffect(() => {
     if (!show?.id) return;
     let cancelled = false;
-    fetch(`/api/shows/${encodeURIComponent(show.id)}/pitwall`)
+    fetch(getApiEndpoint(`/api/shows/${encodeURIComponent(show.id)}/pitwall`))
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (!cancelled && data && Array.isArray(data.messages)) {
@@ -190,12 +191,18 @@ export default function ShowExpandedView({
     setNewPitWallMessage('');
 
     try {
-      await fetch(`/api/shows/${encodeURIComponent(show.id)}/pitwall`, {
+      const res = await authFetch(getApiEndpoint(`/api/shows/${encodeURIComponent(show.id)}/pitwall`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newMsg),
       });
-    } catch (_) {}
+      if (!res.ok) {
+        console.warn('[ShowExpandedView] Pit Wall post failed:', res.status);
+        triggerNotification?.('Could not sync Pit Wall message to server.');
+      }
+    } catch (err) {
+      console.warn('[ShowExpandedView] Pit Wall post error:', err);
+    }
   };
 
   const [itineraries, setItineraries] = useState<any[]>([]);

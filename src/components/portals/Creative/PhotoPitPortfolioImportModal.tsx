@@ -572,47 +572,10 @@ export const PhotoPitPortfolioImportModal: React.FC<PhotoPitPortfolioImportModal
           });
         });
 
-        // Record declared custom folders from Industry Pro & Creative so empty folders are visible too if needed
-        const declaredExtras: FolderBucket[] = [];
-        const addDeclared = (
-          list: string[],
-          wsKey: PhotoPitImportCandidate['workspaceKey'],
-          wsLabel: string,
-          deletedSet: Set<string>
-        ) => {
-          list.forEach((f) => {
-            const norm = normalizeFolderName(f);
-            if (!norm) return;
-            const low = norm.toLowerCase();
-            if (
-              low === 'all photos' ||
-              low === 'profile pics' ||
-              low === 'cover images' ||
-              MOCK_FOLDERS_TO_REMOVE.has(low) ||
-              deletedSet.has(low)
-            ) {
-              return;
-            }
-            const folderKey = `${wsKey}::${low}`;
-            if (!declaredExtras.some((b) => b.folderKey === folderKey)) {
-              declaredExtras.push({
-                folderKey,
-                folderName: norm,
-                workspaceKey: wsKey,
-                workspaceLabel: wsLabel,
-                count: 0,
-                importableCount: 0,
-              });
-            }
-          });
-        };
-
-        addDeclared(dbPhotoFolders, 'industry_pro', 'Industry Pro', deletedPersonalFolders);
-        addDeclared(dbCreativePhotoFolders, 'creative', 'Creative', deletedCreativeFolders);
-
+        // Never surface empty 0-file ghost folders in the Photo Pit import picker
         if (!cancelled) {
           setCandidates(builtCandidates);
-          setExtraFolderBuckets(declaredExtras);
+          setExtraFolderBuckets([]);
         }
       } catch (err: any) {
         if (!cancelled) {

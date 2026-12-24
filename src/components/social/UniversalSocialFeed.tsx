@@ -165,9 +165,7 @@ import {
   bandSetlists,
   mockInAppSongs,
   mockFeed,
-  ROSTER_CATALOGS,
-  RADIO_PLAYLISTS,
-  FRONTEND_FALLBACK_PLAYLISTS
+  ROSTER_CATALOGS
 } from '../../data/socialFeedMockData';
 import { playAmbientMetalDrone as playAmbientMetalDroneEngine } from '../../utils/audioEngine';
 import { formatCleanLocation } from '../../utils/bandProfileUtils';
@@ -211,9 +209,7 @@ export function UniversalSocialFeed({
   setDashboardV2ActiveNav,
   dashboardV2ActiveNav,
   shows: propShows,
-  setShows: propSetShows,
-  showSceneRadio: propShowSceneRadio,
-  setShowSceneRadio: propSetShowSceneRadio
+  setShows: propSetShows
 }: any) {
   const portalRoleState = useSocialPortalRole({
     initialRole: propPortalRole,
@@ -233,7 +229,17 @@ export function UniversalSocialFeed({
 
   const isEmbedded = isPropEmbedded === true;
 
-  const handleLogout = () => {};
+  const handleLogout = () => {
+    if (typeof onLogout === 'function') {
+      onLogout();
+      return;
+    }
+    try {
+      localStorage.removeItem('nexus_core_user_profile');
+    } catch (_) {}
+    setUserProfile?.(null);
+    window.location.reload();
+  };
   const { feed, setFeed, _setFeed, loadMoreFeedPosts, hasMoreFeed, isLoadingMoreFeed } = useFeedLocalCache({
     portalRole,
     userProfile,
@@ -1587,9 +1593,13 @@ export function UniversalSocialFeed({
   }, []);
 
   useEffect(() => {
+    if (feed.length > 0) {
+      setIsLoading(false);
+      return;
+    }
     const timer = setTimeout(() => setIsLoading(false), 1500);
     return () => clearTimeout(timer);
-  }, []);
+  }, [feed.length]);
 
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -1733,15 +1743,7 @@ export function UniversalSocialFeed({
 
   const [activeReactions, setActiveReactions] = useState<{ id: string; emoji: string; x: number }[]>([]);
 
-  // New Feature States
-  const [internalShowSceneRadio, setInternalShowSceneRadio] = useState(true);
-  const showSceneRadio = propShowSceneRadio !== undefined ? propShowSceneRadio : internalShowSceneRadio;
-  const setShowSceneRadio = propSetShowSceneRadio || setInternalShowSceneRadio;
-  const [sceneRadioTrack, setSceneRadioTrack] = useState<{title: string, artist: string, albumArt: string}>({
-    title: 'Phobophile',
-    artist: 'CRYPTOPSY',
-    albumArt: 'https://images.unsplash.com/photo-1614113489855-66422ad300a4?w=400&q=80'
-  });
+  // Feature States
   const [isEventModeActive, setIsEventModeActive] = useState(false);
   const [activeEventData, setActiveEventData] = useState<any>(null);
   const [eventModeTab, setEventModeTab] = useState<'info' | 'setlist' | 'chat'>('info');
@@ -2874,18 +2876,52 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
   const [isPaypalConnected, setIsPaypalConnected] = useState(false);
   const [isConnectingPayment, setIsConnectingPayment] = useState<string | null>(null); // 'google' | 'apple' | 'paypal' | null
 
-  // NEW TAB NAVIGATION STATE
-  const [activeTab, setActiveTab] = useState<'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels' | 'clips'>(() => {
+  // NEW TAB NAVIGATION STATE (normalized so cross-workspace keys like 'social'/'creative'/'JOBS' never blank the view)
+  type SocialSubTab = 'feed' | 'shop' | 'forum' | 'messages' | 'gallery' | 'reels' | 'clips';
+  const normalizeSocialSubTab = useCallback((rawTab: unknown): SocialSubTab => {
+    const normalized = String(rawTab || '').trim().toLowerCase();
+    if (normalized === 'feed' || normalized === 'shop' || normalized === 'forum' || normalized === 'messages' || normalized === 'gallery' || normalized === 'reels' || normalized === 'clips') {
+      return normalized as SocialSubTab;
+    }
+    if (normalized === 'photopit') return 'gallery';
+    return 'feed';
+  }, []);
+
+  const [activeTab, setActiveTabRaw] = useState<SocialSubTab>(() => {
     try {
       const sp = new URLSearchParams(window.location.search);
       const urlTab = String(sp.get('tab') || '').trim().toLowerCase();
       if (urlTab === 'clips' || urlTab === 'reels') return 'clips';
       if (urlTab === 'photopit' || urlTab === 'gallery') return 'gallery';
-      if (urlTab === 'shop' || urlTab === 'forum' || urlTab === 'messages') return urlTab as any;
+      if (urlTab === 'shop' || urlTab === 'forum' || urlTab === 'messages') return urlTab as SocialSubTab;
       if (!urlTab && sp.get('thread')) return 'forum';
     } catch (_) {}
     return 'feed';
   });
+
+  const setActiveTab = useCallback(
+    (next: SocialSubTab | string | ((prev: SocialSubTab) => SocialSubTab | string)) => {
+      setActiveTabRaw((prev) =>
+        normalizeSocialSubTab(typeof next === 'function' ? next(prev) : next)
+      );
+    },
+    [normalizeSocialSubTab]
+  );
+
+  // When switching workspaces/portals (e.g., Creative -> Industry Pro), ensure activeTab normalizes cleanly to 'feed'
+  const prevWorkspaceSwitchKeyRef = useRef<string>(
+    `${portalRole || ''}::${userProfile?.active_workspace || ''}`
+  );
+  useEffect(() => {
+    const nextKey = `${portalRole || ''}::${userProfile?.active_workspace || ''}`;
+    if (prevWorkspaceSwitchKeyRef.current !== nextKey) {
+      prevWorkspaceSwitchKeyRef.current = nextKey;
+      setActiveTabRaw('feed');
+    } else {
+      setActiveTabRaw((prev) => normalizeSocialSubTab(prev));
+    }
+  }, [portalRole, userProfile?.active_workspace, normalizeSocialSubTab]);
+
   const [isLiveTonightOpen, setIsLiveTonightOpen] = useState(true);
 
   useEffect(() => {
@@ -7099,8 +7135,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         setLeftDrawerOpen={setLeftDrawerOpen}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        showSceneRadio={showSceneRadio}
-        setShowSceneRadio={setShowSceneRadio}
         globalSearchQuery={globalSearchQuery}
         setGlobalSearchQuery={setGlobalSearchQuery}
         searchResults={searchResults}
@@ -7545,8 +7579,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         clearAllNotifs={clearAllNotifs}
         deleteNotif={deleteNotif}
         setSelectedChatId={setSelectedChatId}
-        showSceneRadio={showSceneRadio}
-        setShowSceneRadio={setShowSceneRadio}
         activeTab={activeTab}
         selectedChatId={selectedChatId}
         traysHiddenOnMobile={traysHiddenOnMobile}

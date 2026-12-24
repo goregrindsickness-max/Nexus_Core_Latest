@@ -487,8 +487,10 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             } catch (e) {}
           });
         } else if (isCreativeWorkspace) {
-          // Creative folders
-          const creativeFolders = curSelected?.photo_folders || curUser?.photo_folders;
+          // Creative folders (strictly scoped to creative_metadata, never personal photo_folders)
+          const creativeFolders =
+            curSelected?.creative_metadata?.photo_folders ||
+            curUser?.creative_metadata?.photo_folders;
           if (Array.isArray(creativeFolders)) {
             storedFolders.push(...creativeFolders);
           }
@@ -497,7 +499,6 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
               const creativeKeys = [
                 `nexus_photo_folders_${id}_creative`,
                 `nexus_photo_folders_creative_${id}`,
-                `nexus_photo_folders_${id}`,
               ];
               creativeKeys.forEach((k) => {
                 const saved = localStorage.getItem(k);

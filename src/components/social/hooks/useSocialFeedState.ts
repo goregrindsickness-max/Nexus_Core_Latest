@@ -239,6 +239,7 @@ export function useSocialFeedState({
         const filePath = `${userProfileId}/feed-video-${Date.now()}.${ext}`;
         const { data, error } = await supabaseClient.storage.from('assets').upload(filePath, file, {
           contentType: file.type || 'video/mp4',
+          cacheControl: '31536000',
           upsert: true,
         });
         if (error || !data) {
@@ -248,7 +249,7 @@ export function useSocialFeedState({
         }
         const { data: pub } = supabaseClient.storage.from('assets').getPublicUrl(filePath);
         if (pub?.publicUrl && /^https?:\/\//i.test(pub.publicUrl)) {
-          return `${pub.publicUrl}?t=${Date.now()}`;
+          return pub.publicUrl;
         }
         triggerNotification?.('⚠️ Video upload failed. Please try again.');
         return null;

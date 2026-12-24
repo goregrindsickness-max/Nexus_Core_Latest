@@ -312,7 +312,7 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
             ? 'left 200ms cubic-bezier(0.22, 1, 0.36, 1), top 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms ease'
             : 'transform 150ms ease',
       }}
-      className={`fixed z-[10010] touch-none select-none rounded-full bg-[#090a0f]/95 backdrop-blur-md border flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(0,255,204,0.2)] ${
+      className={`fixed z-[9985] touch-none select-none rounded-full bg-[#090a0f]/95 backdrop-blur-md border flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(0,255,204,0.2)] ${
         isDragging
           ? 'scale-105 border-[#00ffcc] cursor-grabbing ring-2 ring-[#00ffcc]/30'
           : 'border-zinc-700/90 hover:border-[#00ffcc]/80 hover:scale-105 active:scale-95 cursor-grab'

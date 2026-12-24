@@ -49,6 +49,11 @@ import {
 } from 'lucide-react';
 import { communityBandManager, CommunityBandRecord } from '../../../lib/communityBands';
 import {
+  estimateDriveMetrics,
+  evaluateArrivalVsLoadIn,
+} from '../../../lib/tourRoutingEngine';
+import { suggestTimezoneForLocation } from '../../../utils/localePreferences';
+import {
   tourPackageManager,
   TourPackageRecord,
   TourVehicle,
@@ -970,7 +975,97 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
   const handleCopyDaySheet = (stop: TourPackageStop) => {
     const text = generateFormattedDaySheetText(stop);
     navigator.clipboard.writeText(text);
+    triggerNotification?.(`Copied Day Sheet for ${stop.venueName}.`);
     addLog?.(`TM Mode: Copied Day Sheet for ${stop.venueName}.`);
+  };
+
+  const generateFullWeekRoutingText = (): string => {
+    if (!stops || stops.length === 0) return '';
+    const sorted = [...stops].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const upcoming = sorted.filter((s) => (s.date || '') >= todayIso);
+    const weekStops = (upcoming.length > 0 ? upcoming : sorted).slice(0, 7);
+
+    const lines: string[] = [
+      `=== ${tourTitle.toUpperCase()} — FULL WEEK ROUTING (${weekStops.length} STOPS) ===`,
+      '',
+    ];
+
+    weekStops.forEach((stop, idx) => {
+      const dateStr = stop.date
+        ? new Date(stop.date + 'T00:00:00').toLocaleDateString(undefined, {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+          })
+        : 'Date TBA';
+      const cityState = [stop.city, stop.state].filter(Boolean).join(', ');
+      lines.push(`${idx + 1}. ${dateStr} — ${stop.venueName} (${cityState || 'TBA'})`);
+
+      if (idx > 0) {
+        const prev = weekStops[idx - 1];
+        const prevCityState = [prev.city, prev.state].filter(Boolean).join(', ');
+        const metrics = estimateDriveMetrics(prevCityState, cityState);
+        if (metrics.distanceMiles > 0) {
+          const originTz = suggestTimezoneForLocation('US', prev.state || '');
+          const destTz = suggestTimezoneForLocation('US', stop.state || '');
+          const arrivalEval = evaluateArrivalVsLoadIn({
+            baseDriveHours: metrics.estimatedHours,
+            originTimezone: originTz,
+            destTimezone: destTz,
+            destLoadInTime: stop.loadInTime,
+            dateIso: stop.date,
+          });
+          const tzText = arrivalEval.timezoneShift.label
+            ? ` | TZ: ${arrivalEval.timezoneShift.label}`
+            : '';
+          lines.push(
+            `   Drive: ~${metrics.distanceMiles} mi (${metrics.vanBufferedHours}h van/trailer est. incl. +${metrics.vanBufferPct}% buffer${tzText})`
+          );
+          if (arrivalEval.warningLabel) {
+            lines.push(`   ⚠ ${arrivalEval.warningLabel}`);
+          }
+        }
+      }
+
+      lines.push(
+        `   Load-In: ${formatTimeTo12Hour(stop.loadInTime)} | Doors: ${formatTimeTo12Hour(stop.doorsTime)} | Curfew: ${formatTimeTo12Hour(stop.curfewTime)}`
+      );
+      if (stop.venueContactName || stop.venueContactPhone) {
+        lines.push(
+          `   Venue PM: ${[stop.venueContactName, stop.venueContactPhone].filter(Boolean).join(' ')}`
+        );
+      }
+      lines.push('');
+    });
+
+    return lines.join('\n').trim();
+  };
+
+  const handleCopyWeekRouting = async () => {
+    const text = generateFullWeekRoutingText();
+    if (!text) {
+      triggerNotification?.('No tour stops available to copy.');
+      return;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      triggerNotification?.('Copied Full Week Routing summary to clipboard!');
+      addLog?.(`TM Mode: Copied full week routing summary (${Math.min(7, stops.length)} stops).`);
+    } catch {
+      triggerNotification?.('Unable to access clipboard.');
+    }
   };
 
   // Financial calculations
@@ -1464,6 +1559,7 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
           selectedStopId={selectedStopId}
           setSelectedStopId={setSelectedStopId}
           onCopyDaySheet={handleCopyDaySheet}
+          onCopyWeekRouting={handleCopyWeekRouting}
           daySheetText={activeStop ? generateFormattedDaySheetText(activeStop) : ''}
         />
       )}

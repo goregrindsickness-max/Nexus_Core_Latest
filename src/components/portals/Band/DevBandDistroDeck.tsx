@@ -3198,7 +3198,7 @@ Keep it heavy, keep it loud!
               </span>
               <div className="p-2 bg-zinc-950/90 rounded-2xl border border-zinc-900 flex justify-center items-center">
                 <div className={`relative overflow-hidden flex items-center justify-center bg-black border-2 p-0 ${
-                  cropModalData.imageType === 'logo' ? 'w-[200px] h-[200px] rounded-full' : 'w-[400px] h-[150px] rounded-2xl'
+                  cropModalData.imageType === 'logo' ? 'w-[200px] h-[200px] rounded-full' : 'w-full max-w-[400px] aspect-[8/3] rounded-2xl'
                 }`}
                 style={{ borderColor: profileAccentColor }}
                 >

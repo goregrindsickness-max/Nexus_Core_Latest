@@ -28,6 +28,268 @@ export type MatchedVenueOption = MatchedVenueCandidate;
 const EARTH_RADIUS_MILES = 3958.8;
 const ROAD_MULTIPLIER = 1.15;
 const AVG_HIGHWAY_MPH = 55;
+export const VAN_TRAILER_BUFFER_MULTIPLIER = 1.18; // +18% pessimistic buffer for van/trailer, fuel & traffic
+
+export interface TimezoneShiftResult {
+  originTimezone?: string;
+  destTimezone?: string;
+  /** Positive means travelers gain clock time (e.g. EST -> CST = +60m); negative means clock time lost (CST -> EST = -60m). */
+  deltaMinutes: number;
+  deltaHours: number;
+  label: string | null;
+}
+
+export interface LegArrivalEvaluation {
+  baseDriveHours: number;
+  vanBufferedHours: number;
+  bufferPercent: number;
+  timezoneShift: TimezoneShiftResult;
+  departureTime24h: string;
+  estimatedArrivalTime24h: string;
+  estimatedArrivalTime12h: string;
+  destLoadInTime24h: string | null;
+  minutesBeforeLoadIn: number | null;
+  status: 'on_time' | 'tight' | 'late_risk' | 'unknown';
+  warningLabel: string | null;
+}
+
+function parseTimeStringToMinutes(timeStr?: string): number | null {
+  if (!timeStr) return null;
+  const clean = String(timeStr).trim().toUpperCase();
+  if (!clean) return null;
+  const match12 = clean.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/);
+  if (match12) {
+    let h = parseInt(match12[1], 10);
+    const m = parseInt(match12[2] || '0', 10);
+    if (!Number.isFinite(h) || !Number.isFinite(m) || h > 12 || m > 59) return null;
+    if (match12[3] === 'PM' && h !== 12) h += 12;
+    if (match12[3] === 'AM' && h === 12) h = 0;
+    return h * 60 + m;
+  }
+  const match24 = clean.match(/^(\d{1,2}):(\d{2})/);
+  if (match24) {
+    const h = parseInt(match24[1], 10);
+    const m = parseInt(match24[2], 10);
+    if (!Number.isFinite(h) || !Number.isFinite(m) || h > 23 || m > 59) return null;
+    return h * 60 + m;
+  }
+  return null;
+}
+
+function formatMinutesAs24h(totalMinutes: number): string {
+  const normalized = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function formatMinutesAs12h(totalMinutes: number): string {
+  const normalized = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+export function getIanaTimezoneOffsetMinutes(timeZone?: string, dateIso?: string): number | null {
+  if (!timeZone || typeof Intl === 'undefined') return null;
+  try {
+    const probeDate = dateIso ? new Date(`${dateIso.slice(0, 10)}T12:00:00Z`) : new Date();
+    const safeDate = Number.isNaN(probeDate.getTime()) ? new Date() : probeDate;
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      timeZoneName: 'shortOffset',
+    }).formatToParts(safeDate);
+    const tzPart = parts.find((p) => p.type === 'timeZoneName')?.value || '';
+    if (tzPart === 'GMT' || tzPart === 'UTC') return 0;
+    const match = tzPart.match(/(?:GMT|UTC)([+-])(\d{1,2})(?::?(\d{2}))?/);
+    if (!match) return null;
+    const sign = match[1] === '-' ? -1 : 1;
+    const hours = parseInt(match[2], 10) || 0;
+    const mins = parseInt(match[3] || '0', 10) || 0;
+    return sign * (hours * 60 + mins);
+  } catch {
+    return null;
+  }
+}
+
+export function getShortTimezoneAbbr(timeZone?: string, dateIso?: string): string {
+  if (!timeZone || typeof Intl === 'undefined') return '';
+  try {
+    const probeDate = dateIso ? new Date(`${dateIso.slice(0, 10)}T12:00:00Z`) : new Date();
+    const safeDate = Number.isNaN(probeDate.getTime()) ? new Date() : probeDate;
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      timeZoneName: 'short',
+    }).formatToParts(safeDate);
+    return parts.find((p) => p.type === 'timeZoneName')?.value || timeZone;
+  } catch {
+    return timeZone;
+  }
+}
+
+export function calculateTimezoneShift(
+  originTimezone?: string,
+  destTimezone?: string,
+  dateIso?: string
+): TimezoneShiftResult {
+  if (!originTimezone || !destTimezone || originTimezone === destTimezone) {
+    return {
+      originTimezone,
+      destTimezone,
+      deltaMinutes: 0,
+      deltaHours: 0,
+      label: null,
+    };
+  }
+  const originOffset = getIanaTimezoneOffsetMinutes(originTimezone, dateIso);
+  const destOffset = getIanaTimezoneOffsetMinutes(destTimezone, dateIso);
+  if (originOffset === null || destOffset === null) {
+    return {
+      originTimezone,
+      destTimezone,
+      deltaMinutes: 0,
+      deltaHours: 0,
+      label: null,
+    };
+  }
+
+  // Moving East (e.g. CST -360 -> EST -300): clock advances +60m -> traveler LOSES 1h (-60m).
+  // Moving West (e.g. EST -300 -> CST -360): clock falls back -60m -> traveler GAINS 1h (+60m).
+  const deltaMinutes = originOffset - destOffset;
+  if (deltaMinutes === 0) {
+    return {
+      originTimezone,
+      destTimezone,
+      deltaMinutes: 0,
+      deltaHours: 0,
+      label: null,
+    };
+  }
+
+  const deltaHours = Number((deltaMinutes / 60).toFixed(2));
+  const absHours = Math.abs(deltaHours);
+  const formattedHours = Number.isInteger(absHours) ? `${absHours}h` : `${absHours}h`;
+  const originShort = getShortTimezoneAbbr(originTimezone, dateIso);
+  const destShort = getShortTimezoneAbbr(destTimezone, dateIso);
+  const directionWord = deltaMinutes > 0 ? `+${formattedHours} gained` : `-${formattedHours} lost`;
+  const label = `${directionWord} (${originShort} → ${destShort})`;
+
+  return {
+    originTimezone,
+    destTimezone,
+    deltaMinutes,
+    deltaHours,
+    label,
+  };
+}
+
+export function applyVanTrailerBuffer(
+  baseDriveHours: number,
+  bufferMultiplier: number = VAN_TRAILER_BUFFER_MULTIPLIER
+): number {
+  const safeBase = Number.isFinite(baseDriveHours) ? Math.max(0, baseDriveHours) : 0;
+  return Number((safeBase * bufferMultiplier).toFixed(1));
+}
+
+export function evaluateArrivalVsLoadIn(params: {
+  departureTime?: string;
+  baseDriveHours: number;
+  originTimezone?: string;
+  destTimezone?: string;
+  destLoadInTime?: string;
+  dateIso?: string;
+  bufferMultiplier?: number;
+}): LegArrivalEvaluation {
+  const multiplier = params.bufferMultiplier ?? VAN_TRAILER_BUFFER_MULTIPLIER;
+  const bufferPercent = Math.round((multiplier - 1) * 100);
+  const safeBaseHours = Number.isFinite(params.baseDriveHours) ? Math.max(0, params.baseDriveHours) : 0;
+  const vanBufferedHours = applyVanTrailerBuffer(safeBaseHours, multiplier);
+  const timezoneShift = calculateTimezoneShift(
+    params.originTimezone,
+    params.destTimezone,
+    params.dateIso
+  );
+
+  const departMins = parseTimeStringToMinutes(params.departureTime) ?? 8 * 60; // Default 08:00 van call
+  const driveMins = Math.round(vanBufferedHours * 60);
+  // Subtract deltaMinutes because losing 1h (-60m) pushes destination arrival clock 60m later
+  const arrivalDestMins = departMins + driveMins - timezoneShift.deltaMinutes;
+  const loadInMins = parseTimeStringToMinutes(params.destLoadInTime);
+
+  const departureTime24h = formatMinutesAs24h(departMins);
+  const estimatedArrivalTime24h = formatMinutesAs24h(arrivalDestMins);
+  const estimatedArrivalTime12h = formatMinutesAs12h(arrivalDestMins);
+  const destLoadInTime24h = loadInMins !== null ? formatMinutesAs24h(loadInMins) : null;
+
+  if (loadInMins === null) {
+    return {
+      baseDriveHours: safeBaseHours,
+      vanBufferedHours,
+      bufferPercent,
+      timezoneShift,
+      departureTime24h,
+      estimatedArrivalTime24h,
+      estimatedArrivalTime12h,
+      destLoadInTime24h: null,
+      minutesBeforeLoadIn: null,
+      status: 'unknown',
+      warningLabel: null,
+    };
+  }
+
+  const minutesBeforeLoadIn = loadInMins - arrivalDestMins;
+  const tzNote = timezoneShift.label ? ` & ${timezoneShift.label}` : '';
+  const loadIn12h = formatMinutesAs12h(loadInMins);
+
+  if (minutesBeforeLoadIn < 0) {
+    const minsLate = Math.abs(Math.round(minutesBeforeLoadIn));
+    return {
+      baseDriveHours: safeBaseHours,
+      vanBufferedHours,
+      bufferPercent,
+      timezoneShift,
+      departureTime24h,
+      estimatedArrivalTime24h,
+      estimatedArrivalTime12h,
+      destLoadInTime24h,
+      minutesBeforeLoadIn,
+      status: 'late_risk',
+      warningLabel: `Late risk: Est. arrival ${estimatedArrivalTime12h} is ${minsLate}m past ${loadIn12h} load-in (+${bufferPercent}% van buffer${tzNote}).`,
+    };
+  }
+
+  if (minutesBeforeLoadIn < 45) {
+    return {
+      baseDriveHours: safeBaseHours,
+      vanBufferedHours,
+      bufferPercent,
+      timezoneShift,
+      departureTime24h,
+      estimatedArrivalTime24h,
+      estimatedArrivalTime12h,
+      destLoadInTime24h,
+      minutesBeforeLoadIn,
+      status: 'tight',
+      warningLabel: `Tight margin: Est. arrival ${estimatedArrivalTime12h} leaves only ${Math.round(minutesBeforeLoadIn)}m before ${loadIn12h} load-in (+${bufferPercent}% van buffer${tzNote}).`,
+    };
+  }
+
+  return {
+    baseDriveHours: safeBaseHours,
+    vanBufferedHours,
+    bufferPercent,
+    timezoneShift,
+    departureTime24h,
+    estimatedArrivalTime24h,
+    estimatedArrivalTime12h,
+    destLoadInTime24h,
+    minutesBeforeLoadIn,
+    status: 'on_time',
+    warningLabel: null,
+  };
+}
 
 export function calculateHaversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -57,13 +319,14 @@ export function splitCityState(input: string): { city: string; state: string } {
 export function estimateDriveMetrics(
   originCityState: string,
   destCityState: string
-): { distanceMiles: number; estimatedHours: number } {
+): { distanceMiles: number; estimatedHours: number; vanBufferedHours: number; vanBufferPct: number } {
+  const vanBufferPct = Math.round((VAN_TRAILER_BUFFER_MULTIPLIER - 1) * 100);
   const a = splitCityState(originCityState);
   const b = splitCityState(destCityState);
-  if (!a.city || !b.city) return { distanceMiles: 0, estimatedHours: 0 };
+  if (!a.city || !b.city) return { distanceMiles: 0, estimatedHours: 0, vanBufferedHours: 0, vanBufferPct };
 
   if (a.city.toLowerCase() === b.city.toLowerCase() && (!a.state || !b.state || a.state === b.state)) {
-    return { distanceMiles: 0, estimatedHours: 0 };
+    return { distanceMiles: 0, estimatedHours: 0, vanBufferedHours: 0, vanBufferPct };
   }
 
   const geoA = resolveLocationCoordinates({ city: a.city, state: a.state, fallbackKey: originCityState });
@@ -72,17 +335,38 @@ export function estimateDriveMetrics(
   const straightMiles = calculateHaversineMiles(geoA.lat, geoA.lng, geoB.lat, geoB.lng);
   const distanceMiles = Math.round(straightMiles * ROAD_MULTIPLIER);
   const estimatedHours = Number((distanceMiles / AVG_HIGHWAY_MPH).toFixed(1));
-  return { distanceMiles, estimatedHours };
+  const vanBufferedHours = applyVanTrailerBuffer(estimatedHours);
+  return { distanceMiles, estimatedHours, vanBufferedHours, vanBufferPct };
 }
 
 export function validateTourLeg(
   distanceMiles: number,
   idealMinMiles: number = 250,
   idealMaxMiles: number = 310,
-  ceilingMiles: number = 400
+  ceilingMiles: number = 400,
+  context?: {
+    originTimezone?: string;
+    destTimezone?: string;
+    destLoadInTime?: string;
+    departureTime?: string;
+    dateIso?: string;
+  }
 ): TourLegValidation {
   const roundedMiles = Math.max(0, Math.round(distanceMiles));
   const estimatedHours = Number((roundedMiles / AVG_HIGHWAY_MPH).toFixed(1));
+  const vanBufferedHours = applyVanTrailerBuffer(estimatedHours);
+  const arrivalEval = context
+    ? evaluateArrivalVsLoadIn({
+        baseDriveHours: estimatedHours,
+        originTimezone: context.originTimezone,
+        destTimezone: context.destTimezone,
+        destLoadInTime: context.destLoadInTime,
+        departureTime: context.departureTime,
+        dateIso: context.dateIso,
+      })
+    : null;
+  const timezoneShiftLabel = arrivalEval?.timezoneShift.label || undefined;
+  const arrivalWarning = arrivalEval?.warningLabel || undefined;
   const effectiveCautionStart = Math.min(idealMaxMiles, 310);
   const effectiveWarningStart = Math.min(ceilingMiles, 400);
 
@@ -90,9 +374,12 @@ export function validateTourLeg(
     return {
       distanceMiles: roundedMiles,
       estimatedHours,
+      vanBufferedHours,
+      timezoneShiftLabel,
+      arrivalWarning,
       tier: 'violation',
       badgeLabel: 'Exceeds 500 mi ceiling',
-      recommendation: 'Insert an intermediate routing market or scheduled rest day to avoid extreme haul fatigue.',
+      recommendation: arrivalWarning || 'Insert an intermediate routing market or scheduled rest day to avoid extreme haul fatigue.',
     };
   }
 
@@ -100,9 +387,12 @@ export function validateTourLeg(
     return {
       distanceMiles: roundedMiles,
       estimatedHours,
+      vanBufferedHours,
+      timezoneShiftLabel,
+      arrivalWarning,
       tier: 'warning',
       badgeLabel: 'Rest day recommended adjacent to leg',
-      recommendation: `Exceeds ${effectiveWarningStart} mi threshold. Schedule an off-day or co-bill split before next load-in.`,
+      recommendation: arrivalWarning || `Exceeds ${effectiveWarningStart} mi threshold. Schedule an off-day or co-bill split before next load-in.`,
     };
   }
 
@@ -110,9 +400,12 @@ export function validateTourLeg(
     return {
       distanceMiles: roundedMiles,
       estimatedHours,
+      vanBufferedHours,
+      timezoneShiftLabel,
+      arrivalWarning,
       tier: 'caution',
       badgeLabel: 'Long drive leg',
-      recommendation: `Above ${effectiveCautionStart} mi ideal target; confirm early morning bus/van call.`,
+      recommendation: arrivalWarning || `Above ${effectiveCautionStart} mi ideal target; confirm early morning bus/van call.`,
     };
   }
 
@@ -120,16 +413,24 @@ export function validateTourLeg(
     return {
       distanceMiles: roundedMiles,
       estimatedHours,
+      vanBufferedHours,
+      timezoneShiftLabel,
+      arrivalWarning,
       tier: 'under_min',
       badgeLabel: 'Short regional hop',
+      ...(arrivalWarning ? { recommendation: arrivalWarning } : {}),
     };
   }
 
   return {
     distanceMiles: roundedMiles,
     estimatedHours,
+    vanBufferedHours,
+    timezoneShiftLabel,
+    arrivalWarning,
     tier: 'optimal',
     badgeLabel: 'Optimal routing window',
+    ...(arrivalWarning ? { recommendation: arrivalWarning } : {}),
   };
 }
 

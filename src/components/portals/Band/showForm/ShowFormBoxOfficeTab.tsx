@@ -15,6 +15,8 @@ interface ShowFormBoxOfficeTabProps {
   setTaxRate: (val: number) => void;
   taxInclusive?: boolean;
   setTaxInclusive?: (val: boolean) => void;
+  isCashless?: boolean;
+  setIsCashless?: (val: boolean) => void;
   venueCutPercentage: number;
   setVenueCutPercentage: (val: number) => void;
   merchSpaceFee: number;
@@ -52,6 +54,8 @@ export default function ShowFormBoxOfficeTab({
   setTaxRate,
   taxInclusive = false,
   setTaxInclusive,
+  isCashless = false,
+  setIsCashless,
   venueCutPercentage,
   setVenueCutPercentage,
   merchSpaceFee,
@@ -176,6 +180,34 @@ export default function ShowFormBoxOfficeTab({
               <span
                 className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
                   taxInclusive ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        )}
+
+        {setIsCashless && (
+          <div className="flex items-center justify-between gap-3 bg-[#090a0f] border border-zinc-800/90 rounded-lg px-3 py-2">
+            <div>
+              <div className="text-[11px] font-mono font-bold text-zinc-200 uppercase tracking-wider">
+                Cashless Venue (Card / Digital Only)
+              </div>
+              <p className="text-[10px] font-mono text-zinc-400">
+                Hides Cash on the merch register and defaults checkout straight to Card for this show.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isCashless}
+              onClick={() => setIsCashless(!isCashless)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                isCashless ? 'bg-fuchsia-500' : 'bg-zinc-700'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  isCashless ? 'translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>

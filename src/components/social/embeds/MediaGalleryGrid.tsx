@@ -95,16 +95,12 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
       className="-mx-4 sm:-mx-5 my-2.5 relative group overflow-hidden border-y border-zinc-800/80 bg-zinc-950 max-h-[520px] min-h-[220px] sm:min-h-[280px] flex items-center justify-center cursor-pointer shadow-2xl transition-all"
       onClick={() => onOpenLightbox([src], 0)}
     >
-      {/* Ambient Blurred Backdrop for vertical posters */}
-      <div 
-        className="absolute inset-0 bg-cover bg-center opacity-30 blur-2xl scale-110 pointer-events-none"
-        style={{ backgroundImage: `url(${src})` }}
-      />
-
       {/* Main Image */}
       <img 
         src={src} 
         alt="Post media" 
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={(e) => handleImageFallbackError(e, isTourFlyer ? 'banner' : 'generic')}
         className="w-full max-h-[520px] object-contain relative z-10 group-hover:scale-[1.01] transition-transform duration-500" 
@@ -238,6 +234,8 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
                   <img 
                     src={img} 
                     alt={`Media ${i}`} 
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={(e) => handleImageFallbackError(e, 'banner')}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
@@ -270,6 +268,8 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
               <img 
                 src={validImages[0]} 
                 alt="Media 0" 
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={(e) => handleImageFallbackError(e, 'banner')}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
@@ -284,6 +284,8 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
                   <img 
                     src={img} 
                     alt={`Media ${i + 1}`} 
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={(e) => handleImageFallbackError(e, 'banner')}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
@@ -315,6 +317,8 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
               <img 
                 src={img} 
                 alt={`Media ${i}`} 
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={(e) => handleImageFallbackError(e, 'banner')}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 

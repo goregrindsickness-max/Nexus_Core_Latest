@@ -2928,6 +2928,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         </div>
                         <audio
                           controls
+                          preload="none"
                           src={thread.image}
                           onPlay={() => requestPauseSceneRadio('forum_media_play')}
                           className="w-full h-9 rounded bg-zinc-900"
@@ -2938,6 +2939,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         <video
                           controls
                           playsInline
+                          preload="none"
                           src={thread.image}
                           onPlay={() => requestPauseSceneRadio('forum_media_play')}
                           className="w-full max-h-[500px]"
@@ -3517,6 +3519,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                             <video
                               controls
                               playsInline
+                              preload="none"
                               src={thread.image}
                               onPlay={() => requestPauseSceneRadio('forum_media_play')}
                               className="w-full max-h-72 object-contain"
@@ -3544,6 +3547,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                               </div>
                               <audio
                                 controls
+                                preload="none"
                                 src={thread.image}
                                 onPlay={() => requestPauseSceneRadio('forum_media_play')}
                                 className="w-full h-8 rounded bg-zinc-950"

@@ -161,6 +161,285 @@ export function generateFinancialPdfBlob(options: {
   return doc.output('blob');
 }
 
+export interface BandSettlementPdfItem {
+  name: string;
+  exp: number;
+  sold: number;
+  curr: number;
+  variance: number;
+  penalty: number;
+}
+
+export interface BandSettlementPdfOptions {
+  bandName: string;
+  showName: string;
+  city?: string;
+  date?: string;
+  currency: string;
+  mode: 'audit' | 'final';
+  guaranteeAmount: number;
+  grossMerchSales: number;
+  apparelGross: number;
+  mediaGross: number;
+  venueApparelCutPct: number;
+  venueMediaCutPct: number;
+  venueRawCut: number;
+  totalVariancePenalty: number;
+  netVenueCut: number;
+  bandNetPayout: number;
+  items: BandSettlementPdfItem[];
+  artistSignatureDataUrl?: string;
+  venueSignatureDataUrl?: string;
+}
+
+/**
+ * Renders a compact, guaranteed 1-page printable Band Settlement PDF (US Letter)
+ * including deal totals, merch splits, inventory variance deductions, and embedded
+ * dual HTML5 canvas SignaturePad PNGs.
+ */
+export function generateOnePageBandSettlementPdfBlob(
+  options: BandSettlementPdfOptions
+): Blob {
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 612
+  const pageHeight = doc.internal.pageSize.getHeight(); // 792
+  const margin = 36;
+  const contentWidth = pageWidth - margin * 2;
+  const currency = normalizeCurrencyCode(options.currency || 'USD');
+  const fmt = (val: number) => formatCurrency(Number.isFinite(val) ? val : 0, currency);
+
+  // 1. Dark Obsidian Header Banner
+  doc.setFillColor(9, 10, 15);
+  doc.rect(0, 0, pageWidth, 74, 'F');
+  doc.setFillColor(0, 255, 204);
+  doc.rect(0, 74, pageWidth, 2.5, 'F');
+
+  doc.setTextColor(0, 255, 204);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.text(
+    `${(options.bandName || 'ARTIST').toUpperCase()} — SHOW SETTLEMENT SHEET`,
+    margin,
+    30
+  );
+
+  doc.setTextColor(228, 228, 231);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  const metaLine = [
+    options.showName || 'Live Show',
+    options.city || '',
+    options.date ? new Date(options.date).toLocaleDateString() : '',
+    `Currency: ${currency}`,
+    options.mode === 'final' ? 'FINAL CLOSE' : 'AUDIT SNAPSHOT',
+  ]
+    .filter(Boolean)
+    .join('  |  ');
+  doc.text(metaLine, margin, 50);
+
+  // 2. 4-Card KPI Summary Row
+  let y = 92;
+  const cardGap = 8;
+  const cardW = (contentWidth - cardGap * 3) / 4;
+  const cardH = 44;
+  const kpis = [
+    { label: 'GUARANTEE', value: fmt(options.guaranteeAmount), highlight: false },
+    { label: 'GROSS MERCH', value: fmt(options.grossMerchSales), highlight: false },
+    { label: 'NET VENUE CUT', value: fmt(options.netVenueCut), highlight: false },
+    { label: 'BAND NET PAYOUT', value: fmt(options.bandNetPayout), highlight: true },
+  ];
+
+  kpis.forEach((kpi, idx) => {
+    const x = margin + idx * (cardW + cardGap);
+    if (kpi.highlight) {
+      doc.setFillColor(16, 185, 129);
+      doc.roundedRect(x, y, cardW, cardH, 4, 4, 'F');
+      doc.setTextColor(9, 10, 15);
+    } else {
+      doc.setFillColor(244, 244, 245);
+      doc.setDrawColor(212, 212, 216);
+      doc.roundedRect(x, y, cardW, cardH, 4, 4, 'FD');
+      doc.setTextColor(82, 82, 91);
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text(kpi.label, x + 8, y + 15);
+    doc.setFontSize(12);
+    if (!kpi.highlight) doc.setTextColor(15, 23, 42);
+    doc.text(kpi.value, x + 8, y + 34);
+  });
+
+  // 3. Merch Split & Variance Calculation Summary
+  y += cardH + 18;
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('FINANCIAL & MERCH SPLIT BREAKDOWN', margin, y);
+  doc.setDrawColor(203, 213, 225);
+  doc.line(margin, y + 4, pageWidth - margin, y + 4);
+  y += 18;
+
+  const breakdownRows: Array<[string, string, boolean?]> = [
+    [`Apparel Gross Sales (Venue Cut ${options.venueApparelCutPct}%)`, fmt(options.apparelGross)],
+    [`Media / Music Gross Sales (Venue Cut ${options.venueMediaCutPct}%)`, fmt(options.mediaGross)],
+    ['Show Guarantee', fmt(options.guaranteeAmount)],
+    ['Venue Raw Merch Cut', fmt(options.venueRawCut)],
+    ['Unresolved Stock Variance Penalties (Deducted from Venue Cut)', `-${fmt(options.totalVariancePenalty)}`],
+    ['Net Venue Cut Owed', fmt(options.netVenueCut)],
+    ['FINAL BAND NET PAYOUT', fmt(options.bandNetPayout), true],
+  ];
+
+  breakdownRows.forEach(([label, val, bold]) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(bold ? 10 : 9);
+    doc.setTextColor(bold ? 5 : 39, bold ? 150 : 39, bold ? 105 : 42);
+    doc.text(label, margin, y);
+    doc.text(val, pageWidth - margin, y, { align: 'right' });
+    y += bold ? 16 : 14;
+  });
+
+  // 4. Compact Inventory Count & Variance Audit Table (capped so it always fits 1 page)
+  y += 10;
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text('INVENTORY VERIFICATION & VARIANCE AUDIT', margin, y);
+  doc.setDrawColor(203, 213, 225);
+  doc.line(margin, y + 4, pageWidth - margin, y + 4);
+  y += 16;
+
+  // Table header
+  doc.setFillColor(241, 245, 249);
+  doc.rect(margin, y - 10, contentWidth, 16, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text('ITEM', margin + 4, y + 1);
+  doc.text('START', margin + 275, y + 1, { align: 'right' });
+  doc.text('SOLD', margin + 330, y + 1, { align: 'right' });
+  doc.text('END', margin + 385, y + 1, { align: 'right' });
+  doc.text('VAR', margin + 440, y + 1, { align: 'right' });
+  doc.text('PENALTY', pageWidth - margin - 4, y + 1, { align: 'right' });
+  y += 16;
+
+  const maxRows = 12;
+  const visibleItems = (options.items || []).slice(0, maxRows);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  if (visibleItems.length === 0) {
+    doc.setTextColor(113, 113, 122);
+    doc.text('No merch inventory items audited for this show.', margin + 4, y);
+    y += 14;
+  } else {
+    visibleItems.forEach((item, idx) => {
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 250, 250);
+        doc.rect(margin, y - 9, contentWidth, 13, 'F');
+      }
+      doc.setTextColor(24, 24, 27);
+      const clippedName =
+        item.name.length > 42 ? `${item.name.slice(0, 39)}...` : item.name;
+      doc.text(clippedName, margin + 4, y);
+      doc.text(String(item.exp), margin + 275, y, { align: 'right' });
+      doc.text(String(item.sold), margin + 330, y, { align: 'right' });
+      doc.text(String(item.curr), margin + 385, y, { align: 'right' });
+      if (item.variance > 0) doc.setTextColor(225, 29, 72);
+      doc.text(item.variance > 0 ? `-${item.variance}` : String(item.variance), margin + 440, y, {
+        align: 'right',
+      });
+      doc.text(item.penalty > 0 ? fmt(item.penalty) : '—', pageWidth - margin - 4, y, {
+        align: 'right',
+      });
+      y += 14;
+    });
+    if (options.items.length > maxRows) {
+      doc.setTextColor(113, 113, 122);
+      doc.setFontSize(8);
+      doc.text(
+        `+ ${options.items.length - maxRows} additional SKU(s) included in settlement totals above.`,
+        margin + 4,
+        y + 2
+      );
+    }
+  }
+
+  // 5. Dual Signature Sign-Off Block pinned cleanly near bottom of Page 1
+  const sigBoxY = pageHeight - 168;
+  const sigGap = 18;
+  const sigBoxW = (contentWidth - sigGap) / 2;
+  const sigBoxH = 112;
+
+  const drawSignatureCard = (
+    x: number,
+    title: string,
+    sigDataUrl?: string
+  ) => {
+    doc.setDrawColor(203, 213, 225);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(x, sigBoxY, sigBoxW, sigBoxH, 5, 5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(title, x + 10, sigBoxY + 15);
+
+    // Dark canvas backdrop inside signature frame so light ink strokes remain high-contrast
+    const imgX = x + 10;
+    const imgY = sigBoxY + 22;
+    const imgW = sigBoxW - 20;
+    const imgH = 66;
+    doc.setFillColor(15, 17, 23);
+    doc.roundedRect(imgX, imgY, imgW, imgH, 3, 3, 'F');
+
+    let embedded = false;
+    if (sigDataUrl && sigDataUrl.startsWith('data:image/png')) {
+      try {
+        doc.addImage(sigDataUrl, 'PNG', imgX + 4, imgY + 3, imgW - 8, imgH - 6);
+        embedded = true;
+      } catch {
+        embedded = false;
+      }
+    }
+    if (!embedded) {
+      doc.setDrawColor(82, 82, 91);
+      doc.line(imgX + 12, imgY + imgH - 14, imgX + imgW - 12, imgY + imgH - 14);
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.5);
+      doc.setTextColor(161, 161, 170);
+      doc.text('Awaiting digital signature', imgX + 12, imgY + imgH - 20);
+    }
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Date: ${new Date().toLocaleDateString()}`, x + 10, sigBoxY + sigBoxH - 8);
+  };
+
+  drawSignatureCard(
+    margin,
+    'ARTIST / TOUR MANAGER SIGN-OFF',
+    options.artistSignatureDataUrl
+  );
+  drawSignatureCard(
+    margin + sigBoxW + sigGap,
+    'VENUE REPRESENTATIVE SIGN-OFF',
+    options.venueSignatureDataUrl
+  );
+
+  // 6. Single Page Footer
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(113, 113, 122);
+  doc.text(
+    'Official 1-Page Show Settlement • Nexus Core Touring & Merch Ledger',
+    margin,
+    pageHeight - 24
+  );
+  doc.text('Page 1 of 1', pageWidth - margin, pageHeight - 24, { align: 'right' });
+
+  return doc.output('blob');
+}
+
 function isCapacitorNativeRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   try {

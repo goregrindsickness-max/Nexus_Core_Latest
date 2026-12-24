@@ -57,7 +57,8 @@ import {
   QrCode,
   RotateCw,
   Clock,
-  Radar
+  Radar,
+  Download
 } from 'lucide-react';
 import { ExtremeMetalDiscoveryFeed } from '../../boxoffice/ExtremeMetalDiscoveryFeed';
 
@@ -97,13 +98,17 @@ type PipelineStage = DealPipelineStage;
 import { tourPackageManager, TourPackageRecord, TourPackageStop, isCommunityTourPackage } from '../../../lib/tourPackageManager';
 import { saveVenueToBlackBook, isVenueInBlackBook } from '../../../services/venueSearchService';
 import { resolveLocationCoordinates, getProceduralLatLng } from '../../../lib/geoResolution';
-import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
+import { authFetch, getApiEndpoint, getSupabaseAccessToken } from '../../../utils/apiConfig';
 import {
   useLocalePreferences,
   formatCurrency,
   getCurrencySymbol,
   formatDistanceWithUnit,
 } from '../../../utils/localePreferences';
+import {
+  generateOnePageBandSettlementPdfBlob,
+  triggerSafeFileDownload,
+} from '../../../utils/financeExport';
 
 const concertBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 const darkMapAsset = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Dark%20World%20Map.png";
@@ -347,7 +352,7 @@ export default function ShowsView({
   useEffect(() => {
     if (!showPitWallId) return;
     let cancelled = false;
-    fetch(`/api/shows/${encodeURIComponent(showPitWallId)}/pitwall`)
+    fetch(getApiEndpoint(`/api/shows/${encodeURIComponent(showPitWallId)}/pitwall`))
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (!cancelled && data && Array.isArray(data.messages)) {
@@ -4908,7 +4913,7 @@ export default function ShowsView({
                       };
                     });
                     setNewPitWallMessage('');
-                    fetch(`/api/shows/${encodeURIComponent(showPitWallId)}/pitwall`, {
+                    authFetch(getApiEndpoint(`/api/shows/${encodeURIComponent(showPitWallId)}/pitwall`), {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
@@ -4918,7 +4923,15 @@ export default function ShowsView({
                         role: 'Band',
                         text,
                       }),
-                    }).catch(() => {});
+                    })
+                      .then((res) => {
+                        if (!res.ok) {
+                          console.warn('[ShowsView] Pit Wall post failed:', res.status);
+                        }
+                      })
+                      .catch((err) => {
+                        console.warn('[ShowsView] Pit Wall post error:', err);
+                      });
                   }}
                   className="flex items-center gap-2"
                 >
@@ -5273,6 +5286,54 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
     }
   };
 
+  const handleExportSettlementPdf = async () => {
+    try {
+      const artistSig = artistCanvasRef.current?.toDataURL('image/png') || '';
+      const venueSig = venueCanvasRef.current?.toDataURL('image/png') || '';
+      const blob = generateOnePageBandSettlementPdfBlob({
+        bandName: show.headliner || show.name || 'Artist',
+        showName: show.festival_name || show.name || 'Live Show',
+        city: [show.city, show.state_province].filter(Boolean).join(', '),
+        date: show.date,
+        currency: showCurrency,
+        mode,
+        guaranteeAmount: safeGuaranteeAmount,
+        grossMerchSales: safeGrossMerchSales,
+        apparelGross,
+        mediaGross,
+        venueApparelCutPct: safeApparelCutPct,
+        venueMediaCutPct: safeMediaCutPct,
+        venueRawCut,
+        totalVariancePenalty: safeVariancePenalty,
+        netVenueCut,
+        bandNetPayout,
+        items: gridData.map((d) => ({
+          name: d.name,
+          exp: d.exp,
+          sold: d.sold,
+          curr: d.curr,
+          variance: d.variance,
+          penalty: d.penalty,
+        })),
+        artistSignatureDataUrl: artistSig,
+        venueSignatureDataUrl: venueSig,
+      });
+
+      const safeSlug = (show.name || 'show').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const dateSlug = (show.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      await triggerSafeFileDownload({
+        content: blob,
+        filename: `settlement_${safeSlug}_${dateSlug}.pdf`,
+        mimeType: 'application/pdf',
+        triggerNotification,
+      });
+      addLog(`Exported 1-page settlement PDF for ${show.name}.`);
+    } catch (err) {
+      console.error('[Settlement PDF Export Error]', err);
+      triggerNotification('Unable to generate 1-page settlement PDF.');
+    }
+  };
+
   const handleCommitFinalClose = async () => {
     const artistSig = artistCanvasRef.current?.toDataURL('image/png') || '';
     const venueSig = venueCanvasRef.current?.toDataURL('image/png') || '';
@@ -5383,14 +5444,25 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
             </h2>
             <p className="text-zinc-500 text-xs mt-0.5">{show.city || 'Tour Stop'}</p>
           </div>
-          <button 
-            type="button"
-            onClick={onClose}
-            className="p-1.5 sm:p-2 bg-zinc-900 border border-zinc-800 rounded-full text-zinc-400 hover:text-white transition-all cursor-pointer hover:rotate-90 text-[10px] uppercase font-bold"
-            title="Exit"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportSettlementPdf}
+              className="px-3 py-2 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-500/45 rounded-xl text-fuchsia-200 font-mono text-[10px] uppercase font-bold tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Export 1-Page Printable Settlement PDF"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>1-Page PDF</span>
+            </button>
+            <button 
+              type="button"
+              onClick={onClose}
+              className="p-1.5 sm:p-2 bg-zinc-900 border border-zinc-800 rounded-full text-zinc-400 hover:text-white transition-all cursor-pointer hover:rotate-90 text-[10px] uppercase font-bold"
+              title="Exit"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Dual Panel Workspace */}
@@ -5435,9 +5507,19 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                 gridData.map((item, gdIdx) => (
                   <div key={item.id ? `gd-${item.id}-${gdIdx}` : `gd-${gdIdx}`} className="bg-zinc-900/30 border border-zinc-800/60 rounded-xl p-3 flex flex-col gap-2 hover:bg-zinc-900/40 transition-colors">
                     <div className="flex gap-3 items-center">
-                      <div className="w-9 h-9 bg-zinc-950 rounded bg-cover bg-center border border-zinc-800/50 shrink-0 flex items-center justify-center text-zinc-600 font-bold text-xs"
-                           style={item.image_url ? { backgroundImage: `url(${item.image_url})` } : undefined}>
-                        {!item.image_url && '👕'}
+                      <div className="w-9 h-9 bg-zinc-950 rounded border border-zinc-800/50 shrink-0 flex items-center justify-center text-zinc-600 font-bold text-xs overflow-hidden">
+                        {item.image_url ? (
+                          <img
+                            src={item.image_url}
+                            alt={item?.name || 'Merch item'}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          '👕'
+                        )}
                       </div>
                       <div className="flex-grow text-left">
                         <span className="text-[8px] font-mono text-[#00ffcc] uppercase tracking-widest font-bold">{item.item_type || 'Merchandise'}</span>
@@ -5670,23 +5752,33 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                 />
               </div>
 
-              {/* Commit close button */}
-              {mode === 'final' ? (
+              {/* Export 1-Page PDF + Commit close actions */}
+              <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
                   type="button"
-                  disabled={isSaving}
-                  onClick={handleCommitFinalClose}
-                  className="w-full py-3.5 bg-emerald-500 hover:brightness-110 text-black font-black uppercase text-xs tracking-widest rounded-xl transition-all shadow-lg shadow-emerald-500/20 active:scale-95 cursor-pointer flex justify-center items-center"
+                  onClick={handleExportSettlementPdf}
+                  className="sm:w-auto px-4 py-3.5 bg-[#090a0f] hover:bg-zinc-900 border border-fuchsia-500/50 text-fuchsia-200 font-mono font-bold uppercase text-[11px] tracking-wider rounded-xl transition-all cursor-pointer flex justify-center items-center gap-2 shrink-0"
                 >
-                  {isSaving ? 'Synching Final Settlement...' : '[ COMMIT SETTLEMENT & CLOSE SHOW ]'}
+                  <Download className="w-4 h-4 text-fuchsia-400" />
+                  <span>Export 1-Page PDF</span>
                 </button>
-              ) : (
-                <div className="p-3 text-center bg-amber-500/5 border border-amber-500/15 rounded-xl">
-                  <p className="text-[9px] text-amber-500 font-mono tracking-wide leading-relaxed uppercase">
-                    Audit (Spot Check) Mode Active. Exit or Save Draft counts above. Sign-off signatures and full end-of-night close require entering closing mode.
-                  </p>
-                </div>
-              )}
+                {mode === 'final' ? (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={handleCommitFinalClose}
+                    className="flex-1 py-3.5 bg-emerald-500 hover:brightness-110 text-black font-black uppercase text-xs tracking-widest rounded-xl transition-all shadow-lg shadow-emerald-500/20 active:scale-95 cursor-pointer flex justify-center items-center"
+                  >
+                    {isSaving ? 'Synching Final Settlement...' : '[ COMMIT SETTLEMENT & CLOSE SHOW ]'}
+                  </button>
+                ) : (
+                  <div className="flex-1 p-3 text-center bg-amber-500/5 border border-amber-500/15 rounded-xl">
+                    <p className="text-[9px] text-amber-500 font-mono tracking-wide leading-relaxed uppercase">
+                      Audit (Spot Check) Mode Active. Exit or Save Draft counts above. Sign-off signatures and full end-of-night close require entering closing mode.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

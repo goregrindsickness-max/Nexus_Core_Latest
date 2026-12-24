@@ -13,6 +13,7 @@ import {
   toStripeMinorUnits,
   useLocalePreferences,
 } from '../../utils/localePreferences';
+import { getApiEndpoint } from '../../utils/apiConfig';
 
 const PAYPAL_CLIENT_ID = import.meta.env.VITE_PAYPAL_CLIENT_ID || '';
 
@@ -192,7 +193,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
         ? [{ sku: skuParam, name: itemName, quantity, price: amount }]
         : [];
     if (resolvePayloadItems.length > 0 && bandId && bandId !== 'unlinked') {
-      fetch('/api/pos/resolve-pricing', {
+      fetch(getApiEndpoint('/api/pos/resolve-pricing'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bandId, items: resolvePayloadItems }),
@@ -327,7 +328,7 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
             ];
 
       try {
-        await fetch('/api/pos/public-merch-checkout', {
+        const res = await fetch(getApiEndpoint('/api/pos/public-merch-checkout'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -347,6 +348,9 @@ export default function CustomerPayView({ onBackToApp }: CustomerPayViewProps) {
             paypalCaptureId: details?.id || null,
           }),
         });
+        if (!res.ok) {
+          console.warn('[CustomerPayView] Public merch checkout rejected:', res.status);
+        }
       } catch (err) {
         console.warn('[CustomerPayView] Public merch checkout sync warning:', err);
       }

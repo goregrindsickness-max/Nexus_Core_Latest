@@ -4017,9 +4017,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             <div className="relative rounded-xl border border-yellow-500/35 bg-gradient-to-br from-yellow-950/20 via-zinc-900/90 to-zinc-950 shadow-[0_0_24px_rgba(234,179,8,0.1)] overflow-hidden group/showcard">
                               {resolvedFlyerUrl && (
                                 <>
-                                  <div
-                                    className="absolute inset-0 bg-cover bg-center opacity-35 group-hover/showcard:opacity-45 group-hover/showcard:scale-[1.03] transition-all duration-500 pointer-events-none"
-                                    style={{ backgroundImage: `url(${resolvedFlyerUrl})` }}
+                                  <img
+                                    src={resolvedFlyerUrl}
+                                    alt=""
+                                    loading="lazy"
+                                    decoding="async"
+                                    referrerPolicy="no-referrer"
+                                    className="absolute inset-0 w-full h-full object-cover opacity-35 group-hover/showcard:opacity-45 group-hover/showcard:scale-[1.03] transition-all duration-500 pointer-events-none"
                                   />
                                   <div className="absolute inset-0 bg-gradient-to-r from-zinc-950/92 via-zinc-950/80 to-zinc-950/65 pointer-events-none" />
                                 </>

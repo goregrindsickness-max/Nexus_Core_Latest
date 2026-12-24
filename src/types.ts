@@ -153,6 +153,7 @@ export interface Show {
   settlement_currency?: string;
   tax_rate?: number;
   tax_inclusive?: boolean;
+  is_cashless?: boolean;
   timezone?: string;
   capacity?: number | string;
   venue_capacity?: number | string;
@@ -1002,6 +1003,9 @@ export type TourLegValidationTier = 'optimal' | 'under_min' | 'caution' | 'warni
 export interface TourLegValidation {
   distanceMiles: number;
   estimatedHours: number;
+  vanBufferedHours?: number;
+  timezoneShiftLabel?: string;
+  arrivalWarning?: string;
   tier: TourLegValidationTier;
   badgeLabel: string;
   recommendation?: string;
