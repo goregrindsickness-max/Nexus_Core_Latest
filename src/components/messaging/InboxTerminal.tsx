@@ -2506,23 +2506,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         fetchInboxConversations({ forceFresh: true });
       }, 600);
     };
-    const handleReadSync = (e: any) => {
-      const readChatId = e.detail?.chatId;
-      if (readChatId) {
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.contactId === readChatId ? { ...c, isRead: true, unread: 0, unreadCount: 0 } : c
-          )
-        );
-      }
-    };
-
     const unsubChatsStore = useChatStore.subscribe((state, prev) => {
       if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
         handleSync(new CustomEvent('sync', { detail: { source: state.lastChatsUpdateSource } }));
       }
     });
-    window.addEventListener('nexus_chat_read', handleReadSync);
 
     const realtimeUserId = currentUserId || initialUserProfile?.id || '';
     const unsubscribeChats = subscribeToUserNexusChats(
@@ -2607,7 +2595,6 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       if (externalSyncTimer) clearTimeout(externalSyncTimer);
       authSub?.subscription?.unsubscribe();
       unsubChatsStore();
-      window.removeEventListener('nexus_chat_read', handleReadSync);
       unsubscribeChats();
     };
   }, [
@@ -2684,9 +2671,6 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       );
 
       useChatStore.getState().markThreadReadLocal(chat.contactId, workspaceScopeRef.current.scopeKey);
-      window.dispatchEvent(
-        new CustomEvent('nexus_chat_read', { detail: { chatId: chat.contactId } })
-      );
 
       if (
         !chat.isGroup &&

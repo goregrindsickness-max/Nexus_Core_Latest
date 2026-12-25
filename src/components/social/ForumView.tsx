@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNotificationStore } from '../../store/useNotificationStore';
 import { useSessionStore } from '../../store/useSessionStore';
+import { ForumFilterHeader } from '../forum/ForumFilterHeader';
+import { ForumEmptyState } from '../forum/ForumEmptyState';
 import {
   MessageSquare,
   Flame,
@@ -2008,124 +2010,23 @@ export const ForumView: React.FC<ForumViewProps> = ({
   return (
     <div className="max-w-3xl mx-auto pb-28 sm:pb-24 animate-in fade-in duration-300">
       {/* Compact Sticky Header */}
-      <div className="sticky top-0 z-20 bg-[#090a0f]/95 backdrop-blur-xl border-b border-zinc-800/80 px-4 sm:px-6 pt-2.5 pb-2">
-        <div className="flex items-center justify-between gap-2 min-h-[42px]">
-          <button
-            type="button"
-            onClick={() => setShowCircleSheet(true)}
-            className="min-w-0 max-w-[66%] inline-flex items-center gap-1.5 bg-zinc-900/90 hover:bg-zinc-800/90 border border-zinc-800 hover:border-[#00ffcc]/50 rounded-xl px-3 py-1.5 text-xs font-bold text-white transition-all cursor-pointer"
-            title="Switch Circle or Manage Subscriptions"
-          >
-            <span className="w-2 h-2 rounded-full bg-[#00ffcc] shrink-0" />
-            <span className="truncate">{activeCircleLabel}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          </button>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowInlineSearch((prev) => !prev)}
-              aria-label="Search forum discussions"
-              className={`min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-                showInlineSearch || forumSearch.trim()
-                  ? 'bg-[#00ffcc]/15 border-[#00ffcc]/50 text-[#00ffcc]'
-                  : 'bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
-              }`}
-              title="Search discussions"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-
-            <FirstTimeTooltip
-              id="forum_new_discussion"
-              title="Start a Discussion"
-              tip="Post recommendations, gig reviews, album debates, or gear questions on forum boards."
-              position="bottom"
-              accentColor="emerald"
-              triggerOn="hover"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setExpandedThreadId(null);
-                  setShowCreateThread((prev) => !prev);
-                }}
-                className="min-h-[36px] px-3.5 py-1.5 bg-[#00ffcc] hover:bg-[#00ffcc]/90 text-[#090a0f] text-xs font-black uppercase tracking-wider rounded-xl transition-all duration-150 shadow-md shadow-[#00ffcc]/15 cursor-pointer inline-flex items-center gap-1 active:scale-95 whitespace-nowrap"
-              >
-                {showCreateThread ? (
-                  <>
-                    <X className="w-3.5 h-3.5" />
-                    <span>Close</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Post</span>
-                  </>
-                )}
-              </button>
-            </FirstTimeTooltip>
-          </div>
-        </div>
-
-        {(showInlineSearch || forumSearch.trim().length > 0) && !showCreateThread && !expandedThreadId && (
-          <div className="mt-2 relative animate-in fade-in duration-150">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
-            <input
-              type="text"
-              placeholder={`Search in ${activeCircleLabel} (titles, categories, genres, replies)...`}
-              value={forumSearch}
-              onChange={(e) => setForumSearch(e.target.value)}
-              className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-[#00ffcc]/50 rounded-xl py-2 pl-9 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors"
-            />
-            {forumSearch && (
-              <button
-                type="button"
-                onClick={() => setForumSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
-                aria-label="Clear search"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-
-        {!showCreateThread && !expandedThreadId && (
-          <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {[
-              { id: 'Hot', label: 'Hot', icon: Flame },
-              { id: 'New', label: 'New', icon: Sparkles },
-              { id: 'Top', label: 'Top', icon: Trophy },
-              { id: 'Unanswered', label: 'Unanswered', icon: HelpCircle },
-              { id: 'My Subscriptions', label: `Subscriptions (${subscribedSpaces.length})`, icon: Bell },
-              { id: 'Album Art', label: 'Album Art', icon: null },
-              { id: 'Album Reviews', label: 'Album Reviews', icon: null },
-              { id: 'Show & Fest', label: 'Show & Fest', icon: null },
-              { id: 'Gear & Rig', label: 'Gear & Rig', icon: null },
-              { id: 'Recommendations', label: 'Recommendations', icon: null },
-            ].map((tab) => {
-              const active = isTopicTabActive(tab.id);
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={`forum-tab-${tab.id}`}
-                  type="button"
-                  onClick={() => handleSelectTopicTab(tab.id)}
-                  className={`shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/50'
-                      : 'bg-zinc-900/70 text-zinc-400 border border-zinc-800/80 hover:text-zinc-200 hover:border-zinc-700'
-                  }`}
-                >
-                  {Icon && <Icon className={`w-3 h-3 ${active ? 'text-[#00ffcc]' : 'text-zinc-500'}`} />}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <ForumFilterHeader
+        activeCircleLabel={activeCircleLabel}
+        onOpenCircleSheet={() => setShowCircleSheet(true)}
+        showInlineSearch={showInlineSearch}
+        onToggleInlineSearch={() => setShowInlineSearch((prev) => !prev)}
+        forumSearch={forumSearch}
+        onSearchChange={setForumSearch}
+        showCreateThread={showCreateThread}
+        onToggleCreateThread={() => {
+          setExpandedThreadId(null);
+          setShowCreateThread((prev) => !prev);
+        }}
+        expandedThreadId={expandedThreadId}
+        subscribedSpacesCount={subscribedSpaces.length}
+        isTopicTabActive={isTopicTabActive}
+        onSelectTopicTab={handleSelectTopicTab}
+      />
 
       {/* Inline Report Picker Banner */}
       {reportingTarget && (
@@ -3217,22 +3118,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 });
 
                 if (filteredList.length === 0) {
-                  return (
-                    <div className="text-center py-14 px-6 sm:px-8 space-y-3">
-                      <MessageSquare className="w-8 h-8 text-zinc-600 mx-auto" />
-                      <h4 className="text-sm font-bold uppercase text-white font-mono">No Discussions Found</h4>
-                      <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                        No threads match your current filter or search criteria. Be the first to start a discussion!
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setShowCreateThread(true)}
-                        className="px-4 py-2 bg-[#00ffcc] hover:bg-[#00ffcc]/90 text-[#090a0f] text-xs font-black uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
-                      >
-                        + Start New Discussion
-                      </button>
-                    </div>
-                  );
+                  return <ForumEmptyState onStartDiscussion={() => setShowCreateThread(true)} />;
                 }
 
                 return filteredList.map((thread, tIdx) => {

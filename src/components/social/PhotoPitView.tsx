@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { PhotoPitFilterHeader } from '../photopit/PhotoPitFilterHeader';
+import { PhotoPitEmptyState } from '../photopit/PhotoPitEmptyState';
 import { 
   Search, 
   Folder, 
@@ -1950,133 +1952,17 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-8 py-5 pb-32 sm:pb-24 animate-in fade-in duration-300">
       {/* Centered Cyberpunk Obsidian Photo Pit Header (matches Storefront Shop header) */}
-      <div className="relative overflow-hidden rounded-2xl bg-[#09090b] border border-zinc-800/90 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_32px_rgba(168,85,247,0.12)]">
-        {/* Subtle Vault Aura + Cyberpunk Grid & Dual-Neon Wash */}
-        {heroBackdropPhotos.length > 0 && (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 grid ${
-              heroBackdropPhotos.length === 1
-                ? 'grid-cols-1'
-                : heroBackdropPhotos.length === 2
-                  ? 'grid-cols-2'
-                  : 'grid-cols-3'
-            } gap-0 opacity-15 blur-2xl scale-110 saturate-125`}
-          >
-            {heroBackdropPhotos.map((src, bIdx) => (
-              <img
-                key={`pit_hero_bg_${bIdx}`}
-                src={src}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            ))}
-          </div>
-        )}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(168,85,247,0.16),transparent_62%),radial-gradient(ellipse_at_bottom,rgba(0,255,204,0.09),transparent_65%)]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(0,255,204,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(168,85,247,0.035)_1px,transparent_1px)] bg-[size:24px_24px]"
-        />
-
-        {/* HUD Corner Reticle Brackets */}
-        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#00ffcc]/75" />
-        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#A855F7]/75" />
-        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#A855F7]/75" />
-        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#00ffcc]/75" />
-
-        <div className="relative z-10 flex flex-col items-center">
-          <div className="h-px w-24 mb-3 bg-gradient-to-r from-transparent via-[#00ffcc]/80 to-transparent" />
-
-          <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-[0.06em] text-white inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 drop-shadow-[0_0_14px_rgba(168,85,247,0.35)]">
-            <Camera className="w-6 h-6 text-[#00ffcc] shrink-0 drop-shadow-[0_0_8px_rgba(0,255,204,0.55)]" />
-            <span>PHOTO</span>
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#00ffcc] via-purple-400 to-[#A855F7]">
-              PIT
-            </span>
-          </h2>
-
-          <p className="text-xs text-zinc-400 mt-2 max-w-lg mx-auto leading-relaxed">
-            Live media vault for press shots, flyers, and artwork ·{' '}
-            <span className="font-mono text-[#00ffcc] font-bold tabular-nums">
-              {galleryItems.length} Asset{galleryItems.length === 1 ? '' : 's'}
-            </span>
-          </p>
-
-          <div className="h-px w-48 sm:w-64 my-4 bg-gradient-to-r from-transparent via-zinc-700/80 to-transparent" />
-
-          {/* Centered Search & Upload Bar */}
-          <div className="w-full max-w-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2">
-            <div className="relative flex-1 min-w-0">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#00ffcc]/70 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search vault photos..."
-                value={gallerySearchQuery}
-                onChange={(e) => setGallerySearchQuery(e.target.value)}
-                className="w-full bg-[#121216]/90 border border-zinc-800 focus:border-[#00ffcc]/60 rounded-xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#00ffcc]/20 transition-all text-left"
-              />
-              {gallerySearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setGallerySearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
-                  aria-label="Clear search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            <label className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 border border-[#00ffcc]/40 shadow-[0_0_18px_rgba(168,85,247,0.35)] transition-all cursor-pointer whitespace-nowrap shrink-0">
-              <Plus className="w-3.5 h-3.5 text-[#00ffcc]" />
-              <span>Add Photos</span>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleImageUploadInit}
-                className="sr-only"
-              />
-            </label>
-          </div>
-
-          {/* Centered Quick-Filter Folder Buttons */}
-          <div className="mt-4 w-full flex items-center justify-start sm:justify-center gap-2 overflow-x-auto sm:flex-wrap scrollbar-none pb-0.5">
-            {foldersList.map((folder, idx) => {
-              const count = folderCounts[folder] || 0;
-              const isActive = selectedFolder.toLowerCase() === folder.toLowerCase();
-              return (
-                <button
-                  key={`pit_chip_${folder}_${idx}`}
-                  type="button"
-                  onClick={() => setSelectedFolder(folder)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold font-mono tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
-                    isActive
-                      ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc] shadow-[0_0_14px_rgba(0,255,204,0.18)]'
-                      : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#00ffcc]/50 hover:text-white'
-                  }`}
-                >
-                  <span className="truncate max-w-[140px]">{folder}</span>
-                  <span
-                    className={`text-[10px] ${
-                      isActive ? 'text-[#00ffcc]' : 'text-zinc-500'
-                    }`}
-                  >
-                    ({count})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+      <PhotoPitFilterHeader
+        heroBackdropPhotos={heroBackdropPhotos}
+        totalAssetCount={galleryItems.length}
+        gallerySearchQuery={gallerySearchQuery}
+        onSearchChange={setGallerySearchQuery}
+        onUploadInit={handleImageUploadInit}
+        foldersList={foldersList}
+        folderCounts={folderCounts}
+        selectedFolder={selectedFolder}
+        onSelectFolder={setSelectedFolder}
+      />
 
       {/* Folder Navigation Breadcrumbs */}
       {selectedFolder !== 'All Photos' && (
@@ -2285,17 +2171,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
 
       {/* Main Thumbnail Grid */}
       {filteredItems.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center border border-dashed border-zinc-900 rounded-2xl bg-zinc-950/10">
-          <div className="w-12 h-12 rounded-full bg-zinc-950/60 border border-zinc-900 flex items-center justify-center text-zinc-500 mb-3">
-            <ImageIcon className="w-5 h-5" />
-          </div>
-          <h4 className="text-sm font-bold text-white uppercase tracking-wider">No Images Found</h4>
-          <p className="text-xs text-zinc-550 max-w-xs mt-1">
-            {selectedFolder === 'All Photos'
-              ? 'No photos uploaded yet in the vault.'
-              : `This folder ("${selectedFolder}") is currently empty.`} Upload a photo to fill it up!
-          </p>
-        </div>
+        <PhotoPitEmptyState selectedFolder={selectedFolder} />
       ) : (
         <div className="space-y-5">
           {/* Grid Display Toolbar: Asset Count, Active Scope Indicator & Fill/Fit Toggle */}

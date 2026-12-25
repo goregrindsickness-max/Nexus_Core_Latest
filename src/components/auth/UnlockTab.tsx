@@ -28,6 +28,8 @@ interface UnlockTabProps {
   onSubmit: (e: React.FormEvent) => void;
   onSelectSignUp: () => void;
   onBackToSplash?: () => void;
+  showBlackoutDevBypass?: boolean;
+  onEnterBlackoutDevMode?: () => void;
 }
 
 const REMEMBER_EMAIL_STORAGE_KEY = 'nexus_remembered_login_email';
@@ -44,6 +46,8 @@ export const UnlockTab: React.FC<UnlockTabProps> = ({
   onSubmit,
   onSelectSignUp,
   onBackToSplash,
+  showBlackoutDevBypass = false,
+  onEnterBlackoutDevMode,
 }) => {
   const [rememberDevice, setRememberDevice] = useState<boolean>(true);
   const [showResetBox, setShowResetBox] = useState<boolean>(false);
@@ -335,9 +339,21 @@ export const UnlockTab: React.FC<UnlockTabProps> = ({
 
             {/* Error Alert */}
             {error && (
-              <div className="text-xs font-medium text-rose-300 bg-rose-950/40 border border-rose-500/40 px-3.5 py-2.5 rounded-xl flex items-center gap-2">
-                <span className="shrink-0">⚠️</span>
-                <span>{error}</span>
+              <div className="space-y-2.5">
+                <div className="text-xs font-medium text-rose-300 bg-rose-950/40 border border-rose-500/40 px-3.5 py-2.5 rounded-xl flex items-center gap-2">
+                  <span className="shrink-0">⚠️</span>
+                  <span>{error}</span>
+                </div>
+                {showBlackoutDevBypass && onEnterBlackoutDevMode && (
+                  <button
+                    type="button"
+                    data-testid="blackout-dev-bypass-btn"
+                    onClick={onEnterBlackoutDevMode}
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-[#0a0f14] hover:bg-[#111922] border border-[#39ff14]/35 hover:border-[#39ff14]/65 text-xs font-mono font-semibold text-[#39ff14] transition-all cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <span>Enter Offline Dev Mode (Blackout Bypass)</span>
+                  </button>
+                )}
               </div>
             )}
 

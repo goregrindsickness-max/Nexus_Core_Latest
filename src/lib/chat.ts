@@ -239,11 +239,9 @@ export const markChatAsRead = async (
       });
     }
 
-    // 4. Invalidate chat cache & notify listeners optimistically without triggering full GET storm
+    // 4. Invalidate chat cache & notify listeners optimistically via useChatStore without triggering full GET storm
     invalidateSupabaseQueryCache('nexus_chats:user:');
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_chat_read', { detail: { chatId, scopeKey: options?.scopeKey } }));
-    }
+    useChatStore.getState().markThreadReadLocal(chatId, options?.scopeKey ?? null);
 
     return true;
   } catch (err) {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
-import { Search, X as ClearIcon, ArrowUpDown } from 'lucide-react';
 import { TimelineFeed } from './TimelineFeed';
+import { FeedFilterBar } from './feed/FeedFilterBar';
 import {
   PostComposerTrigger,
   CompactComposerTriggerBar,
@@ -1286,158 +1286,23 @@ export const FeedViewRouter: React.FC<any> = (props) => {
               onPublishReleaseAction={() => setIsComposerModalOpen(true)}
             />
 
-            {/* Category Filter Bar, Search, & Sort positioned right above the feed stream */}
-            <div className="max-w-2xl mx-auto px-4 pt-3 pb-1 sm:px-4 text-left space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={feedSearchQuery}
-                    onChange={(e) => setFeedSearchQuery(e.target.value)}
-                    placeholder="Search posts, bands, venues, gear..."
-                    className={`w-full min-h-[40px] pl-8 pr-8 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none transition-colors ${
-                      portalRole === 'label'
-                        ? 'focus:border-orange-500/70'
-                        : portalRole === 'creative'
-                        ? 'focus:border-pink-500/70'
-                        : 'focus:border-purple-500/70'
-                    }`}
-                  />
-                  {feedSearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setFeedSearchQuery('')}
-                      aria-label="Clear feed search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-white cursor-pointer"
-                    >
-                      <ClearIcon className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs font-mono text-zinc-300">
-                    <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                    <select
-                      value={feedSortBy}
-                      onChange={(e) => setFeedSortBy(e.target.value as 'latest' | 'hyped' | 'discussed')}
-                      aria-label="Sort feed"
-                      className="bg-transparent text-xs font-mono font-bold text-zinc-200 focus:outline-none cursor-pointer"
-                    >
-                      <option value="latest" className="bg-zinc-950 text-white">Latest</option>
-                      <option value="hyped" className="bg-zinc-950 text-white">Most Hyped</option>
-                      <option value="discussed" className="bg-zinc-950 text-white">Most Discussed</option>
-                    </select>
-                  </div>
-
-                  {isFilterActive && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        props.setActiveFeedCategoryFilter?.('all');
-                        setFeedSearchQuery('');
-                      }}
-                      className="min-h-[40px] px-2.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-[10px] font-mono font-bold text-amber-300 hover:text-amber-200 uppercase tracking-wider cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 select-none">
-                {[
-                  { id: 'all', label: 'All Stream', emoji: '🔥' },
-                  { id: 'followed', label: 'Followed', emoji: '⭐' },
-                  { id: 'saved', label: 'Saved', emoji: '🔖', count: bookmarkedPostIds.length },
-                  { id: 'bulletin', label: 'Bulletin & Gear', emoji: '📌' },
-                  { id: 'tour', label: 'Tour Dates', emoji: '🎟️' },
-                  { id: 'merch', label: 'Merch Drops', emoji: '👕' },
-                  { id: 'audio', label: 'Demos & Tapes', emoji: '🎙️' },
-                  { id: 'photos', label: 'Photo Pit', emoji: '📸' }
-                ].map((chip) => {
-                  const isSelected = 
-                    (props.activeFeedCategoryFilter || 'all') === chip.id || 
-                    (chip.id === 'followed' && props.activeFeedCategoryFilter === 'following');
-                  return (
-                    <button
-                      key={`feed-filter-chip-${chip.id}`}
-                      type="button"
-                      onClick={() => props.setActiveFeedCategoryFilter?.(chip.id)}
-                      className={`min-h-[40px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold tracking-tight whitespace-nowrap transition-all cursor-pointer ${
-                        isSelected
-                          ? portalRole === 'fan_only'
-                            ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/70 shadow-[0_0_12px_rgba(34,211,238,0.35)]'
-                            : portalRole === 'promoter'
-                            ? 'bg-yellow-500/25 text-yellow-300 border border-yellow-400/80 shadow-[0_0_12px_rgba(234,179,8,0.4)]'
-                            : (portalRole === 'band' || userProfile?.active_workspace === 'band')
-                            ? 'bg-[#39ff14]/20 text-[#39ff14] border border-[#39ff14]/80 shadow-[0_0_12px_rgba(57,255,20,0.4)]'
-                            : portalRole === 'label'
-                            ? 'bg-orange-500/20 text-orange-300 border border-orange-400/80 shadow-[0_0_12px_rgba(249,115,22,0.4)]'
-                            : portalRole === 'creative'
-                            ? 'bg-pink-500/20 text-pink-300 border border-pink-400/80 shadow-[0_0_12px_rgba(236,72,153,0.42)]'
-                            : 'bg-[#6601BB]/30 text-[#e9d5ff] border border-[#a855f7]/70 shadow-[0_0_12px_rgba(168,85,247,0.35)]'
-                          : 'bg-zinc-900/90 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80 border border-zinc-800/80'
-                      }`}
-                    >
-                      <span className="text-sm">{chip.emoji}</span>
-                      <span>{chip.label}</span>
-                      {typeof chip.count === 'number' && chip.count > 0 && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-black/50 text-amber-300 border border-amber-500/40">
-                          {chip.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Empty state for active category filter or search */}
-            {isFilterActive && filteredFeed.length === 0 && (
-              <div className="bg-[#0b0b0d] border border-zinc-800/80 rounded-2xl p-8 text-center my-4 space-y-3 shadow-xl animate-in fade-in duration-200">
-                <div className="w-12 h-12 mx-auto rounded-full bg-zinc-900/90 border border-zinc-800 flex items-center justify-center text-xl shadow-inner">
-                  {feedSearchQuery.trim() ? '🔍' : (
-                    <>
-                      {(props.activeFeedCategoryFilter === 'followed' || props.activeFeedCategoryFilter === 'following') && '⭐'}
-                      {props.activeFeedCategoryFilter === 'saved' && '🔖'}
-                      {props.activeFeedCategoryFilter === 'tour' && '🎟️'}
-                      {props.activeFeedCategoryFilter === 'merch' && '👕'}
-                      {props.activeFeedCategoryFilter === 'audio' && '🎙️'}
-                      {props.activeFeedCategoryFilter === 'photos' && '📸'}
-                      {props.activeFeedCategoryFilter === 'bulletin' && '📌'}
-                    </>
-                  )}
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-white uppercase tracking-wider">
-                    {feedSearchQuery.trim()
-                      ? `No Results for "${feedSearchQuery.trim()}"`
-                      : `No ${(props.activeFeedCategoryFilter === 'followed' || props.activeFeedCategoryFilter === 'following') ? 'Followed Posts' : props.activeFeedCategoryFilter === 'saved' ? 'Saved Posts' : props.activeFeedCategoryFilter === 'tour' ? 'Tour Dates' : props.activeFeedCategoryFilter === 'merch' ? 'Merch Drops' : props.activeFeedCategoryFilter === 'audio' ? 'Demos & Tapes' : props.activeFeedCategoryFilter === 'bulletin' ? 'Bulletin & Gear Notices' : 'Photo Pit Snaps'} Yet`}
-                  </h3>
-                  <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">
-                    {feedSearchQuery.trim()
-                      ? 'Try another band name, venue, or keyword.'
-                      : props.activeFeedCategoryFilter === 'saved'
-                      ? 'Tap the bookmark icon on any post in the feed to save it here for quick reference.'
-                      : (props.activeFeedCategoryFilter === 'followed' || props.activeFeedCategoryFilter === 'following')
-                      ? 'Follow more bands, venues, labels, and scene members to see their posts exclusively here.'
-                      : `There are currently no active posts in the stream tagged with this category.`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    props.setActiveFeedCategoryFilter?.('all');
-                    setFeedSearchQuery('');
-                  }}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700 transition-all cursor-pointer shadow"
-                >
-                  🔥 Show All Stream
-                </button>
-              </div>
-            )}
+            <FeedFilterBar
+              portalRole={portalRole}
+              activeWorkspace={userProfile?.active_workspace}
+              feedSearchQuery={feedSearchQuery}
+              onSearchChange={setFeedSearchQuery}
+              feedSortBy={feedSortBy}
+              onSortChange={setFeedSortBy}
+              activeCategoryFilter={props.activeFeedCategoryFilter}
+              onCategoryChange={props.setActiveFeedCategoryFilter}
+              savedCount={bookmarkedPostIds.length}
+              isFilterActive={isFilterActive}
+              filteredCount={filteredFeed.length}
+              onResetFilters={() => {
+                props.setActiveFeedCategoryFilter?.('all');
+                setFeedSearchQuery('');
+              }}
+            />
 
             <TimelineFeed
               posts={postsToPass}

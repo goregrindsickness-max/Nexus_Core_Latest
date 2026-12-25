@@ -628,9 +628,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       return updated;
     });
 
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('nexus_chat_read', { detail: { chatId: selectedChatId } }));
-    }, 0);
+    useChatStore.getState().markThreadReadLocal(selectedChatId);
 
     if (!supabaseClient) return;
 

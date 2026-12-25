@@ -284,9 +284,9 @@ export const useChats = () => {
       }
       scheduleSyncFetch();
     };
-    const handleRead = (e: any) => {
-      const readChatId = e.detail?.chatId;
-      const readScopeKey = e.detail?.scopeKey;
+    const handleRead = (readEvent: { chatId: string; scopeKey?: string | null }) => {
+      const readChatId = readEvent.chatId;
+      const readScopeKey = readEvent.scopeKey ?? undefined;
       if (readChatId) {
         setMessages((prev) =>
           prev.map((msg) =>
@@ -309,11 +309,10 @@ export const useChats = () => {
       if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
         handleSync({ detail: { source: state.lastChatsUpdateSource } });
       }
+      if (state.lastReadEvent && state.lastReadEvent !== prev.lastReadEvent) {
+        handleRead(state.lastReadEvent);
+      }
     });
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('nexus_chat_read', handleRead);
-    }
 
     const unsubChats = subscribeToUserNexusChats(currentUserId, (payload: any) => {
       if (useSessionStore.getState().isLoggedOut) return;
@@ -439,9 +438,6 @@ export const useChats = () => {
         syncDebounceTimerRef.current = null;
       }
       unsubChatsStore();
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('nexus_chat_read', handleRead);
-      }
       unsubChats();
     };
   }, [fetchAllMessages, currentUserId, isLoggedOut]);
@@ -517,9 +513,6 @@ export const useChats = () => {
             }
             invalidateSupabaseQueryCache('nexus_chats:user:');
             useChatStore.getState().markThreadReadLocal(partnerId);
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('nexus_chat_read', { detail: { chatId: partnerId } }));
-            }
           }
         } catch (e) {
           console.warn('Error marking thread/notifications as read:', e);

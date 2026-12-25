@@ -854,9 +854,7 @@ export const FloatingChatHead: React.FC = () => {
       }, 300);
     };
 
-    const handleChatRead = (e: Event) => {
-      const detail = (e as CustomEvent)?.detail || {};
-      const chatId = detail.chatId;
+    const handleChatRead = (chatId?: string | null) => {
       if (!chatId) return;
       const needle = String(chatId).toLowerCase();
 
@@ -875,12 +873,13 @@ export const FloatingChatHead: React.FC = () => {
       if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
         handleSync();
       }
+      if (state.lastReadEvent && state.lastReadEvent !== prev.lastReadEvent) {
+        handleChatRead(state.lastReadEvent.chatId);
+      }
     });
-    window.addEventListener('nexus_chat_read', handleChatRead);
     return () => {
       if (syncTimer) clearTimeout(syncTimer);
       unsubChatsStore();
-      window.removeEventListener('nexus_chat_read', handleChatRead);
     };
   }, [loadConversations, activeScope.scopeKey, isLoggedOut]);
 

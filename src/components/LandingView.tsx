@@ -11,6 +11,11 @@ import {
 import { motion } from 'motion/react';
 import { getSupabase } from '../supabase';
 import { InstallInstructionsAccordion } from './InstallInstructionsAccordion';
+import {
+  MaintenanceEmblemCard,
+  NexusBracketsSvgFallback,
+  useMaintenanceCardState,
+} from './common/MaintenanceEmblemCard';
 
 const concertBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 const nexusIconBrackets = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Nexus%20Icon%20brackets.png";
@@ -37,6 +42,8 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterApp }) => {
   const [apkDownloadUrl, setApkDownloadUrl] = useState(
     'https://github.com/goregrindsickness-max/Nexus_Core_Latest/releases/download/Nexus-Core-v1.5.4/Nexus-Core-v1.5.4.apk'
   );
+  const [logoFailed, setLogoFailed] = useState(false);
+  const { showMaintenance, breakerSnapshot } = useMaintenanceCardState(logoFailed);
 
   // Auto-fetch latest GitHub release info dynamically
   useEffect(() => {
@@ -197,49 +204,58 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterApp }) => {
             transition={{ duration: 3.5, repeat: Infinity, ease: "easeInOut" }}
           />
 
-          <div className="relative z-10 flex items-center justify-center w-[230px] h-[230px] sm:w-[270px] sm:h-[270px]">
-            
-            {/* 1. BRACKETS LAYER */}
-            <motion.img 
-              src={nexusIconBrackets} 
-              alt="Nexus Icon Brackets" 
-              className="absolute w-full h-full object-contain pointer-events-none z-10 drop-shadow-[0_0_12px_rgba(0,255,204,0.3)]"
-              referrerPolicy="no-referrer"
-              animate={{ opacity: [0.9, 1, 0.9] }}
-              transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
-            />
+          {showMaintenance ? (
+            <MaintenanceEmblemCard variant="landing" breakerSnapshot={breakerSnapshot} />
+          ) : (
+            <div className="relative z-10 flex items-center justify-center w-[230px] h-[230px] sm:w-[270px] sm:h-[270px]">
+              {logoFailed ? (
+                <NexusBracketsSvgFallback className="w-full h-full p-3 drop-shadow-[0_0_16px_rgba(57,255,20,0.45)]" />
+              ) : (
+                <>
+                  {/* 1. BRACKETS LAYER */}
+                  <motion.img 
+                    src={nexusIconBrackets} 
+                    alt="Nexus Icon Brackets" 
+                    className="absolute w-full h-full object-contain pointer-events-none z-10 drop-shadow-[0_0_12px_rgba(0,255,204,0.3)]"
+                    referrerPolicy="no-referrer"
+                    animate={{ opacity: [0.9, 1, 0.9] }}
+                    transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
+                    onError={() => setLogoFailed(true)}
+                  />
 
-            {/* 2. CIRCUITS LAYER with Signature Green Pulsing Glow */}
-            <motion.img 
-              src={nexusIconCircuits} 
-              alt="Nexus Icon Circuits" 
-              className="absolute w-full h-full object-contain pointer-events-none z-15"
-              referrerPolicy="no-referrer"
-              animate={{
-                filter: [
-                  'drop-shadow(0 0 6px rgba(0,255,204,0.6)) drop-shadow(0 0 16px rgba(0,255,204,0.3)) brightness(1.2)',
-                  'drop-shadow(0 0 18px rgba(0,255,204,0.95)) drop-shadow(0 0 35px rgba(0,255,204,0.6)) brightness(1.5)',
-                  'drop-shadow(0 0 6px rgba(0,255,204,0.6)) drop-shadow(0 0 16px rgba(0,255,204,0.3)) brightness(1.2)'
-                ]
-              }}
-              transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
-            />
+                  {/* 2. CIRCUITS LAYER with Signature Green Pulsing Glow */}
+                  <motion.img 
+                    src={nexusIconCircuits} 
+                    alt="Nexus Icon Circuits" 
+                    className="absolute w-full h-full object-contain pointer-events-none z-15"
+                    referrerPolicy="no-referrer"
+                    animate={{
+                      filter: [
+                        'drop-shadow(0 0 6px rgba(0,255,204,0.6)) drop-shadow(0 0 16px rgba(0,255,204,0.3)) brightness(1.2)',
+                        'drop-shadow(0 0 18px rgba(0,255,204,0.95)) drop-shadow(0 0 35px rgba(0,255,204,0.6)) brightness(1.5)',
+                        'drop-shadow(0 0 6px rgba(0,255,204,0.6)) drop-shadow(0 0 16px rgba(0,255,204,0.3)) brightness(1.2)'
+                      ]
+                    }}
+                    transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
 
-            {/* 3. BARS LAYER */}
-            <img 
-              src={nexusIconBars} 
-              alt="Nexus Icon Bars" 
-              className="absolute w-full h-full object-contain pointer-events-none z-20 drop-shadow-[0_0_8px_rgba(0,255,204,0.25)]"
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
-            />
-
-          </div>
+                  {/* 3. BARS LAYER */}
+                  <img 
+                    src={nexusIconBars} 
+                    alt="Nexus Icon Bars" 
+                    className="absolute w-full h-full object-contain pointer-events-none z-20 drop-shadow-[0_0_8px_rgba(0,255,204,0.25)]"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                </>
+              )}
+            </div>
+          )}
         </motion.div>
 
         {/* Branding Logo, Tagline & Feature Strip */}

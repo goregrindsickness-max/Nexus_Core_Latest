@@ -21,12 +21,18 @@ import {
 } from '../lib/supabaseQueryCache';
 import { PROFILE_UNLOCK_COLUMNS, runProjectedQuery } from '../lib/queryProjections';
 import {
+  buildBlackoutDevProfile,
   getAuthUnavailableMessage,
   isAuthServiceUnavailableError,
+  isBlackoutDevBypassAvailable,
   isPinOrPasswordMatch,
   resolveUnlockProfileFromSupabaseOrFallback,
   withCriticalEgressHeader,
 } from './auth/unlockHelper';
+import {
+  getEgressCircuitBreakerSnapshot,
+  subscribeEgressCircuitBreaker,
+} from '../lib/egressCircuitBreaker';
 import { sanitizeProfilePayload, sanitizeProfileUpsertPayload, executeSanitizedProfileUpsert, isValidStorageOrImageUrl, sanitizeBandPayload, sanitizeCreativePayload, autoSyncCreativeProfile, autoSyncPromoterProfile } from '../supabase';
 const getSupabase = () => supabase;
 import {
@@ -119,6 +125,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
   });
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [lastUnlockError, setLastUnlockError] = useState<unknown>(null);
+  const [breakerSnapshot, setBreakerSnapshot] = useState(() =>
+    getEgressCircuitBreakerSnapshot()
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeEgressCircuitBreaker((next) => {
+      setBreakerSnapshot(next || getEgressCircuitBreakerSnapshot());
+    });
+    return unsubscribe;
+  }, []);
 
   // Active roles state
   const [activeUserRoles, setActiveUserRoles] = useState<string[]>(() => {
@@ -455,6 +472,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setLastUnlockError(null);
     setIsLoading(true);
     setStatusMessage('Authenticating operator credentials...');
 
@@ -847,8 +865,36 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       onLogin(normalizedProfile, userBand, userBand?.id);
     } catch (err: any) {
+      setLastUnlockError(err);
       setError(err.message || 'Authentication failed');
       setIsLoading(false);
+    }
+  };
+
+  const canUseBlackoutDevBypass = isBlackoutDevBypassAvailable({
+    lastError: lastUnlockError,
+    breakerSnapshot,
+  });
+
+  const handleEnterBlackoutDevMode = () => {
+    try {
+      const devProfile = buildBlackoutDevProfile({
+        emailInput: email,
+        currentUserProfile: userProfile,
+        lastError: lastUnlockError,
+        breakerSnapshot,
+      });
+      // Seed local session/profile only — leave Supabase Auth untouched so auth.uid() stays null
+      useSessionStore.getState().loginSession(devProfile);
+      const toastMsg =
+        'Offline Dev Mode (read/UI-only) active until Supabase egress resets. No live auth session.';
+      useNotificationStore.getState().showToast(toastMsg, 'info');
+      triggerNotification?.(toastMsg);
+      setError('');
+      setLastUnlockError(null);
+      onLogin(devProfile);
+    } catch (err: any) {
+      setError(err?.message || 'Offline dev mode bypass unavailable.');
     }
   };
 
@@ -3170,8 +3216,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
         error={error}
         isLoading={isLoading}
         onSubmit={handleUnlock}
-        onSelectSignUp={() => { setActiveTab('signup'); setError(''); }}
+        onSelectSignUp={() => { setActiveTab('signup'); setError(''); setLastUnlockError(null); }}
         onBackToSplash={onBackToSplash}
+        showBlackoutDevBypass={canUseBlackoutDevBypass}
+        onEnterBlackoutDevMode={handleEnterBlackoutDevMode}
       />
 
       <AnimatePresence>

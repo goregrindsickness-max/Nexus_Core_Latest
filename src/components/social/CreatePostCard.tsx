@@ -85,6 +85,7 @@ import {
   type ComposerThemeConfig,
   getComposerRoleTheme,
 } from './composer/composerThemes';
+import { ComposerAttachmentsBar } from './composer/ComposerAttachmentsBar';
 export {
   type ComposerRoleTheme,
   type ComposerThemeConfig,
@@ -3574,239 +3575,81 @@ export const CreatePostCard: React.FC<CreatePostCardProps> = ({
         )}
 
         {/* Active Attachments Bar */}
-        {hasAttachments && (
-          <div className={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${theme.inputBorder}`}>
-            <span className={`text-[9px] font-mono uppercase ${theme.accentText} font-bold mr-1`}>Attached:</span>
-
-            {attachedImageFiles.length > 0 && activePanel !== 'media' && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-mono text-emerald-200">
-                <ImageIcon className="w-3 h-3 text-emerald-400 shrink-0" />
-                <button
-                  type="button"
-                  onClick={() => setActivePanel('media')}
-                  className="hover:underline cursor-pointer"
-                >
-                  {attachedImageFiles.length === 1 ? '1 Photo' : `${attachedImageFiles.length} Photos`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (setSelectedMediaFiles) {
-                      setSelectedMediaFiles(selectedMediaFiles.filter((entry) => !(entry.type === 'image' && !isAudioMediaEntry(entry))));
-                    }
-                  }}
-                  className="hover:text-rose-400 ml-0.5 cursor-pointer"
-                  aria-label="Remove attached photos"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {attachedAudioFiles.length > 0 && activePanel !== 'song' && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-violet-500/15 border border-violet-500/40 text-[10px] font-mono text-violet-200">
-                <FileAudio className="w-3 h-3 text-violet-400 shrink-0" />
-                <button
-                  type="button"
-                  onClick={() => setActivePanel('song')}
-                  className="hover:underline cursor-pointer"
-                >
-                  {attachedAudioFiles.length === 1
-                    ? attachedAudioFiles[0].entry.file?.name || '1 Audio File'
-                    : `${attachedAudioFiles.length} Audio Files`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (setSelectedMediaFiles) {
-                      setSelectedMediaFiles(selectedMediaFiles.filter((entry) => !isAudioMediaEntry(entry)));
-                    }
-                  }}
-                  className="hover:text-rose-400 ml-0.5 cursor-pointer"
-                  aria-label="Remove attached audio files"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {newPostImageUrl && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                {hasBandcampLink ? (
-                  <>
-                    <Disc className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                    <span>{bandcampResolved?.title ? `Bandcamp: ${bandcampResolved.title}` : 'Bandcamp Track'}</span>
-                  </>
-                ) : (
-                  <>
-                    <ImageIcon className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                    <span>Photo Link</span>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewPostImageUrl('');
-                    setBandcampResolved(null);
-                  }}
-                  className="hover:text-rose-400 ml-0.5 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {youtubeUrl && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText} max-w-[240px]`}>
-                <Video className={`w-3 h-3 shrink-0 ${theme.attachedTagIcon}`} />
-                <span className="truncate">
-                  {selectedYoutubeMeta?.videoId && selectedYoutubeMeta.videoId === getYouTubeVideoId(youtubeUrl)
-                    ? `Video: ${selectedYoutubeMeta.title}`
-                    : 'Video Embed'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (setYoutubeUrl) setYoutubeUrl('');
-                    setSelectedYoutubeMeta(null);
-                    setPreviewAttachedVideo(false);
-                  }}
-                  className="hover:text-rose-400 ml-0.5 shrink-0"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-
-            {attachedSong && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <Music className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Song: {attachedSong.title || attachedSong.name}</span>
-                <button type="button" onClick={() => setAttachedSong && setAttachedSong(null)} className="hover:text-rose-400 ml-0.5"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-
-            {taggedBands.map((band, bIdx) => (
-              <span key={`tagged-band-${band}-${bIdx}`} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <Users className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>@{band}</span>
-                <button type="button" onClick={() => removeTaggedBand(band)} className="hover:text-rose-400 ml-0.5"><X className="w-3 h-3" /></button>
-              </span>
-            ))}
-
-            {pollQuestion && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <BarChart2 className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Poll: {pollQuestion.substring(0, 18)}...</span>
-                <button type="button" onClick={() => setPollQuestion && setPollQuestion('')} className="hover:text-rose-400 ml-0.5"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-
-            {merchDropName && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <ShoppingBag className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Merch: {merchDropName} (${merchDropPrice})</span>
-                <button type="button" onClick={() => setMerchDropName && setMerchDropName('')} className="hover:text-rose-400 ml-0.5"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-
-            {(tapeTitle || tapeAudioUrl) && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <Radio className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Tape: {tapeTitle || 'Live Tape'}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (setTapeTitle) setTapeTitle('');
-                    if (setTapeAudioUrl) setTapeAudioUrl('');
-                  }}
-                  className="hover:text-rose-400 ml-0.5"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {(eventTitle || eventData?.title) && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-950/80 border border-amber-500/50 text-[10px] font-mono text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.25)]">
-                <Ticket className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="font-bold">
-                  Event: {eventTitle || eventData?.title}
-                  {eventDate ? ` (${eventDate})` : ''}
-                  {eventTicketUrl ? ' 🎟️ Presale' : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => togglePanel('event')}
-                  className="text-amber-400 hover:text-amber-200 underline text-[9px] ml-1 cursor-pointer font-bold uppercase"
-                >
-                  EDIT
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearEventDetails}
-                  className="hover:text-rose-400 ml-1 cursor-pointer p-0.5"
-                  title="Remove event details"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {localClassifiedTitle && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-950/80 border border-amber-500/60 text-[10px] font-mono text-amber-200 shadow-[0_0_10px_rgba(245,158,11,0.25)]">
-                <Pin className="w-3.5 h-3.5 text-amber-400 rotate-45 shrink-0" />
-                <span className="font-bold">
-                  {localClassifiedType === 'gear' ? '🎸 Gear:' : '📋 Notice:'} {localClassifiedTitle}
-                  {localClassifiedType === 'gear' && Number(localClassifiedPrice) > 0 ? ` ($${localClassifiedPrice})` : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => togglePanel('classified')}
-                  className="text-amber-400 hover:text-amber-200 underline text-[9px] ml-1 cursor-pointer font-bold uppercase"
-                >
-                  EDIT
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLocalClassifiedTitle('');
-                    setLocalClassifiedPrice('150');
-                    setLocalClassifiedBrand('');
-                    setLocalClassifiedYear('');
-                    setLocalClassifiedLocation('');
-                    setLocalClassifiedDescription('');
-                  }}
-                  className="hover:text-rose-400 ml-1 cursor-pointer p-0.5"
-                  title="Remove bulletin notice"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {postScope !== 'public' && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <Globe className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Scope: {postScope.toUpperCase()}</span>
-                <button type="button" onClick={() => setPostScope('public')} className="hover:text-rose-400 ml-0.5">
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-
-            {hasAttachedPhoto && selectedAlbum && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${theme.attachedTagBg} text-[10px] font-mono ${theme.badgeText}`}>
-                <Folder className={`w-3 h-3 ${theme.attachedTagIcon}`} />
-                <span>Photo Pit: {selectedAlbum}</span>
-                <button type="button" onClick={() => setSelectedAlbum('')} className="hover:text-rose-400 ml-0.5 cursor-pointer">
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
-          </div>
-        )}
+        <ComposerAttachmentsBar
+          hasAttachments={hasAttachments}
+          theme={theme}
+          activePanel={activePanel}
+          attachedImageCount={attachedImageFiles.length}
+          onOpenMediaPanel={() => setActivePanel('media')}
+          onRemovePhotos={() => {
+            if (setSelectedMediaFiles) {
+              setSelectedMediaFiles(selectedMediaFiles.filter((entry) => !(entry.type === 'image' && !isAudioMediaEntry(entry))));
+            }
+          }}
+          attachedAudioCount={attachedAudioFiles.length}
+          firstAudioFileName={attachedAudioFiles[0]?.entry.file?.name || null}
+          onOpenSongPanel={() => setActivePanel('song')}
+          onRemoveAudioFiles={() => {
+            if (setSelectedMediaFiles) {
+              setSelectedMediaFiles(selectedMediaFiles.filter((entry) => !isAudioMediaEntry(entry)));
+            }
+          }}
+          newPostImageUrl={newPostImageUrl}
+          hasBandcampLink={hasBandcampLink}
+          bandcampTitle={bandcampResolved?.title || null}
+          onRemoveImageUrl={() => {
+            setNewPostImageUrl('');
+            setBandcampResolved(null);
+          }}
+          youtubeUrl={youtubeUrl}
+          youtubeVideoTitle={
+            selectedYoutubeMeta?.videoId && selectedYoutubeMeta.videoId === getYouTubeVideoId(youtubeUrl)
+              ? selectedYoutubeMeta.title
+              : null
+          }
+          onRemoveYoutube={() => {
+            if (setYoutubeUrl) setYoutubeUrl('');
+            setSelectedYoutubeMeta(null);
+            setPreviewAttachedVideo(false);
+          }}
+          attachedSongLabel={attachedSong ? attachedSong.title || attachedSong.name || null : null}
+          onRemoveSong={() => setAttachedSong && setAttachedSong(null)}
+          taggedBands={taggedBands}
+          onRemoveTaggedBand={removeTaggedBand}
+          pollQuestion={pollQuestion}
+          onRemovePoll={() => setPollQuestion && setPollQuestion('')}
+          merchDropName={merchDropName}
+          merchDropPrice={merchDropPrice}
+          onRemoveMerch={() => setMerchDropName && setMerchDropName('')}
+          tapeTitle={tapeTitle}
+          tapeAudioUrl={tapeAudioUrl}
+          onRemoveTape={() => {
+            if (setTapeTitle) setTapeTitle('');
+            if (setTapeAudioUrl) setTapeAudioUrl('');
+          }}
+          eventLabel={eventTitle || eventData?.title || null}
+          eventDate={eventDate}
+          eventTicketUrl={eventTicketUrl}
+          onEditEvent={() => togglePanel('event')}
+          onClearEvent={handleClearEventDetails}
+          localClassifiedTitle={localClassifiedTitle}
+          localClassifiedType={localClassifiedType}
+          localClassifiedPrice={localClassifiedPrice}
+          onEditClassified={() => togglePanel('classified')}
+          onClearClassified={() => {
+            setLocalClassifiedTitle('');
+            setLocalClassifiedPrice('150');
+            setLocalClassifiedBrand('');
+            setLocalClassifiedYear('');
+            setLocalClassifiedLocation('');
+            setLocalClassifiedDescription('');
+          }}
+          postScope={postScope}
+          onResetScope={() => setPostScope('public')}
+          hasAttachedPhoto={hasAttachedPhoto}
+          selectedAlbum={selectedAlbum}
+          onClearAlbum={() => setSelectedAlbum('')}
+        />
 
         {/* Integrated Post & Schedule Button Container (inline mode only; full-screen uses sticky footer below) */}
         {!isFullScreenModal && (

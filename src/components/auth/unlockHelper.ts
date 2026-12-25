@@ -1,9 +1,16 @@
 import {
+  EgressBreakerSnapshot,
+  getEgressCircuitBreakerSnapshot,
   isCircuitBreakerOrQuotaError,
   isSupabaseQuotaRestrictedError,
 } from '../../lib/egressCircuitBreaker';
 import { PROFILE_UNLOCK_COLUMNS, runProjectedQuery } from '../../lib/queryProjections';
 import { PROFILE_CARD_COLUMNS } from '../../lib/supabaseQueryCache';
+
+// TODO: remove post-egress reset
+export const ALLOW_BLACKOUT_DEV_BYPASS = true;
+export const BLACKOUT_DEV_OWNER_EMAIL = 'goregrindsickness@gmail.com';
+export const BLACKOUT_DEV_OWNER_ID = '5403162d-1947-43aa-b5f6-38a1bd2a1b80';
 
 export function withCriticalEgressHeader<T>(query: T): T {
   if (query && typeof (query as any).setHeader === 'function') {
@@ -45,6 +52,7 @@ export function isAuthServiceUnavailableError(err: unknown): boolean {
     lower.includes('load failed') ||
     lower.includes('timeout') ||
     lower.includes('offline') ||
+    lower.includes('temporarily unavailable') ||
     lower.includes('service unavailable') ||
     lower.includes('too many requests') ||
     lower.includes('egress') ||
@@ -237,4 +245,100 @@ export async function resolveUnlockProfileFromSupabaseOrFallback(params: {
   }
 
   return { mode: 'remote', data, establishedSession: null };
+}
+
+export interface BlackoutDevBypassParams {
+  allowBypass?: boolean;
+  lastError?: unknown;
+  breakerSnapshot?: EgressBreakerSnapshot;
+  isOnline?: boolean;
+}
+
+export function isBlackoutDevBypassAvailable(params: BlackoutDevBypassParams = {}): boolean {
+  const allowBypass = params.allowBypass ?? ALLOW_BLACKOUT_DEV_BYPASS;
+  if (!allowBypass) return false;
+
+  const isOnline =
+    params.isOnline ??
+    (typeof navigator === 'undefined' ? true : navigator.onLine !== false);
+  if (!isOnline) return true;
+
+  const snap = params.breakerSnapshot ?? getEgressCircuitBreakerSnapshot();
+  if (snap?.isTripped || snap?.trippedReason === 'quota') {
+    return true;
+  }
+
+  if (params.lastError && isAuthServiceUnavailableError(params.lastError)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function buildBlackoutDevProfile(
+  params: BlackoutDevBypassParams & {
+    emailInput?: string;
+    currentUserProfile?: any;
+  } = {}
+): any {
+  if (!isBlackoutDevBypassAvailable(params)) {
+    throw new Error('Offline dev mode bypass is only available during an egress blackout or offline state.');
+  }
+
+  const typedEmail = String(params.emailInput || '').trim().toLowerCase();
+  const targetEmail = typedEmail || BLACKOUT_DEV_OWNER_EMAIL;
+  const cachedMatch = findCachedUnlockProfile(
+    targetEmail,
+    '',
+    params.currentUserProfile,
+    false
+  );
+
+  if (cachedMatch) {
+    const { password: _pw, pin: _pin, ...safeCached } = cachedMatch;
+    return {
+      ...safeCached,
+      email: safeCached.email || targetEmail,
+      offline_dev_mode: true,
+      offline_read_only: true,
+    };
+  }
+
+  if (targetEmail === BLACKOUT_DEV_OWNER_EMAIL) {
+    return {
+      id: BLACKOUT_DEV_OWNER_ID,
+      email: BLACKOUT_DEV_OWNER_EMAIL,
+      full_name: 'Miguel Goregrinder Medina',
+      name: 'Miguel Goregrinder Medina',
+      console_handle: 'bdmCEO',
+      username: 'bdmCEO',
+      account_type: 'industry_pro',
+      active_workspace: 'industry_pro',
+      allowed_workspaces: ['industry_pro', 'band', 'promoter', 'label', 'creative'],
+      role: 'owner',
+      is_admin: true,
+      offline_dev_mode: true,
+      offline_read_only: true,
+    };
+  }
+
+  const handleSlug = targetEmail
+    .split('@')[0]
+    .replace(/[^a-z0-9_-]/gi, '')
+    .slice(0, 24) || 'operator';
+
+  return {
+    id: `offline-dev-${handleSlug}`,
+    email: targetEmail,
+    full_name: handleSlug,
+    name: handleSlug,
+    console_handle: handleSlug,
+    username: handleSlug,
+    account_type: 'industry_pro',
+    active_workspace: 'industry_pro',
+    allowed_workspaces: ['industry_pro'],
+    role: 'user',
+    offline_dev_mode: true,
+    offline_read_only: true,
+  };
 }

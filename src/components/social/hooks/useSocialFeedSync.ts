@@ -151,9 +151,8 @@ export function useSocialFeedSync({
       scheduleChatsLoad();
     };
 
-    const handleChatReadSync = (e: any) => {
+    const handleChatReadSync = (readChatId?: string | null) => {
       if (!active) return;
-      const readChatId = e.detail?.chatId;
       if (readChatId && setChats) {
         const lower = String(readChatId).toLowerCase().trim();
         setChats(prev => prev.map(c => {
@@ -176,8 +175,10 @@ export function useSocialFeedSync({
       if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
         handleCustomSync();
       }
+      if (state.lastReadEvent && state.lastReadEvent !== prev.lastReadEvent) {
+        handleChatReadSync(state.lastReadEvent.chatId);
+      }
     });
-    window.addEventListener('nexus_chat_read', handleChatReadSync);
     window.addEventListener('nexus_all_read', handleAllReadSync);
 
     const unsubNotifs = currentUserId
@@ -223,7 +224,6 @@ export function useSocialFeedSync({
       if (unsubChats) unsubChats();
       if (unsubNotifs) unsubNotifs();
       unsubChatsStore();
-      window.removeEventListener('nexus_chat_read', handleChatReadSync);
       window.removeEventListener('nexus_all_read', handleAllReadSync);
     };
   }, [userProfile?.id, userProfile?.email, setChats, setNotifications, loadChatsFromSupabase, refetchChats, triggerNotification]);

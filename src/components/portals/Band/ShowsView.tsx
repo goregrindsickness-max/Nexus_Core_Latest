@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { ShowsFilterHeader } from '../../shows/ShowsFilterHeader';
+import { ShowsEmptyState } from '../../shows/ShowsEmptyState';
 import { 
   Calendar as CalendarIcon, 
   MapPin, 
@@ -3540,127 +3542,23 @@ export default function ShowsView({
       )}
 
       {/* FILTER SEARCH MODULE AND LISTING DETAILS */}
-      <div className="bg-[#13161d] border border-zinc-800 rounded-xl p-4 space-y-3" id="filters-and-lists">
-        <div className="flex flex-col gap-3">
-          {/* Expanded Search Bar */}
-          <div className="relative w-full">
-            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
-            <input 
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="w-full bg-[#1c202a] border border-[#2e3444] text-white rounded p-1.5 pl-8 text-xs font-mono focus:outline-none focus:border-[#00ffcc]"
-              placeholder="Search venues or cities..."
-            />
-            {searchQuery && (
-              <button 
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-2.5 h-3 w-3 text-zinc-500 hover:text-white"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Expanded Filter Selector directly under the search bar */}
-          <div className="flex flex-col md:flex-row gap-2 w-full min-w-0 justify-between items-stretch">
-            {/* Horizontally scrollable filter pill bar so Discover never clips on mobile */}
-            <div className="w-full md:flex-1 min-w-0 overflow-x-auto scrollbar-none bg-[#1c1f26] border border-zinc-800 rounded-lg p-0.5">
-              <div className="flex flex-nowrap gap-0.5 min-w-max sm:min-w-0 sm:w-full text-[9px] font-mono font-bold uppercase tracking-wider">
-                <button
-                  type="button"
-                  onClick={() => { setPipelineStage('all'); setFilterTab('upcoming'); }}
-                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                    pipelineStage === 'all' && filterTab === 'upcoming' ? 'bg-emerald-400 text-black font-extrabold' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  Upcoming
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPipelineStage('all'); setFilterTab('past'); }}
-                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                    pipelineStage === 'all' && filterTab === 'past' ? 'bg-emerald-400 text-black font-extrabold' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  Past / Archives
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPipelineStage('all'); setFilterTab('embargoed'); }}
-                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center flex items-center justify-center gap-1 ${
-                    pipelineStage === 'all' && filterTab === 'embargoed' 
-                      ? 'bg-rose-500 text-black font-extrabold shadow-sm' 
-                      : embargoedCount > 0 
-                      ? 'text-rose-400 hover:text-rose-300' 
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                  title="View confidential & embargoed tour stops"
-                >
-                  <Lock className="w-2.5 h-2.5 shrink-0" />
-                  <span>Embargoed</span>
-                  {embargoedCount > 0 && (
-                    <span className={`text-[8px] px-1 py-0.2 rounded font-black ${pipelineStage === 'all' && filterTab === 'embargoed' ? 'bg-black text-rose-400' : 'bg-rose-950 text-rose-300 border border-rose-800/60'}`}>
-                      {embargoedCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPipelineStage('all'); setFilterTab('all'); }}
-                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                    pipelineStage === 'all' && filterTab === 'all' ? 'bg-emerald-400 text-black font-extrabold' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  All Stops
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPipelineStage('all'); setFilterTab('discovery'); }}
-                  className={`flex-1 whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                    filterTab === 'discovery' ? 'bg-[#A855F7] text-white font-extrabold' : 'text-purple-300 hover:text-white'
-                  }`}
-                >
-                  Discover
-                </button>
-              </div>
-            </div>
-
-            {/* Sort options/refresh controls stretched evenly */}
-            <div className="flex gap-2 items-stretch flex-grow md:flex-grow-0">
-              <div className="flex bg-[#1c1f26] border border-zinc-800 rounded p-0.5 gap-0.5 text-[9px] font-mono font-bold uppercase tracking-wider flex-grow justify-between md:justify-start">
-                <button
-                  onClick={() => setSortBy('date')}
-                  className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                    sortBy === 'date' ? 'bg-zinc-700 text-white' : 'text-zinc-450 hover:text-white'
-                  }`}
-                >
-                  By Date
-                </button>
-                <button
-                  onClick={() => setSortBy('revenue')}
-                  className={`flex-grow px-3 py-1.5 rounded transition-colors cursor-pointer text-center ${
-                    sortBy === 'revenue' ? 'bg-zinc-700 text-white' : 'text-zinc-450 hover:text-white'
-                  }`}
-                >
-                  By Rev
-                </button>
-              </div>
-              
-              <button 
-                onClick={() => {
-                  triggerNotification('Schedule reloaded from cloud db.');
-                  addLog('Manual schedule refresh completed.');
-                }}
-                className="px-3 py-1.5 rounded bg-zinc-850 hover:bg-zinc-700 text-zinc-400 border border-zinc-850 hover:text-white cursor-pointer flex items-center justify-center"
-                title="Refresh stop feeds"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <ShowsFilterHeader
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        filterTab={filterTab}
+        pipelineStage={pipelineStage}
+        onSelectFilterTab={(tab) => {
+          setPipelineStage('all');
+          setFilterTab(tab);
+        }}
+        embargoedCount={embargoedCount}
+        sortBy={sortBy}
+        onSortChange={setSortBy}
+        onRefresh={() => {
+          triggerNotification('Schedule reloaded from cloud db.');
+          addLog('Manual schedule refresh completed.');
+        }}
+      />
 
       {/* SHOW CARDS LIST OR EXTREME METAL DISCOVERY FEED */}
       {filterTab === 'discovery' ? (
@@ -3679,29 +3577,9 @@ export default function ShowsView({
       ) : (
       <div className="grid grid-cols-1 gap-4 pb-6 animate-fadeIn" id="shows-listing-flow">
         {personalShows.length === 0 ? (
-          <div 
-            className="p-5 text-left border border-dashed border-zinc-800 bg-[#0e1014] rounded-xl font-mono text-zinc-300 space-y-3 shadow-lg md:col-span-2"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-black text-emerald-400 uppercase tracking-wider">
-                No Shows Scheduled Yet
-              </p>
-              {selectedDate && (
-                <span className="text-[10px] font-mono text-zinc-500">
-                  Selected: {selectedDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-zinc-400 leading-relaxed font-sans">
-              No shows scheduled for this date. Add your first tour stop or one-off gig above—or import dates from a flyer—to populate your calendar, map routing, and day-sheets.
-            </p>
-          </div>
+          <ShowsEmptyState mode="no_shows" selectedDate={selectedDate} />
         ) : filteredShows.length === 0 ? (
-          <div 
-            className="py-3 text-center text-xs text-zinc-500 bg-[#0e1014] border border-dashed border-zinc-850 rounded-2xl md:col-span-2"
-          >
-            No matching shows found. Refine your search query.
-          </div>
+          <ShowsEmptyState mode="no_matches" />
         ) : (
           filteredShows.map((stop, stopIdx) => {
             const isClosed = stop.status === 'Closed';
