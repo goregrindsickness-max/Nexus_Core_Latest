@@ -40,6 +40,7 @@ import {
   classifyEventType
 } from '../../../services/archiveShowsService';
 import { isMiguelNameOrProfile } from '../utils/profileUtils';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 
 export interface PromoterArchivesModalProps {
   isOpen: boolean;
@@ -73,6 +74,7 @@ export const PromoterArchivesModal: React.FC<PromoterArchivesModalProps> = ({
   // Database archive shows state
   const [archiveShows, setArchiveShows] = useState<ArchiveShowItem[]>(CANONICAL_DOMINATION_FEST_ARCHIVES);
   const [isLoadingArchives, setIsLoadingArchives] = useState<boolean>(false);
+  const [pendingDeleteArchive, setPendingDeleteArchive] = useState<{ id: string; title: string } | null>(null);
 
   // Editing state
   const [editingItem, setEditingItem] = useState<ArchiveShowItem | null>(null);
@@ -355,9 +357,15 @@ export const PromoterArchivesModal: React.FC<PromoterArchivesModalProps> = ({
     setEditingItem(null);
   };
 
-  // Delete show from archive
-  const handleDeleteArchive = async (id: string, title: string) => {
-    if (!confirm(`Are you sure you want to remove "${title}" from your historic archives?`)) return;
+  // Delete show from archive (opens Obsidian ConfirmDialog)
+  const handleDeleteArchive = (id: string, title: string) => {
+    setPendingDeleteArchive({ id, title });
+  };
+
+  const confirmDeleteArchive = async () => {
+    if (!pendingDeleteArchive) return;
+    const { id } = pendingDeleteArchive;
+    setPendingDeleteArchive(null);
 
     setArchiveShows(prev => prev.filter(item => item.id !== id));
     deleteArchiveShowFromDatabase(id, promoterUserId).catch(() => {});
@@ -782,7 +790,7 @@ export const PromoterArchivesModal: React.FC<PromoterArchivesModalProps> = ({
                             className="w-14 h-16 sm:w-16 sm:h-20 rounded-xl overflow-hidden border border-amber-500/50 relative group/thumb cursor-pointer hover:border-amber-400 transition-all shadow-md bg-zinc-950 shrink-0"
                             title="Click to view full flyer"
                           >
-                            <img src={item.flyerUrl} alt={item.title} className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-200" />
+                            <img src={item.flyerUrl} alt={item.title} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-200" />
                             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
                               <Eye className="w-4 h-4 text-white drop-shadow" />
                             </div>
@@ -909,7 +917,7 @@ export const PromoterArchivesModal: React.FC<PromoterArchivesModalProps> = ({
                                 onClick={() => setViewingFlyer({ url: item.flyerUrl!, title: item.title })}
                                 className="w-full h-56 rounded-xl overflow-hidden border border-amber-500/40 shadow-lg relative group/flyer cursor-pointer bg-zinc-900"
                               >
-                                <img src={item.flyerUrl} alt={item.title} className="w-full h-full object-cover group-hover/flyer:scale-105 transition-transform duration-300" />
+                                <img src={item.flyerUrl} alt={item.title} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover/flyer:scale-105 transition-transform duration-300" />
                                 <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/flyer:opacity-100 flex items-center justify-center transition-opacity gap-1.5 text-white font-mono text-xs font-bold">
                                   <Eye className="w-4 h-4" /> View Full Flyer
                                 </div>
@@ -1358,6 +1366,15 @@ export const PromoterArchivesModal: React.FC<PromoterArchivesModalProps> = ({
           )}
         </AnimatePresence>
       </motion.div>
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteArchive)}
+        title="Remove Historic Archive"
+        description={pendingDeleteArchive ? `Are you sure you want to remove "${pendingDeleteArchive.title}" from your historic archives?` : ''}
+        confirmLabel="Remove"
+        tone="danger"
+        onConfirm={confirmDeleteArchive}
+        onCancel={() => setPendingDeleteArchive(null)}
+      />
     </div>
   );
 };

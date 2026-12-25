@@ -487,6 +487,8 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                             src={flyerUrl}
                             alt=""
                             aria-hidden="true"
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover object-center opacity-[0.22] group-hover:opacity-[0.27] transition-opacity duration-300"
                             referrerPolicy="no-referrer"
                           />
@@ -495,7 +497,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                       )}
                       <div className="w-14 h-[68px] sm:w-[60px] sm:h-[72px] rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 overflow-hidden relative z-10 shadow-inner">
                         {flyerUrl ? (
-                          <img src={flyerUrl} alt={gig.headliner} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                          <img src={flyerUrl} alt={gig.headliner} loading="lazy" decoding="async" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                         ) : (
                           <div className="flex flex-col items-center justify-center text-amber-400">
                             <Building2 className="w-5 h-5 text-amber-400" />

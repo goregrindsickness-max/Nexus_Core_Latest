@@ -13,6 +13,12 @@ import {
 } from 'lucide-react';
 import { Flight } from '../../../types';
 import { getSupabase, generateUUID } from '../../../supabase';
+import {
+  FLIGHT_LIST_COLUMNS,
+  FLIGHT_LIST_CORE_COLUMNS,
+  runProjectedQuery,
+} from '../../../lib/queryProjections';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { fetchLiveFlightData } from '../../../flightService';
 import { enqueuePendingMutation } from '../../../hooks/useOfflineSync';
 import { itinerariesStore } from '../../../utils/indexedDB';
@@ -464,22 +470,28 @@ export default function FlightTrackerModal({
 
   const handleRefreshFlightsFromDb = async () => {
     const supabase = getSupabase();
-    if (!supabase || isOffline || !navigator.onLine) {
+    if (!supabase || isOffline || !navigator.onLine || isEgressCircuitBreakerActive()) {
       triggerNotification('Offline mode active — displaying cached flight manifest.');
       return;
     }
 
     setIsRefreshingDb(true);
     try {
-      let query = supabase
-        .from('flights')
-        .select('*')
-        .order('departure_time', { ascending: false })
-        .limit(40);
-      if (resolvedBandId) {
-        query = query.eq('band_id', resolvedBandId);
-      }
-      const { data, error } = await query;
+      const { data, error } = await runProjectedQuery(
+        (cols) => {
+          let q = supabase
+            .from('flights')
+            .select(cols)
+            .order('departure_time', { ascending: false })
+            .limit(40);
+          if (resolvedBandId) {
+            q = q.eq('band_id', resolvedBandId);
+          }
+          return q;
+        },
+        FLIGHT_LIST_COLUMNS,
+        FLIGHT_LIST_CORE_COLUMNS
+      );
       if (!error && Array.isArray(data)) {
         const mapped: Flight[] = data.map((f: any) => ({
           id: f.id,

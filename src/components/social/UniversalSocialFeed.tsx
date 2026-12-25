@@ -24,6 +24,7 @@ import {
 } from '../../lib/supabaseQueryCache';
 import { useShowsStore } from '../../store/useShowsStore';
 import { useNotificationStore } from '../../store/useNotificationStore';
+import { useModalStore } from '../../store/useModalStore';
 import { generateDeterministicUUID } from './follows/followService';
 import { fanTheme, royalBlueTheme, getSocialTheme } from './utils/themeUtils';
 import { useSocialPortalRole } from './hooks/useSocialPortalRole';
@@ -101,7 +102,13 @@ import { MapPin, Calendar, Clock, ArrowRight, ArrowLeft, Share2, Flame, Zap, Che
    Music, Activity, Disc, Play, Pause, Square, SkipBack, SkipForward, Link as LinkIcon, Network, Pin as PinIcon, Image as ImageIcon, Upload, Compass, MoreVertical, LayoutGrid, ArrowUpRight, Menu, LogOut, ChevronRight, ChevronDown, ChevronUp, Filter, ShoppingBag, PauseCircle, FastForward, Rewind, Maximize2, Star, Globe, Fingerprint, Box, Hash, Mic, Settings2, SlidersHorizontal, Info, Phone, FileText, BellOff, Users as UsersGroup, Archive, Download, EyeOff, ShieldAlert, UserMinus, Sparkles, PlaySquare, Radio, Video, Camera, Smile, ThumbsUp, CornerUpLeft , Palette, DollarSign, MinusCircle, Slash, Eye, Shirt} from 'lucide-react';
 import { BAND_PORTAL_BILLING } from '../../config/billingMatrix';
 import { PLATFORM_TRANSACTION_FEES } from '../../constants/fees';
-import { profileStore, socialFeedStore } from '../../utils/indexedDB';
+import { profileStore, showsStore, socialFeedStore } from '../../utils/indexedDB';
+import {
+  getEgressCircuitBreakerSnapshot,
+  isCircuitBreakerOrQuotaError,
+  isEgressCircuitBreakerActive,
+  isSupabaseQuotaRestrictedError,
+} from '../../lib/egressCircuitBreaker';
 import { supabase } from '../../lib/supabaseClient';
 import { getSupabase, ensureValidSupabaseAuthSession, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows } from '../../supabase';
 import {
@@ -186,6 +193,7 @@ import {
 
 // Re-export constants/utilities and types for backward compatibility
 export { isAudioUrl, GENRE_REACTION_MATRICES, roleTheme, type FeedItem };
+import { DEFAULT_USER_ENDORSEMENTS } from './feed/universalFeedConstants';
 
 export function UniversalSocialFeed({
  
@@ -1107,9 +1115,10 @@ export function UniversalSocialFeed({
         } catch {
           hasAuthSession = false;
         }
-        const eventsData = hasAuthSession
-          ? await fetchCachedNexusEvents(supabaseClient, 60)
-          : [];
+        const eventsData =
+          hasAuthSession && !isEgressCircuitBreakerActive()
+            ? await fetchCachedNexusEvents(supabaseClient, 60)
+            : [];
         const eventsError = null;
         
         let compiledGigs: any[] = [];
@@ -1159,18 +1168,54 @@ export function UniversalSocialFeed({
         try {
           const allRawShows: any[] = [];
 
-          // 1. Fetch from Supabase shows table via shared 60s cached query (all eligible community + promoter shows)
-          const showsData = await fetchCachedShowsList(supabaseClient, { limit: 500, ascending: true });
-          const showsLoadErr = getLastShowsLoadError();
-          if (showsLoadErr) {
-            console.error('[UniversalSocialFeed] Shows table query error:', showsLoadErr);
-            setShowsLoadError(showsLoadErr);
+          // 1. Fetch from Supabase shows table via shared 60s cached query (skip when circuit breaker is paused)
+          let showsData: any[] = [];
+          if (isEgressCircuitBreakerActive()) {
+            const snap = getEgressCircuitBreakerSnapshot();
+            setShowsLoadError(snap.trippedReason === 'quota' ? snap.bannerMessage : null);
           } else {
-            setShowsLoadError(null);
+            showsData = await fetchCachedShowsList(supabaseClient, { limit: 500, ascending: true });
+            const showsLoadErr = getLastShowsLoadError();
+            if (showsLoadErr) {
+              if (isCircuitBreakerOrQuotaError(showsLoadErr)) {
+                console.warn('[UniversalSocialFeed] Shows sync paused:', showsLoadErr);
+                const snap = getEgressCircuitBreakerSnapshot();
+                setShowsLoadError(
+                  isSupabaseQuotaRestrictedError(showsLoadErr) || snap.trippedReason === 'quota'
+                    ? snap.bannerMessage
+                    : null
+                );
+              } else {
+                console.error('[UniversalSocialFeed] Shows table query error:', showsLoadErr);
+                setShowsLoadError(showsLoadErr);
+              }
+            } else {
+              setShowsLoadError(null);
+            }
           }
 
           if (showsData && Array.isArray(showsData) && showsData.length > 0) {
             allRawShows.push(...showsData);
+          } else {
+            // Fall back to locally cached shows (extendedMap + IndexedDB showsStore) when Supabase is unavailable or paused
+            try {
+              const extValues = Object.values(extendedMap).filter(
+                (item: any) => item && typeof item === 'object'
+              );
+              if (extValues.length > 0) {
+                allRawShows.push(...extValues);
+              }
+            } catch (_) {}
+
+            try {
+              await showsStore.iterate((val: any) => {
+                if (Array.isArray(val)) {
+                  allRawShows.push(...val);
+                } else if (val && typeof val === 'object') {
+                  allRawShows.push(val);
+                }
+              });
+            } catch (_) {}
           }
 
           // Always merge in-memory / prop shows (e.g. freshly confirmed Promoter Workspace shows) alongside Supabase rows
@@ -1180,12 +1225,14 @@ export function UniversalSocialFeed({
           }
 
           // Reconcile any locally-created community shows (e.g. stranded on APK) up to Supabase
-          try {
-            const reconcileRes = await reconcilePendingCommunityShows(showsData || [], deletedShowIds);
-            if (reconcileRes.syncedShows.length > 0) {
-              allRawShows.push(...reconcileRes.syncedShows);
-            }
-          } catch (_) {}
+          if (!isEgressCircuitBreakerActive()) {
+            try {
+              const reconcileRes = await reconcilePendingCommunityShows(showsData || [], deletedShowIds);
+              if (reconcileRes.syncedShows.length > 0) {
+                allRawShows.push(...reconcileRes.syncedShows);
+              }
+            } catch (_) {}
+          }
 
           if (allRawShows.length > 0) {
             // Deduplicate raw shows by id or headliner + date, merging flyer_url if present on duplicate
@@ -4018,11 +4065,9 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
     }, 2200);
   };
 
-  const [userEndorsements, setUserEndorsements] = useState<Record<string, Record<string, number>>>({
-    'cryptopsy': { 'Heaviness': 300, 'Atmosphere': 95, 'Energy': 290, 'Rawness': 250 },
-    'devourment': { 'Heaviness': 295, 'Atmosphere': 120, 'Energy': 275, 'Rawness': 240 },
-    'dying fetus': { 'Heaviness': 298, 'Atmosphere': 110, 'Energy': 280, 'Rawness': 210 }
-  });
+  const [userEndorsements, setUserEndorsements] = useState<Record<string, Record<string, number>>>(
+    DEFAULT_USER_ENDORSEMENTS
+  );
 
 const getProfileForUser = (userParam: any) => {
   if (!userParam) return null;
@@ -5449,21 +5494,6 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
   });
 
   useEffect(() => {
-    const handleOpenPublicProfile = (e: CustomEvent) => {
-      // Prevent double triggers if multiple feed instances exist
-      if ((window as any).__isOpeningProfileModal) return;
-      (window as any).__isOpeningProfileModal = true;
-      setTimeout(() => {
-        (window as any).__isOpeningProfileModal = false;
-      }, 300);
-
-      e.stopImmediatePropagation?.();
-      const profileData = e.detail?.profile || e.detail;
-      if (profileData) {
-        setSelectedUserProfile(getProfileForUserRef.current(profileData));
-      }
-    };
-
     const handleUrlProfileRouting = () => {
       try {
         const searchParams = new URLSearchParams(window.location.search);
@@ -5506,14 +5536,33 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
 
     handleUrlProfileRouting();
     window.addEventListener('popstate', handleUrlProfileRouting);
-    window.addEventListener('openPublicProfile', handleOpenPublicProfile as any);
     window.addEventListener('open-event-companion', handleOpenEventCompanion as any);
     return () => {
       window.removeEventListener('popstate', handleUrlProfileRouting);
-      window.removeEventListener('openPublicProfile', handleOpenPublicProfile as any);
       window.removeEventListener('open-event-companion', handleOpenEventCompanion as any);
     };
   }, [userProfile?.id, userProfile?.band_id]);
+
+  const publicProfileRequest = useModalStore((s) => s.publicProfileRequest);
+  const lastHandledPublicProfileSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!publicProfileRequest) return;
+    if (publicProfileRequest.seq === lastHandledPublicProfileSeqRef.current) return;
+    lastHandledPublicProfileSeqRef.current = publicProfileRequest.seq;
+
+    // Prevent double triggers if multiple feed instances exist
+    if ((window as any).__isOpeningProfileModal) return;
+    (window as any).__isOpeningProfileModal = true;
+    setTimeout(() => {
+      (window as any).__isOpeningProfileModal = false;
+    }, 300);
+
+    const profileData = publicProfileRequest.payload?.profile || publicProfileRequest.payload;
+    if (profileData) {
+      setSelectedUserProfile(getProfileForUserRef.current(profileData));
+    }
+    useModalStore.getState().consumePublicProfileRequest();
+  }, [publicProfileRequest]);
 
   const findCurrentStoryIndex = useCallback((target: any) => {
     if (!target || !Array.isArray(stories) || stories.length === 0) return -1;

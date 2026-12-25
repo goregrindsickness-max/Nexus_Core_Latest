@@ -1,4 +1,5 @@
 import { getSupabase } from './clientService';
+import { useSessionStore } from '../store/useSessionStore';
 
 export type SonicMetricId = 'show_attendance' | 'crate_digger' | 'physical_collector' | 'signal_contributor';
 
@@ -79,8 +80,14 @@ export function resetSonicFootprint(): SonicFootprintData {
       };
       localStorage.setItem('nexus_core_user_profile', JSON.stringify(profileObj));
 
-      // Dispatch global sync events
-      window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: profileObj }));
+      useSessionStore.getState().patchUserProfile({
+        pit_frequency: 0,
+        show_attendance: 0,
+        underground_loyalty: 0,
+        crate_digger: 0,
+        physical_collector: 0,
+        signal_contributor: 0,
+      } as any);
       window.dispatchEvent(
         new CustomEvent('nexus_sonic_xp_awarded', {
           detail: {
@@ -236,8 +243,14 @@ export function awardSonicPoints(
     };
     localStorage.setItem('nexus_core_user_profile', JSON.stringify(profileObj));
 
-    // 2. Dispatch global events
-    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: profileObj }));
+    useSessionStore.getState().patchUserProfile({
+      pit_frequency: updatedData.show_attendance,
+      show_attendance: updatedData.show_attendance,
+      underground_loyalty: updatedData.crate_digger,
+      crate_digger: updatedData.crate_digger,
+      physical_collector: updatedData.physical_collector,
+      signal_contributor: updatedData.signal_contributor,
+    } as any);
     window.dispatchEvent(
       new CustomEvent('nexus_sonic_xp_awarded', {
         detail: {

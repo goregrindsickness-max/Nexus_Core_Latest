@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { getSupabase } from '../supabase';
+import { useChatStore } from '../store/useChatStore';
 
 export type NexusChatRealtimeCallback = (payload: any) => void;
 
@@ -222,7 +223,7 @@ function ensureLifecycleListeners() {
       clearReconnectTimer(entry);
       scheduleReconnect(entry, true);
     }
-    window.dispatchEvent(new CustomEvent('nexus_chats_updated', { detail: { source: 'reconnect' } }));
+    useChatStore.getState().notifyChatsUpdated('reconnect');
   };
 
   const handleVisibilityChange = () => {

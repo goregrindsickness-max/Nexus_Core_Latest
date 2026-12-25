@@ -7,6 +7,9 @@ import {
 } from 'lucide-react';
 import { OPEN_AVATAR_POPUP_EVENT, OpenAvatarPopupItem, OpenAvatarPopupPayload } from '../../utils/avatarPopupEvents';
 import { getSupabase } from '../../supabase';
+import { selectProfilesSafe } from '../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../lib/egressCircuitBreaker';
+import { useSessionStore } from '../../store/useSessionStore';
 import { usePinchZoom } from '../../hooks/usePinchZoom';
 import { resolveCommentAvatar, DEFAULT_PERSONAL_AVATAR, MIGUEL_DEFAULT_AVATAR } from '../../utils/bandProfileUtils';
 import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
@@ -197,6 +200,12 @@ export const AvatarPopupOverlay: React.FC = () => {
   useEffect(() => {
     const fetchCurrentUser = async () => {
       try {
+        const sessionProfile = useSessionStore.getState().userProfile;
+        if (sessionProfile?.id) {
+          setCurrentUser(sessionProfile);
+          return;
+        }
+
         const stored = localStorage.getItem('nexus_core_user_profile');
         if (stored) {
           setCurrentUser(JSON.parse(stored));
@@ -204,14 +213,16 @@ export const AvatarPopupOverlay: React.FC = () => {
         }
 
         const supabase = getSupabase();
-        if (supabase) {
+        if (supabase && !isEgressCircuitBreakerActive()) {
           const { data: { user } } = await supabase.auth.getUser();
           if (user) {
-            const { data: profile } = await supabase
-              .from('profiles')
-              .select('*')
-              .eq('id', user.id)
-              .single();
+            const { data: profile } = await selectProfilesSafe((cols) =>
+              supabase
+                .from('profiles')
+                .select(cols)
+                .eq('id', user.id)
+                .maybeSingle()
+            );
             if (profile) {
               setCurrentUser(profile);
             }

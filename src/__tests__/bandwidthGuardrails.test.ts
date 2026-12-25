@@ -13,10 +13,13 @@ import {
   EGRESS_BREAKER_STORAGE_KEY,
   MAX_REST_REQUESTS_PER_WINDOW,
   MAX_SESSION_REST_BYTES,
+  QUOTA_RESTRICTED_COOLDOWN_MS,
   createEgressMonitoredFetch,
   dismissEgressCircuitBreakerBanner,
   getEgressCircuitBreakerSnapshot,
+  isCircuitBreakerOrQuotaError,
   isEgressCircuitBreakerActive,
+  isSupabaseQuotaRestrictedError,
   resetEgressCircuitBreaker,
 } from '../lib/egressCircuitBreaker';
 
@@ -307,6 +310,44 @@ describe('Client-Side Bandwidth Guardrails', () => {
       expect(snap.sessionRequests).toBe(2);
       expect(snap.bytesInWindow).toBe(200);
     });
+
+    it('immediately trips a quota cooldown on exceed_cached_egress_quota and blocks subsequent retries', async () => {
+      const quotaPayload = JSON.stringify({
+        message:
+          'Service for this project is restricted due to the following violations: exceed_cached_egress_quota. The project owner must upgrade their plan or remove spend caps to restore service.',
+      });
+      const baseFetch = vi.fn(async () =>
+        new Response(quotaPayload, {
+          status: 402,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      ) as unknown as typeof fetch;
+
+      const monitoredFetch = createEgressMonitoredFetch(baseFetch);
+
+      // Attempt 1 hits Supabase and detects exceed_cached_egress_quota synchronously
+      const firstRes = await monitoredFetch('https://example.supabase.co/rest/v1/shows?select=id');
+      expect(firstRes.status).toBe(402);
+      expect(isEgressCircuitBreakerActive()).toBe(true);
+
+      const snap = getEgressCircuitBreakerSnapshot();
+      expect(snap.trippedReason).toBe('quota');
+      expect(snap.bannerMessage).toMatch(/Supabase egress quota exceeded/i);
+      expect(isSupabaseQuotaRestrictedError(quotaPayload)).toBe(true);
+      expect(isCircuitBreakerOrQuotaError(quotaPayload)).toBe(true);
+
+      // Attempt 2 is immediately short-circuited without calling baseFetch again
+      const retryRes = await monitoredFetch('https://example.supabase.co/rest/v1/shows?select=id');
+      expect(retryRes.status).toBe(429);
+      expect((baseFetch as any).mock.calls.length).toBe(1);
+      const retryBody = await retryRes.json();
+      expect(retryBody.code).toBe('EGRESS_QUOTA_RESTRICTED');
+      expect(isCircuitBreakerOrQuotaError(retryBody)).toBe(true);
+
+      // Cooldown clears after QUOTA_RESTRICTED_COOLDOWN_MS
+      vi.advanceTimersByTime(QUOTA_RESTRICTED_COOLDOWN_MS + 100);
+      expect(isEgressCircuitBreakerActive()).toBe(false);
+    });
   });
 
   describe('3. Shows Query Schema Resilience & Admin-Only Banner Gating', () => {
@@ -358,6 +399,64 @@ describe('Client-Side Bandwidth Guardrails', () => {
       expect(isClientAdmin({ id: 'band-1', email: 'band@example.com', account_type: 'band' })).toBe(false);
       expect(isClientAdmin({ id: '5403162d-1947-43aa-b5f6-38a1bd2a1b80', email: 'goregrindsickness@gmail.com' })).toBe(true);
       expect(isClientAdmin({ id: 'admin-2', email: 'mod@nexus.com', is_admin: true })).toBe(true);
+    });
+  });
+
+  describe('4. Explicit Column Projections & Schema-Safe Fallback', () => {
+    it('exports explicit column projections without wildcards for offers, tickets, beacons, flights, and unlock', async () => {
+      const projections = await import('../lib/queryProjections');
+      const lists = [
+        projections.EVENT_TICKET_COLUMNS,
+        projections.EVENT_TICKET_CORE_COLUMNS,
+        projections.BOOKING_OFFER_COLUMNS,
+        projections.BOOKING_OFFER_CORE_COLUMNS,
+        projections.ROUTING_BEACON_COLUMNS,
+        projections.ROUTING_BEACON_CORE_COLUMNS,
+        projections.FLIGHT_LIST_COLUMNS,
+        projections.FLIGHT_LIST_CORE_COLUMNS,
+        projections.PROFILE_UNLOCK_COLUMNS,
+      ];
+      for (const cols of lists) {
+        expect(typeof cols).toBe('string');
+        expect(cols.length).toBeGreaterThan(10);
+        expect(cols).not.toContain('*');
+      }
+      expect(projections.PROFILE_UNLOCK_COLUMNS).toContain('pin');
+      expect(projections.PROFILE_UNLOCK_COLUMNS).toContain('password');
+    });
+
+    it('falls back to core projection only on missing-column schema errors, not quota/RLS errors', async () => {
+      const { runProjectedQuery } = await import('../lib/queryProjections');
+      const seenCols: string[] = [];
+
+      // Case 1: Missing column 42703 -> retries once with fallbackColumns
+      const res1 = await runProjectedQuery(
+        async (cols) => {
+          seenCols.push(cols);
+          if (cols === 'id, extra_col') {
+            return { data: null, error: { code: '42703', message: 'column extra_col does not exist' } };
+          }
+          return { data: [{ id: '1' }], error: null };
+        },
+        'id, extra_col',
+        'id'
+      );
+      expect(seenCols).toEqual(['id, extra_col', 'id']);
+      expect(res1.error).toBeNull();
+      expect(res1.data).toEqual([{ id: '1' }]);
+
+      // Case 2: Non-schema error (e.g. quota restriction) -> does NOT retry
+      seenCols.length = 0;
+      const res2 = await runProjectedQuery(
+        async (cols) => {
+          seenCols.push(cols);
+          return { data: null, error: { code: '402', message: 'exceed_cached_egress_quota' } };
+        },
+        'id, extra_col',
+        'id'
+      );
+      expect(seenCols).toEqual(['id, extra_col']);
+      expect(res2.error?.message).toBe('exceed_cached_egress_quota');
     });
   });
 });

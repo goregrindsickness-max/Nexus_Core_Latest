@@ -4,6 +4,8 @@ import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Tic
 import { hasRegisteredWorkspace } from '../../../types';
 import { getProfileGlowInfo } from '../../../utils/profileGlow';
 import { useShowsStore } from '../../../store/useShowsStore';
+import { useCommunityBandsStore } from '../../../store/useCommunityBandsStore';
+import { useChatStore } from '../../../store/useChatStore';
 import { resolveProfileCardTheme } from '../../../utils/profileCardTheme';
 import {
   ProfileStickyHeader,
@@ -635,12 +637,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       if (isMounted) fetchReleases();
     };
     window.addEventListener('nexus_band_discography_updated', handleDiscoUpdate);
-    window.addEventListener('nexus_community_bands_updated', handleDiscoUpdate);
+    const unsubCommunityBands = useCommunityBandsStore.subscribe((state, prev) => {
+      if (state.version !== prev.version) {
+        handleDiscoUpdate();
+      }
+    });
 
     return () => {
       isMounted = false;
       window.removeEventListener('nexus_band_discography_updated', handleDiscoUpdate);
-      window.removeEventListener('nexus_community_bands_updated', handleDiscoUpdate);
+      unsubCommunityBands();
     };
   }, [selectedUserProfile?.id, targetProfile?.id, fetchedBandData?.id, selectedUserProfile?.name, targetProfile?.name, fetchedBandData?.name]);
   const [tickerUpdateText, setTickerUpdateText] = React.useState<string>(() => {
@@ -1297,7 +1303,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       }
     };
 
-    window.addEventListener('nexus_community_bands_updated', handleBandUpdate);
+    const unsubCommunityBands = useCommunityBandsStore.subscribe((state, prev) => {
+      if (state.version !== prev.version) {
+        handleBandUpdate({ detail: state.lastDetail } as CustomEvent);
+      }
+    });
     window.addEventListener('nexus_band_claims_updated', handleBandUpdate);
     window.addEventListener('nexus_band_claim_approved', handleBandUpdate);
     window.addEventListener('nexus_avatar_updated', handleBandUpdate);
@@ -1305,7 +1315,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     window.addEventListener('nexus_band_updated', handleBandUpdate);
     window.addEventListener('community_band_saved', handleBandUpdate);
     return () => {
-      window.removeEventListener('nexus_community_bands_updated', handleBandUpdate);
+      unsubCommunityBands();
       window.removeEventListener('nexus_band_claims_updated', handleBandUpdate);
       window.removeEventListener('nexus_band_claim_approved', handleBandUpdate);
       window.removeEventListener('nexus_avatar_updated', handleBandUpdate);
@@ -5174,8 +5184,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       onClick={() => {
                         const targetUser = selectedUserProfile;
                         setSelectedUserProfile(null);
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
+                        const chatPayload = { profile_id: targetUser?.email || targetUser?.name, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar };
+                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: chatPayload }));
+                        useChatStore.getState().openFloatingThread(chatPayload);
+                        useChatStore.getState().openInboxThread(chatPayload);
                       }}
                       className="flex items-center justify-center gap-1.5 py-2 px-3 bg-orange-600/10 hover:bg-orange-600/20 border border-orange-500/30 hover:border-orange-500/60 text-orange-400 text-[10px] font-black rounded-xl uppercase tracking-wider font-mono transition-all cursor-pointer shadow-sm"
                     >

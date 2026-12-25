@@ -16,9 +16,10 @@ export const REST_BYTE_WINDOW_MS = 60_000;
 export const MAX_REST_REQUESTS_PER_WINDOW = 120;
 export const MAX_SESSION_REST_BYTES = 5 * 1024 * 1024; // 5 MB within rolling 60s window
 export const CIRCUIT_BREAKER_COOLDOWN_MS = 30_000; // 30s
+export const QUOTA_RESTRICTED_COOLDOWN_MS = 120_000; // 2m when Supabase project hits egress quota restriction
 export const BANNER_DISMISS_SUPPRESS_MS = 10 * 60_000; // 10m quiet period after manual dismiss
 
-export type EgressTripReason = 'burst' | 'bytes' | null;
+export type EgressTripReason = 'burst' | 'bytes' | 'quota' | null;
 
 export interface EgressByteSample {
   ts: number;
@@ -53,6 +54,53 @@ export interface EgressBreakerSnapshot {
 }
 
 const DEFAULT_BANNER_MESSAGE = 'High API traffic detected — background sync paused';
+const QUOTA_BANNER_MESSAGE = 'Supabase egress quota exceeded — showing cached data';
+
+export function isSupabaseQuotaRestrictedError(errOrText: unknown): boolean {
+  if (!errOrText) return false;
+  let text = '';
+  if (typeof errOrText === 'string') {
+    text = errOrText;
+  } else if (typeof errOrText === 'object') {
+    try {
+      text = JSON.stringify(errOrText);
+    } catch {
+      text = String(errOrText);
+    }
+  } else {
+    text = String(errOrText);
+  }
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('exceed_cached_egress_quota') ||
+    lower.includes('exceed_egress_quota') ||
+    lower.includes('service for this project is restricted') ||
+    lower.includes('egress_quota_restricted') ||
+    lower.includes('supabase egress quota exceeded')
+  );
+}
+
+export function isCircuitBreakerOrQuotaError(errOrText: unknown): boolean {
+  if (isSupabaseQuotaRestrictedError(errOrText)) return true;
+  if (!errOrText) return false;
+  let text = '';
+  if (typeof errOrText === 'string') {
+    text = errOrText;
+  } else if (typeof errOrText === 'object') {
+    try {
+      text = JSON.stringify(errOrText);
+    } catch {
+      text = String(errOrText);
+    }
+  } else {
+    text = String(errOrText);
+  }
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('egress_circuit_breaker') ||
+    lower.includes('high api traffic detected')
+  );
+}
 
 let memoryState: EgressBreakerStoredState = createDefaultState();
 const listeners = new Set<(snapshot: EgressBreakerSnapshot) => void>();
@@ -226,16 +274,20 @@ function buildSnapshot(
     state.bannerDismissedForTripAt !== state.lastTripAt &&
     !dismissedRecently;
 
+  const effectiveReason = isTripped ? state.trippedReason : null;
+  const bannerMessage =
+    effectiveReason === 'quota' ? QUOTA_BANNER_MESSAGE : DEFAULT_BANNER_MESSAGE;
+
   return {
     isTripped,
     showBanner,
     cooldownRemainingMs,
-    trippedReason: isTripped ? state.trippedReason : null,
+    trippedReason: effectiveReason,
     requestsInWindow: state.timestamps.length,
     bytesInWindow: sumByteSamples(state.byteSamples),
     sessionBytes: state.sessionBytes,
     sessionRequests: state.sessionRequests,
-    bannerMessage: DEFAULT_BANNER_MESSAGE,
+    bannerMessage,
   };
 }
 
@@ -301,18 +353,21 @@ export function resetEgressCircuitBreaker(): void {
 
 function tripCooldown(
   state: EgressBreakerStoredState,
-  reason: 'burst' | 'bytes',
+  reason: 'burst' | 'bytes' | 'quota',
   now: number
 ): void {
+  const durationMs =
+    reason === 'quota' ? QUOTA_RESTRICTED_COOLDOWN_MS : CIRCUIT_BREAKER_COOLDOWN_MS;
   const wasAlreadyTripped = state.cooldownUntil > now;
-  state.cooldownUntil = now + CIRCUIT_BREAKER_COOLDOWN_MS;
+  const prevReason = state.trippedReason;
+  state.cooldownUntil = Math.max(state.cooldownUntil, now + durationMs);
   state.windowResetAt = state.cooldownUntil;
   state.trippedReason = reason;
 
-  if (!wasAlreadyTripped) {
+  if (!wasAlreadyTripped || (reason === 'quota' && prevReason !== 'quota')) {
     state.lastTripAt = now;
     console.warn(
-      `[EgressCircuitBreaker] Tripped (${reason}) — pausing non-critical background sync for ${CIRCUIT_BREAKER_COOLDOWN_MS / 1000}s.`,
+      `[EgressCircuitBreaker] Tripped (${reason}) — pausing non-critical background sync for ${durationMs / 1000}s.`,
       {
         requestsInWindow: state.timestamps.length,
         bytesInWindow: sumByteSamples(state.byteSamples),
@@ -322,6 +377,19 @@ function tripCooldown(
   }
 
   scheduleCooldownExpiryCheck(state.cooldownUntil);
+}
+
+export function tripEgressQuotaCooldown(now: number = Date.now()): EgressBreakerSnapshot {
+  const state = readState(now);
+  const previouslyTripped = state.cooldownUntil > now;
+  const prevReason = state.trippedReason;
+  tripCooldown(state, 'quota', now);
+  writeState(state);
+  const snapshot = buildSnapshot(state, now);
+  if (!previouslyTripped || prevReason !== 'quota') {
+    notifyListeners(snapshot);
+  }
+  return snapshot;
 }
 
 export function recordRestRequest(now: number = Date.now()): EgressBreakerSnapshot {
@@ -397,11 +465,14 @@ function getRequestMethod(input: RequestInfo | URL, init?: RequestInit): string 
   return String(method || 'GET').toUpperCase();
 }
 
-function createCircuitBreakerBlockedResponse(): Response {
+function createCircuitBreakerBlockedResponse(reason: EgressTripReason = null): Response {
+  const isQuota = reason === 'quota';
   const payload = JSON.stringify({
-    message: DEFAULT_BANNER_MESSAGE,
-    code: 'EGRESS_CIRCUIT_BREAKER',
-    hint: 'Non-critical background reads paused for 30s cooldown.',
+    message: isQuota ? QUOTA_BANNER_MESSAGE : DEFAULT_BANNER_MESSAGE,
+    code: isQuota ? 'EGRESS_QUOTA_RESTRICTED' : 'EGRESS_CIRCUIT_BREAKER',
+    hint: isQuota
+      ? 'Supabase egress quota exceeded — non-critical background reads paused.'
+      : 'Non-critical background reads paused for 30s cooldown.',
   });
   if (typeof Response === 'function') {
     return new Response(payload, {
@@ -409,7 +480,7 @@ function createCircuitBreakerBlockedResponse(): Response {
       statusText: 'Too Many Requests',
       headers: {
         'Content-Type': 'application/json',
-        'X-Nexus-Circuit-Breaker': 'paused',
+        'X-Nexus-Circuit-Breaker': isQuota ? 'quota-paused' : 'paused',
       },
     });
   }
@@ -420,13 +491,51 @@ function createCircuitBreakerBlockedResponse(): Response {
     headers: new Headers({ 'Content-Type': 'application/json' }),
     json: async () => JSON.parse(payload),
     text: async () => payload,
-    clone: () => createCircuitBreakerBlockedResponse(),
+    clone: () => createCircuitBreakerBlockedResponse(reason),
   } as unknown as Response;
+}
+
+function readHeaderValueCaseInsensitive(headers: HeadersInit | undefined, name: string): string | null {
+  if (!headers) return null;
+  const target = name.toLowerCase();
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    return headers.get(name);
+  }
+  if (Array.isArray(headers)) {
+    for (const [k, v] of headers) {
+      if (String(k).toLowerCase() === target) {
+        return String(v);
+      }
+    }
+    return null;
+  }
+  if (typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers as Record<string, string>)) {
+      if (k.toLowerCase() === target) {
+        return String(v);
+      }
+    }
+  }
+  return null;
+}
+
+function hasCriticalEgressHeader(input: RequestInfo | URL, init?: RequestInit): boolean {
+  const fromInit = readHeaderValueCaseInsensitive(init?.headers, 'x-nexus-critical');
+  if (fromInit && fromInit.trim().toLowerCase() === 'true') {
+    return true;
+  }
+  if (input && typeof input === 'object' && 'headers' in input && (input as Request).headers) {
+    const fromInput = readHeaderValueCaseInsensitive((input as Request).headers, 'x-nexus-critical');
+    if (fromInput && fromInput.trim().toLowerCase() === 'true') {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Wraps a fetch implementation to monitor /rest/v1/ request bursts and byte egress,
- * pausing non-critical background GET/HEAD reads during the 30-second cooldown.
+ * pausing non-critical background GET/HEAD reads during cooldown or Supabase quota restriction.
  */
 export function createEgressMonitoredFetch(baseFetch: typeof fetch): typeof fetch {
   if ((baseFetch as any)?.__nexusEgressMonitored) {
@@ -440,32 +549,47 @@ export function createEgressMonitoredFetch(baseFetch: typeof fetch): typeof fetc
 
     const method = getRequestMethod(input, init);
     const isReadRequest = method === 'GET' || method === 'HEAD';
-    const isCriticalOverride =
-      init?.headers instanceof Headers
-        ? init.headers.get('x-nexus-critical') === 'true'
-        : Boolean(
-            init?.headers &&
-              typeof init.headers === 'object' &&
-              (init.headers as Record<string, string>)['x-nexus-critical'] === 'true'
-          );
+    const isCriticalOverride = hasCriticalEgressHeader(input, init);
 
     // If cooldown is already active, short-circuit non-critical background reads immediately
     if (isReadRequest && !isCriticalOverride && isEgressCircuitBreakerActive()) {
-      return createCircuitBreakerBlockedResponse();
+      return createCircuitBreakerBlockedResponse(getEgressCircuitBreakerSnapshot().trippedReason);
     }
 
     const snapshot = recordRestRequest();
     if (isReadRequest && !isCriticalOverride && snapshot.isTripped) {
-      return createCircuitBreakerBlockedResponse();
+      return createCircuitBreakerBlockedResponse(snapshot.trippedReason);
     }
 
     const response = await baseFetch(input, init);
+
+    // Detect Supabase project egress quota restriction synchronously before returning
+    // so retry loops immediately short-circuit on attempt #1 instead of hammering the API.
+    let inspectedErrorBody: string | null = null;
+    if (response && !response.ok && typeof response.clone === 'function') {
+      try {
+        inspectedErrorBody = await response.clone().text();
+        if (inspectedErrorBody && isSupabaseQuotaRestrictedError(inspectedErrorBody)) {
+          tripEgressQuotaCooldown();
+        }
+      } catch {
+        // Ignore clone/read errors on non-OK responses
+      }
+    }
 
     try {
       const contentLengthHeader = response?.headers?.get?.('content-length');
       const parsedLength = contentLengthHeader ? parseInt(contentLengthHeader, 10) : NaN;
       if (Number.isFinite(parsedLength) && parsedLength > 0) {
         recordRestResponseBytes(parsedLength);
+      } else if (inspectedErrorBody !== null) {
+        if (inspectedErrorBody) {
+          const bytes =
+            typeof TextEncoder !== 'undefined'
+              ? new TextEncoder().encode(inspectedErrorBody).length
+              : inspectedErrorBody.length;
+          recordRestResponseBytes(bytes);
+        }
       } else if (response && typeof response.clone === 'function') {
         const cloned = response.clone();
         cloned

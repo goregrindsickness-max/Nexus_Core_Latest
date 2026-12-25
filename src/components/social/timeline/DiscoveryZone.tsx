@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useCommunityBandsStore } from '../../../store/useCommunityBandsStore';
 import { 
   Radar, 
   Sparkles, 
@@ -868,7 +869,11 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
       fetchSupabaseData();
     };
 
-    window.addEventListener('nexus_community_bands_updated', handleUpdate);
+    const unsubCommunityBands = useCommunityBandsStore.subscribe((state, prev) => {
+      if (state.version !== prev.version) {
+        handleUpdate();
+      }
+    });
     window.addEventListener('nexus_band_claims_updated', handleUpdate);
     window.addEventListener('nexus_band_claim_approved', handleUpdate);
     window.addEventListener('nexus_band_created', handleUpdate);
@@ -877,7 +882,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
     window.addEventListener('storage', handleUpdate);
 
     return () => {
-      window.removeEventListener('nexus_community_bands_updated', handleUpdate);
+      unsubCommunityBands();
       window.removeEventListener('nexus_band_claims_updated', handleUpdate);
       window.removeEventListener('nexus_band_claim_approved', handleUpdate);
       window.removeEventListener('nexus_band_created', handleUpdate);

@@ -2,7 +2,8 @@ import { PROMOTER_BILLING_MATRIX, normalizePromoterTierKey } from '../../../conf
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { getSupabase, executeWithSchemaResilience, ensureUUID, sanitizeShowForDb } from '../../../supabase';
-import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
+import { invalidateSupabaseQueryCache, SHOW_LIST_COLUMNS } from '../../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { motion, AnimatePresence } from 'motion/react';
 import { RoutingBeacon, PromoterSectionMode } from './promoterTypes';
 export type { RoutingBeacon, PromoterSectionMode };
@@ -428,23 +429,27 @@ export default function PromoterOperationsEngine({
       orClauses.push(`promoter_id.eq.${validPromoterUuid}`);
     }
 
+    if (isEgressCircuitBreakerActive()) return;
+
     try {
-      let { data, error } = await supabase
+      const primaryRes = await supabase
         .from('shows')
-        .select('*')
+        .select(SHOW_LIST_COLUMNS)
         .or(orClauses.join(','))
         .order('date', { ascending: true })
         .limit(250);
+      let data: any[] | null = primaryRes.data as any[] | null;
+      let error: any = primaryRes.error;
 
       // Graceful fallback for older databases before 20261218_promoter_shows_and_ops_sync.sql is run
       if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').toLowerCase().includes('does not exist')) && validUserUuid) {
         const fallback = await supabase
           .from('shows')
-          .select('*')
+          .select('id, creator_id, band_id, show_name, show_date, date, status, visibility, is_published, headliner, venue, venue_name, city, state_province, country, doors_time, set_time, price, ticket_price, flyer_url, ticket_url, external_ticket_url, lineup, notes, additional_notes, created_at')
           .eq('creator_id', validUserUuid)
           .order('date', { ascending: true })
           .limit(250);
-        data = fallback.data;
+        data = fallback.data as any[] | null;
         error = fallback.error;
       }
 

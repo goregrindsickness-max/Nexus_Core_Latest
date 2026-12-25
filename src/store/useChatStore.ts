@@ -137,17 +137,14 @@ export const getAllValidUserIds = async (
   const ids = new Set<string>();
   const sessionState = useSessionStore.getState();
 
-  if (expectedUserId && !String(expectedUserId).startsWith('ey')) {
-    ids.add(String(expectedUserId).trim());
-  }
-
   // If the user explicitly logged out and no explicit expectedUserId was passed, return empty
-  if (sessionState.isLoggedOut && ids.size === 0) {
+  if (sessionState.isLoggedOut && !expectedUserId) {
     return [];
   }
 
+  // Always prioritize the live Supabase Auth JWT user ID (auth.uid()) so sender_id matches RLS
   const supabase = client || getSupabase();
-  if (supabase) {
+  if (supabase && !sessionState.isLoggedOut) {
     try {
       const {
         data: { session },
@@ -163,6 +160,10 @@ export const getAllValidUserIds = async (
     } catch (err) {
       console.warn('Messaging Warning: Exception resolving Supabase user session ID:', err);
     }
+  }
+
+  if (expectedUserId && !String(expectedUserId).startsWith('ey')) {
+    ids.add(String(expectedUserId).trim());
   }
 
   // Fallback to live Zustand session profile (never raw localStorage)
@@ -365,11 +366,33 @@ export const sendDirectMessage = async (
       })
     : trimmed;
 
+  // Direct Supabase insert requires a live auth.uid() matching sender_id under nexus_chats RLS
+  let liveAuthUid: string | null = null;
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    liveAuthUid = session?.user?.id || null;
+    if (!liveAuthUid && typeof supabase.auth.refreshSession === 'function') {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      liveAuthUid = refreshed?.session?.user?.id || null;
+    }
+  } catch {
+    liveAuthUid = null;
+  }
+
+  if (!liveAuthUid) {
+    const authErr =
+      'Active Supabase auth session required to send messages. Please sign out and sign back in.';
+    console.error('[Direct Chat] Aborted direct nexus_chats insert: auth.uid() is null.');
+    return { success: false, data: null, error: authErr };
+  }
+
   const { data: chatData, error: chatError } = await supabase
     .from('nexus_chats')
     .insert([
       {
-        sender_id: senderId,
+        sender_id: liveAuthUid,
         receiver_id: recipientId,
         recipient_id: recipientId,
         message: dbPayload,
@@ -386,13 +409,13 @@ export const sendDirectMessage = async (
     console.log('[Direct Chat] Message written to DB successfully:', chatData);
   }
 
-  // Direct insert to notifications (skip for same-user cross-workspace handoffs to prevent self-echo notifications)
-  if (!isSameUser) {
+  // Direct insert to notifications (skip when DB insert failed or for same-user cross-workspace handoffs)
+  if (!chatError && !isSameUser) {
     try {
       const { error: notifError } = await supabase.from('nexus_notifications').insert([
         {
           user_id: recipientId,
-          actor_id: senderId,
+          actor_id: liveAuthUid,
           type: 'direct_message',
           title: 'New Direct Signal',
           content: trimmed,
@@ -408,7 +431,7 @@ export const sendDirectMessage = async (
     }
   }
 
-  if (!options?.skipPush && !isSameUser) {
+  if (!chatError && !options?.skipPush && !isSameUser) {
     const senderEmail = activeProfile?.email || '';
     const displaySender = senderName || 'Nexus Contact';
     pushManager
@@ -498,11 +521,6 @@ export const openFloatingChat = async (targetProfileId: string, profileData?: an
 
   // Update Zustand store directly for reactive FloatingChatHead consumers
   useChatStore.getState().openFloatingThread(detailPayload);
-
-  // Keep lightweight compatibility bridge for any external/native bubble listeners
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: detailPayload }));
-  }
 };
 
 export interface ChatStoreState {
@@ -522,6 +540,7 @@ export interface ChatStoreState {
   lastChatsUpdateSource: string | null;
   lastReadEvent: ChatReadSyncEvent | null;
   pendingFloatingThread: PendingFloatingThreadRequest | null;
+  pendingInboxThread: PendingFloatingThreadRequest | null;
 
   // Backwards-compatible hook actions & standalone helper references
   setActiveRecipientId: (recipientId: string | null) => void;
@@ -544,6 +563,8 @@ export interface ChatStoreState {
   markThreadExpanded: (threadId: string | null) => void;
   openFloatingThread: (payload: PendingFloatingThreadPayload) => void;
   consumePendingFloatingThread: () => void;
+  openInboxThread: (payload: PendingFloatingThreadPayload) => void;
+  consumePendingInboxThread: () => void;
   ensureRealtimeSubscription: (userId?: string | null) => Promise<void>;
   teardownRealtimeSubscription: () => void;
   resetForLogout: (nextEpoch?: number) => void;
@@ -583,6 +604,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   lastChatsUpdateSource: null,
   lastReadEvent: null,
   pendingFloatingThread: null,
+  pendingInboxThread: null,
 
   sendDirectMessage,
   handleSendMessage,
@@ -774,14 +796,6 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       lastChatsUpdatedAt: now,
       lastChatsUpdateSource: source ?? null,
     });
-    // Preserve lightweight bridge for legacy social feed listeners until fully migrated
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('nexus_chats_updated', {
-          detail: source ? { source } : undefined,
-        })
-      );
-    }
   },
 
   setActiveInboxThreadId: (threadId) => {
@@ -809,6 +823,19 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
   consumePendingFloatingThread: () => {
     set({ pendingFloatingThread: null });
+  },
+
+  openInboxThread: (payload) => {
+    set({
+      pendingInboxThread: {
+        ...payload,
+        requestedAt: Date.now(),
+      },
+    });
+  },
+
+  consumePendingInboxThread: () => {
+    set({ pendingInboxThread: null });
   },
 
   ensureRealtimeSubscription: async (explicitUserId) => {
@@ -929,6 +956,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       lastChatsUpdateSource: null,
       lastReadEvent: null,
       pendingFloatingThread: null,
+      pendingInboxThread: null,
     });
   },
 }));

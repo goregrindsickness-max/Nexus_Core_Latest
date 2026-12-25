@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { isMiguelNameOrProfile } from '../social/utils/profileUtils';
 import { usePttStore } from '../../store/usePttStore';
 import { useSessionStore } from '../../store/useSessionStore';
+import { useModalStore } from '../../store/useModalStore';
 import { PTT_MAX_DURATION_MS } from '../../services/pttRadioService';
 import {
   Home,
@@ -763,8 +764,8 @@ export function AppNavigationBar({
                           const resolvedPromoterLoc = resolvePromoterLocation(updated);
                           const resolvedPromoterBioText = resolvePromoterBio(updated);
 
-                          window.dispatchEvent(new CustomEvent('openPublicProfile', {
-                            detail: isCreativeAcc ? {
+                          useModalStore.getState().openPublicProfile(
+                            isCreativeAcc ? {
                               id: updated?.id || null,
                               name: (updated as any)?.creative_metadata?.business_name || (updated as any)?.creative_name || updated?.name || (isOwnerMiguel ? 'Vortex Graphics' : 'Creative Studio'),
                               creative_name: (updated as any)?.creative_name || updated?.name,
@@ -913,7 +914,7 @@ export function AppNavigationBar({
                                 hasProAccess: !isFanAcc
                               };
                             })()
-                          }));
+                          );
                         }, 100);
                       }}
                       className="w-full flex items-center gap-3 px-3 py-2 rounded font-medium text-xs font-mono tracking-wide transition-all duration-150 cursor-pointer text-left text-zinc-400 hover:text-emerald-300 hover:bg-emerald-950/15"

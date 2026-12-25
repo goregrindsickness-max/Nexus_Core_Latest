@@ -15,6 +15,8 @@ import WillCallIsolationModal from '../portals/Promoter/WillCallIsolationModal';
 import { MetalArchivesImportModal } from '../social/modals/MetalArchivesImportModal';
 import { SettingsDrawer } from './SettingsDrawer';
 import { useModalStore } from '../../store/useModalStore';
+import { useSessionStore } from '../../store/useSessionStore';
+import { useCommunityBandsStore } from '../../store/useCommunityBandsStore';
 import { getSupabase } from '../../lib/supabaseClient';
 import { executeWithSchemaResilience } from '../../supabase';
 import { posSalesStore } from '../../utils/indexedDB';
@@ -176,10 +178,8 @@ const GlobalMetalArchivesImportModalListener: React.FC = () => {
       onClose={() => setMaModalOpen(false)}
       bandId={maBandId}
       bandName={maBandName}
-      onImportSuccess={(count) => {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('nexus_community_bands_updated'));
-        }
+      onImportSuccess={() => {
+        useCommunityBandsStore.getState().notifyUpdated();
       }}
     />
   );
@@ -592,12 +592,7 @@ export const GlobalModalsContainer: React.FC<GlobalModalsContainerProps> = (prop
               };
 
               setUserProfile?.(updatedProfile);
-              try {
-                localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-                window.dispatchEvent(
-                  new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile })
-                );
-              } catch {}
+              useSessionStore.getState().applyProfileUpdate(updatedProfile);
 
               const supabase = getSupabase?.();
               if (supabase) {

@@ -325,11 +325,13 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                               className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
                               playsInline
                               muted
-                              preload="metadata"
+                              preload="none"
                             />
                           ) : (
                             <img
                               src={clip.thumbnailUrl || PHOTO_PIT_FALLBACK_SVG}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
                               alt={clip.title || 'Clip thumbnail'}
                             />

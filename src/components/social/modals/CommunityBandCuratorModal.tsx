@@ -43,6 +43,8 @@ import {
   CheckCircle2,
   XCircle
 } from 'lucide-react';
+import { useSessionStore } from '../../../store/useSessionStore';
+import { useCommunityBandsStore } from '../../../store/useCommunityBandsStore';
 import {
   communityBandManager,
   CommunityBandRecord,
@@ -667,12 +669,16 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       }
     };
 
-    window.addEventListener('nexus_community_bands_updated', handleUpdate);
+    const unsubCommunityBands = useCommunityBandsStore.subscribe((state, prev) => {
+      if (state.version !== prev.version) {
+        handleUpdate();
+      }
+    });
     window.addEventListener('nexus_band_claims_updated', handleUpdate);
     window.addEventListener('nexus_avatar_updated', handleUpdate);
     window.addEventListener('nexus_discography_imported', handleDiscoImported as EventListener);
     return () => {
-      window.removeEventListener('nexus_community_bands_updated', handleUpdate);
+      unsubCommunityBands();
       window.removeEventListener('nexus_band_claims_updated', handleUpdate);
       window.removeEventListener('nexus_avatar_updated', handleUpdate);
       window.removeEventListener('nexus_discography_imported', handleDiscoImported as EventListener);
@@ -819,11 +825,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       ) {
         const localTrial = applyVerifiedBandClaimTrial(userProfile, claim.band_id);
         if (localTrial.trialApplied) {
-          window.dispatchEvent(
-            new CustomEvent('nexus_core_user_profile_updated', {
-              detail: localTrial.updatedProfile,
-            })
-          );
+          useSessionStore.getState().applyProfileUpdate(localTrial.updatedProfile);
         }
       }
 

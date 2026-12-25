@@ -13,6 +13,7 @@ import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { isBandClaimPending, isBandUnclaimedSeeded, canUserEditBand } from "../../utils/bandClaimUtils";
 import { communityBandManager, CommunityBandRecord } from "../../lib/communityBands";
 import BandClaimHandoverModal from "../social/modals/BandClaimHandoverModal";
+import { useSessionStore } from "../../store/useSessionStore";
 
 const DevBandDistroDeck = lazyWithRetry(() => import("../portals/Band/DevBandDistroDeck"));
 const MerchandisePrintersView = lazyWithRetry(() => import("../portals/Band/MerchandisePrintersView"));
@@ -789,10 +790,7 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
     if (userProfile && setUserProfile) {
       const updatedProfile = { ...userProfile, band_view_mode: nextMode };
       setUserProfile(updatedProfile);
-      try {
-        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
-      } catch (_) {}
+      useSessionStore.getState().patchUserProfile(updatedProfile);
 
       if (userProfile.id && navigator.onLine) {
         try {

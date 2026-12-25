@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useModalStore } from '../../../store/useModalStore';
 import {
   MapPin,
   X,
@@ -1070,17 +1071,13 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                           type="button"
                           onClick={() => {
                             if (msg.username) {
-                              window.dispatchEvent(
-                                new CustomEvent('openPublicProfile', {
-                                  detail: {
-                                    id: msg.user_id,
-                                    name: msg.username,
-                                    username: msg.handle || msg.username,
-                                    avatar: msg.avatar_url,
-                                    role: msg.role || 'Fan',
-                                  },
-                                })
-                              );
+                              useModalStore.getState().openPublicProfile({
+                                id: msg.user_id,
+                                name: msg.username,
+                                username: msg.handle || msg.username,
+                                avatar: msg.avatar_url,
+                                role: msg.role || 'Fan',
+                              });
                             }
                           }}
                           className={`w-9 h-9 rounded-full ${
@@ -1111,17 +1108,13 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                                   type="button"
                                   onClick={() => {
                                     if (msg.username) {
-                                      window.dispatchEvent(
-                                        new CustomEvent('openPublicProfile', {
-                                          detail: {
-                                            id: msg.user_id,
-                                            name: msg.username,
-                                            username: msg.handle || msg.username,
-                                            avatar: msg.avatar_url,
-                                            role: msg.role || 'Fan',
-                                          },
-                                        })
-                                      );
+                                      useModalStore.getState().openPublicProfile({
+                                        id: msg.user_id,
+                                        name: msg.username,
+                                        username: msg.handle || msg.username,
+                                        avatar: msg.avatar_url,
+                                        role: msg.role || 'Fan',
+                                      });
                                     }
                                   }}
                                   className={`text-[11px] font-bold truncate hover:underline cursor-pointer ${

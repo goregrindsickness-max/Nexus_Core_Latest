@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSessionStore } from '../store/useSessionStore';
 import {
   Check,
   Sparkles,
@@ -132,7 +133,6 @@ export interface ChecklistPersistedState {
 }
 
 export const SCENE_PIONEER_BADGE_LABEL = 'Scene Pioneer';
-export const ONBOARDING_STATE_CHANGED_EVENT = 'nexus_onboarding_checklist_updated';
 export const SCENE_PIONEER_UNLOCKED_EVENT = 'nexus_scene_pioneer_unlocked';
 
 const INDUSTRY_ROLE_TOKENS = new Set([
@@ -1010,12 +1010,8 @@ export function saveChecklistPersistedState(
       // ignore storage errors
     }
   }
-  if (typeof window !== 'undefined' && !customStorage) {
-    window.dispatchEvent(
-      new CustomEvent(ONBOARDING_STATE_CHANGED_EVENT, {
-        detail: { userKey, state: merged },
-      })
-    );
+  if (!customStorage) {
+    useSessionStore.getState().notifyOnboardingChecklistUpdated({ userKey, state: merged });
   }
   return merged;
 }
@@ -1213,7 +1209,11 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
       setLiveSignalTick((t) => t + 1);
     };
 
-    window.addEventListener(ONBOARDING_STATE_CHANGED_EVENT, refresh);
+    const unsubOnboarding = useSessionStore.subscribe((state, prev) => {
+      if (state.onboardingChecklistVersion !== prev.onboardingChecklistVersion) {
+        refresh();
+      }
+    });
     window.addEventListener(BIRTHDAY_UPDATED_EVENT, refresh);
     window.addEventListener(FOLLOW_EVENT_NAME, refresh);
     window.addEventListener('nexus_avatar_updated', handleAvatar);
@@ -1225,7 +1225,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({
     window.addEventListener('storage', refresh);
 
     return () => {
-      window.removeEventListener(ONBOARDING_STATE_CHANGED_EVENT, refresh);
+      unsubOnboarding();
       window.removeEventListener(BIRTHDAY_UPDATED_EVENT, refresh);
       window.removeEventListener(FOLLOW_EVENT_NAME, refresh);
       window.removeEventListener('nexus_avatar_updated', handleAvatar);

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { useModalStore } from '../../../store/useModalStore';
 import {
   isProfileFollowedGlobally,
   saveFollowStateGlobally,
@@ -911,11 +912,7 @@ export function useSceneRadioPlayer({
         detail: { profile: matchedBandProfile },
       })
     );
-    window.dispatchEvent(
-      new CustomEvent('openPublicProfile', {
-        detail: { profile: matchedBandProfile },
-      })
-    );
+    useModalStore.getState().openPublicProfile({ profile: matchedBandProfile });
   }, [matchedBandProfile]);
 
   useEffect(() => {

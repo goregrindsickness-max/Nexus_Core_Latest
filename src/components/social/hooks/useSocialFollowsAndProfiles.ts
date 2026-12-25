@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useCommunityBandsStore } from '../../../store/useCommunityBandsStore';
 import { initialDiscoverProfiles } from '../data/discoverProfilesData';
 import { loadDiscoverProfilesCache, saveDiscoverProfilesCache } from '../utils/feedCacheUtils';
 import { extractUUID } from '../../../utils/socialFeedUtils';
@@ -685,13 +686,17 @@ export function useSocialFollowsAndProfiles({
       }
       handleUpdate();
     };
-    window.addEventListener('nexus_community_bands_updated', handleUpdate);
+    const unsubCommunityBands = useCommunityBandsStore.subscribe((state, prev) => {
+      if (state.version !== prev.version) {
+        handleUpdate();
+      }
+    });
     window.addEventListener('nexus_avatar_updated', handleUpdate);
     window.addEventListener(FOLLOW_EVENT_NAME, handleUpdate);
     window.addEventListener('storage', handleStorage);
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
-      window.removeEventListener('nexus_community_bands_updated', handleUpdate);
+      unsubCommunityBands();
       window.removeEventListener('nexus_avatar_updated', handleUpdate);
       window.removeEventListener(FOLLOW_EVENT_NAME, handleUpdate);
       window.removeEventListener('storage', handleStorage);

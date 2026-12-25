@@ -7,6 +7,7 @@ import {
   consumePendingNativeDirectReplies,
   PendingNativeDirectReply,
 } from './nativeChatBubbles';
+import { useChatStore } from '../store/useChatStore';
 
 export const ANDROID_CHANNEL_ID = 'nexus_alerts';
 export const ANDROID_BUBBLES_CHANNEL_ID = 'nexus_messages_bubbles';
@@ -515,7 +516,7 @@ export function handlePushDeepLink(rawPayload?: PushDeepLinkPayload | null): voi
     // Inside Android BubbleChatActivity (?bubbleMode=1), open full-bleed chat thread directly
     if (isBubbleMode) {
       (window as any).__NEXUS_BUBBLE_MODE = true;
-      dispatchWindowEvent('nexus_open_chat_thread', {
+      useChatStore.getState().openFloatingThread({
         ...threadScopePayload,
         bubbleMode: true,
         fromPushTap: true,
@@ -536,7 +537,7 @@ export function handlePushDeepLink(rawPayload?: PushDeepLinkPayload | null): voi
       !isGroup &&
       !isExpandFromBubble
     ) {
-      dispatchWindowEvent('nexus_open_chat_thread', {
+      useChatStore.getState().openFloatingThread({
         ...threadScopePayload,
         fromPushTap: true,
       });

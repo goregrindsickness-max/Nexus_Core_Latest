@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { requestPauseSceneRadio } from '../utils/mediaPlaybackCoordinator';
-import { sendDirectMessage } from '../../../store/useChatStore';
+import { sendDirectMessage, useChatStore } from '../../../store/useChatStore';
 import { StickerPlayer } from '../../stories/StickerPlayer';
 import {
   X,
@@ -400,9 +400,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
         });
         triggerNotification?.(`DM reply delivered to ${authorName}!`);
       } else {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
-        }
+        useChatStore.getState().notifyChatsUpdated('story_reply');
         triggerNotification?.(`Reply sent to ${authorName}: "${trimmed}"`);
       }
       setReplyText('');

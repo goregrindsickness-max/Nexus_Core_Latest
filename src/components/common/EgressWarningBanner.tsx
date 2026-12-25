@@ -53,7 +53,9 @@ export const EgressWarningBanner: React.FC<EgressWarningBannerProps> = ({ userPr
 
   const remainingSec = Math.max(1, Math.ceil(snapshot.cooldownRemainingMs / 1000));
   const detailText =
-    snapshot.trippedReason === 'bytes'
+    snapshot.trippedReason === 'quota'
+      ? `Supabase quota restricted · retry in ${remainingSec}s`
+      : snapshot.trippedReason === 'bytes'
       ? `${(snapshot.bytesInWindow / (1024 * 1024)).toFixed(1)} MB/60s · ${remainingSec}s cooldown`
       : `${snapshot.requestsInWindow} req/60s · ${remainingSec}s cooldown`;
 

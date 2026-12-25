@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { SubscriptionTier, UserProfile } from '../types';
 import { getSupabase } from '../supabase';
+import { useSessionStore } from '../store/useSessionStore';
 
 interface PremiumGateProps {
   currentTier?: SubscriptionTier;
@@ -168,8 +169,7 @@ export default function PremiumGate({
 
       await addTerminalLog('DISPATCHING SYSTEM-WIDE METADATA RE-MUTATION EVENT...', 150);
       
-      // Dispatch custom event to notify parent App state immediately
-      window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
+      useSessionStore.getState().patchUserProfile(updatedProfile);
       
       if (onUpgradeSuccess) {
         onUpgradeSuccess(updatedTier);

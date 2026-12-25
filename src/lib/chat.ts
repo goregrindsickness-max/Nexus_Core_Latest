@@ -2,6 +2,7 @@ import { supabase } from './supabaseClient';
 import { invalidateSupabaseQueryCache } from './supabaseQueryCache';
 import { useSessionStore } from '../store/useSessionStore';
 import { useNotificationStore } from '../store/useNotificationStore';
+import { useChatStore } from '../store/useChatStore';
 import {
   InboxWorkspaceScope,
   isMessageOutboundForScope,
@@ -361,13 +362,7 @@ export const handleMarkAllAsRead = async (
 
     invalidateSupabaseQueryCache('nexus_chats:user:');
     useNotificationStore.getState().markAllRead(options?.scopeKey ?? null);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('nexus_chats_updated', {
-          detail: { source: 'mark_all_read', scopeKey: options?.scopeKey },
-        })
-      );
-    }
+    useChatStore.getState().notifyChatsUpdated('mark_all_read');
   } catch (err) {
     console.error('[MARK ALL READ EXCEPTION]:', err);
   }

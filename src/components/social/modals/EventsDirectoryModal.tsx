@@ -43,6 +43,12 @@ import {
 } from 'lucide-react';
 import { getSupabase } from '../../../supabase';
 import { fetchCachedShowsList, getLastShowsLoadError, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
+import {
+  getEgressCircuitBreakerSnapshot,
+  isCircuitBreakerOrQuotaError,
+  isEgressCircuitBreakerActive,
+  isSupabaseQuotaRestrictedError,
+} from '../../../lib/egressCircuitBreaker';
 import { showsStore } from '../../../utils/indexedDB';
 import { ExtremeMetalDiscoveryFeed } from '../../boxoffice/ExtremeMetalDiscoveryFeed';
 import { NativeTicketsWallet } from '../../boxoffice/NativeTicketsWallet';
@@ -676,6 +682,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         if (!client) {
           remoteError = 'Supabase client unavailable.';
           console.error('[EventsDirectoryModal] Supabase client unavailable when loading shows.');
+        } else if (!forceRefresh && isEgressCircuitBreakerActive()) {
+          const snap = getEgressCircuitBreakerSnapshot();
+          if (snap.trippedReason === 'quota') {
+            remoteError = snap.bannerMessage;
+          }
         } else {
           if (forceRefresh) {
             invalidateSupabaseQueryCache('shows:');
@@ -684,16 +695,34 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           const dbShows = await fetchCachedShowsList(client, { limit: 500, ascending: true });
           const lastErr = getLastShowsLoadError();
           if (lastErr) {
-            remoteError = lastErr;
-            console.error('[EventsDirectoryModal] Supabase shows query returned error:', lastErr);
+            if (isCircuitBreakerOrQuotaError(lastErr)) {
+              console.warn('[EventsDirectoryModal] Shows sync paused:', lastErr);
+              const snap = getEgressCircuitBreakerSnapshot();
+              remoteError =
+                isSupabaseQuotaRestrictedError(lastErr) || snap.trippedReason === 'quota'
+                  ? snap.bannerMessage
+                  : null;
+            } else {
+              remoteError = lastErr;
+              console.error('[EventsDirectoryModal] Supabase shows query returned error:', lastErr);
+            }
           }
           if (Array.isArray(dbShows) && dbShows.length > 0) {
             allExtractedShows.push(...dbShows);
           }
         }
       } catch (err: any) {
-        remoteError = err?.message || 'Unable to load shows from cloud.';
-        console.error('[EventsDirectoryModal] Direct Supabase fetch for shows table failed:', err);
+        if (isCircuitBreakerOrQuotaError(err)) {
+          console.warn('[EventsDirectoryModal] Shows sync paused:', err);
+          const snap = getEgressCircuitBreakerSnapshot();
+          remoteError =
+            isSupabaseQuotaRestrictedError(err) || snap.trippedReason === 'quota'
+              ? snap.bannerMessage
+              : null;
+        } else {
+          remoteError = err?.message || 'Unable to load shows from cloud.';
+          console.error('[EventsDirectoryModal] Direct Supabase fetch for shows table failed:', err);
+        }
       }
 
       // 2. Fetch from IndexedDB showsStore if available

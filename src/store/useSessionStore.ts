@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { UserProfile } from '../types';
-import { normalizeLoadedProfile } from '../supabase';
+import { getSupabase, normalizeLoadedProfile } from '../supabase';
 import { profileStore } from '../utils/indexedDB';
 import { safeSetLocalStorageItem } from '../lib/storageManager';
 import {
@@ -305,6 +305,8 @@ export interface SessionStoreState {
   hydrationStatus: HydrationStatus;
   sessionEpoch: number;
   avatarVersion: number;
+  onboardingChecklistVersion: number;
+  lastOnboardingChecklistDetail: any;
 
   bootFromLocalStorage: () => void;
   setIsLoggedOut: (loggedOut: boolean) => void;
@@ -331,6 +333,11 @@ export interface SessionStoreState {
   setActiveBandId: (bandId: string) => void;
   setActivePlan: (planSlug: string) => void;
   bumpAvatarVersion: (avatarUrl?: string) => void;
+  applyProfileUpdate: (
+    detail: Partial<UserProfile> | null | undefined,
+    opts?: { navigate?: boolean }
+  ) => void;
+  notifyOnboardingChecklistUpdated: (detail?: any) => void;
   loginSession: (
     profile: UserProfile,
     opts?: { bandId?: string; tab?: string; planSlug?: string }
@@ -357,6 +364,8 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   hydrationStatus: initialProfile ? 'local' : 'cold',
   sessionEpoch: 1,
   avatarVersion: 0,
+  onboardingChecklistVersion: 0,
+  lastOnboardingChecklistDetail: null,
 
   bootFromLocalStorage: () => {
     const booted = readBootProfileFromLocalStorage();
@@ -635,6 +644,59 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     });
   },
 
+  applyProfileUpdate: (detail, opts) => {
+    if (!detail) return;
+    const state = get();
+    const prevTab = state.activeTab;
+    const ws = normalizeWorkspaceKey(detail.active_workspace || detail.account_type);
+    const existingPref = ws ? loadWorkspacePreference(detail?.id) : null;
+    const isSameWorkspace = Boolean(ws && existingPref?.workspace === ws);
+
+    state.patchUserProfile(detail);
+
+    if (ws) {
+      const nextPrefTab = isSameWorkspace
+        ? prevTab === 'social'
+          ? 'social'
+          : existingPref?.tab || mapWorkspaceToDefaultTab(ws)
+        : mapWorkspaceToDefaultTab(ws);
+      saveWorkspacePreference(ws, nextPrefTab, detail?.id);
+    }
+
+    if (detail.band_id && ws === 'band') {
+      get().setActiveBandId(String(detail.band_id));
+    }
+
+    if (opts?.navigate === false) return;
+
+    if (ws === 'industry_pro' || ws === 'fan_only') {
+      get().setActiveTab('social');
+      if (!isSameWorkspace && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
+      }
+      return;
+    }
+
+    if (prevTab === 'social' && isSameWorkspace) return;
+
+    if (ws === 'band') {
+      get().setActiveTab('home-v2', 'EVENTS');
+    } else if (ws === 'promoter') {
+      get().setActiveTab('promoter');
+    } else if (ws === 'creative') {
+      get().setActiveTab('creative');
+    } else if (ws === 'label') {
+      get().setActiveTab('label');
+    }
+  },
+
+  notifyOnboardingChecklistUpdated: (detail = null) => {
+    set((state) => ({
+      onboardingChecklistVersion: state.onboardingChecklistVersion + 1,
+      lastOnboardingChecklistDetail: detail,
+    }));
+  },
+
   loginSession: (profile, opts) => {
     const ws = normalizeWorkspaceKey(profile?.active_workspace || profile?.account_type) || 'industry_pro';
     const tab = opts?.tab ? normalizeNavTab(opts.tab) : 'social';
@@ -677,62 +739,37 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       isLoggedOut: true,
       hydrationStatus: 'cold',
       sessionEpoch: state.sessionEpoch + 1,
+      onboardingChecklistVersion: 0,
+      lastOnboardingChecklistDetail: null,
     }));
+
+    const sb = typeof getSupabase === 'function' ? getSupabase() : null;
+    const signOutPromise =
+      sb?.auth && typeof sb.auth.signOut === 'function'
+        ? sb.auth.signOut().catch(() => {})
+        : Promise.resolve();
+
     if (opts?.reload && typeof window !== 'undefined') {
-      window.location.reload();
+      let reloaded = false;
+      const doReload = () => {
+        if (reloaded) return;
+        reloaded = true;
+        window.location.reload();
+      };
+      const fallbackTimer = window.setTimeout(doReload, 350);
+      signOutPromise.finally(() => {
+        window.clearTimeout(fallbackTimer);
+        doReload();
+      });
     }
   },
 }));
 
 /**
- * Temporary Wave 1 bidirectional bridges so unmigrated components still dispatching
- * legacy CustomEvents immediately update `useSessionStore` without duplicate App.tsx listeners.
+ * Remaining Wave 1 bridges for legacy non-profile navigation/plan/avatar events.
+ * (`nexus_core_user_profile_updated` is retired — call `useSessionStore.getState().applyProfileUpdate(...)` directly.)
  */
 if (typeof window !== 'undefined') {
-  window.addEventListener('nexus_core_user_profile_updated', ((e: CustomEvent) => {
-    const detail = e?.detail;
-    if (!detail) return;
-    const store = useSessionStore.getState();
-    const prevTab = store.activeTab;
-    const ws = normalizeWorkspaceKey(detail.active_workspace || detail.account_type);
-    const existingPref = ws ? loadWorkspacePreference(detail?.id) : null;
-    const isSameWorkspace = Boolean(ws && existingPref?.workspace === ws);
-
-    store.patchUserProfile(detail);
-
-    if (ws) {
-      const nextPrefTab = isSameWorkspace
-        ? prevTab === 'social'
-          ? 'social'
-          : existingPref?.tab || mapWorkspaceToDefaultTab(ws)
-        : mapWorkspaceToDefaultTab(ws);
-      saveWorkspacePreference(ws, nextPrefTab, detail?.id);
-    }
-
-    if (detail.band_id && ws === 'band') {
-      store.setActiveBandId(String(detail.band_id));
-    }
-
-    if (ws === 'industry_pro' || ws === 'fan_only') {
-      store.setActiveTab('social');
-      if (!isSameWorkspace) {
-        window.dispatchEvent(new CustomEvent('nexus_navigate_feed_tab', { detail: 'feed' }));
-      }
-      return;
-    }
-
-    if (prevTab === 'social' && isSameWorkspace) return;
-
-    if (ws === 'band') {
-      store.setActiveTab('home-v2', 'EVENTS');
-    } else if (ws === 'promoter') {
-      store.setActiveTab('promoter');
-    } else if (ws === 'creative') {
-      store.setActiveTab('creative');
-    } else if (ws === 'label') {
-      store.setActiveTab('label');
-    }
-  }) as EventListener);
 
   window.addEventListener('nexus_active_band_changed', ((e: CustomEvent) => {
     const nextBandId = String(e?.detail?.bandId || '').trim();

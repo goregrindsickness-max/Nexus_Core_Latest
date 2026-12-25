@@ -3,6 +3,7 @@ import TeamBillingTab from './TeamBillingTab';
 import AddItemView from '../Band/AddItemView';
 import React, { useState, useEffect, useRef } from 'react';
 import { UserProfile, hasRegisteredWorkspace } from '../../../types';
+import { useSessionStore } from '../../../store/useSessionStore';
 import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, Building2, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Archive, FolderKanban, ArrowRight, ExternalLink, Headphones, Copy, Download, FileText, Ticket, Music, Wrench, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ErrorBoundary } from '../../ErrorBoundary';
@@ -188,10 +189,7 @@ export default function LabelDashboardViewV2({
       label_view_mode: nextMode,
     };
     setUserProfile(updatedProfile);
-    try {
-      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-      window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
-    } catch {}
+    useSessionStore.getState().applyProfileUpdate(updatedProfile);
     saveLabelViewModeToSupabase(userProfile?.id, nextMode).catch(() => {});
   };
 
@@ -250,10 +248,7 @@ export default function LabelDashboardViewV2({
         active_workspace: 'label',
       };
       setUserProfile(nextProfile);
-      try {
-        localStorage.setItem('nexus_core_user_profile', JSON.stringify(nextProfile));
-        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: nextProfile }));
-      } catch {}
+      useSessionStore.getState().applyProfileUpdate(nextProfile);
       await saveLabelProfileSettingsToSupabase(nextProfile);
       showLocalToast('LABEL SETTINGS SAVED TO CLOUD.');
       setIsSpecsDrawerOpen(false);

@@ -1,5 +1,7 @@
 import { getSupabase } from '../supabase';
 import { communityBandManager } from '../lib/communityBands';
+import { useSessionStore } from '../store/useSessionStore';
+import { useModalStore } from '../store/useModalStore';
 
 export type EntityCategory =
   | 'festival'
@@ -907,7 +909,7 @@ export function openTaggedBandOrEntityProfile(
       entityData: entity,
     };
 
-    window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: detailPayload }));
+    useModalStore.getState().openPublicProfile(detailPayload);
     return;
   }
 
@@ -944,7 +946,7 @@ export function openTaggedBandOrEntityProfile(
       isPersonal: false,
       bio: raw.bio || `${match.name} (${match.genre}) from ${match.location}.`,
     };
-    window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: detailPayload }));
+    useModalStore.getState().openPublicProfile(detailPayload);
     return;
   }
 
@@ -967,7 +969,7 @@ export function openTaggedBandOrEntityProfile(
     location: lineupItem.resolved_band_location || 'Underground Scene',
     bio: `${bandName} — Performing on ${lineupItem.stage_name || 'Main Stage'} (Day ${lineupItem.day_number || 1}).`,
   };
-  window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: fallbackPayload }));
+  useModalStore.getState().openPublicProfile(fallbackPayload);
 }
 
 /**
@@ -1003,12 +1005,7 @@ export async function linkEntityToPromoterWorkspace(
       },
     };
     if (setUserProfile) setUserProfile(updatedProfile);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
-      } catch {}
-    }
+    useSessionStore.getState().applyProfileUpdate(updatedProfile);
   }
 
   const supabase = getSupabase();

@@ -31,8 +31,9 @@ import { isMiguelNameOrProfile } from '../social/utils/profileUtils';
 import {
   hasScenePioneerBadge,
   SCENE_PIONEER_BADGE_LABEL,
-  ONBOARDING_STATE_CHANGED_EVENT,
 } from '../OnboardingChecklist';
+import { useSessionStore } from '../../store/useSessionStore';
+import { useModalStore } from '../../store/useModalStore';
 import { BirthdayShoutoutBadge } from '../social/BirthdayShoutoutBadge';
 
 export interface ProfileCommandBarProps {
@@ -160,14 +161,18 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
     };
 
     handleChecklistUpdated();
+    const unsubOnboarding = useSessionStore.subscribe((state, prev) => {
+      if (state.onboardingChecklistVersion !== prev.onboardingChecklistVersion) {
+        handleChecklistUpdated();
+      }
+    });
     window.addEventListener('nexus_avatar_updated', handleAvatarUpdated);
     window.addEventListener('nexus_cover_updated', handleCoverUpdated);
-    window.addEventListener(ONBOARDING_STATE_CHANGED_EVENT, handleChecklistUpdated);
 
     return () => {
+      unsubOnboarding();
       window.removeEventListener('nexus_avatar_updated', handleAvatarUpdated);
       window.removeEventListener('nexus_cover_updated', handleCoverUpdated);
-      window.removeEventListener(ONBOARDING_STATE_CHANGED_EVENT, handleChecklistUpdated);
     };
   }, [userProfile, portalRole, activeBand?.id]);
 
@@ -232,57 +237,53 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
       const bandBio = resolveBandBio(activeBand, userProfile);
       const bandLocation = resolveBandLocation(activeBand, userProfile);
 
-      window.dispatchEvent(
-        new CustomEvent('openPublicProfile', {
-          detail: {
-            id: resolvedBandId || 'band:active',
-            band_id: resolvedBandId || undefined,
-            raw_id: resolvedBandId || undefined,
-            name: bandName,
-            band_name: bandName,
-            bandName: bandName,
-            legalName: bandName,
-            custom_slug: rawSlug || undefined,
-            slug: rawSlug || undefined,
-            handle: normalizedHandle,
-            console_handle: normalizedHandle,
-            username: normalizedHandle,
-            avatar: bandLogo,
-            avatar_url: bandLogo,
-            logo: bandLogo,
-            logo_url: bandLogo,
-            banner: bandCover,
-            banner_url: bandCover,
-            cover: bandCover,
-            cover_url: bandCover,
-            location: bandLocation,
-            homebase: bandObj?.homebase || bandLocation,
-            city: bandObj?.city,
-            state_province: bandObj?.state_province,
-            country: bandObj?.country,
-            genre: bandObj?.genre,
-            genres: bandObj?.genres,
-            micro_genres: bandObj?.micro_genres,
-            genre_tags: bandObj?.genre_tags,
-            founded_year: bandObj?.founded_year,
-            record_label: bandObj?.record_label,
-            lineup: bandObj?.lineup || bandObj?.members || [],
-            verification_status: bandObj?.verification_status,
-            is_verified: bandObj?.is_verified,
-            role: 'Band / Artist',
-            account_type: 'band',
-            type: 'band',
-            portalRole: 'band',
-            isPersonal: false,
-            isBandProfile: true,
-            isYou: true,
-            badges: ['⚡ Band Core', '🎵 Metal'],
-            customBadges: ['⚡ Band Core', '🎵 Metal'],
-            bio: bandBio,
-            band_bio: bandBio,
-          },
-        })
-      );
+      useModalStore.getState().openPublicProfile({
+        id: resolvedBandId || 'band:active',
+        band_id: resolvedBandId || undefined,
+        raw_id: resolvedBandId || undefined,
+        name: bandName,
+        band_name: bandName,
+        bandName: bandName,
+        legalName: bandName,
+        custom_slug: rawSlug || undefined,
+        slug: rawSlug || undefined,
+        handle: normalizedHandle,
+        console_handle: normalizedHandle,
+        username: normalizedHandle,
+        avatar: bandLogo,
+        avatar_url: bandLogo,
+        logo: bandLogo,
+        logo_url: bandLogo,
+        banner: bandCover,
+        banner_url: bandCover,
+        cover: bandCover,
+        cover_url: bandCover,
+        location: bandLocation,
+        homebase: bandObj?.homebase || bandLocation,
+        city: bandObj?.city,
+        state_province: bandObj?.state_province,
+        country: bandObj?.country,
+        genre: bandObj?.genre,
+        genres: bandObj?.genres,
+        micro_genres: bandObj?.micro_genres,
+        genre_tags: bandObj?.genre_tags,
+        founded_year: bandObj?.founded_year,
+        record_label: bandObj?.record_label,
+        lineup: bandObj?.lineup || bandObj?.members || [],
+        verification_status: bandObj?.verification_status,
+        is_verified: bandObj?.is_verified,
+        role: 'Band / Artist',
+        account_type: 'band',
+        type: 'band',
+        portalRole: 'band',
+        isPersonal: false,
+        isBandProfile: true,
+        isYou: true,
+        badges: ['⚡ Band Core', '🎵 Metal'],
+        customBadges: ['⚡ Band Core', '🎵 Metal'],
+        bio: bandBio,
+        band_bio: bandBio,
+      });
       return;
     }
 
@@ -331,49 +332,45 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
         ? rawHandle
         : `@${resolvePromoterHandle(userProfile) || rawHandle}`;
 
-      window.dispatchEvent(
-        new CustomEvent('openPublicProfile', {
-          detail: {
-            id:
-              promoterEntityId ||
-              userProfile?.id ||
-              (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
-            promoter_id: promoterEntityId,
-            user_id: userProfile?.id || (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
-            email: userProfile?.email || '',
-            name: promoterAgencyName,
-            agency_name: promoterAgencyName,
-            brand_name: promoterAgencyName,
-            legalName: promoterAgencyName,
-            handle: resolvedHandle,
-            console_handle: resolvedHandle,
-            username: resolvedHandle,
-            avatar: promoterLogo,
-            avatar_url: promoterLogo,
-            logo: promoterLogo,
-            logo_url: promoterLogo,
-            promoter_logo: promoterLogo,
-            banner: promoterCover,
-            banner_url: promoterCover,
-            cover: promoterCover,
-            cover_url: promoterCover,
-            promoter_cover_image: promoterCover,
-            location: resolvePromoterLocation(userProfile),
-            role: 'Promoter',
-            account_type: 'promoter',
-            type: 'promoter',
-            portalRole: 'promoter',
-            workspace_type: 'promoter',
-            isPersonal: false,
-            isPromoterProfile: true,
-            is_promoter: true,
-            isBandProfile: false,
-            isYou: true,
-            bio: promoterBio,
-            promoter_metadata: pm,
-          },
-        })
-      );
+      useModalStore.getState().openPublicProfile({
+        id:
+          promoterEntityId ||
+          userProfile?.id ||
+          (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
+        promoter_id: promoterEntityId,
+        user_id: userProfile?.id || (isOwnerMiguel ? '5403162d-1947-43aa-b5f6-38a1bd2a1b80' : 'promoter_profile'),
+        email: userProfile?.email || '',
+        name: promoterAgencyName,
+        agency_name: promoterAgencyName,
+        brand_name: promoterAgencyName,
+        legalName: promoterAgencyName,
+        handle: resolvedHandle,
+        console_handle: resolvedHandle,
+        username: resolvedHandle,
+        avatar: promoterLogo,
+        avatar_url: promoterLogo,
+        logo: promoterLogo,
+        logo_url: promoterLogo,
+        promoter_logo: promoterLogo,
+        banner: promoterCover,
+        banner_url: promoterCover,
+        cover: promoterCover,
+        cover_url: promoterCover,
+        promoter_cover_image: promoterCover,
+        location: resolvePromoterLocation(userProfile),
+        role: 'Promoter',
+        account_type: 'promoter',
+        type: 'promoter',
+        portalRole: 'promoter',
+        workspace_type: 'promoter',
+        isPersonal: false,
+        isPromoterProfile: true,
+        is_promoter: true,
+        isBandProfile: false,
+        isYou: true,
+        bio: promoterBio,
+        promoter_metadata: pm,
+      });
       return;
     }
 
@@ -396,41 +393,37 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
       const normalizedHandle = creativeHandle.startsWith('@') ? creativeHandle : `@${creativeHandle}`;
       const creativeLoc = resolveCreativeLocation(userProfile);
 
-      window.dispatchEvent(
-        new CustomEvent('openPublicProfile', {
-          detail: {
-            id: resolvedCreativeId || userProfile?.id || 'creative:profile',
-            creative_id: resolvedCreativeId,
-            user_id: userProfile?.id || null,
-            name: creativeName,
-            legalName: userProfile?.full_name || userProfile?.name,
-            business_name: creativeName,
-            handle: normalizedHandle,
-            console_handle: normalizedHandle,
-            username: normalizedHandle,
-            avatar: creativeAvatar,
-            avatar_url: creativeAvatar,
-            banner: creativeBanner,
-            banner_url: creativeBanner,
-            cover_url: creativeBanner,
-            location: creativeLoc || userProfile?.location || '',
-            role: 'Creative',
-            account_type: 'creative',
-            type: 'creative',
-            isPersonal: false,
-            isCreativeProfile: true,
-            isBandProfile: false,
-            isYou: true,
-            badges: ['🛠️ Creative Pro', '🎨 Designer'],
-            customBadges: ['🛠️ Creative Pro', '🎨 Designer'],
-            bio: explicitCreativeBio,
-            creative_bio: explicitCreativeBio,
-            followersCount: 0,
-            followingCount: 0,
-            creative_metadata: cMeta,
-          },
-        })
-      );
+      useModalStore.getState().openPublicProfile({
+        id: resolvedCreativeId || userProfile?.id || 'creative:profile',
+        creative_id: resolvedCreativeId,
+        user_id: userProfile?.id || null,
+        name: creativeName,
+        legalName: userProfile?.full_name || userProfile?.name,
+        business_name: creativeName,
+        handle: normalizedHandle,
+        console_handle: normalizedHandle,
+        username: normalizedHandle,
+        avatar: creativeAvatar,
+        avatar_url: creativeAvatar,
+        banner: creativeBanner,
+        banner_url: creativeBanner,
+        cover_url: creativeBanner,
+        location: creativeLoc || userProfile?.location || '',
+        role: 'Creative',
+        account_type: 'creative',
+        type: 'creative',
+        isPersonal: false,
+        isCreativeProfile: true,
+        isBandProfile: false,
+        isYou: true,
+        badges: ['🛠️ Creative Pro', '🎨 Designer'],
+        customBadges: ['🛠️ Creative Pro', '🎨 Designer'],
+        bio: explicitCreativeBio,
+        creative_bio: explicitCreativeBio,
+        followersCount: 0,
+        followingCount: 0,
+        creative_metadata: cMeta,
+      });
       return;
     }
 
@@ -460,48 +453,44 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
       const labelHq = (userProfile as any)?.label_headquarters || lm?.headquarters || 'USA / Global';
       const labelId = (userProfile as any)?.label_id || lm?.label_id || lm?.id || undefined;
 
-      window.dispatchEvent(
-        new CustomEvent('openPublicProfile', {
-          detail: {
-            id: labelId || userProfile?.id || `label:${labelSlug}`,
-            label_id: labelId,
-            owner_user_id: userProfile?.id,
-            name: labelName,
-            label_company_name: labelName,
-            label_name: labelName,
-            slug: labelSlug,
-            label_url_slug: labelSlug,
-            handle: labelHandle,
-            console_handle: labelHandle,
-            username: labelHandle,
-            avatar: labelAvatar,
-            avatar_url: labelAvatar,
-            logo_url: labelAvatar,
-            label_avatar: labelAvatar,
-            banner: labelBanner,
-            banner_url: labelBanner,
-            cover_url: labelBanner,
-            label_banner: labelBanner,
-            location: labelHq,
-            headquarters: labelHq,
-            founded_year: (userProfile as any)?.label_founded_year || lm?.founded_year,
-            genres: (userProfile as any)?.label_genres || lm?.genres || [],
-            role: 'Record Label',
-            account_type: 'label',
-            type: 'label',
-            portalRole: 'label',
-            workspace_type: 'label',
-            isPersonal: false,
-            isLabelProfile: true,
-            isBandProfile: false,
-            isYou: true,
-            badges: ['💿 Record Label'],
-            customBadges: ['💿 Record Label'],
-            bio: labelBio,
-            label_metadata: lm,
-          },
-        })
-      );
+      useModalStore.getState().openPublicProfile({
+        id: labelId || userProfile?.id || `label:${labelSlug}`,
+        label_id: labelId,
+        owner_user_id: userProfile?.id,
+        name: labelName,
+        label_company_name: labelName,
+        label_name: labelName,
+        slug: labelSlug,
+        label_url_slug: labelSlug,
+        handle: labelHandle,
+        console_handle: labelHandle,
+        username: labelHandle,
+        avatar: labelAvatar,
+        avatar_url: labelAvatar,
+        logo_url: labelAvatar,
+        label_avatar: labelAvatar,
+        banner: labelBanner,
+        banner_url: labelBanner,
+        cover_url: labelBanner,
+        label_banner: labelBanner,
+        location: labelHq,
+        headquarters: labelHq,
+        founded_year: (userProfile as any)?.label_founded_year || lm?.founded_year,
+        genres: (userProfile as any)?.label_genres || lm?.genres || [],
+        role: 'Record Label',
+        account_type: 'label',
+        type: 'label',
+        portalRole: 'label',
+        workspace_type: 'label',
+        isPersonal: false,
+        isLabelProfile: true,
+        isBandProfile: false,
+        isYou: true,
+        badges: ['💿 Record Label'],
+        customBadges: ['💿 Record Label'],
+        bio: labelBio,
+        label_metadata: lm,
+      });
       return;
     }
 
@@ -570,72 +559,68 @@ export const ProfileCommandBar: React.FC<ProfileCommandBarProps> = ({
       userProfile?.name ||
       (isOwnerMiguel ? 'Miguel Goregrinder Medina' : userProfile?.email ? userProfile.email.split('@')[0] : 'Member');
 
-    window.dispatchEvent(
-      new CustomEvent('openPublicProfile', {
-        detail: {
-          id: userProfile?.id || null,
-          email: userProfile?.email,
-          created_at: userProfile?.created_at,
-          name: authenticName,
-          full_name: authenticName,
-          legalName: authenticName,
-          handle: personalHandle,
-          console_handle: personalHandle,
-          username: personalHandle,
-          avatar: effectiveAvatar || userProfile?.avatar_url || null,
-          avatar_url: effectiveAvatar || userProfile?.avatar_url || null,
-          banner: cleanPersonalBanner,
-          banner_url: cleanPersonalBanner,
-          cover_url: cleanPersonalBanner,
-          city: userProfile?.city,
-          state_province: userProfile?.state_province,
-          country: userProfile?.country,
-          homebase: userProfile?.homebase,
-          location: resolvedPersonalLocation,
-          genres: userProfile?.genres || userProfile?.genre_tags,
-          genre_tags: userProfile?.genre_tags || userProfile?.genres,
-          fan_genres: userProfile?.fan_genres,
-          top_song_title: userProfile?.top_song_title || userProfile?.favoriteSong,
-          top_song_artist: userProfile?.top_song_artist,
-          top_song_url: userProfile?.top_song_url,
-          favoriteSong: userProfile?.favoriteSong || userProfile?.top_song_title,
-          featured_youtube_url: userProfile?.featured_youtube_url,
-          birthday_month: userProfile?.birthday_month ?? null,
-          birthday_day: userProfile?.birthday_day ?? null,
-          show_birthday_shoutout: userProfile?.show_birthday_shoutout,
-          update_ticker: userProfile?.update_ticker || userProfile?.rosterTicker,
-          registered_workspaces: userProfile?.registered_workspaces,
-          allowed_workspaces: userProfile?.allowed_workspaces,
-          band_id: userProfile?.band_id,
-          band_name: userProfile?.band_name,
-          promoter_id: userProfile?.promoter_id,
-          creative_id: userProfile?.creative_id,
-          label_id: userProfile?.label_id,
-          is_pro: userProfile?.is_pro,
-          role: userProfile?.account_type === 'fan_only' ? 'Fan Listener' : 'Industry Pro',
-          account_type: userProfile?.account_type || 'industry_pro',
-          type: 'user',
-          isPersonal: true,
-          isBandProfile: false,
-          isYou: true,
-          badges: (() => {
-            const base = userProfile?.badges || (userProfile?.account_type === 'fan_only' ? ['🤘 Fan'] : ['💼 Industry Pro']);
-            if (pioneerUnlocked && !base.some((b: string) => String(b).toLowerCase().includes('scene pioneer'))) {
-              return [...base, `🏆 ${SCENE_PIONEER_BADGE_LABEL}`];
-            }
-            return base;
-          })(),
-          customBadges: (() => {
-            const base = userProfile?.customBadges || userProfile?.badges || [];
-            if (pioneerUnlocked && !base.some((b: string) => String(b).toLowerCase().includes('scene pioneer'))) {
-              return [...base, `🏆 ${SCENE_PIONEER_BADGE_LABEL}`];
-            }
-            return base;
-          })(),
-          bio: profileBlurb || userProfile?.bio || userProfile?.blurb || 'User profile on the Nexus network.',
-        },
-      })
-    );
+    useModalStore.getState().openPublicProfile({
+      id: userProfile?.id || null,
+      email: userProfile?.email,
+      created_at: userProfile?.created_at,
+      name: authenticName,
+      full_name: authenticName,
+      legalName: authenticName,
+      handle: personalHandle,
+      console_handle: personalHandle,
+      username: personalHandle,
+      avatar: effectiveAvatar || userProfile?.avatar_url || null,
+      avatar_url: effectiveAvatar || userProfile?.avatar_url || null,
+      banner: cleanPersonalBanner,
+      banner_url: cleanPersonalBanner,
+      cover_url: cleanPersonalBanner,
+      city: userProfile?.city,
+      state_province: userProfile?.state_province,
+      country: userProfile?.country,
+      homebase: userProfile?.homebase,
+      location: resolvedPersonalLocation,
+      genres: userProfile?.genres || userProfile?.genre_tags,
+      genre_tags: userProfile?.genre_tags || userProfile?.genres,
+      fan_genres: userProfile?.fan_genres,
+      top_song_title: userProfile?.top_song_title || userProfile?.favoriteSong,
+      top_song_artist: userProfile?.top_song_artist,
+      top_song_url: userProfile?.top_song_url,
+      favoriteSong: userProfile?.favoriteSong || userProfile?.top_song_title,
+      featured_youtube_url: userProfile?.featured_youtube_url,
+      birthday_month: userProfile?.birthday_month ?? null,
+      birthday_day: userProfile?.birthday_day ?? null,
+      show_birthday_shoutout: userProfile?.show_birthday_shoutout,
+      update_ticker: userProfile?.update_ticker || userProfile?.rosterTicker,
+      registered_workspaces: userProfile?.registered_workspaces,
+      allowed_workspaces: userProfile?.allowed_workspaces,
+      band_id: userProfile?.band_id,
+      band_name: userProfile?.band_name,
+      promoter_id: userProfile?.promoter_id,
+      creative_id: userProfile?.creative_id,
+      label_id: userProfile?.label_id,
+      is_pro: userProfile?.is_pro,
+      role: userProfile?.account_type === 'fan_only' ? 'Fan Listener' : 'Industry Pro',
+      account_type: userProfile?.account_type || 'industry_pro',
+      type: 'user',
+      isPersonal: true,
+      isBandProfile: false,
+      isYou: true,
+      badges: (() => {
+        const base = userProfile?.badges || (userProfile?.account_type === 'fan_only' ? ['🤘 Fan'] : ['💼 Industry Pro']);
+        if (pioneerUnlocked && !base.some((b: string) => String(b).toLowerCase().includes('scene pioneer'))) {
+          return [...base, `🏆 ${SCENE_PIONEER_BADGE_LABEL}`];
+        }
+        return base;
+      })(),
+      customBadges: (() => {
+        const base = userProfile?.customBadges || userProfile?.badges || [];
+        if (pioneerUnlocked && !base.some((b: string) => String(b).toLowerCase().includes('scene pioneer'))) {
+          return [...base, `🏆 ${SCENE_PIONEER_BADGE_LABEL}`];
+        }
+        return base;
+      })(),
+      bio: profileBlurb || userProfile?.bio || userProfile?.blurb || 'User profile on the Nexus network.',
+    });
   };
 
   if (activeTab !== 'feed') return null;

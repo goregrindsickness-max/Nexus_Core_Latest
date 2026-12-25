@@ -6,6 +6,7 @@ import { motion } from 'motion/react';
 import { safeSetLocalStorageItem } from '../utils/safeStorage';
 import { authFetch } from '../utils/apiConfig';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { useSessionStore } from '../store/useSessionStore';
 
 interface BillingSettingsViewProps {
   userProfile: UserProfile;
@@ -120,14 +121,12 @@ export default function BillingSettingsView({
     }
 
     try {
-      const stored = localStorage.getItem('nexus_core_user_profile');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        parsed.subscription_status = 'canceled';
-        parsed.sub_tier = 'free_for_life';
-        safeSetLocalStorageItem('nexus_core_user_profile', parsed);
-        
-        window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: parsed }));
+      const currentProfile = useSessionStore.getState().userProfile;
+      if (currentProfile) {
+        useSessionStore.getState().patchUserProfile({
+          subscription_status: 'canceled' as any,
+          sub_tier: 'free_for_life' as any,
+        });
       }
 
       if (onNotification) {

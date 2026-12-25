@@ -1,3 +1,5 @@
+import { useSessionStore } from '../store/useSessionStore';
+
 export interface BirthdayMonthOption {
   value: number;
   label: string;
@@ -352,15 +354,16 @@ export function saveBirthdayPrefsToStorage(
     }
   }
 
+  if (!customStorage) {
+    useSessionStore.getState().notifyOnboardingChecklistUpdated({
+      userKey: primaryKey,
+      source: 'birthday',
+    });
+  }
   if (typeof window !== 'undefined' && !customStorage) {
     window.dispatchEvent(
       new CustomEvent(BIRTHDAY_UPDATED_EVENT, {
         detail: { userKey: primaryKey, prefs: merged },
-      })
-    );
-    window.dispatchEvent(
-      new CustomEvent('nexus_onboarding_checklist_updated', {
-        detail: { userKey: primaryKey, source: 'birthday' },
       })
     );
   }

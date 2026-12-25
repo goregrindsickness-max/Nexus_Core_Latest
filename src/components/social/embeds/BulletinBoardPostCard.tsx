@@ -210,7 +210,7 @@ export const BulletinBoardPostCard: React.FC<BulletinBoardPostCardProps> = ({
             >
               <div className="w-8 h-8 rounded-full overflow-hidden border border-zinc-700 shadow-sm shrink-0 bg-zinc-900">
                 {post.authorAvatar ? (
-                  <img src={post.authorAvatar} alt={post.authorName} className="w-full h-full object-cover" />
+                  <img src={post.authorAvatar} alt={post.authorName} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center font-mono text-[10px] font-bold text-purple-300">
                     {post.authorName?.substring(0, 2).toUpperCase() || 'TX'}

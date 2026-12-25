@@ -2254,7 +2254,8 @@ function canonicalizeServerScopeKey(
 async function handleCreateDirectMessage(req: express.Request, res: express.Response) {
   try {
     const authUser = req.authUser!;
-    const sb = getSupabaseService();
+    const usesServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const sb = getSupabaseService(req.headers.authorization);
     const ownedIds = await getUserOwnedEntityIds(sb, authUser);
 
     const {
@@ -2311,7 +2312,9 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
     }
 
     const verifiedSenderId =
-      requestedSenderId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedSenderId)])
+      usesServiceRole &&
+      requestedSenderId &&
+      hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedSenderId)])
         ? String(requestedSenderId)
         : authUser.id;
 
@@ -2717,7 +2720,8 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
 async function handleCreateGroupMessage(req: express.Request, res: express.Response) {
   try {
     const authUser = req.authUser!;
-    const sb = getSupabaseService();
+    const usesServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const sb = getSupabaseService(req.headers.authorization);
     const ownedIds = await getUserOwnedEntityIds(sb, authUser);
 
     const {
@@ -2751,7 +2755,9 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
     }
 
     const verifiedSenderId =
-      requestedSenderId && hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedSenderId)])
+      usesServiceRole &&
+      requestedSenderId &&
+      hasAnyOwnershipMatch(authUser, ownedIds, [String(requestedSenderId)])
         ? String(requestedSenderId)
         : authUser.id;
 

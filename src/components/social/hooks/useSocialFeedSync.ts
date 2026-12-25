@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { subscribeToTable } from '../../../supabase';
 import { subscribeToUserNexusChats } from '../../../lib/nexusChatsRealtime';
+import { useChatStore } from '../../../store/useChatStore';
 import { syncPostToSupabase } from '../utils/postSyncUtils';
 import {
   loadFeedCache,
@@ -15,6 +16,7 @@ import {
 } from '../utils/notificationUtils';
 import { profileStore, socialFeedStore } from '../../../utils/indexedDB';
 import { cachedSupabaseQuery, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { extractUUID } from '../../../utils/socialFeedUtils';
 
 const NOTIFICATION_COLUMNS =
@@ -64,7 +66,12 @@ export function useSocialFeedSync({
       let remoteNotifs: any[] = [];
       const supabase = (await import('../../../supabase')).getSupabase();
       const currentUserId = extractUUID(userProfile?.id) || null;
-      if (supabase && currentUserId && (await hasAuthenticatedSupabaseSession(supabase))) {
+      if (
+        supabase &&
+        currentUserId &&
+        !isEgressCircuitBreakerActive() &&
+        (await hasAuthenticatedSupabaseSession(supabase))
+      ) {
         try {
           const { data, error } = await cachedSupabaseQuery(
             `social_user_notifs_${currentUserId}`,
@@ -165,7 +172,11 @@ export function useSocialFeedSync({
       if (setNotifications) setNotifications(prev => prev.map(n => ({ ...n, read: true, is_read: true })));
     };
 
-    window.addEventListener('nexus_chats_updated', handleCustomSync);
+    const unsubChatsStore = useChatStore.subscribe((state, prev) => {
+      if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
+        handleCustomSync();
+      }
+    });
     window.addEventListener('nexus_chat_read', handleChatReadSync);
     window.addEventListener('nexus_all_read', handleAllReadSync);
 
@@ -211,7 +222,7 @@ export function useSocialFeedSync({
       if (chatReloadTimer) clearTimeout(chatReloadTimer);
       if (unsubChats) unsubChats();
       if (unsubNotifs) unsubNotifs();
-      window.removeEventListener('nexus_chats_updated', handleCustomSync);
+      unsubChatsStore();
       window.removeEventListener('nexus_chat_read', handleChatReadSync);
       window.removeEventListener('nexus_all_read', handleAllReadSync);
     };

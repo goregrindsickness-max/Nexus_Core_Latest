@@ -305,8 +305,13 @@ export const useChats = () => {
       }
     };
 
+    const unsubChatsStore = useChatStore.subscribe((state, prev) => {
+      if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
+        handleSync({ detail: { source: state.lastChatsUpdateSource } });
+      }
+    });
+
     if (typeof window !== 'undefined') {
-      window.addEventListener('nexus_chats_updated', handleSync);
       window.addEventListener('nexus_chat_read', handleRead);
     }
 
@@ -433,8 +438,8 @@ export const useChats = () => {
         clearTimeout(syncDebounceTimerRef.current);
         syncDebounceTimerRef.current = null;
       }
+      unsubChatsStore();
       if (typeof window !== 'undefined') {
-        window.removeEventListener('nexus_chats_updated', handleSync);
         window.removeEventListener('nexus_chat_read', handleRead);
       }
       unsubChats();

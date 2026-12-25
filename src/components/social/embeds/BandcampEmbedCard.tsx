@@ -348,6 +348,8 @@ export const BandcampEmbedCard: React.FC<BandcampEmbedCardProps> = ({
               <img 
                 src={artworkUrl} 
                 alt={trackTitle} 
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover" 
                 referrerPolicy="no-referrer"
                 onError={() => setHeaderImgError(true)}
@@ -398,6 +400,8 @@ export const BandcampEmbedCard: React.FC<BandcampEmbedCardProps> = ({
             <img 
               src={artworkUrl} 
               alt={trackTitle} 
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover" 
               referrerPolicy="no-referrer"
             />
@@ -406,6 +410,8 @@ export const BandcampEmbedCard: React.FC<BandcampEmbedCardProps> = ({
           <img 
             src={artworkUrl} 
             alt={trackTitle} 
+            loading="lazy"
+            decoding="async"
             className={`relative z-10 w-full ${compact ? 'max-h-[200px] sm:max-h-[240px]' : 'max-h-[340px] sm:max-h-[400px]'} object-contain mx-auto shadow-[0_4px_30px_rgba(0,0,0,0.85)] group-hover/art:scale-[1.01] transition-transform duration-300`} 
             referrerPolicy="no-referrer"
             onError={() => setArtImgError(true)}
@@ -452,6 +458,8 @@ export const BandcampEmbedCard: React.FC<BandcampEmbedCardProps> = ({
                   <img 
                     src={artworkUrl} 
                     alt={trackTitle} 
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover" 
                     referrerPolicy="no-referrer"
                     onError={() => setFallbackImgError(true)}

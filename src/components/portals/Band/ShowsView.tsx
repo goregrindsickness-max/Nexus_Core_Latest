@@ -109,6 +109,7 @@ import {
   generateOnePageBandSettlementPdfBlob,
   triggerSafeFileDownload,
 } from '../../../utils/financeExport';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 
 const concertBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 const darkMapAsset = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Dark%20World%20Map.png";
@@ -323,6 +324,7 @@ export default function ShowsView({
   const [localRenegotiateId, setLocalRenegotiateId] = useState<string | null>(null);
   const [counterGuarantee, setCounterGuarantee] = useState<string>('');
   const [counterNotes, setCounterNotes] = useState<string>('');
+  const [pendingOfferConfirm, setPendingOfferConfirm] = useState<{ mode: 'approve_cancel' | 'request_cancel'; offer: any } | null>(null);
   const [isOffersPanelExpanded, setIsOffersPanelExpanded] = useState(false);
   const [expandedOffers, setExpandedOffers] = useState<Record<string, boolean>>({});
   const [offerFilter, setOfferFilter] = useState<'all' | 'pending' | 'accepted' | 'renegotiating'>('all');
@@ -2604,15 +2606,7 @@ export default function ShowsView({
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      if (confirm("Are you sure you want to approve this contract cancellation?")) {
-                                        onUpdateOffer?.({
-                                          ...offer,
-                                          cancellation_acknowledged: true,
-                                          status: 'declined',
-                                          last_action_by: 'band'
-                                        });
-                                        triggerNotification?.("Cancellation acknowledged and approved.");
-                                      }
+                                      setPendingOfferConfirm({ mode: 'approve_cancel', offer });
                                     }}
                                     className="px-3 py-1.5 bg-red-900 hover:bg-red-800 text-white font-extrabold rounded text-[9.5px] uppercase cursor-pointer border border-red-600"
                                   >
@@ -2784,9 +2778,7 @@ export default function ShowsView({
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    if (confirm("Are you sure you want to request cancellation for this booked show? The promoter will have to sign off.")) {
-                                      onDeclineOffer?.(offer.id);
-                                    }
+                                    setPendingOfferConfirm({ mode: 'request_cancel', offer });
                                   }}
                                   className="w-full bg-red-950 border border-red-500/40 hover:bg-red-900/60 text-red-400 py-2.5 rounded flex items-center justify-center font-black tracking-widest uppercase text-[10px] transition-colors cursor-pointer"
                                 >
@@ -4955,6 +4947,33 @@ export default function ShowsView({
           );
         })()}
       </AnimatePresence>
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingOfferConfirm)}
+        title={pendingOfferConfirm?.mode === 'approve_cancel' ? 'Approve Contract Cancellation' : 'Request Show Cancellation'}
+        description={pendingOfferConfirm?.mode === 'approve_cancel'
+          ? 'Are you sure you want to approve this contract cancellation?'
+          : 'Are you sure you want to request cancellation for this booked show? The promoter will have to sign off.'}
+        confirmLabel={pendingOfferConfirm?.mode === 'approve_cancel' ? 'Approve Cancel' : 'Request Cancel'}
+        tone="danger"
+        onConfirm={() => {
+          const pending = pendingOfferConfirm;
+          setPendingOfferConfirm(null);
+          if (!pending) return;
+          if (pending.mode === 'approve_cancel') {
+            onUpdateOffer?.({
+              ...pending.offer,
+              cancellation_acknowledged: true,
+              status: 'declined',
+              last_action_by: 'band'
+            });
+            triggerNotification?.("Cancellation acknowledged and approved.");
+          } else {
+            onDeclineOffer?.(pending.offer.id);
+          }
+        }}
+        onCancel={() => setPendingOfferConfirm(null)}
+      />
 
     </div>
   );

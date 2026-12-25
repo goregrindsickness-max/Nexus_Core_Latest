@@ -11,6 +11,12 @@ import { queryPaginatedVenues, queryDeletedVenues } from '../../../hooks/useVenu
 import { seedVenuesForCities, classifyPlace, isIrrelevantPlace } from '../../../services/musicBrainzSeederService';
 import { searchPhotonVenues, geocodePlacePhoton, filterVenuesByRadius, VenueResult } from '../../../services/venueSearchService';
 import { fetchCachedPromotersDirectory } from '../../../lib/supabaseQueryCache';
+import {
+  ROUTING_BEACON_COLUMNS,
+  ROUTING_BEACON_CORE_COLUMNS,
+  runProjectedQuery,
+} from '../../../lib/queryProjections';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { resolveLocationCoordinates } from '../../../lib/geoResolution';
 import { createMonogramPlaceholderSvg } from '../../../utils/imageFallbacks';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
@@ -329,14 +335,19 @@ export default function BlackBookView({
 
       const supabase = getSupabase();
       const bandUuid = resolvedBandId ? ensureUUID(resolvedBandId) : '';
-      if (supabase && bandUuid) {
+      if (supabase && bandUuid && !isEgressCircuitBreakerActive()) {
         try {
-          const { data, error } = await supabase
-            .from('routing_beacons_v1')
-            .select('*')
-            .eq('band_id', bandUuid)
-            .order('created_at', { ascending: false })
-            .limit(50);
+          const { data, error } = await runProjectedQuery(
+            (cols) =>
+              supabase
+                .from('routing_beacons_v1')
+                .select(cols)
+                .eq('band_id', bandUuid)
+                .order('created_at', { ascending: false })
+                .limit(50),
+            ROUTING_BEACON_COLUMNS,
+            ROUTING_BEACON_CORE_COLUMNS
+          );
 
           if (!cancelled && !error && Array.isArray(data)) {
             const normalizedRemote: BandRoutingBeacon[] = data.map((row: any) => ({

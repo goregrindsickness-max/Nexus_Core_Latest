@@ -182,7 +182,7 @@ export const AttachSongModal: React.FC<AttachSongModalProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-zinc-950 border border-zinc-850 flex items-center justify-center shrink-0 text-zinc-500 group-hover:text-emerald-400 font-bold text-xs overflow-hidden">
             {song.coverArt ? (
-              <img src={song.coverArt} alt={song.album || song.title} className="w-full h-full object-cover" />
+              <img src={song.coverArt} alt={song.album || song.title} loading="lazy" decoding="async" className="w-full h-full object-cover" />
             ) : (
               <span>♫</span>
             )}
@@ -344,7 +344,7 @@ export const AttachSongModal: React.FC<AttachSongModalProps> = ({
                               <div className="flex items-center gap-3 min-w-0">
                                 <div className="w-8 h-8 rounded-lg bg-zinc-950 border border-zinc-850 flex items-center justify-center shrink-0 overflow-hidden text-zinc-500 text-xs">
                                   {b.coverArt ? (
-                                    <img src={b.coverArt} alt={b.band} className="w-full h-full object-cover" />
+                                    <img src={b.coverArt} alt={b.band} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                                   ) : (
                                     <span>♫</span>
                                   )}
@@ -387,7 +387,7 @@ export const AttachSongModal: React.FC<AttachSongModalProps> = ({
                               <div className="flex items-center gap-3 min-w-0">
                                 <div className="w-8 h-8 rounded-lg bg-zinc-950 border border-zinc-850 flex items-center justify-center shrink-0 overflow-hidden text-zinc-500 text-xs">
                                   {rel.coverArt ? (
-                                    <img src={rel.coverArt} alt={rel.album} className="w-full h-full object-cover" />
+                                    <img src={rel.coverArt} alt={rel.album} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                                   ) : (
                                     <Disc className="w-4 h-4" />
                                   )}
@@ -427,7 +427,7 @@ export const AttachSongModal: React.FC<AttachSongModalProps> = ({
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 rounded-lg bg-zinc-950 border border-zinc-850 flex items-center justify-center shrink-0 overflow-hidden text-zinc-500">
                           {rel.coverArt ? (
-                            <img src={rel.coverArt} alt={rel.album} className="w-full h-full object-cover" />
+                            <img src={rel.coverArt} alt={rel.album} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                           ) : (
                             <Disc className="w-4 h-4" />
                           )}
@@ -469,7 +469,7 @@ export const AttachSongModal: React.FC<AttachSongModalProps> = ({
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 rounded-lg bg-zinc-950 border border-zinc-850 flex items-center justify-center shrink-0 overflow-hidden text-zinc-500">
                           {b.coverArt ? (
-                            <img src={b.coverArt} alt={b.band} className="w-full h-full object-cover" />
+                            <img src={b.coverArt} alt={b.band} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                           ) : (
                             <span>♫</span>
                           )}

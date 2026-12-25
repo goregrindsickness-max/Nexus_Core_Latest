@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { getSupabase, normalizeLoadedProfile } from '../../supabase';
 import { extractUUID } from '../../utils/socialFeedUtils';
-import { getValidUserId, sendDirectMessage, openFloatingChat } from '../../store/useChatStore';
+import { getValidUserId, sendDirectMessage, openFloatingChat, useChatStore } from '../../store/useChatStore';
 import { markChatAsRead } from '../../lib/chat';
 import { useChats } from '../../hooks/useChats';
 import { presenceManager } from '../../lib/presence';
@@ -397,7 +397,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
       return newList;
     });
 
-    window.dispatchEvent(new CustomEvent('nexus_chats_updated'));
+    useChatStore.getState().notifyChatsUpdated('use_nexus_messaging');
 
     if (!customData?.text) {
       setTypedMessage('');
@@ -419,7 +419,16 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
         const rawRecipientEmail = await getRecipientEmail(activeChat);
         const recipientEmail = rawRecipientEmail ? rawRecipientEmail.toLowerCase().trim() : '';
 
-        const senderId = userProfile?.id || (await getValidUserId(supabaseClient));
+        let liveAuthUid: string | null = null;
+        try {
+          const {
+            data: { session },
+          } = await supabaseClient.auth.getSession();
+          liveAuthUid = session?.user?.id || null;
+        } catch {
+          liveAuthUid = null;
+        }
+        const senderId = liveAuthUid || userProfile?.id || (await getValidUserId(supabaseClient));
 
         let profileData: { id?: string; email?: string } | null = null;
         if (recipientEmail) {

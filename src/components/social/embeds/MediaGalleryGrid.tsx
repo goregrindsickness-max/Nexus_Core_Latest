@@ -74,7 +74,7 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
             src={src}
             controls
             playsInline
-            preload="metadata"
+            preload="none"
             onPlay={() => requestPauseSceneRadio('feed_video_play')}
             className="w-full max-h-[520px] aspect-video bg-black object-contain relative z-10"
           />
@@ -225,7 +225,7 @@ export const MediaGalleryGrid: React.FC<MediaGalleryGridProps> = ({
                     src={img}
                     controls
                     playsInline
-                    preload="metadata"
+                    preload="none"
                     onClick={(e) => e.stopPropagation()}
                     onPlay={() => requestPauseSceneRadio('feed_video_play')}
                     className="w-full h-full object-cover bg-black"

@@ -1,6 +1,7 @@
 import { getSupabase } from './clientService';
 import { ensureUUID, generateUUID, executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
 import { INITIAL_COMMUNITY_BANDS } from '../lib/communityBands';
+import { useCommunityBandsStore } from '../store/useCommunityBandsStore';
 import {
   BAND_DETAIL_COLUMNS,
   DEFAULT_QUERY_TTL_MS,
@@ -724,7 +725,7 @@ export async function upsertBandToDatabase(
     if (matchedActiveBand) {
       window.dispatchEvent(new CustomEvent('nexus_active_band_updated', { detail: eventDetail }));
     }
-    window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: eventDetail }));
+    useCommunityBandsStore.getState().notifyUpdated(eventDetail);
     if (cleanBand.logo_url) {
       verifyAndResyncBandLogo(cleanBand.logo_url, cleanBand.id);
       window.dispatchEvent(new CustomEvent('nexus_band_logo_updated', {
@@ -1234,7 +1235,7 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
         });
         if (changed) {
           localStorage.setItem('nexus_community_bands_v2', JSON.stringify(commList));
-          window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: commList }));
+          useCommunityBandsStore.getState().notifyUpdated(commList);
         }
       }
     }

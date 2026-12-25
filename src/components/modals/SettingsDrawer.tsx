@@ -6,11 +6,13 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile } from '../../types';
+import { useSessionStore } from '../../store/useSessionStore';
 import { 
   getOfflineQueue, processOfflineQueue, clearSupabaseClientsCache,
   getSupabaseUrlForPortal, getSupabaseAnonKeyForPortal, testSupabaseConnection,
   saveOfflineQueue, OfflineAction
 } from '../../supabase';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 export interface SettingsDrawerProps {
   isOpen: boolean;
@@ -56,6 +58,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   // Offline Queue State
   const [offlineActions, setOfflineActions] = useState<OfflineAction[]>([]);
   const [isSyncingQueue, setIsSyncingQueue] = useState<boolean>(false);
+  const [pendingClearCacheType, setPendingClearCacheType] = useState<'nexus_only' | 'offline_queue' | 'all' | null>(null);
 
   // Load portal credentials when portal selection changes
   useEffect(() => {
@@ -179,18 +182,19 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       bio: profileBio.trim() || userProfile.bio,
     };
     setUserProfile(updated);
-    try {
-      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
-    } catch {}
+    useSessionStore.getState().patchUserProfile(updated);
     triggerNotification?.('👤 Profile identity and media assets saved.');
   };
 
-  // Storage Purge
+  // Storage Purge (opens Obsidian ConfirmDialog)
   const handleClearCache = (type: 'nexus_only' | 'offline_queue' | 'all') => {
-    if (!confirm(`Are you sure you want to clear ${type === 'all' ? 'ALL local data' : 'selected cache keys'}?`)) {
-      return;
-    }
+    setPendingClearCacheType(type);
+  };
+
+  const executeClearCache = () => {
+    const type = pendingClearCacheType;
+    setPendingClearCacheType(null);
+    if (!type) return;
     try {
       if (type === 'all') {
         localStorage.clear();
@@ -232,6 +236,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   if (!isOpen) return null;
 
   return (
+    <>
     <AnimatePresence>
       <div className="fixed inset-0 z-[99990] flex justify-end">
         {/* Backdrop */}
@@ -619,6 +624,20 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </motion.div>
       </div>
     </AnimatePresence>
+    <ConfirmDialog
+      isOpen={Boolean(pendingClearCacheType)}
+      title={pendingClearCacheType === 'all' ? 'Purge All Local Data' : pendingClearCacheType === 'offline_queue' ? 'Purge Offline Queue' : 'Clear Cached Data'}
+      description={pendingClearCacheType === 'all'
+        ? 'Are you sure you want to clear ALL local data? The page will reload afterward.'
+        : pendingClearCacheType === 'offline_queue'
+          ? 'Are you sure you want to discard and purge all pending offline mutations?'
+          : 'Are you sure you want to clear selected cached scene keys?'}
+      confirmLabel={pendingClearCacheType === 'all' ? 'Purge All' : 'Clear Cache'}
+      tone="danger"
+      onConfirm={executeClearCache}
+      onCancel={() => setPendingClearCacheType(null)}
+    />
+    </>
   );
 };
 

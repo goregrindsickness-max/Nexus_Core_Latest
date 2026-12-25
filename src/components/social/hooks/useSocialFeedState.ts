@@ -635,7 +635,7 @@ export function useSocialFeedState({
         if (targetUUID) {
           const { data } = await supabase
             .from('nexus_posts')
-            .select('*')
+            .select('id, data')
             .eq('id', targetUUID)
             .limit(1);
           existing = data;

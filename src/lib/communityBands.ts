@@ -16,6 +16,7 @@ import {
 } from './supabaseQueryCache';
 
 import { applyClaimedUserToLineup } from '../utils/bandClaimUtils';
+import { useCommunityBandsStore } from '../store/useCommunityBandsStore';
 
 export type BandVerificationStatus =
   | 'unclaimed'
@@ -1447,7 +1448,7 @@ export class CommunityBandManager {
           console.log(`[communityBands] Live ${sourceTable} update received:`, eventType);
           const updated = await this.fetchFromSupabase();
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: { payload, bands: updated } }));
+            useCommunityBandsStore.getState().notifyUpdated({ payload, bands: updated });
             if (sourceTable === 'releases') {
               window.dispatchEvent(new CustomEvent('nexus_community_releases_updated', { detail: { payload, bands: updated } }));
             }
@@ -2172,7 +2173,7 @@ export class CommunityBandManager {
         safeLocalStorage.setItem(`nexus_core_band_cover_${existing.id}`, updated.cover_url);
       }
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+        useCommunityBandsStore.getState().notifyUpdated(updated);
       }
       result = updated;
     } else {
@@ -2244,7 +2245,7 @@ export class CommunityBandManager {
         safeLocalStorage.setItem(`nexus_core_band_cover_${newId}`, newBand.cover_url);
       }
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: newBand }));
+        useCommunityBandsStore.getState().notifyUpdated(newBand);
       }
       result = newBand;
     }
@@ -2288,7 +2289,7 @@ export class CommunityBandManager {
       } catch {}
       purgeDeletedAndZombieBands();
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: { deletedId: bandId } }));
+        useCommunityBandsStore.getState().notifyUpdated({ deletedId: bandId });
       }
       return { success: true };
     }
@@ -2366,7 +2367,7 @@ export class CommunityBandManager {
     }
 
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: { id: band.id, deleted: true } }));
+      useCommunityBandsStore.getState().notifyUpdated({ id: band.id, deleted: true });
     }
     return { success: true };
   }
@@ -2703,10 +2704,7 @@ export class CommunityBandManager {
         return { success: false, error: bandResult.error };
       }
 
-      // Broadcast normalized record (with array lineup) across all UI listeners
-      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', {
-        detail: mergedRecord
-      }));
+      useCommunityBandsStore.getState().notifyUpdated(mergedRecord);
 
       // 2. Sync discography albums to 'releases' table with strict batch upsert & duplicate filtering
       if (Array.isArray(band.discography)) {
@@ -3339,7 +3337,7 @@ export class CommunityBandManager {
       } catch {}
 
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: sortedDedupedList }));
+        useCommunityBandsStore.getState().notifyUpdated(sortedDedupedList);
       }
       return sortedDedupedList;
     } catch (err) {
@@ -3377,7 +3375,7 @@ export class CommunityBandManager {
 
     all[index] = updated;
     this.saveToStorage(all);
-    window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+    useCommunityBandsStore.getState().notifyUpdated(updated);
 
     // Proactively sync handover state to Supabase
     this.syncToSupabaseTables(updated).catch(console.warn);
@@ -3479,7 +3477,7 @@ export class CommunityBandManager {
       all[index] = updated;
       this.saveToStorage(all);
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+        useCommunityBandsStore.getState().notifyUpdated(updated);
         window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
       }
       return updated;
@@ -3518,7 +3516,7 @@ export class CommunityBandManager {
     all[index] = updated;
     this.saveToStorage(all);
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+      useCommunityBandsStore.getState().notifyUpdated(updated);
       window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
     }
     return updated;
@@ -3629,7 +3627,7 @@ export class CommunityBandManager {
     all[index] = updated;
     this.saveToStorage(all);
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+      useCommunityBandsStore.getState().notifyUpdated(updated);
       window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
     }
     this.syncToSupabaseTables(updated).catch(console.warn);
@@ -3659,7 +3657,7 @@ export class CommunityBandManager {
       all[index] = updated;
       this.saveToStorage(all);
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+        useCommunityBandsStore.getState().notifyUpdated(updated);
         window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
       }
       return updated;
@@ -3679,7 +3677,7 @@ export class CommunityBandManager {
     all[index] = updated;
     this.saveToStorage(all);
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', { detail: updated }));
+      useCommunityBandsStore.getState().notifyUpdated(updated);
       window.dispatchEvent(new CustomEvent('nexus_band_claims_updated', { detail: updated }));
     }
     return updated;
@@ -3788,9 +3786,7 @@ export class CommunityBandManager {
 
     // 4. Dispatch update events
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('nexus_community_bands_updated', {
-        detail: { id: cleanId, name: resolvedName, discography: [] }
-      }));
+      useCommunityBandsStore.getState().notifyUpdated({ id: cleanId, name: resolvedName, discography: [] });
       window.dispatchEvent(new CustomEvent('nexus_community_releases_updated', {
         detail: { band_id: cleanId, releases: [] }
       }));

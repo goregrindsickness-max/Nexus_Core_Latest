@@ -12,6 +12,21 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { supabase } from '../lib/supabase';
+import {
+  BAND_CARD_COLUMNS,
+  BAND_DETAIL_COLUMNS,
+  CREATIVE_CARD_COLUMNS,
+  CREATIVE_DETAIL_COLUMNS,
+  PROFILE_CARD_COLUMNS,
+} from '../lib/supabaseQueryCache';
+import { PROFILE_UNLOCK_COLUMNS, runProjectedQuery } from '../lib/queryProjections';
+import {
+  getAuthUnavailableMessage,
+  isAuthServiceUnavailableError,
+  isPinOrPasswordMatch,
+  resolveUnlockProfileFromSupabaseOrFallback,
+  withCriticalEgressHeader,
+} from './auth/unlockHelper';
 import { sanitizeProfilePayload, sanitizeProfileUpsertPayload, executeSanitizedProfileUpsert, isValidStorageOrImageUrl, sanitizeBandPayload, sanitizeCreativePayload, autoSyncCreativeProfile, autoSyncPromoterProfile } from '../supabase';
 const getSupabase = () => supabase;
 import {
@@ -445,74 +460,105 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     try {
       const supabase = getSupabase();
-      if (!supabase || !navigator.onLine) {
-        if (userProfile && userProfile.email === email && userProfile.pin === pin) {
-          onLogin(userProfile);
-        } else {
-          throw new Error('Database offline. Enter exact local cached credentials.');
-        }
+      const cleanEmail = email.trim().toLowerCase();
+      const enteredPin = pin.trim();
+
+      const unlockResult = await resolveUnlockProfileFromSupabaseOrFallback({
+        supabase,
+        cleanEmail,
+        enteredPin,
+        currentUserProfile: userProfile,
+      });
+
+      const data = unlockResult.data;
+      const normalizedProfile = normalizeLoadedProfile(data);
+
+      if (unlockResult.mode === 'cached_pin') {
+        console.warn(
+          '[Supabase Auth] Unlocked via cached local profile PIN while Supabase is unavailable/blacked out for:',
+          cleanEmail
+        );
+        onLogin(normalizedProfile);
         return;
       }
 
-      const { data, error: dbError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('email', email)
-        .single();
-
-      if (dbError || !data) {
-        throw new Error('Invalid credentials or account not found.');
+      if (unlockResult.mode === 'auth_only') {
+        onLogin(normalizedProfile);
+        return;
       }
 
-      const normalizedProfile = normalizeLoadedProfile(data);
       const dbPin = (normalizedProfile.pin || '0000').trim();
-      const enteredPin = pin.trim();
 
-      const isPinMatch = 
-        dbPin === enteredPin ||
-        (normalizedProfile.password && normalizedProfile.password.trim() === enteredPin) ||
-        (enteredPin.length >= 4 && dbPin.length >= 4 && (
-          enteredPin.startsWith(dbPin) ||
-          dbPin.startsWith(enteredPin) ||
-          enteredPin.padEnd(6, '0') === dbPin.padEnd(6, '0') ||
-          enteredPin === (dbPin + '000000').slice(0, 6) ||
-          dbPin === (enteredPin + '000000').slice(0, 6)
-        ));
-
-      if (!isPinMatch) {
-        throw new Error('Invalid credentials or account not found.');
-      }
-
-      // If user upgraded/migrated from 4-digit to 6-digit PIN, sync database profiles record
-      if (dbPin !== enteredPin && enteredPin.length >= 4) {
-        try {
-          normalizedProfile.pin = enteredPin;
-          await supabase.from('profiles').update({ pin: enteredPin }).eq('id', data.id);
-        } catch (_) {}
-      }
-
-      // Attempt to establish a native Supabase auth session using the user's entered PIN/password
+      // Clear any prior account's Supabase Auth JWT before establishing the new session
+      let establishedSession: any = unlockResult.establishedSession || null;
+      let lastAuthError: unknown = null;
       try {
-        const cleanEmail = email.trim().toLowerCase();
-        const cleanPin = enteredPin;
+        const { data: existingSessionData } = await supabase.auth.getSession();
+        const existingAuthUser = existingSessionData?.session?.user;
+        if (
+          existingAuthUser &&
+          existingAuthUser.id !== data.id &&
+          (existingAuthUser.email || '').toLowerCase() !== cleanEmail
+        ) {
+          await supabase.auth.signOut().catch(() => {});
+        }
+
+        const storedPassword =
+          typeof normalizedProfile.password === 'string' ? normalizedProfile.password.trim() : '';
 
         const passCandidates = Array.from(new Set([
-          cleanPin,
-          cleanPin.length < 6 ? cleanPin.padEnd(6, '0') : null
+          enteredPin,
+          enteredPin.length < 6 ? enteredPin.padEnd(6, '0') : null,
+          storedPassword.length >= 6 ? storedPassword : null,
         ])).filter((p): p is string => Boolean(p) && p.length >= 6);
 
         for (const pass of passCandidates) {
-          const { data: authResult } = await supabase.auth.signInWithPassword({
+          const { data: authResult, error: authError } = await supabase.auth.signInWithPassword({
             email: cleanEmail,
             password: pass
           });
           if (authResult?.session) {
+            establishedSession = authResult.session;
             console.log('[Supabase Auth] Successfully established active auth session for:', cleanEmail);
             break;
           }
+          if (authError) {
+            lastAuthError = authError;
+          }
         }
       } catch (aErr) {
+        lastAuthError = aErr;
         console.warn('[Supabase Auth] Session auto-login exception:', aErr);
+      }
+
+      const isPinMatch = isPinOrPasswordMatch(normalizedProfile, enteredPin);
+
+      if (!establishedSession && !isPinMatch) {
+        if (lastAuthError && isAuthServiceUnavailableError(lastAuthError)) {
+          throw new Error(getAuthUnavailableMessage(lastAuthError));
+        }
+        throw new Error('Invalid credentials or account not found.');
+      }
+
+      if (!establishedSession) {
+        console.warn(
+          '[Supabase Auth] Profile PIN unlocked without an active Supabase Auth JWT session for:',
+          cleanEmail,
+          '— Sign in with your account password (not just Unlock PIN) to establish auth.uid() for RLS-protected messaging.'
+        );
+      } else if (establishedSession.user?.id && data.id && establishedSession.user.id !== data.id) {
+        console.warn(
+          '[Supabase Auth] Auth UID mismatch detected on unlock:',
+          { authUid: establishedSession.user.id, profileId: data.id, email: cleanEmail }
+        );
+      }
+
+      // If user upgraded/migrated from 4-digit to 6-digit PIN (and signed in via PIN match), sync database profiles record
+      if (!establishedSession && isPinMatch && dbPin !== enteredPin && enteredPin.length >= 4) {
+        try {
+          normalizedProfile.pin = enteredPin;
+          await supabase.from('profiles').update({ pin: enteredPin }).eq('id', data.id);
+        } catch (_) {}
       }
 
       const isOwnerMiguel = isMiguelNameOrProfile(data);
@@ -520,13 +566,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
       // Query bands table for this user to check if they own/created a band workspace
       let userBand: any = null;
       try {
-        const { data: bandData } = await supabase
-          .from('bands')
-          .select('*')
-          .eq('creator_id', data.id)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const { data: bandData } = await runProjectedQuery(
+          (cols) =>
+            withCriticalEgressHeader(supabase.from('bands').select(cols))
+              .eq('creator_id', data.id)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+          BAND_DETAIL_COLUMNS,
+          BAND_CARD_COLUMNS
+        );
 
         if (bandData) {
           userBand = {
@@ -604,13 +653,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       let userCreative: any = null;
       try {
-        const { data: creativeData } = await supabase
-          .from('creatives')
-          .select('*')
-          .or(`creator_id.eq.${data.id},user_id.eq.${data.id}`)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const { data: creativeData } = await runProjectedQuery(
+          (cols) =>
+            withCriticalEgressHeader(supabase.from('creatives').select(cols))
+              .or(`creator_id.eq.${data.id},user_id.eq.${data.id}`)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+          CREATIVE_DETAIL_COLUMNS,
+          CREATIVE_CARD_COLUMNS
+        );
 
         if (creativeData) {
           userCreative = creativeData;
@@ -696,9 +748,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       try {
         const { PROMOTER_CARD_COLUMNS, hasAuthenticatedSupabaseSession } = await import('../lib/supabaseQueryCache');
         if (await hasAuthenticatedSupabaseSession(supabase)) {
-          const { data: promoterData } = await supabase
-            .from('promoters')
-            .select(PROMOTER_CARD_COLUMNS)
+          const { data: promoterData } = await withCriticalEgressHeader(
+            supabase.from('promoters').select(PROMOTER_CARD_COLUMNS)
+          )
             .or(`id.eq.${data.id},user_id.eq.${data.id}`)
             .order('created_at', { ascending: false })
             .limit(1)
@@ -1841,7 +1893,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
         }
       }
 
-      const { data: updatedProfile } = await supabase.from('profiles').select('*').eq('id', newUserId).maybeSingle();
+      const { data: updatedProfile } = await runProjectedQuery(
+        (cols) =>
+          supabase
+            .from('profiles')
+            .select(cols)
+            .eq('id', newUserId)
+            .maybeSingle(),
+        PROFILE_CARD_COLUMNS
+      );
 
       // Only use entity visual as personal avatar if no personal avatar exists at all and a personal visual was not set
       if (!finalAvatarUrl) {

@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useChatStore } from '../../../store/useChatStore';
 import { Check, Pencil, X, ArrowLeft, Edit2, AlertTriangle, Briefcase, Plus, Ticket, MapPin, Disc, Tag, Pause, Play, Search, Volume2, ChevronDown, Music, Download, PlayCircle, ShoppingCart, SkipBack, Square, SkipForward, UserCheck, UserPlus, MessageSquare, Shield, ShoppingBag, Calendar, Award, Network, Activity, Camera, ArrowUpRight, FileUp, Users, CheckCircle, Flame, Shirt, Building2, Share2 } from 'lucide-react';
 import { hasRegisteredWorkspace } from '../../../types';
 import { getProfileGlowInfo } from '../../../utils/profileGlow';
@@ -2613,8 +2614,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         const targetUser = effTarget;
                         setSelectedUserProfile(null);
                         const chatId = targetUser?.owner_user_id || targetUser?.email || targetUser?.id || targetUser?.name;
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: { profile_id: chatId, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
-                        window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: { profile_id: chatId, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar } }));
+                        const chatPayload = { profile_id: chatId, name: targetUser?.name, username: targetUser?.name, avatar_url: targetUser?.avatar };
+                        window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: chatPayload }));
+                        useChatStore.getState().openFloatingThread(chatPayload);
+                        useChatStore.getState().openInboxThread(chatPayload);
                       }}
                       className="flex items-center justify-center gap-1.5 py-2 px-3 bg-orange-600/10 hover:bg-orange-600/20 border border-orange-500/30 hover:border-orange-500/60 text-orange-400 text-[10px] font-black rounded-xl uppercase tracking-wider font-mono transition-all cursor-pointer shadow-sm"
                     >

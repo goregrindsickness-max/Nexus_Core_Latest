@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { Lock } from 'lucide-react';
 import { NexusTopBar } from '../navigation/NexusTopBar';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
+import { useSessionStore } from '../../store/useSessionStore';
 import {
   TrialWelcomeModal,
   TrialWorkspaceStatusBanner,
@@ -523,8 +524,7 @@ export const ArtistBandPortal: React.FC<ArtistBandPortalProps> = (props) => {
                       setActiveTab('social');
                       const updated = { ...userProfile, active_workspace: 'industry_pro', account_type: 'industry_pro' };
                       setUserProfile(updated);
-                      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                      window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updated }));
+                      useSessionStore.getState().applyProfileUpdate(updated);
                     }}
                     className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white text-xs rounded-xl transition-all border border-zinc-800 cursor-pointer"
                   >

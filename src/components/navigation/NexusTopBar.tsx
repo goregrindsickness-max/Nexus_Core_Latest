@@ -22,6 +22,7 @@ import { syncGlobalUnreadBadge } from '../../utils/appBadgeService';
 import { CommunityBandManager } from '../../lib/communityBands';
 import { getSupabase } from '../../lib/supabaseClient';
 import { handleImageErrorWithCache } from '../../services/profileImageCacheService';
+import { useSessionStore } from '../../store/useSessionStore';
 import {
   NetworkEntity,
   ENTITY_CATEGORY_META,
@@ -484,12 +485,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                                   role: prevRole,
                                 };
                                 if (setUserProfile) setUserProfile(updated);
-                                try {
-                                  localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                                  window.dispatchEvent(
-                                    new CustomEvent('nexus_core_user_profile_updated', { detail: updated })
-                                  );
-                                } catch {}
+                                useSessionStore.getState().patchUserProfile(updated);
                               };
 
                               const switchToTourManagerMode = () => {
@@ -505,12 +501,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                                   role: 'Tour Manager',
                                 };
                                 if (setUserProfile) setUserProfile(updated);
-                                try {
-                                  localStorage.setItem('nexus_core_user_profile', JSON.stringify(updated));
-                                  window.dispatchEvent(
-                                    new CustomEvent('nexus_core_user_profile_updated', { detail: updated })
-                                  );
-                                } catch {}
+                                useSessionStore.getState().patchUserProfile(updated);
                                 setActiveTab('home-v2');
                                 if (setDashboardV2ActiveNav) setDashboardV2ActiveNav('EVENTS');
                               };

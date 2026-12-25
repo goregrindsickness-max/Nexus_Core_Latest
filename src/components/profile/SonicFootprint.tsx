@@ -11,6 +11,7 @@ import {
   MAX_METRIC_XP,
   MAX_TOTAL_XP
 } from '../../services/sonicFootprintService';
+import { useSessionStore } from '../../store/useSessionStore';
 
 export interface ListenerMetric {
   id: string;
@@ -185,13 +186,19 @@ export const SonicFootprint: React.FC<SonicFootprintProps> = ({ profile, onActio
   const [lastAwarded, setLastAwarded] = useState<{ metricId: string; amount: number; reason: string } | null>(null);
   const [liveData, setLiveData] = useState(() => getSonicFootprint(profile));
 
+  const storeUserProfile = useSessionStore((s) => s.userProfile);
+
+  useEffect(() => {
+    setLiveData(getSonicFootprint(profile || storeUserProfile));
+  }, [profile, storeUserProfile]);
+
   useEffect(() => {
     initializeSonicActivityListeners();
 
     const handleXpAwarded = (e: any) => {
       const detail = e.detail;
       if (detail) {
-        setLiveData(getSonicFootprint(profile));
+        setLiveData(getSonicFootprint(profile || useSessionStore.getState().userProfile));
         setLastAwarded({
           metricId: detail.metricId,
           amount: detail.amount,
@@ -205,16 +212,10 @@ export const SonicFootprint: React.FC<SonicFootprintProps> = ({ profile, onActio
       }
     };
 
-    const handleProfileUpdate = () => {
-      setLiveData(getSonicFootprint(profile));
-    };
-
     window.addEventListener('nexus_sonic_xp_awarded', handleXpAwarded);
-    window.addEventListener('nexus_core_user_profile_updated', handleProfileUpdate);
 
     return () => {
       window.removeEventListener('nexus_sonic_xp_awarded', handleXpAwarded);
-      window.removeEventListener('nexus_core_user_profile_updated', handleProfileUpdate);
     };
   }, [profile]);
 

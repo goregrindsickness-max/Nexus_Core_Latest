@@ -297,7 +297,7 @@ export const MerchEmbedCard: React.FC<MerchEmbedCardProps> = ({
                     }`}
                     title={`View photo #${i + 1}`}
                   >
-                    <img src={img} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
+                    <img src={img} alt={`Thumb ${i + 1}`} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                   </button>
                 ))}
               </div>

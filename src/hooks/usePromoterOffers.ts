@@ -4,6 +4,12 @@ import { useOffersManagement } from './useOffersManagement';
 import { offersStore } from '../utils/indexedDB';
 import { getSupabase, executeWithSchemaResilience, sanitizeShowForDb, ensureUUID } from '../supabase';
 import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
+import {
+  BOOKING_OFFER_COLUMNS,
+  BOOKING_OFFER_CORE_COLUMNS,
+  runProjectedQuery,
+} from '../lib/queryProjections';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 import { ensureBlackBookVenueStub } from '../services/venueStubService';
 import { useRef } from 'react';
 import {
@@ -246,6 +252,7 @@ export function usePromoterOffers({
     let cancelled = false;
 
     const loadBookingOffersFromDb = async () => {
+      if (isEgressCircuitBreakerActive()) return;
       const supabase = getSupabase();
       if (!supabase) return;
       try {
@@ -258,33 +265,39 @@ export function usePromoterOffers({
         const bandUuid = activeBandId ? ensureUUID(activeBandId) : '';
         const hasValidBandUuid = Boolean(bandUuid && bandUuid !== '00000000-0000-4000-a000-000000000000');
 
-        let query = supabase
-          .from('booking_offers')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(100);
+        const buildFilteredQuery = (cols: string) => {
+          let q = supabase
+            .from('booking_offers')
+            .select(cols)
+            .order('created_at', { ascending: false })
+            .limit(100);
 
-        if (isPromoterMode) {
-          if (promoterId && promoterEmail) {
-            query = query.or(`promoter_id.eq.${promoterId},promoter_email.eq.${promoterEmail}`);
+          if (isPromoterMode) {
+            if (promoterId && promoterEmail) {
+              q = q.or(`promoter_id.eq.${promoterId},promoter_email.eq.${promoterEmail}`);
+            } else if (promoterId) {
+              q = q.eq('promoter_id', promoterId);
+            } else if (promoterEmail) {
+              q = q.eq('promoter_email', promoterEmail);
+            }
+          } else if (hasValidBandUuid) {
+            q = q.eq('band_id', bandUuid);
           } else if (promoterId) {
-            query = query.eq('promoter_id', promoterId);
+            q = q.eq('promoter_id', promoterId);
           } else if (promoterEmail) {
-            query = query.eq('promoter_email', promoterEmail);
-          } else {
-            return;
+            q = q.eq('promoter_email', promoterEmail);
           }
-        } else if (hasValidBandUuid) {
-          query = query.eq('band_id', bandUuid);
-        } else if (promoterId) {
-          query = query.eq('promoter_id', promoterId);
-        } else if (promoterEmail) {
-          query = query.eq('promoter_email', promoterEmail);
-        } else {
-          return;
-        }
+          return q;
+        };
 
-        const { data, error } = await query;
+        if (isPromoterMode && !promoterId && !promoterEmail) return;
+        if (!isPromoterMode && !hasValidBandUuid && !promoterId && !promoterEmail) return;
+
+        const { data, error } = await runProjectedQuery(
+          buildFilteredQuery,
+          BOOKING_OFFER_COLUMNS,
+          BOOKING_OFFER_CORE_COLUMNS
+        );
         if (cancelled) return;
         if (!error && Array.isArray(data) && data.length > 0) {
           const normalized = data.map(normalizeOfferRow);

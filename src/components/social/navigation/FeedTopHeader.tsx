@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useModalStore } from '../../../store/useModalStore';
 import {
   ArrowRight,
   User,
@@ -1263,9 +1264,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                   if (item.entityObj) {
                                     openTaggedBandOrEntityProfile(item.entityObj, triggerNotification);
                                   } else {
-                                    window.dispatchEvent(
-                                      new CustomEvent('openPublicProfile', { detail: { profile: item.rawProfile } })
-                                    );
+                                    useModalStore.getState().openPublicProfile({ profile: item.rawProfile });
                                   }
                                 }}
                                 className="flex items-center justify-between gap-2.5 p-2 rounded-xl hover:bg-zinc-900/90 transition-all cursor-pointer group"
@@ -1514,7 +1513,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                               <div
                                 key={uniqueKey}
                                 onClick={() => {
-                                  window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: { profile: item } }));
+                                  useModalStore.getState().openPublicProfile({ profile: item });
                                   setGlobalSearchQuery('');
                                 }}
                                 className="flex items-center justify-between p-2 rounded-xl hover:bg-zinc-900 transition-all cursor-pointer group"

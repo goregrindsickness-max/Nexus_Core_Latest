@@ -541,9 +541,11 @@ export const FloatingChatHead: React.FC = () => {
     });
   }, [sessionUserProfile, sessionActiveWorkspace, currentUserId, isLoggedOut]);
 
-  // Logout & sessionEpoch guard: immediately wipe floating chat state when session ends
+  // Logout & sessionEpoch guard: immediately wipe floating chat state when session ends or switches accounts
+  const prevChatSessionEpochRef = useRef(sessionEpoch);
   useEffect(() => {
-    if (!isLoggedOut) return;
+    if (!isLoggedOut && prevChatSessionEpochRef.current === sessionEpoch) return;
+    prevChatSessionEpochRef.current = sessionEpoch;
     rawRowsRef.current = [];
     threadRawRowsRef.current = [];
     setConversations([]);
@@ -869,11 +871,15 @@ export const FloatingChatHead: React.FC = () => {
       );
     };
 
-    window.addEventListener('nexus_chats_updated', handleSync);
+    const unsubChatsStore = useChatStore.subscribe((state, prev) => {
+      if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
+        handleSync();
+      }
+    });
     window.addEventListener('nexus_chat_read', handleChatRead);
     return () => {
       if (syncTimer) clearTimeout(syncTimer);
-      window.removeEventListener('nexus_chats_updated', handleSync);
+      unsubChatsStore();
       window.removeEventListener('nexus_chat_read', handleChatRead);
     };
   }, [loadConversations, activeScope.scopeKey, isLoggedOut]);
@@ -1087,7 +1093,7 @@ export const FloatingChatHead: React.FC = () => {
     }
   }, [isBubbleWindowMode, currentUserId]);
 
-  // Global listeners for nexus_open_chat_thread, legacy nexus_open_chat & auto-minimize when full Inbox opens
+  // Consume useChatStore.pendingFloatingThread, listen for legacy nexus_open_chat & auto-minimize when full Inbox opens
   useEffect(() => {
     const handleTrigger = (e: any) => {
       const detail = e.detail || {};
@@ -1099,7 +1105,7 @@ export const FloatingChatHead: React.FC = () => {
         detail.partner_id ||
         detail.user_id;
 
-      // Deduplicate burst dual-dispatches (e.g. legacy callers firing both nexus_open_chat and nexus_open_chat_thread)
+      // Deduplicate burst dual-dispatches (e.g. callers firing both legacy nexus_open_chat and useChatStore.openFloatingThread)
       const dedupeKey = `${String(targetId || 'list').toLowerCase()}::${String(
         detail.recipientWorkspaceType || detail.targetWorkspaceType || detail.workspaceType || ''
       ).toLowerCase()}`;
@@ -1240,14 +1246,12 @@ export const FloatingChatHead: React.FC = () => {
     }
 
     window.addEventListener('nexus_open_chat' as any, handleTrigger as EventListener);
-    window.addEventListener('nexus_open_chat_thread' as any, handleTrigger as EventListener);
     window.addEventListener('nexus_toggle_floating_chat' as any, handleTrigger as EventListener);
     window.addEventListener('nexus_open_inbox_thread' as any, handleMinimizeOnInbox as EventListener);
     window.addEventListener('nexus_inbox_mounted' as any, handleMinimizeOnInbox as EventListener);
 
     return () => {
       window.removeEventListener('nexus_open_chat' as any, handleTrigger as EventListener);
-      window.removeEventListener('nexus_open_chat_thread' as any, handleTrigger as EventListener);
       window.removeEventListener('nexus_toggle_floating_chat' as any, handleTrigger as EventListener);
       window.removeEventListener('nexus_open_inbox_thread' as any, handleMinimizeOnInbox as EventListener);
       window.removeEventListener('nexus_inbox_mounted' as any, handleMinimizeOnInbox as EventListener);
@@ -1756,24 +1760,33 @@ export const FloatingChatHead: React.FC = () => {
 
           if (!delivered && supabase) {
             try {
-              const fanoutRows = recipientIds.map((rid) => ({
-                sender_id: senderId,
-                receiver_id: rid,
-                recipient_id: rid,
-                message: encodedGroupPayload,
-                content: encodedGroupPayload,
-                is_read: false,
-                created_at: nowIso,
-              }));
-              const { data: insertedRows, error: fanErr } = await supabase
-                .from('nexus_chats')
-                .insert(fanoutRows)
-                .select('id');
-              if (fanErr) {
-                deliveryError = fanErr.message || deliveryError;
+              const {
+                data: { session: liveGrpSession },
+              } = await supabase.auth.getSession();
+              const liveGrpUid = liveGrpSession?.user?.id || null;
+              if (!liveGrpUid) {
+                deliveryError =
+                  'Active Supabase auth session required to send messages. Please sign out and sign back in.';
               } else {
-                delivered = true;
-                persistedId = insertedRows?.[0]?.id ? String(insertedRows[0].id) : null;
+                const fanoutRows = recipientIds.map((rid) => ({
+                  sender_id: liveGrpUid,
+                  receiver_id: rid,
+                  recipient_id: rid,
+                  message: encodedGroupPayload,
+                  content: encodedGroupPayload,
+                  is_read: false,
+                  created_at: nowIso,
+                }));
+                const { data: insertedRows, error: fanErr } = await supabase
+                  .from('nexus_chats')
+                  .insert(fanoutRows)
+                  .select('id');
+                if (fanErr) {
+                  deliveryError = fanErr.message || deliveryError;
+                } else {
+                  delivered = true;
+                  persistedId = insertedRows?.[0]?.id ? String(insertedRows[0].id) : null;
+                }
               }
             } catch (err: any) {
               deliveryError = err?.message || deliveryError;
@@ -1997,26 +2010,35 @@ export const FloatingChatHead: React.FC = () => {
                 })
               : outboundMessageStr;
 
-            const { data: insertedRow, error: insertErr } = await supabase
-              .from('nexus_chats')
-              .insert([
-                {
-                  sender_id: senderId,
-                  receiver_id: resolvedRecipientId,
-                  recipient_id: resolvedRecipientId,
-                  message: dbMessagePayload,
-                  content: dbMessagePayload,
-                  is_read: false,
-                },
-              ])
-              .select('id')
-              .single();
+            const {
+              data: { session: liveDmSession },
+            } = await supabase.auth.getSession();
+            const liveDmUid = liveDmSession?.user?.id || null;
 
-            if (insertErr) {
-              deliveryError = insertErr.message || deliveryError || 'Failed to save message.';
+            if (!liveDmUid) {
+              deliveryError =
+                'Active Supabase auth session required to send messages. Please sign out and sign back in.';
             } else {
-              delivered = true;
-              persistedMsgId = insertedRow?.id ? String(insertedRow.id) : null;
+              const { data: insertedRow, error: insertErr } = await supabase
+                .from('nexus_chats')
+                .insert([
+                  {
+                    sender_id: liveDmUid,
+                    receiver_id: resolvedRecipientId,
+                    recipient_id: resolvedRecipientId,
+                    message: dbMessagePayload,
+                    content: dbMessagePayload,
+                    is_read: false,
+                  },
+                ])
+                .select('id')
+                .single();
+
+              if (insertErr) {
+                deliveryError = insertErr.message || deliveryError || 'Failed to save message.';
+              } else {
+                delivered = true;
+                persistedMsgId = insertedRow?.id ? String(insertedRow.id) : null;
 
               const receiverUUID = resolvedRecipientId && extractUUID(resolvedRecipientId);
               if (receiverUUID && !isSameUser) {
@@ -2028,7 +2050,7 @@ export const FloatingChatHead: React.FC = () => {
                   {
                     id: newNotifId,
                     user_id: receiverUUID,
-                    actor_id: extractUUID(senderId) || null,
+                    actor_id: extractUUID(liveDmUid) || null,
                     title: '💬 NEW MESSAGE',
                     message: `New message from ${senderDisplayName}: "${text.substring(0, 60)}"`,
                     category: 'CHAT',
@@ -2037,6 +2059,7 @@ export const FloatingChatHead: React.FC = () => {
                     created_at: new Date().toISOString(),
                   },
                 ]);
+              }
               }
             }
           } catch (err: any) {

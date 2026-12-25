@@ -342,10 +342,7 @@ export default function PlansView({
         if (setUserProfileProp) {
           setUserProfileProp(nextProfile);
         }
-        safeSetLocalStorageItem('nexus_core_user_profile', nextProfile);
-        window.dispatchEvent(
-          new CustomEvent('nexus_core_user_profile_updated', { detail: nextProfile })
-        );
+        useSessionStore.getState().patchUserProfile(nextProfile);
       }
 
       const tierLabel = TIER_DISPLAY_NAMES[grantedTier];
@@ -587,10 +584,7 @@ export default function PlansView({
         if (setUserProfileProp) {
           setUserProfileProp(nextProfile);
         }
-        safeSetLocalStorageItem('nexus_core_user_profile', nextProfile);
-        window.dispatchEvent(
-          new CustomEvent('nexus_core_user_profile_updated', { detail: nextProfile })
-        );
+        useSessionStore.getState().patchUserProfile(nextProfile);
       }
 
       setShowCancelModal(false);

@@ -46,6 +46,7 @@ import {
   verifyVipVoucherCode,
   VIP_OFFER_CONFIG_EVENT,
 } from '../../utils/salesPosHelpers';
+import { SalesPosAlertBanners } from './SalesPosAlertBanners';
 
 const PAYPAL_CLIENT_ID = import.meta.env.VITE_PAYPAL_CLIENT_ID || '';
 
@@ -1526,45 +1527,13 @@ export default function SalesDashboardView({
         </div>
       )}
 
-      {/* High-Priority Critical Stock Alert Banner */}
-      {inventory && inventory.filter(item => item.status === 'Critical').length > 0 && (
-        <div className="mx-4 mt-3 text-[10.5px] p-2 rounded-xl bg-red-950/20 border border-red-500/30 flex flex-col gap-1.5">
-          {inventory.filter(item => item.status === 'Critical').map((item, idx) => (
-            <button
-              type="button"
-              key={item.id ? `crit-${item.id}-${idx}` : `crit-${idx}`}
-              onClick={() => onOpenTransferModal?.(item.id)}
-              className="w-full flex items-center justify-between gap-2 p-2 rounded-lg bg-red-950/40 hover:bg-red-900/40 border border-red-500/20 hover:border-red-400/50 transition-all text-left group cursor-pointer"
-            >
-              <div className="flex items-center gap-2 text-red-400 font-mono font-black tracking-wider text-[9px] uppercase min-w-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping inline-block shrink-0" />
-                <span className="truncate">LOW STOCK: {item?.name} ({item.table_stock} left)</span>
-              </div>
-              <span className="text-[8px] bg-red-500/20 text-red-300 font-mono font-black uppercase tracking-wider px-2 py-0.5 rounded border border-red-500/30 group-hover:bg-red-500 group-hover:text-white transition-all shrink-0">
-                RESTOCK
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {isPastShowCutoff && (
-        <button
-          type="button"
-          onClick={() => activeShow && onSettleShow?.(activeShow.id)}
-          className="mx-4 mt-3 text-[10.5px] py-2 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/35 hover:border-amber-400 transition-all flex items-center justify-between gap-3 text-left w-[calc(100%-32px)] group cursor-pointer"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-            <span className="font-sans font-medium text-amber-400 text-[10.5px] truncate">
-              Past 4:00 AM cutoff for ({activeShow?.date || 'this show'}). Settle show & cash drawer.
-            </span>
-          </div>
-          <span className="text-[8px] bg-amber-500/20 text-amber-300 font-mono font-black uppercase tracking-wider px-2 py-0.5 rounded border border-amber-500/30 group-hover:bg-amber-500 group-hover:text-black transition-all shrink-0">
-            SETTLE
-          </span>
-        </button>
-      )}
+      <SalesPosAlertBanners
+        inventory={inventory}
+        isPastShowCutoff={isPastShowCutoff}
+        activeShow={activeShow}
+        onOpenTransferModal={onOpenTransferModal}
+        onSettleShow={onSettleShow}
+      />
 
       {/* COMPACT BOOTH CONTROL BAR: Active Show Selector + Inline Quick Actions */}
       <div className="px-4 py-3 bg-[#090a0f] border-b border-zinc-900/80 space-y-2.5">
@@ -1822,7 +1791,7 @@ export default function SalesDashboardView({
                   </span>
 
                   {/* Price Tag */}
-                  <span className="absolute top-4 right-4 bg-[#1a1d26]/85 border border-zinc-800 text-[#00ffcc] font-mono font-bold text-xs px-3 py-1 rounded-lg z-20">
+                  <span className="absolute top-4 right-4 bg-[#090a0f]/85 border border-zinc-800 text-[#00ffcc] font-mono font-bold tabular-nums text-xs px-3 py-1 rounded-lg z-20">
                     {formatCurrency(featuredProduct.price, activeCurrency)}
                   </span>
 
@@ -1830,6 +1799,8 @@ export default function SalesDashboardView({
                   <img 
                     src={featuredProduct.image_url} 
                     alt={featuredProduct.name} 
+                    loading="lazy"
+                    decoding="async"
                     className="absolute inset-0 w-full h-full object-cover object-top hover:scale-105 transition-transform duration-500 opacity-90"
                     referrerPolicy="no-referrer"
                   />
@@ -1936,13 +1907,15 @@ export default function SalesDashboardView({
                           </span>
                         )}
 
-                        <span className="absolute top-2 right-2 z-10 bg-black/80 backdrop-blur border border-zinc-800 text-[#00ffcc] font-mono font-bold text-xs px-2 py-0.5 rounded-md shadow-md">
+                        <span className="absolute top-2 right-2 z-10 bg-[#090a0f]/85 backdrop-blur border border-zinc-800 text-[#00ffcc] font-mono font-bold tabular-nums text-xs px-2 py-0.5 rounded-md shadow-md">
                           {formatCurrency(product.price, activeCurrency)}
                         </span>
 
                         <img 
                           src={product.image_url} 
                           alt={product.name} 
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover filter brightness-[0.80] group-hover:brightness-100 group-hover:scale-105 transition-all duration-500"
                           referrerPolicy="no-referrer"
                         />
@@ -2492,14 +2465,14 @@ export default function SalesDashboardView({
                     {cart.map((cartItem, idx) => (
                       <div key={`${cartItem.itemId}-${cartItem.variantName}-${idx}`} className="bg-[#111319] border border-zinc-800 p-3 rounded-xl flex items-center justify-between shadow-sm">
                         <div className="flex items-center gap-3 min-w-0">
-                          <img src={cartItem.image_url} className="w-10 h-10 rounded bg-zinc-900 border border-zinc-800 object-cover shrink-0" referrerPolicy="no-referrer" />
+                          <img src={cartItem.image_url} loading="lazy" decoding="async" className="w-10 h-10 rounded bg-zinc-900 border border-zinc-800 object-cover shrink-0" referrerPolicy="no-referrer" />
                           <div className="flex flex-col truncate">
                             <span className="text-[11px] font-bold text-white font-display truncate leading-tight">{cartItem.name} ({cartItem.variantName})</span>
-                            <span className="text-[10px] font-mono text-zinc-400 mt-1">Qty: {cartItem.quantity} • {formatCurrency(cartItem.price, activeCurrency)} ea</span>
+                            <span className="text-[10px] font-mono tabular-nums text-zinc-400 mt-1">Qty: {cartItem.quantity} • {formatCurrency(cartItem.price, activeCurrency)} ea</span>
                           </div>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
-                          <span className="text-[11px] font-mono font-bold text-white">{formatCurrency(cartItem.price * cartItem.quantity, activeCurrency)}</span>
+                          <span className="text-[11px] font-mono font-bold tabular-nums text-white">{formatCurrency(cartItem.price * cartItem.quantity, activeCurrency)}</span>
                           <button 
                             onClick={() => handleRemoveFromCart(cartItem.itemId, cartItem.variantName)}
                             className="bg-red-500/10 hover:bg-red-500/20 text-red-400 p-1.5 rounded transition-colors cursor-pointer"

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, Band, Offer, Show } from '../../../types';
+import { useModalStore } from '../../../store/useModalStore';
 import { Globe, Settings, X, Lock, LogOut, Bell, MapPin, MessageSquare, CheckSquare, Check, CheckCircle2, Circle, Plus, Upload, ShoppingCart, Banknote, ChevronDown, Flame, ChevronUp, Camera, ChevronLeft, ChevronRight, Copy, Share2, ShieldCheck, Ticket, ExternalLink } from 'lucide-react';
 import MarqueeText from '../../MarqueeText';
 import CloudSyncBadge from '../../CloudSyncBadge';
@@ -1935,10 +1936,10 @@ export default function PromoterDashboardViewV2({
                           if (setPortalActiveTab) {
                             setPortalActiveTab('social');
                             setTimeout(() => {
-                              window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: detailPayload }));
+                              useModalStore.getState().openPublicProfile(detailPayload);
                             }, 120);
                           } else {
-                            window.dispatchEvent(new CustomEvent('openPublicProfile', { detail: detailPayload }));
+                            useModalStore.getState().openPublicProfile(detailPayload);
                           }
                         }}
                         className="h-8 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 hover:border-amber-400 text-amber-200 hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1.5 text-[10px] font-mono font-black uppercase tracking-wider whitespace-nowrap"

@@ -3,6 +3,7 @@ import { executeWithSchemaResilience, generateUUID, ensureUUID } from './schemaR
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { UserProfile, normalizeRegisteredWorkspaces } from '../types';
 import { formatCurrency, formatTimeWithPreference, resolveLocalePreferences } from '../utils/localePreferences';
+import { useSessionStore } from '../store/useSessionStore';
 
 export interface LabelRosterBand {
   id: string;
@@ -412,10 +413,7 @@ export async function registerOrUpdateLabelEntity(
     }
   }
 
-  try {
-    localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
-  } catch {}
+  useSessionStore.getState().applyProfileUpdate(updatedProfile);
 
   return { labelId: existingLabelId, updatedProfile, persistedToSupabase };
 }

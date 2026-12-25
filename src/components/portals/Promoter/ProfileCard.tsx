@@ -15,6 +15,7 @@ import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { normalizeLoadedProfile, getSupabase, ensureValidSupabaseAuthSession, executeWithSchemaResilience } from '../../../supabase';
 import { BAND_DETAIL_COLUMNS, selectProfilesSafe, selectPromotersSafe, cachedSupabaseQuery, fetchCachedShowsList, fetchCachedFollowCounts, invalidateSupabaseQueryCache, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { resolvePromoterHandle, resolvePromoterLogo, formatCleanLocation } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, extractUUID } from '../../../utils/socialFeedUtils';
 import { normalizeUuid } from '../../../utils/profileTimelineAndFollows';
@@ -1104,19 +1105,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
         // E) Count & collect ONLY live shows managed by THIS promoter entity (strictly excluding Community Shows)
         try {
-          // Fetch full show columns so promoter_id / is_community_flyer / publication_status are always present
-          const fullDbShows: any[] = await cachedSupabaseQuery(
-            'shows:promoter_full:asc:250',
-            async () => {
-              const { data, error } = await supabase
-                .from('shows')
-                .select('*')
-                .order('date', { ascending: true })
-                .limit(250);
-              if (!error && Array.isArray(data)) return data;
-              return await fetchCachedShowsList(supabase, { limit: 200, ascending: true });
-            }
-          );
+          // Reuse shared 60s cached SHOW_LIST_COLUMNS query (includes promoter_id, is_community_flyer, publication_status)
+          const fullDbShows: any[] = isEgressCircuitBreakerActive()
+            ? []
+            : await fetchCachedShowsList(supabase, { limit: 250, ascending: true });
 
           // Merge prop shows + DB shows (deduped by id, preferring the record with explicit promoter_id)
           const mergedById = new Map<string, any>();

@@ -1,4 +1,8 @@
 import { fetchCachedShowsList, getLastShowsLoadError } from '../lib/supabaseQueryCache';
+import {
+  isCircuitBreakerOrQuotaError,
+  isEgressCircuitBreakerActive,
+} from '../lib/egressCircuitBreaker';
 import { tourPackageManager } from '../lib/tourPackageManager';
 import { showsStore } from '../utils/indexedDB';
 import {
@@ -80,16 +84,24 @@ export async function loadAllMergedShows(
   }
 
   let remoteShows: any[] = [];
-  if (supabase) {
+  if (supabase && !isEgressCircuitBreakerActive()) {
     try {
       const rows = await fetchCachedShowsList(supabase, { limit: 500, ascending: false });
       const loadErr = getLastShowsLoadError();
       if (loadErr) {
-        console.error('[showEventsLoader] Remote shows query returned error:', loadErr);
+        if (isCircuitBreakerOrQuotaError(loadErr)) {
+          console.warn('[showEventsLoader] Remote shows sync paused:', loadErr);
+        } else {
+          console.error('[showEventsLoader] Remote shows query returned error:', loadErr);
+        }
       }
       if (Array.isArray(rows)) remoteShows = rows;
     } catch (err) {
-      console.error('[showEventsLoader] Failed to fetch remote shows:', err);
+      if (isCircuitBreakerOrQuotaError(err)) {
+        console.warn('[showEventsLoader] Remote shows sync paused:', err);
+      } else {
+        console.error('[showEventsLoader] Failed to fetch remote shows:', err);
+      }
       remoteShows = [];
     }
   }

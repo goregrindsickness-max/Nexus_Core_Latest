@@ -1790,8 +1790,21 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       return profileData;
     });
 
+    const liveAuthUid = primaryUid && identifierSet.has(primaryUid) ? primaryUid : null;
+    let hasLiveAuthSession = false;
+    try {
+      const {
+        data: { session: verifiedSession },
+      } = await supabase.auth.getSession();
+      hasLiveAuthSession = Boolean(verifiedSession?.user?.id);
+    } catch {
+      hasLiveAuthSession = false;
+    }
+
     return {
       uid: resolvedPrimary,
+      authUid: hasLiveAuthSession ? liveAuthUid : null,
+      hasLiveAuthSession,
       email,
       profileData,
       allUuids,
@@ -1804,7 +1817,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     async (opts?: { forceFresh?: boolean }) => {
       setRefreshing(true);
       const activeScope = workspaceScopeRef.current;
-      const { uid, email, allUuids, allIdentifiers } = await resolveCurrentUser();
+      const { uid, hasLiveAuthSession, email, allUuids, allIdentifiers } = await resolveCurrentUser();
 
       if (allUuids.length === 0) {
         const cached = readCachedConversations(
@@ -1835,12 +1848,20 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         const messages = await fetchCachedUserNexusChats(supabase, allUuids, { limit: 80 });
 
         if (!messages || messages.length === 0) {
+          if (!hasLiveAuthSession) {
+            console.warn(
+              '[InboxTerminal] No active Supabase Auth JWT session (auth.uid() is null); nexus_chats SELECT RLS returned 0 rows for profile:',
+              uid
+            );
+          }
           setConversations([]);
-          writeCachedConversations(
-            [...allUuids, ...(email ? [email] : [])],
-            [],
-            activeScope.scopeKey
-          );
+          if (hasLiveAuthSession) {
+            writeCachedConversations(
+              [...allUuids, ...(email ? [email] : [])],
+              [],
+              activeScope.scopeKey
+            );
+          }
           setLoading(false);
           setRefreshing(false);
           return;
@@ -2496,7 +2517,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }
     };
 
-    window.addEventListener('nexus_chats_updated', handleSync);
+    const unsubChatsStore = useChatStore.subscribe((state, prev) => {
+      if (state.lastChatsUpdatedAt > 0 && state.lastChatsUpdatedAt !== prev.lastChatsUpdatedAt) {
+        handleSync(new CustomEvent('sync', { detail: { source: state.lastChatsUpdateSource } }));
+      }
+    });
     window.addEventListener('nexus_chat_read', handleReadSync);
 
     const realtimeUserId = currentUserId || initialUserProfile?.id || '';
@@ -2581,7 +2606,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     return () => {
       if (externalSyncTimer) clearTimeout(externalSyncTimer);
       authSub?.subscription?.unsubscribe();
-      window.removeEventListener('nexus_chats_updated', handleSync);
+      unsubChatsStore();
       window.removeEventListener('nexus_chat_read', handleReadSync);
       unsubscribeChats();
     };
@@ -2614,13 +2639,32 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     );
   }, [storeLastReadEvent]);
 
-  // Logout & sessionEpoch safety: wipe inbox threads if session logs out
+  // Logout & sessionEpoch safety: wipe inbox threads & stale user identity on logout or account switch
+  const prevInboxSessionEpochRef = useRef(storeSessionEpoch);
   useEffect(() => {
-    if (!storeIsLoggedOut) return;
-    setConversations([]);
-    setThreadMessages([]);
-    setSelectedContact(null);
-  }, [storeIsLoggedOut, storeSessionEpoch]);
+    if (storeIsLoggedOut) {
+      prevInboxSessionEpochRef.current = storeSessionEpoch;
+      setConversations([]);
+      setThreadMessages([]);
+      setSelectedContact(null);
+      setCurrentUserId(null);
+      setMyValidUuids([]);
+      setUserProfile(null);
+      return;
+    }
+    if (prevInboxSessionEpochRef.current !== storeSessionEpoch) {
+      prevInboxSessionEpochRef.current = storeSessionEpoch;
+      const nextProf = initialUserProfileRef.current || useSessionStore.getState().userProfile || null;
+      setConversations([]);
+      setThreadMessages([]);
+      setSelectedContact(null);
+      setCurrentUserId(nextProf?.id || null);
+      setMyValidUuids(nextProf?.id && isValidUuid(nextProf.id) ? [nextProf.id] : []);
+      setUserProfile(nextProf);
+      invalidateSupabaseQueryCache('nexus_chats:user:');
+      fetchInboxConversations({ forceFresh: true });
+    }
+  }, [storeIsLoggedOut, storeSessionEpoch, fetchInboxConversations]);
 
   const handleSelectThread = useCallback(
     async (chat: InboxConversation) => {
@@ -2777,12 +2821,27 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       openThreadByDetail(pending);
     }
 
+    const pendingStoreInbox = useChatStore.getState().pendingInboxThread;
+    if (pendingStoreInbox?.profile_id) {
+      openThreadByDetail(pendingStoreInbox);
+      useChatStore.getState().consumePendingInboxThread();
+    }
+
+    const unsubPendingInbox = useChatStore.subscribe((state, prev) => {
+      if (
+        state.pendingInboxThread &&
+        state.pendingInboxThread.requestedAt !== prev.pendingInboxThread?.requestedAt
+      ) {
+        openThreadByDetail(state.pendingInboxThread);
+        useChatStore.getState().consumePendingInboxThread();
+      }
+    });
+
     window.addEventListener('nexus_open_chat', handleOpenEvent);
-    window.addEventListener('nexus_open_chat_thread', handleOpenEvent);
     window.addEventListener('nexus_open_inbox_thread', handleOpenEvent);
     return () => {
+      unsubPendingInbox();
       window.removeEventListener('nexus_open_chat', handleOpenEvent);
-      window.removeEventListener('nexus_open_chat_thread', handleOpenEvent);
       window.removeEventListener('nexus_open_inbox_thread', handleOpenEvent);
     };
   }, [openThreadByDetail]);
@@ -3009,21 +3068,34 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
       let delivered = serverDispatched;
       if (!serverDispatched) {
-        const rows = recipientIds.map((rid) => ({
-          sender_id: myUid,
-          receiver_id: rid,
-          recipient_id: rid,
-          message: encodedPayload,
-          content: encodedPayload,
-          is_read: false,
-          created_at: nowIso,
-        }));
-        const { error } = await supabase.from('nexus_chats').insert(rows);
-        if (error) {
-          console.error('[InboxTerminal] Group fan-out insert error:', error.message);
-          dispatchErrorMsg = error.message || dispatchErrorMsg || 'Failed to deliver group message.';
+        let liveAuthUid: string | null = null;
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          liveAuthUid = session?.user?.id || null;
+        } catch {
+          liveAuthUid = null;
+        }
+        if (!liveAuthUid) {
+          dispatchErrorMsg =
+            'Active Supabase auth session required to send messages. Please sign out and sign back in.';
         } else {
-          delivered = true;
+          const rows = recipientIds.map((rid) => ({
+            sender_id: liveAuthUid,
+            receiver_id: rid,
+            recipient_id: rid,
+            message: encodedPayload,
+            content: encodedPayload,
+            is_read: false,
+            created_at: nowIso,
+          }));
+          const { error } = await supabase.from('nexus_chats').insert(rows);
+          if (error) {
+            console.error('[InboxTerminal] Group fan-out insert error:', error.message);
+            dispatchErrorMsg = error.message || dispatchErrorMsg || 'Failed to deliver group message.';
+          } else {
+            delivered = true;
           if (!isSilentReaction) {
             recipientIds.forEach((rid) => {
               const memberObj = fullMembers.find((m) => m.id === rid);
@@ -3047,6 +3119,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 })
                 .catch(() => {});
             });
+          }
           }
         }
       }
@@ -3073,9 +3146,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }
 
       invalidateSupabaseQueryCache('nexus_chats:user:');
-      window.dispatchEvent(
-        new CustomEvent('nexus_chats_updated', { detail: { source: 'inbox_terminal' } })
-      );
+      useChatStore.getState().notifyChatsUpdated('inbox_terminal');
     },
     [currentUserId, resolveCurrentUser, userProfile, isBandWorkspace, activeBand]
   );
@@ -3513,32 +3584,46 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
       let delivered = serverDispatched;
       if (!serverDispatched) {
-        const dbMessageBody =
-          encodedRich ||
-          (sentMediaUrl
-            ? encodeMediaMessagePayload(trimmed, sentMediaUrl)
-            : trimmed || 'Sent an attachment');
+        let liveAuthUid: string | null = null;
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          liveAuthUid = session?.user?.id || null;
+        } catch {
+          liveAuthUid = null;
+        }
 
-        const { data, error } = await supabase
-          .from('nexus_chats')
-          .insert([
-            {
-              sender_id: myUid,
-              receiver_id: actualRecipientId,
-              recipient_id: actualRecipientId,
-              message: dbMessageBody,
-              content: dbMessageBody,
-              is_read: false,
-            },
-          ])
-          .select()
-          .single();
-
-        if (error) {
-          console.error('[InboxTerminal] Error writing DM to Supabase:', error.message);
-          dispatchErrorMsg = error.message || dispatchErrorMsg || 'Message failed to deliver.';
+        if (!liveAuthUid) {
+          dispatchErrorMsg =
+            'Active Supabase auth session required to send messages. Please sign out and sign back in.';
         } else {
-          delivered = true;
+          const dbMessageBody =
+            encodedRich ||
+            (sentMediaUrl
+              ? encodeMediaMessagePayload(trimmed, sentMediaUrl)
+              : trimmed || 'Sent an attachment');
+
+          const { data, error } = await supabase
+            .from('nexus_chats')
+            .insert([
+              {
+                sender_id: liveAuthUid,
+                receiver_id: actualRecipientId,
+                recipient_id: actualRecipientId,
+                message: dbMessageBody,
+                content: dbMessageBody,
+                is_read: false,
+              },
+            ])
+            .select()
+            .single();
+
+          if (error) {
+            console.error('[InboxTerminal] Error writing DM to Supabase:', error.message);
+            dispatchErrorMsg = error.message || dispatchErrorMsg || 'Message failed to deliver.';
+          } else {
+            delivered = true;
           if (!isSilentReaction && data) {
             const hydrated = buildThreadTimeline([data], {
               contactId: contact.contactId,
@@ -3564,7 +3649,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   {
                     id: newNotifId,
                     user_id: actualRecipientId,
-                    actor_id: isValidUuid(myUid) ? myUid : null,
+                    actor_id: isValidUuid(liveAuthUid) ? liveAuthUid : null,
                     title: '💬 NEW MESSAGE',
                     message: `New message from ${senderDisplayName}: "${previewBody.substring(0, 60)}"`,
                     category: 'CHAT',
@@ -3595,6 +3680,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               })
               .catch(() => {});
           }
+          }
         }
       }
 
@@ -3620,9 +3706,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }
 
       invalidateSupabaseQueryCache('nexus_chats:user:');
-      window.dispatchEvent(
-        new CustomEvent('nexus_chats_updated', { detail: { source: 'inbox_terminal' } })
-      );
+      useChatStore.getState().notifyChatsUpdated('inbox_terminal');
     } catch (err: any) {
       console.error('[InboxTerminal] Exception sending message:', err);
       if (!isSilentReaction) {
@@ -4164,9 +4248,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         prev.map((c) => ({ ...c, isRead: true, unread: 0, unreadCount: 0 }))
       );
       storeMarkAllRead(workspaceScopeRef.current.scopeKey);
-      window.dispatchEvent(
-        new CustomEvent('nexus_chats_updated', { detail: { source: 'inbox_terminal' } })
-      );
+      useChatStore.getState().notifyChatsUpdated('inbox_terminal');
       await handleMarkAllAsRead(currentUserId || undefined, setConversations as any, {
         scopeKey: workspaceScopeRef.current.scopeKey,
         userEmail: userProfile?.email,

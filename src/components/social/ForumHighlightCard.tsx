@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSessionStore } from '../../store/useSessionStore';
 import {
   MessageSquare,
   ArrowBigUp,
@@ -114,7 +115,7 @@ export const ForumHighlightCard: React.FC<ForumHighlightCardProps> = ({
       setComments((prev) => [newComment, ...prev]);
       setQuickReplyText('');
       setIsQuickReplyOpen(false);
-      window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
+      useSessionStore.getState().notifyOnboardingChecklistUpdated({ source: 'forum_highlight_reply' });
       onTriggerNotification?.('Reply posted to forum thread.');
     }
     setIsSubmittingReply(false);

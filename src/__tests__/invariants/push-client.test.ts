@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { useChatStore } from '../../store/useChatStore';
 
 // Shared hoisted mocks for Capacitor plugins & API helpers
 const {
@@ -344,6 +345,7 @@ describe('Invariant 7: Client Capacitor + Web Push Registration, Foreground Supp
     });
     // When chat head is not open, it must NOT pop open a duplicate floating chat head over the Inbox
     expect(dispatchedEvents.some((e) => e.type === 'nexus_open_chat_thread')).toBe(false);
+    expect(useChatStore.getState().pendingFloatingThread).toBeNull();
     // peekPendingDmThread preserves the pending thread for lazy-mounted InboxTerminal
     expect(peekPendingDmThread()).toMatchObject({
       profile_id: 'peer-dm-55',
@@ -355,20 +357,22 @@ describe('Invariant 7: Client Capacitor + Web Push Registration, Foreground Supp
     });
 
     dispatchedEvents = [];
+    useChatStore.getState().consumePendingFloatingThread();
 
-    // 1b. When Floating Chat Head IS already open, tapping a DM push notification switches the open Chat Head to that thread
+    // 1b. When Floating Chat Head IS already open, tapping a DM push notification switches the open Chat Head via useChatStore
     setFloatingChatHeadOpen(true);
     handlePushDeepLink({
       type: 'dm',
       senderId: 'peer-dm-77',
       title: '💬 Direct Message from Maya',
     });
-    const chatHeadEvent = dispatchedEvents.find((e) => e.type === 'nexus_open_chat_thread');
-    expect(chatHeadEvent?.detail).toMatchObject({
+    expect(dispatchedEvents.some((e) => e.type === 'nexus_open_chat_thread')).toBe(false);
+    expect(useChatStore.getState().pendingFloatingThread).toMatchObject({
       profile_id: 'peer-dm-77',
       name: 'Maya',
       fromPushTap: true,
     });
+    useChatStore.getState().consumePendingFloatingThread();
     setFloatingChatHeadOpen(false);
 
     dispatchedEvents = [];

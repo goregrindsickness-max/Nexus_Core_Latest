@@ -1,6 +1,12 @@
 import { getSupabase } from '../supabase';
 import { executeWithSchemaResilience, ensureUUID } from './schemaResilienceService';
 import { authFetch } from '../utils/apiConfig';
+import {
+  EVENT_TICKET_COLUMNS,
+  EVENT_TICKET_CORE_COLUMNS,
+  runProjectedQuery,
+} from '../lib/queryProjections';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export type TicketPassStatus = 'valid' | 'checked_in' | 'cancelled' | 'listed_for_resale';
 
@@ -413,14 +419,19 @@ export async function fetchTicketsForUser(
   // 3. Secondary legacy Supabase tables strictly filtered by buyer_user_id
   const legacyRemotePasses: EventTicketPass[] = [];
   const supabase = getSupabase();
-  if (supabase) {
+  if (supabase && !isEgressCircuitBreakerActive()) {
     try {
-      const { data, error } = await supabase
-        .from('event_tickets')
-        .select('*')
-        .in('buyer_user_id', uidCandidates)
-        .order('created_at', { ascending: false })
-        .limit(100);
+      const { data, error } = await runProjectedQuery(
+        (cols) =>
+          supabase
+            .from('event_tickets')
+            .select(cols)
+            .in('buyer_user_id', uidCandidates)
+            .order('created_at', { ascending: false })
+            .limit(100),
+        EVENT_TICKET_COLUMNS,
+        EVENT_TICKET_CORE_COLUMNS
+      );
 
       if (!error && Array.isArray(data)) {
         for (const row of data) {
@@ -429,12 +440,17 @@ export async function fetchTicketsForUser(
           legacyRemotePasses.push({ ...mapRowToPass(row), source: 'event_tickets' });
         }
       } else if (error) {
-        const { data: orderData } = await supabase
-          .from('ticket_orders')
-          .select('*')
-          .in('buyer_user_id', uidCandidates)
-          .order('created_at', { ascending: false })
-          .limit(100);
+        const { data: orderData } = await runProjectedQuery(
+          (cols) =>
+            supabase
+              .from('ticket_orders')
+              .select(cols)
+              .in('buyer_user_id', uidCandidates)
+              .order('created_at', { ascending: false })
+              .limit(100),
+          EVENT_TICKET_COLUMNS,
+          EVENT_TICKET_CORE_COLUMNS
+        );
         if (Array.isArray(orderData)) {
           for (const row of orderData) {
             if (!row?.ticket_code) continue;
@@ -458,29 +474,39 @@ export async function fetchTicketsForShow(showId: string): Promise<EventTicketPa
   const remotePasses: EventTicketPass[] = [];
 
   const supabase = getSupabase();
-  if (supabase) {
+  if (supabase && !isEgressCircuitBreakerActive()) {
     try {
       const uuidShowId = ensureUUID(showId);
       const idCandidates = uuidShowId !== showId ? [showId, uuidShowId] : [showId];
 
-      const { data, error } = await supabase
-        .from('event_tickets')
-        .select('*')
-        .in('show_id', idCandidates)
-        .order('created_at', { ascending: false })
-        .limit(500);
+      const { data, error } = await runProjectedQuery(
+        (cols) =>
+          supabase
+            .from('event_tickets')
+            .select(cols)
+            .in('show_id', idCandidates)
+            .order('created_at', { ascending: false })
+            .limit(500),
+        EVENT_TICKET_COLUMNS,
+        EVENT_TICKET_CORE_COLUMNS
+      );
 
       if (!error && Array.isArray(data)) {
         for (const row of data) {
           if (row?.ticket_code) remotePasses.push(mapRowToPass(row));
         }
       } else if (error) {
-        const { data: orderData } = await supabase
-          .from('ticket_orders')
-          .select('*')
-          .in('show_id', idCandidates)
-          .order('created_at', { ascending: false })
-          .limit(500);
+        const { data: orderData } = await runProjectedQuery(
+          (cols) =>
+            supabase
+              .from('ticket_orders')
+              .select(cols)
+              .in('show_id', idCandidates)
+              .order('created_at', { ascending: false })
+              .limit(500),
+          EVENT_TICKET_COLUMNS,
+          EVENT_TICKET_CORE_COLUMNS
+        );
         if (Array.isArray(orderData)) {
           for (const row of orderData) {
             if (row?.ticket_code) remotePasses.push(mapRowToPass(row));
@@ -511,21 +537,31 @@ export async function validateAndRedeemTicketCode(
   const supabase = getSupabase();
   if (supabase) {
     try {
-      const { data, error } = await supabase
-        .from('event_tickets')
-        .select('*')
-        .ilike('ticket_code', ticketCode)
-        .limit(1);
+      const { data, error } = await runProjectedQuery(
+        (cols) =>
+          supabase
+            .from('event_tickets')
+            .select(cols)
+            .ilike('ticket_code', ticketCode)
+            .limit(1),
+        EVENT_TICKET_COLUMNS,
+        EVENT_TICKET_CORE_COLUMNS
+      );
 
       if (!error && Array.isArray(data) && data.length > 0) {
         matchedPass = mapRowToPass(data[0]);
         sourceTable = 'event_tickets';
       } else if (error) {
-        const { data: orderData } = await supabase
-          .from('ticket_orders')
-          .select('*')
-          .ilike('ticket_code', ticketCode)
-          .limit(1);
+        const { data: orderData } = await runProjectedQuery(
+          (cols) =>
+            supabase
+              .from('ticket_orders')
+              .select(cols)
+              .ilike('ticket_code', ticketCode)
+              .limit(1),
+          EVENT_TICKET_COLUMNS,
+          EVENT_TICKET_CORE_COLUMNS
+        );
         if (Array.isArray(orderData) && orderData.length > 0) {
           matchedPass = mapRowToPass(orderData[0]);
           sourceTable = 'ticket_orders';

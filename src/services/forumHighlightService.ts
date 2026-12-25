@@ -6,6 +6,7 @@ import {
   cachedSupabaseQuery,
   invalidateSupabaseQueryCache,
 } from '../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export interface ForumComment {
   id: string;
@@ -533,6 +534,7 @@ export async function fetchForumThreadsAndComments(
  */
 export async function syncForumHighlightsFromSupabase(userId?: string): Promise<ForumHighlightThread[]> {
   try {
+    if (isEgressCircuitBreakerActive()) return loadCachedForumThreads();
     const supabase = getSupabase();
     if (!supabase) return loadCachedForumThreads();
 

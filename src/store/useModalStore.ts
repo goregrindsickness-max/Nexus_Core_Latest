@@ -80,6 +80,11 @@ export interface ModalStoreState {
   openBugMonitor: () => void;
   closeBugMonitor: () => void;
 
+  // 13. Public Profile Modal Request (replaces legacy openPublicProfile CustomEvent)
+  publicProfileRequest: { payload: any; seq: number; requestedAt: number } | null;
+  openPublicProfile: (detail: any) => void;
+  consumePublicProfileRequest: () => void;
+
   // Utility to close all open dialogs
   closeAllModals: () => void;
 }
@@ -171,6 +176,20 @@ export const useModalStore = create<ModalStoreState>((set) => ({
   openBugMonitor: () => set({ isBugMonitorOpen: true }),
   closeBugMonitor: () => set({ isBugMonitorOpen: false }),
 
+  // 13. Public Profile Modal Request
+  publicProfileRequest: null,
+  openPublicProfile: (detail) =>
+    set((state) => ({
+      publicProfileRequest: detail
+        ? {
+            payload: detail,
+            seq: (state.publicProfileRequest?.seq || 0) + 1,
+            requestedAt: Date.now(),
+          }
+        : null,
+    })),
+  consumePublicProfileRequest: () => set({ publicProfileRequest: null }),
+
   // Global helper
   closeAllModals: () => set({
     isModalOpen: false,
@@ -186,7 +205,8 @@ export const useModalStore = create<ModalStoreState>((set) => ({
     isLiveTeamActivityOpen: false,
     showWorkspaceRegistration: false,
     isSettingsDrawerOpen: false,
-    isBugMonitorOpen: false
+    isBugMonitorOpen: false,
+    publicProfileRequest: null,
   })
 }));
 

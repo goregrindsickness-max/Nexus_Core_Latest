@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, hasRegisteredWorkspace } from '../../../types';
+import { useSessionStore } from '../../../store/useSessionStore';
+import { useModalStore } from '../../../store/useModalStore';
 import { Power, Globe, Users, User, DollarSign, Database, Activity, RefreshCw, Settings, X, Home, Lock, Sparkles, Layers, LogOut, Bell, Building, MapPin, MessageSquare, ArrowLeft, Send, CheckSquare, Check, Plus, AlertTriangle, TrendingUp, Shield, BarChart3, Radio, Heart, MessageCircle, Play, Pause, Square, SkipBack, SkipForward, Disc, Volume2, Truck, Tag, Edit, Trash2, Upload, ShoppingBag, ShoppingCart, CreditCard, Calendar, ArrowRightLeft, Package, Box, Banknote, ChevronDown, Calculator, Palette, Info, Search, Pin, Flame, Rocket, ThumbsUp, Menu, Briefcase, Star, Mail, ExternalLink, ChevronUp, Camera, Zap, Edit3, ChevronLeft, ChevronRight, Music, Maximize, Copy, Folder } from 'lucide-react';
 import MarqueeText from '../../MarqueeText';
 import CloudSyncBadge from '../../CloudSyncBadge';
@@ -398,10 +400,7 @@ export default function CreativeDashboardViewV2({
       creative_view_mode: nextMode,
     };
     setUserProfile(updatedProfile);
-    try {
-      localStorage.setItem('nexus_core_user_profile', JSON.stringify(updatedProfile));
-    } catch (_) {}
-    window.dispatchEvent(new CustomEvent('nexus_core_user_profile_updated', { detail: updatedProfile }));
+    useSessionStore.getState().applyProfileUpdate(updatedProfile);
 
     const supabase = getSupabase();
     if (supabase && userProfile?.id) {
@@ -549,18 +548,15 @@ export default function CreativeDashboardViewV2({
   const [selectedUserProfile, setSelectedUserProfile] = useState<any>(null);
   const [profileActiveTab, setProfileActiveTab] = useState<string>('overview');
 
+  const publicProfileRequest = useModalStore((s) => s.publicProfileRequest);
   useEffect(() => {
-    const handleOpenProfile = (e: CustomEvent) => {
-      const profileData = e.detail?.profile || e.detail;
-      if (profileData) {
-        setSelectedUserProfile(profileData);
-      }
-    };
-    window.addEventListener('openPublicProfile', handleOpenProfile as any);
-    return () => {
-      window.removeEventListener('openPublicProfile', handleOpenProfile as any);
-    };
-  }, []);
+    if (!publicProfileRequest) return;
+    const profileData = publicProfileRequest.payload?.profile || publicProfileRequest.payload;
+    if (profileData) {
+      setSelectedUserProfile(profileData);
+    }
+    useModalStore.getState().consumePublicProfileRequest();
+  }, [publicProfileRequest]);
 
   const upAny = userProfile as any;
   const localePrefs = useLocalePreferences(null, userProfile);

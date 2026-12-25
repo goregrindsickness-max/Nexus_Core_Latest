@@ -52,9 +52,10 @@ import {
   resolveUserChecklistKey,
   resolveActiveChecklistStorageKey,
   hasScenePioneerBadge,
-  ONBOARDING_STATE_CHANGED_EVENT,
   SCENE_PIONEER_BADGE_LABEL,
 } from '../../OnboardingChecklist';
+import { useSessionStore } from "../../../store/useSessionStore";
+import { useChatStore } from "../../../store/useChatStore";
 import {
   BIRTHDAY_MONTHS,
   getDaysInBirthdayMonth,
@@ -561,8 +562,12 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
       setPioneerUnlocked(hasScenePioneerBadge(userProfile));
     };
     syncChecklist();
-    window.addEventListener(ONBOARDING_STATE_CHANGED_EVENT, syncChecklist);
-    return () => window.removeEventListener(ONBOARDING_STATE_CHANGED_EVENT, syncChecklist);
+    const unsubOnboarding = useSessionStore.subscribe((state, prev) => {
+      if (state.onboardingChecklistVersion !== prev.onboardingChecklistVersion) {
+        syncChecklist();
+      }
+    });
+    return () => unsubOnboarding();
   }, [activeChecklistStorageKey, userProfile]);
 
   React.useEffect(() => {
@@ -3943,8 +3948,10 @@ if (!leftDrawerOpen) return null;
                                         {profile.category === 'friends' && (
                                           <button 
                                             onClick={() => {
-                                              window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: { profile_id: profile?.name, name: profile?.name, username: profile?.name, avatar_url: profile.image } }));
-                                              window.dispatchEvent(new CustomEvent('nexus_open_chat_thread', { detail: { profile_id: profile?.name, name: profile?.name, username: profile?.name, avatar_url: profile.image } }));
+                                              const chatPayload = { profile_id: profile?.name, name: profile?.name, username: profile?.name, avatar_url: profile.image };
+                                              window.dispatchEvent(new CustomEvent('nexus_open_chat', { detail: chatPayload }));
+                                              useChatStore.getState().openFloatingThread(chatPayload);
+                                              useChatStore.getState().openInboxThread(chatPayload);
                                               setLeftDrawerOpen(false);
                                             }}
                                             title="Direct Message"

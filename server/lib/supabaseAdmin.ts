@@ -22,10 +22,35 @@ export interface AuthenticatedUser {
 let supabaseServiceInstance: SupabaseClient | null = null;
 let cachedAuthClient: SupabaseClient | null = null;
 
-export function getSupabaseService(): SupabaseClient | null {
+export function getSupabaseService(accessToken?: string | null): SupabaseClient | null {
+  const rawUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || FALLBACK_SUPABASE_URL;
+  const url = rawUrl.startsWith('http') ? rawUrl : FALLBACK_SUPABASE_URL;
+
+  // When SUPABASE_SERVICE_ROLE_KEY is unset (anon fallback) and a verified caller Bearer JWT
+  // is provided, return a per-request client forwarding that JWT so Postgres RLS sees auth.uid().
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY && accessToken) {
+    const cleanToken = String(accessToken).replace(/^Bearer\s+/i, '').trim();
+    const anonKey =
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      FALLBACK_SUPABASE_ANON_KEY;
+    if (cleanToken && url && anonKey && url.startsWith('http')) {
+      try {
+        return createClient(url, anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: {
+            headers: {
+              Authorization: `Bearer ${cleanToken}`,
+            },
+          },
+        });
+      } catch (err) {
+        console.warn('[SUPABASE USER-SCOPED CLIENT ERROR]:', err);
+      }
+    }
+  }
+
   if (!supabaseServiceInstance) {
-    const rawUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || FALLBACK_SUPABASE_URL;
-    const url = rawUrl.startsWith('http') ? rawUrl : FALLBACK_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key && url.startsWith('http')) {
       try {

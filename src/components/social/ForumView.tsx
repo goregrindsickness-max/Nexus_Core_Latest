@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNotificationStore } from '../../store/useNotificationStore';
+import { useSessionStore } from '../../store/useSessionStore';
 import {
   MessageSquare,
   Flame,
@@ -591,107 +592,13 @@ interface ForumViewProps {
 
 const DEFAULT_FORUM_THREADS = initialForumThreads;
 
-const isValidForumAvatarUrl = (url?: string): boolean => {
-  if (!url || typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (trimmed.length <= 5) return false;
-  if (trimmed.includes('undefined') || trimmed.includes('null') || trimmed.includes('ui-avatars.com')) {
-    return false;
-  }
-  return (
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('data:') ||
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('blob:')
-  );
-};
-
-interface ForumAuthorAvatarProps {
-  name: string;
-  candidates: string[];
-}
-
-const ForumAuthorAvatar: React.FC<ForumAuthorAvatarProps> = ({ name, candidates }) => {
-  const [failedIdx, setFailedIdx] = useState(0);
-  const candidateKey = candidates.join('|');
-
-  useEffect(() => {
-    setFailedIdx(0);
-  }, [candidateKey]);
-
-  const initials =
-    (name || 'SM')
-      .replace(/@/g, '')
-      .split(/[\s_]+/)
-      .filter(Boolean)
-      .map((n: string) => n[0])
-      .join('')
-      .substring(0, 2)
-      .toUpperCase() || 'SM';
-
-  const activeSrc = candidates[failedIdx];
-
-  if (activeSrc) {
-    return (
-      <div className="w-5 h-5 rounded-full overflow-hidden shrink-0 border border-[#00ffcc]/40 bg-zinc-900 flex items-center justify-center">
-        <img
-          src={activeSrc}
-          alt={name}
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
-          onError={() => setFailedIdx((idx) => idx + 1)}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="w-5 h-5 rounded-full bg-[#A855F7]/20 border border-[#A855F7]/50 text-[9px] font-black text-purple-200 flex items-center justify-center shrink-0">
-      {initials}
-    </div>
-  );
-};
-
-function isUUID(str: any): boolean {
-  return (
-    typeof str === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str.trim())
-  );
-}
-
-function generateUUID(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    try {
-      return crypto.randomUUID();
-    } catch (_) {}
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
-
-function loadForumCache(): any[] | null {
-  try {
-    const saved = localStorage.getItem('nexus_forum_threads_cache');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const cleaned = parsed
-          .filter((t) => t && !isRetiredNonExtremeMock(t))
-          .map((t) => reconcileSeededMockThread(t));
-        const serialized = JSON.stringify(cleaned);
-        if (serialized !== saved) {
-          localStorage.setItem('nexus_forum_threads_cache', serialized);
-        }
-        return cleaned.length > 0 ? cleaned : null;
-      }
-    }
-  } catch (_) {}
-  return null;
-}
+import {
+  isValidForumAvatarUrl,
+  ForumAuthorAvatar,
+  isUUID,
+  generateUUID,
+  loadForumCache,
+} from './forum/ForumAuthorAvatarAndHelpers';
 
 export const ForumView: React.FC<ForumViewProps> = ({
   userProfile,
@@ -858,7 +765,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
       const updated = exists ? prev.filter((s) => s !== spaceName) : [...prev, spaceName];
       try {
         localStorage.setItem('nexus_forum_subscriptions', JSON.stringify(updated));
-        window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
+        useSessionStore.getState().notifyOnboardingChecklistUpdated({ source: 'forum_subscribe' });
       } catch (_) {}
 
       const msg = exists ? `Unsubscribed from ${spaceName}` : `Subscribed to ${spaceName} space!`;
@@ -1650,7 +1557,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
           votes: 1,
         };
 
-        const { error } = await supabase.from('forum_threads').insert([primaryPayload]).select('*');
+        const { error } = await supabase.from('forum_threads').insert([primaryPayload]).select('id');
 
         if (error) {
           console.warn('Supabase primary forum_threads insert error:', error.message || error);
@@ -1668,7 +1575,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
             youtube_id: yId || null,
             votes: 1,
           };
-          const fallbackRes = await supabase.from('forum_threads').insert([fallbackPayload]).select('*');
+          const fallbackRes = await supabase.from('forum_threads').insert([fallbackPayload]).select('id');
           if (fallbackRes.error) {
             throw fallbackRes.error;
           }
@@ -1684,7 +1591,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
       }
     }
 
-    window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
+    useSessionStore.getState().notifyOnboardingChecklistUpdated({ source: 'forum_thread' });
     useNotificationStore.getState().pushNotification({
       title: `Discussion Published: ${newThreadCategory}`,
       message: `Your thread "${newThreadTitle}" is live on the ${newThreadMicroGenre} board!`,
@@ -1842,7 +1749,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
       }
     }
 
-    window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
+    useSessionStore.getState().notifyOnboardingChecklistUpdated({ source: 'forum_comment' });
     useNotificationStore.getState().pushNotification({
       title: 'New Comment on Forum Post',
       message: `${authorName} commented on "${curThread?.title.slice(0, 40) || 'Discussion'}": "${commentText.slice(0, 50)}..."`,
@@ -1944,7 +1851,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
       }
     }
 
-    window.dispatchEvent(new CustomEvent('nexus_onboarding_checklist_updated'));
+    useSessionStore.getState().notifyOnboardingChecklistUpdated({ source: 'forum_reply' });
     useNotificationStore.getState().pushNotification({
       title: 'New Reply on Forum Comment',
       message: `${authorName} replied on thread "${curThread?.title.slice(0, 35) || 'Discussion'}": "${text.slice(0, 45)}..."`,
