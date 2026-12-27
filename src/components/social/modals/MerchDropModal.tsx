@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, ShoppingCart, Tag, Flame, Clock, Shirt, Plus, Check, Layers, Package, Handshake, AlertCircle, Trash2, Image as ImageIcon, Star, Upload, Link as LinkIcon, Sparkles, Loader2, Users } from 'lucide-react';
 import { compressImageInSocialFeed } from '../../../utils/socialFeedUtils';
 import { getCurrencySymbol, isZeroDecimalCurrency, useLocalePreferences } from '../../../utils/localePreferences';
+import ObsidianToggleSwitch from '../../ui/ObsidianToggleSwitch';
 
 export interface MerchDropModalProps {
   isOpen: boolean;
@@ -266,27 +267,28 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
             initial={{ scale: 0.95, opacity: 0, y: 10 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 10 }}
-            className="bg-[#0c0d10] border border-zinc-800 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative"
+            className="bg-[#090a0f] border border-white/10 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative"
           >
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 border-b border-zinc-800/80 flex items-center justify-between shrink-0 bg-zinc-950/70">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400">
+            <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between shrink-0 bg-[#0d0f17]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 shrink-0">
                   <ShoppingCart className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-black text-white uppercase tracking-wider font-display flex items-center gap-2">
-                    Merch Drop Attachment
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-white uppercase tracking-wider font-display truncate">
+                    Attach Merch Drop
                   </h3>
-                  <p className="text-[10px] text-zinc-400 font-mono">
-                    Configure pricing, stock inventory, variants & drop duration
+                  <p className="text-[10px] text-zinc-400 font-mono truncate">
+                    Pricing, inventory, variants & drop duration
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white p-1.5 rounded-full border border-zinc-800 transition-colors cursor-pointer"
+                aria-label="Close merch modal"
+                className="bg-white/[0.04] hover:bg-white/[0.1] text-zinc-400 hover:text-white p-1.5 rounded-full border border-white/10 transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -741,25 +743,13 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
               </div>
 
               {/* Allow Fan Offers / Negotiations Toggle */}
-              <div className="flex items-center justify-between p-3 bg-zinc-950/60 border border-zinc-800/80 rounded-xl">
-                <div className="flex items-center gap-2">
-                  <Handshake className="w-4 h-4 text-purple-400" />
-                  <div>
-                    <span className="text-xs font-mono font-bold text-zinc-200 block">
-                      Allow Fan Price Offers / Negotiations
-                    </span>
-                    <span className="text-[9px] text-zinc-500 font-mono block">
-                      Fans can submit binding counter-offers directly through the in-feed post
-                    </span>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={merchDropAllowNegotiation}
-                  onChange={(e) => setMerchDropAllowNegotiation?.(e.target.checked)}
-                  className="w-4 h-4 accent-purple-500 rounded cursor-pointer"
-                />
-              </div>
+              <ObsidianToggleSwitch
+                checked={Boolean(merchDropAllowNegotiation)}
+                onChange={(next) => setMerchDropAllowNegotiation?.(next)}
+                label="Allow Fan Price Offers"
+                description="Fans can submit binding counter-offers directly on the drop"
+                trackOnClassName="bg-purple-700"
+              />
 
               {/* Merch Item Images Manager (Max 3 Photos) */}
               <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3.5 space-y-3">
@@ -967,11 +957,11 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
             </div>
 
             {/* Modal Action Buttons */}
-            <div className="p-4 sm:p-5 border-t border-zinc-800/80 bg-zinc-950/70 flex gap-3 shrink-0">
+            <div className="p-4 sm:p-5 border-t border-white/10 bg-[#0d0f17] flex gap-3 shrink-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white font-mono font-bold text-xs uppercase tracking-wider py-2.5 rounded-xl border border-zinc-800 transition-colors cursor-pointer"
+                className="flex-1 bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 hover:text-white font-mono font-bold text-xs uppercase tracking-wider py-2.5 rounded-xl border border-white/10 transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -988,7 +978,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                   }
                   onClose();
                 }}
-                className="flex-1 bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-500 hover:to-orange-500 text-white font-mono font-black text-xs uppercase tracking-wider py-2.5 rounded-xl shadow-lg shadow-rose-900/30 transition-all cursor-pointer"
+                className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-mono font-black text-xs uppercase tracking-wider py-2.5 rounded-xl shadow-lg transition-colors cursor-pointer"
               >
                 Attach Merch
               </button>

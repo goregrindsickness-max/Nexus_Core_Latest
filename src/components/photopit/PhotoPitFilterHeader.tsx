@@ -105,8 +105,8 @@ export const PhotoPitFilterHeader: React.FC<PhotoPitFilterHeaderProps> = ({
   const accent = getPhotoPitAccentClasses(workspaceRole);
 
   return (
-    <div className="relative overflow-hidden rounded-2xl bg-[#09090b] border border-zinc-800/90 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_32px_rgba(168,85,247,0.12)]">
-      {/* Subtle Vault Aura + Cyberpunk Grid & Dual-Neon Wash */}
+    <div className="relative overflow-hidden rounded-2xl bg-[#090a0f] border border-purple-500/35 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_40px_rgba(147,51,234,0.22),inset_0_1px_0_rgba(255,255,255,0.07)]">
+      {/* Live Ambient Photo Backdrop */}
       {heroBackdropPhotos.length > 0 && (
         <div
           aria-hidden="true"
@@ -116,7 +116,7 @@ export const PhotoPitFilterHeader: React.FC<PhotoPitFilterHeaderProps> = ({
               : heroBackdropPhotos.length === 2
                 ? 'grid-cols-2'
                 : 'grid-cols-3'
-          } gap-0 opacity-15 blur-2xl scale-110 saturate-125`}
+          } gap-0 opacity-20 blur-xl scale-105 saturate-150`}
         >
           {heroBackdropPhotos.map((src, bIdx) => (
             <img
@@ -131,40 +131,56 @@ export const PhotoPitFilterHeader: React.FC<PhotoPitFilterHeaderProps> = ({
           ))}
         </div>
       )}
+
+      {/* Photo Scrim (sits beneath the cyber glow & diagonal grid so both pop vividly like the Shop header) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(168,85,247,0.16),transparent_62%),radial-gradient(ellipse_at_bottom,rgba(0,255,204,0.09),transparent_65%)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(0,255,204,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(168,85,247,0.035)_1px,transparent_1px)] bg-[size:24px_24px]"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#090a0f]/55 via-[#090a0f]/65 to-[#090a0f]/85"
       />
 
-      {/* HUD Corner Reticle Brackets */}
-      <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#00ffcc]/75" />
-      <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#A855F7]/75" />
-      <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#A855F7]/75" />
-      <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#00ffcc]/75" />
+      {/* Dual-Tone Cyber Prism Aura */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(147,51,234,0.28),transparent_60%),radial-gradient(ellipse_at_bottom_right,rgba(34,211,238,0.18),transparent_58%),radial-gradient(ellipse_at_bottom_left,rgba(217,70,239,0.15),transparent_58%)]"
+      />
+
+      {/* Crisp Diagonal Crosshatch Grid (Cyan 45deg / Purple -45deg) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(45deg,rgba(34,211,238,0.055)_0px,rgba(34,211,238,0.055)_1px,transparent_1px,transparent_22px),repeating-linear-gradient(-45deg,rgba(168,85,247,0.065)_0px,rgba(168,85,247,0.065)_1px,transparent_1px,transparent_22px)]"
+      />
+
+      {/* Top Edge Laser Highlight */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/85 to-transparent"
+      />
+
+      {/* Camera Viewfinder Corner Reticles */}
+      <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-cyan-400/90 rounded-tl-[2px]" />
+      <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-fuchsia-400/90 rounded-tr-[2px]" />
+      <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-purple-400/90 rounded-bl-[2px]" />
+      <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-cyan-400/90 rounded-br-[2px]" />
 
       <div className="relative z-10 flex flex-col items-center">
-        <div className="h-px w-24 mb-3 bg-gradient-to-r from-transparent via-[#00ffcc]/80 to-transparent" />
+        <div className="h-px w-24 mb-3 bg-gradient-to-r from-transparent via-cyan-400/85 to-transparent" />
 
-        <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-[0.06em] text-white inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 drop-shadow-[0_0_14px_rgba(168,85,247,0.35)]">
-          <Camera className="w-6 h-6 text-[#00ffcc] shrink-0 drop-shadow-[0_0_8px_rgba(0,255,204,0.55)]" />
+        <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-[0.06em] text-white inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 drop-shadow-[0_0_16px_rgba(168,85,247,0.4)]">
+          <Camera className="w-6 h-6 text-cyan-300 shrink-0 drop-shadow-[0_0_10px_rgba(34,211,238,0.65)]" />
           <span>PHOTO</span>
-          <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#00ffcc] via-purple-400 to-[#A855F7]">
+          <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-fuchsia-400 to-purple-400">
             PIT
           </span>
         </h2>
 
-        <p className="text-xs text-zinc-400 mt-2 max-w-lg mx-auto leading-relaxed">
+        <p className="text-xs text-zinc-300/85 mt-2 max-w-lg mx-auto leading-relaxed">
           Live media vault for press shots, flyers, and artwork ·{' '}
           <span className={`font-mono ${accent.assetCountText} font-bold tabular-nums`}>
             {totalAssetCount} Asset{totalAssetCount === 1 ? '' : 's'}
           </span>
         </p>
 
-        <div className="h-px w-48 sm:w-64 my-4 bg-gradient-to-r from-transparent via-zinc-700/80 to-transparent" />
+        <div className="h-px w-48 sm:w-64 my-4 bg-gradient-to-r from-transparent via-purple-400/35 to-transparent" />
 
         {/* Centered Search & Upload Bar */}
         <div className="w-full max-w-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2">
@@ -175,7 +191,7 @@ export const PhotoPitFilterHeader: React.FC<PhotoPitFilterHeaderProps> = ({
               placeholder="Search vault photos..."
               value={gallerySearchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              className="w-full bg-[#121216]/90 border border-zinc-800 focus:border-[#00ffcc]/60 rounded-xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#00ffcc]/20 transition-all text-left"
+              className="w-full bg-[#0d0f17]/90 backdrop-blur-sm border border-white/15 focus:border-cyan-400/60 rounded-xl pl-9 pr-8 py-2.5 text-xs text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/20 transition-all text-left"
             />
             {gallerySearchQuery && (
               <button
@@ -189,8 +205,8 @@ export const PhotoPitFilterHeader: React.FC<PhotoPitFilterHeaderProps> = ({
             )}
           </div>
 
-          <label className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 border border-[#00ffcc]/40 shadow-[0_0_18px_rgba(168,85,247,0.35)] transition-all cursor-pointer whitespace-nowrap shrink-0">
-            <Plus className="w-3.5 h-3.5 text-[#00ffcc]" />
+          <label className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-800 via-purple-700 to-fuchsia-700 hover:from-purple-700 hover:via-purple-600 hover:to-fuchsia-600 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 border border-cyan-400/45 shadow-[0_0_20px_rgba(147,51,234,0.38)] transition-all cursor-pointer whitespace-nowrap shrink-0">
+            <Plus className="w-3.5 h-3.5 text-cyan-300" />
             <span>Add Photos</span>
             <input
               type="file"
@@ -212,16 +228,16 @@ export const PhotoPitFilterHeader: React.FC<PhotoPitFilterHeaderProps> = ({
                 key={`pit_chip_${folder}_${idx}`}
                 type="button"
                 onClick={() => onSelectFolder(folder)}
-                className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold font-mono tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold font-mono tabular-nums transition-all cursor-pointer whitespace-nowrap backdrop-blur-sm ${
                   isActive
                     ? accent.chipActive
-                    : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#00ffcc]/50 hover:text-white'
+                    : 'bg-[#0d0f17]/85 border-white/15 text-zinc-200 hover:border-purple-400/50 hover:text-white'
                 }`}
               >
                 <span className="truncate max-w-[140px]">{folder}</span>
                 <span
                   className={`text-[10px] ${
-                    isActive ? accent.chipActiveCount : 'text-zinc-500'
+                    isActive ? accent.chipActiveCount : 'text-zinc-400'
                   }`}
                 >
                   ({count})

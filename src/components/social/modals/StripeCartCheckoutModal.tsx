@@ -31,6 +31,7 @@ import {
   hasCompletePersonalShipping,
 } from '../../../utils/buyerPersonalIdentity';
 import { formatCurrency, normalizeCurrencyCode, useLocalePreferences } from '../../../utils/localePreferences';
+import ObsidianToggleSwitch from '../../ui/ObsidianToggleSwitch';
 
 const stripePublicKey = (import.meta.env.VITE_STRIPE_PUBLIC_KEY || '').trim();
 const isRealStripeKey = typeof stripePublicKey === 'string' && stripePublicKey.startsWith('pk_') && !stripePublicKey.includes('placeholder');
@@ -427,15 +428,15 @@ export function StripeCartCheckoutModal({
                 </span>
               </div>
               {hasInternationalOption && (
-                <label className="flex items-center justify-between text-[10px] text-zinc-400 pt-1 cursor-pointer">
-                  <span>International Destination</span>
-                  <input
-                    type="checkbox"
+                <div className="pt-1.5">
+                  <ObsidianToggleSwitch
                     checked={isInternationalShipping}
-                    onChange={(e) => setIsInternationalShipping(e.target.checked)}
-                    className="rounded border-zinc-700 bg-zinc-900 accent-violet-400"
+                    onChange={setIsInternationalShipping}
+                    label="International Destination"
+                    trackOnClassName="bg-purple-700"
+                    className="py-2 px-2.5 bg-white/[0.02]"
                   />
-                </label>
+                </div>
               )}
               <div className="flex justify-between items-center pt-1.5 border-t border-zinc-800/80">
                 <span className="text-white uppercase font-bold">Total Amount</span>
@@ -466,7 +467,7 @@ export function StripeCartCheckoutModal({
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
                   placeholder="you@domain.com"
-                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-[#00ffcc] rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none"
+                  className="w-full bg-zinc-900 border border-white/10 focus:border-emerald-400/60 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none"
                 />
               </div>
             )}
@@ -623,15 +624,15 @@ export function StripeCartCheckoutModal({
                     </div>
                   </div>
                   {userProfile?.id && (
-                    <label className="flex items-center gap-2 pt-1 text-[10px] font-mono text-zinc-400 cursor-pointer">
-                      <input
-                        type="checkbox"
+                    <div className="pt-1">
+                      <ObsidianToggleSwitch
                         checked={saveShippingToProfile}
-                        onChange={(e) => setSaveShippingToProfile(e.target.checked)}
-                        className="rounded border-zinc-700 bg-zinc-900 accent-violet-400"
+                        onChange={setSaveShippingToProfile}
+                        label="Save as my personal shipping address"
+                        trackOnClassName="bg-purple-700"
+                        className="py-2 px-2.5 bg-white/[0.02]"
                       />
-                      <span>Save as my personal shipping address</span>
-                    </label>
+                    </div>
                   )}
                 </div>
               )}

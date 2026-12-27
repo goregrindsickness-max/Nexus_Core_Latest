@@ -4,6 +4,7 @@ import { invalidateSupabaseQueryCache } from '../lib/supabaseQueryCache';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import { venuesStore } from '../utils/indexedDB';
 import { VENUE_BASE_COLUMNS, geocodePlacePhoton } from './venueSearchService';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export const BLACK_BOOK_VENUES_UPDATED_EVENT = 'BLACK_BOOK_VENUES_UPDATED';
 
@@ -300,13 +301,17 @@ export async function ensureBlackBookVenueStub(
     }
   }
 
+  const breakerActive = isEgressCircuitBreakerActive();
+
   // 1. Primary authoritative path: server POST /api/venues/check-or-stub (deduplicates across all users + coordinates)
   let token: string | null = null;
-  try {
-    token = await getSupabaseAccessToken();
-  } catch (_) {}
+  if (!breakerActive) {
+    try {
+      token = await getSupabaseAccessToken();
+    } catch (_) {}
+  }
 
-  if (token) {
+  if (!breakerActive && token) {
     try {
       const res = await authFetch('/api/venues/check-or-stub', {
         method: 'POST',
@@ -353,10 +358,10 @@ export async function ensureBlackBookVenueStub(
     }
   }
 
-  // 2. Fallback: Check Supabase directly if online & configured
+  // 2. Fallback: Check Supabase directly if online, configured, and circuit breaker is inactive
   const supabase = getSupabase();
   const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-  if (supabase && isOnline) {
+  if (!breakerActive && supabase && isOnline) {
     try {
       const { data: cityMatches, error: queryErr } = await supabase
         .from('venues')
@@ -408,7 +413,7 @@ export async function ensureBlackBookVenueStub(
   // 4. Create new unclaimed stub (best-effort geocode + direct Supabase insert if authenticated, plus IndexedDB persistence)
   let resolvedLat = typeof input.lat === 'number' && Number.isFinite(input.lat) ? input.lat : null;
   let resolvedLng = typeof input.lng === 'number' && Number.isFinite(input.lng) ? input.lng : null;
-  if ((resolvedLat === null || resolvedLng === null) && isOnline) {
+  if (!breakerActive && (resolvedLat === null || resolvedLng === null) && isOnline) {
     try {
       const geoQuery = [cleanAddress, cleanCity, cleanState, cleanCountry].filter(Boolean).join(', ');
       const geocoded = await geocodePlacePhoton(geoQuery);
@@ -432,7 +437,7 @@ export async function ensureBlackBookVenueStub(
     source: input.source || 'auto_show_entry',
   });
 
-  if (supabase && isOnline && token) {
+  if (!breakerActive && supabase && isOnline && token) {
     try {
       const { error: insertErr } = await executeWithSchemaResilience(
         async (cleanPayload) => await supabase.from('venues').insert(cleanPayload),

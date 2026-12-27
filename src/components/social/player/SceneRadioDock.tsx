@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Play,
@@ -8,12 +8,21 @@ import {
   Disc,
   Volume2,
   VolumeX,
+  Heart,
 } from 'lucide-react';
 import {
   formatRadioTime,
   type RadioTrack,
   type RoleAccentTheme,
 } from './useSceneRadioPlayer';
+import {
+  clampPillPosition,
+  isDragMovementExceeded,
+  readSavedPillPosition,
+  writeSavedPillPosition,
+  type PillPosition,
+} from './sceneRadioHelpers';
+import type { RadioPlayerMode } from './nexusRadioTypes';
 
 export interface SceneRadioDockProps {
   isAutoTucked: boolean;
@@ -27,12 +36,30 @@ export interface SceneRadioDockProps {
   duration: number;
   radioVolume: number;
   theme: RoleAccentTheme;
+  userId?: string | null;
+  isLiked?: boolean;
+  activeMode?: RadioPlayerMode;
+  hiddenForClips?: boolean;
+  onToggleLike?: () => void;
   onTogglePlayPause: () => void;
   onNextSong: () => void;
   onExpandSheet: () => void;
   onRestoreFromPill: () => void;
   onVolumeChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onToggleMute: () => void;
+}
+
+function getPillSafeViewport(isSocialPortal: boolean) {
+  const width = typeof window !== 'undefined' ? window.innerWidth : 390;
+  const height = typeof window !== 'undefined' ? window.innerHeight : 844;
+  return {
+    width,
+    height,
+    safeTop: 12,
+    safeBottom: isSocialPortal ? 12 : 76,
+    safeLeft: 8,
+    safeRight: 8,
+  };
 }
 
 export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
@@ -47,6 +74,11 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
   duration,
   radioVolume,
   theme,
+  userId,
+  isLiked = false,
+  activeMode = 'video_vault',
+  hiddenForClips = false,
+  onToggleLike,
   onTogglePlayPause,
   onNextSong,
   onExpandSheet,
@@ -54,18 +86,161 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
   onVolumeChange,
   onToggleMute,
 }) => {
+  const isNexusAudioMode = activeMode === 'nexus_radio';
   const rawThumb = currentTrack?.thumbnailUrl || '';
   const thumbMatchesTrack =
     !rawThumb ||
     !currentTrack?.videoId ||
     (!rawThumb.includes('ytimg.com/vi/') && !rawThumb.includes('img.youtube.com/vi/')) ||
     rawThumb.includes(`/vi/${currentTrack.videoId}/`);
-  const thumb = currentTrack?.videoId
+  const thumb = isNexusAudioMode
+    ? rawThumb || null
+    : currentTrack?.videoId
     ? (rawThumb && thumbMatchesTrack
         ? rawThumb
         : `https://i.ytimg.com/vi/${currentTrack.videoId}/hqdefault.jpg`)
     : null;
   const [thumbFailed, setThumbFailed] = useState(false);
+
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const [pillPos, setPillPos] = useState<PillPosition | null>(() => readSavedPillPosition(userId));
+  const [isDragging, setIsDragging] = useState(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    width: number;
+    height: number;
+    hasDragged: boolean;
+    suppressClick: boolean;
+  } | null>(null);
+
+  // Re-read saved pill position when account scope changes
+  useEffect(() => {
+    setPillPos(readSavedPillPosition(userId));
+  }, [userId]);
+
+  const clampCurrentPill = useCallback(
+    (persist: boolean) => {
+      setPillPos((prev) => {
+        if (!prev) return prev;
+        const rect = pillRef.current?.getBoundingClientRect();
+        const size = {
+          width: rect && rect.width > 0 ? rect.width : 240,
+          height: rect && rect.height > 0 ? rect.height : 48,
+        };
+        const clamped = clampPillPosition(prev, size, getPillSafeViewport(isSocialPortal));
+        if (persist && (clamped.x !== prev.x || clamped.y !== prev.y)) {
+          writeSavedPillPosition(clamped, userId);
+        }
+        return clamped;
+      });
+    },
+    [isSocialPortal, userId]
+  );
+
+  // Clamp saved/current pill position inside viewport on mount, portal change, resize & orientationchange
+  useEffect(() => {
+    if (!isAutoTucked) return;
+    clampCurrentPill(false);
+
+    const handleResize = () => clampCurrentPill(true);
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
+  }, [isAutoTucked, clampCurrentPill]);
+
+  const handlePillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = pillRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width || 240,
+      height: rect.height || 48,
+      hasDragged: false,
+      suppressClick: false,
+    };
+  };
+
+  const handlePillPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+
+    if (!state.hasDragged) {
+      if (!isDragMovementExceeded(state.startX, state.startY, e.clientX, e.clientY)) {
+        return;
+      }
+      state.hasDragged = true;
+      state.suppressClick = true;
+      setIsDragging(true);
+      try {
+        pillRef.current?.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic/unsupported environments
+      }
+    }
+
+    const dx = e.clientX - state.startX;
+    const dy = e.clientY - state.startY;
+    const nextPos = clampPillPosition(
+      { x: state.originX + dx, y: state.originY + dy },
+      { width: state.width, height: state.height },
+      getPillSafeViewport(isSocialPortal)
+    );
+    setPillPos(nextPos);
+  };
+
+  const finishPillDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+
+    if (state.hasDragged) {
+      try {
+        pillRef.current?.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore release failures
+      }
+      const dx = e.clientX - state.startX;
+      const dy = e.clientY - state.startY;
+      const finalPos = clampPillPosition(
+        { x: state.originX + dx, y: state.originY + dy },
+        { width: state.width, height: state.height },
+        getPillSafeViewport(isSocialPortal)
+      );
+      setPillPos(finalPos);
+      writeSavedPillPosition(finalPos, userId);
+      setIsDragging(false);
+
+      // Keep suppressClick active across the immediate post-pointerup synthetic click event
+      window.setTimeout(() => {
+        if (dragRef.current === state) {
+          dragRef.current = null;
+        }
+      }, 0);
+      return;
+    }
+
+    dragRef.current = null;
+  };
+
+  const handlePillClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (dragRef.current?.suppressClick) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragRef.current = null;
+    }
+  };
 
   useEffect(() => {
     setThumbFailed(false);
@@ -75,21 +250,50 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
     ? currentTrack?.title || 'Loading track...'
     : stationName || 'Scene Radio';
 
+  if (hiddenForClips) {
+    return null;
+  }
+
   if (isAutoTucked) {
-    // Positioned bottom-left so it never collides with right-anchored FloatingChatHead / FloatingCartBubble.
+    // Defaults to bottom-left so it never collides with right-anchored FloatingChatHead / FloatingCartBubble.
     // On non-Social portals, sits safely above AppNavigationBar (~64px + 12px bottom offset).
     const verticalClearance = isSocialPortal
       ? 'bottom-[calc(0.9rem+env(safe-area-inset-bottom))]'
       : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]';
 
+    const positionClasses = pillPos ? '' : `${verticalClearance} left-3 sm:left-5`;
+    const pillStyle: React.CSSProperties = pillPos
+      ? {
+          left: `${pillPos.x}px`,
+          top: `${pillPos.y}px`,
+          touchAction: 'none',
+        }
+      : {
+          touchAction: 'none',
+        };
+
     return (
       <motion.div
+        ref={pillRef}
         key="scene-radio-tucked-pill"
         initial={{ y: 20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: 20, opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className={`fixed ${verticalClearance} left-3 sm:left-5 z-[9995] max-w-[240px] sm:max-w-[290px] rounded-full bg-[#090a0f]/95 backdrop-blur-xl border ${theme.border} shadow-[0_8px_28px_rgba(0,0,0,0.85)] flex items-center gap-1.5 pl-1.5 pr-2 py-1`}
+        onPointerDown={handlePillPointerDown}
+        onPointerMove={handlePillPointerMove}
+        onPointerUp={finishPillDrag}
+        onPointerCancel={finishPillDrag}
+        onClickCapture={handlePillClickCapture}
+        data-scene-radio-pill="true"
+        data-radio-mode={activeMode}
+        data-dragging={isDragging ? 'true' : 'false'}
+        style={pillStyle}
+        className={`fixed ${positionClasses} z-[9995] max-w-[260px] sm:max-w-[300px] rounded-full bg-[#090a0f]/95 backdrop-blur-xl border ${
+          isNexusAudioMode ? 'border-emerald-500/40' : theme.border
+        } shadow-[0_8px_28px_rgba(0,0,0,0.85)] flex items-center gap-1.5 pl-1.5 pr-1.5 py-1 select-none touch-none ${
+          isDragging ? 'cursor-grabbing scale-[1.02]' : 'cursor-grab'
+        }`}
       >
         {/* Inline Play / Pause */}
         <button
@@ -99,12 +303,16 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
             onTogglePlayPause();
           }}
           aria-label={isPlaying ? 'Pause Scene Radio' : 'Play Scene Radio'}
-          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${theme.playButton}`}
+          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
+            isNexusAudioMode
+              ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-[#05080a] shadow-md shadow-emerald-950/60'
+              : theme.playButton
+          }`}
         >
           {isPlaying ? (
-            <Pause className={`w-3.5 h-3.5 ${theme.playIcon}`} />
+            <Pause className={`w-3.5 h-3.5 ${isNexusAudioMode ? 'fill-current' : theme.playIcon}`} />
           ) : (
-            <Play className={`w-3.5 h-3.5 ml-0.5 ${theme.playIcon}`} />
+            <Play className={`w-3.5 h-3.5 ml-0.5 ${isNexusAudioMode ? 'fill-current' : theme.playIcon}`} />
           )}
         </button>
 
@@ -113,11 +321,11 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
           type="button"
           onClick={onRestoreFromPill}
           aria-label="Expand Scene Radio"
-          className="flex-1 min-w-0 flex items-center gap-2 py-1 pr-1 text-left cursor-pointer group"
+          className="flex-1 min-w-0 flex items-center gap-2 py-1 pr-0.5 text-left cursor-pointer group"
         >
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
-              isPlaying ? theme.dotBg : 'bg-zinc-600'
+              isPlaying ? (isNexusAudioMode ? 'bg-emerald-400' : theme.dotBg) : 'bg-zinc-600'
             }`}
           />
           <div className="min-w-0 flex-1">
@@ -129,6 +337,41 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
             </p>
           </div>
           <ChevronUp className={`w-4 h-4 text-zinc-400 ${theme.hoverText} shrink-0 transition-colors`} />
+        </button>
+
+        {/* Inline Like / Heart */}
+        {onToggleLike && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleLike();
+            }}
+            disabled={!hasTracks}
+            aria-label={isLiked ? 'Unlike track' : 'Like track'}
+            aria-pressed={isLiked}
+            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-35 ${
+              isLiked
+                ? 'text-rose-400 bg-rose-500/15'
+                : 'text-zinc-400 hover:text-rose-300 hover:bg-zinc-800/80'
+            }`}
+          >
+            <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-rose-400' : ''}`} />
+          </button>
+        )}
+
+        {/* Inline Skip */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onNextSong();
+          }}
+          disabled={!hasTracks}
+          aria-label="Next track"
+          className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-zinc-300 hover:text-white hover:bg-zinc-800/80 disabled:opacity-35 transition-colors cursor-pointer"
+        >
+          <SkipForward className="w-3.5 h-3.5" />
         </button>
       </motion.div>
     );
@@ -148,11 +391,14 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
       animate={{ y: 0, opacity: 1 }}
       exit={{ y: 72, opacity: 0 }}
       transition={{ duration: 0.18 }}
+      data-radio-mode={activeMode}
       className={`fixed ${
         isSocialPortal
           ? 'bottom-0 pb-[env(safe-area-inset-bottom)]'
           : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
-      } left-0 right-0 z-[9990] w-full bg-[#090a0f]/95 backdrop-blur-xl border-t ${theme.border} shadow-[0_-6px_28px_rgba(0,0,0,0.85)] transition-all duration-200 ${
+      } left-0 right-0 z-[9990] w-full bg-[#090a0f]/95 backdrop-blur-xl border-t ${
+        isNexusAudioMode ? 'border-emerald-500/35' : theme.border
+      } shadow-[0_-6px_28px_rgba(0,0,0,0.85)] transition-all duration-200 ${
         traysHiddenOnMobile
           ? 'pointer-events-none opacity-0 translate-y-16'
           : 'opacity-100 translate-y-0'
@@ -161,7 +407,9 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
       {/* Thin top progress indicator */}
       <div className="w-full h-[2px] bg-zinc-900 overflow-hidden">
         <div
-          className={`h-full bg-gradient-to-r ${theme.progressFromTo} transition-[width] duration-300`}
+          className={`h-full bg-gradient-to-r ${
+            isNexusAudioMode ? 'from-emerald-500 via-teal-400 to-emerald-400' : theme.progressFromTo
+          } transition-[width] duration-300`}
           style={{ width: `${progressPct}%` }}
         />
       </div>
@@ -175,7 +423,11 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
           aria-label="Open Scene Radio player and queue"
           className="flex-1 min-w-0 flex items-center gap-2.5 text-left py-1.5 cursor-pointer group"
         >
-          <div className={`w-10 h-10 rounded-lg bg-zinc-900 border border-zinc-800 ${theme.hoverBorder} flex items-center justify-center shrink-0 overflow-hidden transition-colors`}>
+          <div
+            className={`w-10 h-10 rounded-lg bg-zinc-900 border ${
+              isNexusAudioMode ? 'border-emerald-500/30' : `border-zinc-800 ${theme.hoverBorder}`
+            } flex items-center justify-center shrink-0 overflow-hidden transition-colors`}
+          >
             {thumb && !thumbFailed ? (
               <img
                 key={currentTrack?.videoId || thumb}
@@ -186,7 +438,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
                 className="w-full h-full object-cover"
               />
             ) : (
-              <Disc className={`w-4 h-4 ${theme.text}`} />
+              <Disc className={`w-4 h-4 ${isNexusAudioMode ? 'text-emerald-400' : theme.text}`} />
             )}
           </div>
 
@@ -194,10 +446,14 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isPlaying ? theme.dotBg : 'bg-zinc-600'
+                  isPlaying ? (isNexusAudioMode ? 'bg-emerald-400' : theme.dotBg) : 'bg-zinc-600'
                 }`}
               />
-              <span className={`text-[11px] font-medium ${theme.text} truncate`}>
+              <span
+                className={`text-[11px] font-medium ${
+                  isNexusAudioMode ? 'text-emerald-300' : theme.text
+                } truncate`}
+              >
                 {stationName}
                 {duration > 0 && (
                   <span className="hidden sm:inline text-zinc-500 font-mono tabular-nums ml-1.5">
@@ -234,12 +490,29 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
             onChange={onVolumeChange}
             aria-label="Scene Radio volume"
             className="w-20 h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer"
-            style={{ accentColor: theme.accentHex }}
+            style={{ accentColor: theme.scrubberStartHex || theme.accentHex }}
           />
         </div>
 
-        {/* Right mobile targets: Play/Pause, Next, Expand */}
+        {/* Right mobile targets: Like, Play/Pause, Next, Expand */}
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {onToggleLike && (
+            <button
+              type="button"
+              onClick={onToggleLike}
+              disabled={!hasTracks}
+              aria-label={isLiked ? 'Unlike track' : 'Like track'}
+              aria-pressed={isLiked}
+              className={`min-w-[38px] min-h-[44px] rounded-xl flex items-center justify-center disabled:opacity-35 transition-colors cursor-pointer ${
+                isLiked
+                  ? 'text-rose-400 hover:bg-rose-500/15'
+                  : 'text-zinc-400 hover:text-rose-300 hover:bg-zinc-900/80'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${isLiked ? 'fill-rose-400' : ''}`} />
+            </button>
+          )}
+
           {/* Target 2: Play / Pause */}
           <button
             type="button"
@@ -248,12 +521,16 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
             className="min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer"
           >
             <span
-              className={`w-9 h-9 rounded-full flex items-center justify-center transition-transform active:scale-95 ${theme.playButton}`}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-transform active:scale-95 ${
+                isNexusAudioMode
+                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-[#05080a] shadow-md shadow-emerald-950/60'
+                  : theme.playButton
+              }`}
             >
               {isPlaying ? (
-                <Pause className={`w-4 h-4 ${theme.playIcon}`} />
+                <Pause className={`w-4 h-4 ${isNexusAudioMode ? 'fill-current' : theme.playIcon}`} />
               ) : (
-                <Play className={`w-4 h-4 ml-0.5 ${theme.playIcon}`} />
+                <Play className={`w-4 h-4 ml-0.5 ${isNexusAudioMode ? 'fill-current' : theme.playIcon}`} />
               )}
             </span>
           </button>

@@ -200,7 +200,7 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                             height={64}
                             displayValue={false}
                             background="transparent"
-                            lineColor="#00ffcc"
+                            lineColor="#e4e4e7"
                           />
                         </div>
                         
@@ -215,8 +215,8 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                           </div>
                           <div className="text-right">
                             <span className="text-zinc-500 font-normal uppercase text-[8px] block leading-none mb-0.5">Status Check</span>
-                            <span className="text-[#00ffcc] font-black flex items-center justify-end gap-1">
-                              <span className="w-1.5 h-1.5 bg-[#00ffcc] rounded-full animate-ping" /> SECURE GATE
+                            <span className="text-emerald-400 font-black flex items-center justify-end gap-1.5">
+                              <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full" /> SECURE GATE
                             </span>
                           </div>
                         </div>
@@ -516,7 +516,7 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                             displayValue={true}
                             fontSize={11}
                             background="#09090b"
-                            lineColor="#00ffcc"
+                            lineColor="#e4e4e7"
                             margin={2}
                           />
                         </div>

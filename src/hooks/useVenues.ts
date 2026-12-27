@@ -8,6 +8,8 @@ import {
 } from '../services/venueSearchService';
 import { createMonogramPlaceholderSvg } from '../utils/imageFallbacks';
 import { cachedSupabaseQuery } from '../lib/supabaseQueryCache';
+import { venuesStore } from '../utils/indexedDB';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export const VENUE_CARD_SELECT_COLUMNS = VENUE_CARD_COLUMNS;
 
@@ -110,6 +112,13 @@ export function mapVenueRowToCard(row: any): VenueCardRecord {
     updated_by: row?.updated_by,
     updated_at: row?.updated_at,
     deleted_at: row?.deleted_at ?? null,
+    operational_status: row?.operational_status ?? null,
+    age_policy: row?.age_policy ?? null,
+    booking_form_url: row?.booking_form_url ?? null,
+    social_links: row?.social_links ?? null,
+    contact_verified_at: row?.contact_verified_at ?? null,
+    last_show_at: row?.last_show_at ?? null,
+    claim_status: row?.claim_status ?? null,
     source: row?.source || 'blackbook',
     displayText:
       row?.displayText ||
@@ -138,6 +147,41 @@ export async function queryPaginatedVenues(params: {
   const from = Math.max(0, page * pageSize);
   const to = from + pageSize - 1;
   const cleanSearch = search.trim().replace(/[%_]/g, '');
+
+  if (isEgressCircuitBreakerActive()) {
+    try {
+      const stored = await venuesStore.getItem<any>('nexus_master_venues');
+      const rawList: any[] = stored ? (typeof stored === 'string' ? JSON.parse(stored) : stored) : [];
+      if (Array.isArray(rawList)) {
+        const needle = cleanSearch.toLowerCase();
+        const cityNeedle = (cityFilter || '').trim().toLowerCase();
+        const filtered = rawList
+          .filter((row) => {
+            if (!row || (!includeDeleted && row.deleted_at)) return false;
+            if (standbyOnly && !row.is_standby_open) return false;
+            if (placeType && (placeType === 'studio' || placeType === 'rehearsal') && row.place_type !== placeType) {
+              return false;
+            }
+            if (cityNeedle && !String(row.city || '').toLowerCase().includes(cityNeedle)) {
+              return false;
+            }
+            if (needle) {
+              const hay = `${row.name || ''} ${row.city || ''} ${row.state_province || row.state || ''}`.toLowerCase();
+              if (!hay.includes(needle)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
+        const pageSlice = filtered.slice(from, to + 1).map(mapVenueRowToCard);
+        return {
+          venues: pageSlice,
+          hasMore: from + pageSlice.length < filtered.length,
+        };
+      }
+    } catch (_) {}
+    return { venues: [], hasMore: false };
+  }
+
   const cacheKey = `venues:page:${page}:size:${pageSize}:q:${cleanSearch.toLowerCase()}:pt:${placeType || ''}:sb:${standbyOnly ? 1 : 0}:city:${(cityFilter || '').trim().toLowerCase()}:del:${includeDeleted ? 1 : 0}`;
 
   return cachedSupabaseQuery(
@@ -204,6 +248,9 @@ export async function queryPaginatedVenues(params: {
 }
 
 export async function queryDeletedVenues(limit = 50): Promise<VenueCardRecord[]> {
+  if (isEgressCircuitBreakerActive()) {
+    return [];
+  }
   try {
     const { data, error } = await supabase
       .from('venues')

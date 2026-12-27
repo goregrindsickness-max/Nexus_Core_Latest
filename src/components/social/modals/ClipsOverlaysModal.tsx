@@ -17,6 +17,7 @@ import {
   isClipOwnedByActiveIdentity,
 } from '../utils/clipsPersistenceService';
 import { PHOTO_PIT_FALLBACK_SVG } from '../../../utils/imageFallbacks';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
 export interface ClipsOverlaysModalProps {
   showClipsAnalyticsModal: boolean;
@@ -84,6 +85,7 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
   triggerNotification,
 }) => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const obsidianTheme = resolveObsidianWorkspaceTheme(portalRole, userProfile?.active_workspace);
   const dashboardStats = calculateClipsDashboardStats(
     clips,
     userProfile?.id,
@@ -115,16 +117,17 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 10 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-2xl overflow-hidden shadow-[0_0_40px_rgba(0,255,204,0.12)] flex flex-col max-h-[85vh]"
+              className="bg-[#090a0f] border border-white/10 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]"
             >
-              <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800/80 bg-[#0d0f17] sticky top-0 z-10">
-                <span className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5 font-display text-[#00ffcc]">
-                  <Activity className="w-4 h-4 text-[#00ffcc]" /> Creator Dashboard: Clips Analytics
+              <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#0d0f17] sticky top-0 z-10">
+                <span className={`text-xs font-black uppercase tracking-wider flex items-center gap-1.5 font-display ${obsidianTheme.text}`}>
+                  <Activity className="w-4 h-4 shrink-0" /> Clips Analytics
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowClipsAnalyticsModal(false)}
-                  className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-900/60 cursor-pointer transition-all"
+                  aria-label="Close clips analytics"
+                  className="text-zinc-400 hover:text-white p-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -134,18 +137,18 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
                     { label: 'Total Views', val: dashboardStats.totalViews.toLocaleString(), color: 'text-white' },
-                    { label: 'Avg Engagement', val: dashboardStats.avgEngagementRate, color: 'text-[#00ffcc]' },
+                    { label: 'Avg Engagement', val: dashboardStats.avgEngagementRate, color: obsidianTheme.text },
                     { label: 'Total Likes', val: dashboardStats.totalLikes.toLocaleString(), color: 'text-purple-400' },
                     { label: 'Total Shares', val: dashboardStats.totalShares.toLocaleString(), color: 'text-cyan-400', icon: TrendingUp },
                   ].map((stat, i) => (
                     <div
                       key={`stat-box-${stat.label}-${i}`}
-                      className="bg-[#0d0f17] border border-zinc-800/80 p-3 rounded-xl flex flex-col items-center justify-center text-center"
+                      className="bg-[#0d0f17] border border-white/10 p-3 rounded-xl flex flex-col items-center justify-center text-center"
                     >
                       <span className="text-[10px] uppercase font-bold text-zinc-500 font-mono tracking-wider">
                         {stat.label}
                       </span>
-                      <div className={`text-xl font-black mt-1 ${stat.color} flex items-center gap-1`}>
+                      <div className={`text-xl font-black font-mono tabular-nums mt-1 ${stat.color} flex items-center gap-1`}>
                         {stat.icon && <stat.icon className="w-4 h-4" />}
                         {stat.val}
                       </div>
@@ -153,8 +156,8 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-zinc-800/80 mt-2">
-                  <h3 className="text-xs font-black uppercase text-zinc-400 tracking-wider">
+                <div className="flex items-center justify-between pt-2 border-t border-white/10 mt-2">
+                  <h3 className="text-xs font-black uppercase text-zinc-400 tracking-wider tabular-nums">
                     Published Clips ({myClipsList.length})
                   </h3>
                   <button
@@ -163,7 +166,7 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                       setShowClipsAnalyticsModal(false);
                       setShowUploadClipModal(true);
                     }}
-                    className="flex items-center gap-1.5 text-[10px] uppercase font-bold text-[#00ffcc] hover:text-white cursor-pointer"
+                    className={`flex items-center gap-1.5 text-[10px] uppercase font-bold ${obsidianTheme.text} hover:text-white cursor-pointer transition-colors`}
                   >
                     <Plus className="w-3.5 h-3.5" /> Upload New
                   </button>
@@ -200,22 +203,22 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                             <p className="text-xs text-white font-medium truncate">
                               {clip.caption || clip.title || 'Untitled Clip'}
                             </p>
-                            <div className="grid grid-cols-4 gap-2 border-t border-zinc-800/60 pt-2">
+                            <div className="grid grid-cols-4 gap-2 border-t border-white/10 pt-2 tabular-nums">
                               <div className="flex flex-col">
                                 <span className="text-[9px] uppercase font-bold text-zinc-500 font-mono">Views</span>
-                                <span className="text-xs font-bold text-white">{Number(clip.views || 0).toLocaleString()}</span>
+                                <span className="text-xs font-bold font-mono text-white">{Number(clip.views || 0).toLocaleString()}</span>
                               </div>
                               <div className="flex flex-col">
                                 <span className="text-[9px] uppercase font-bold text-zinc-500 font-mono">Likes</span>
-                                <span className="text-xs font-bold text-purple-400">{Number(clip.likes || 0).toLocaleString()}</span>
+                                <span className="text-xs font-bold font-mono text-purple-400">{Number(clip.likes || 0).toLocaleString()}</span>
                               </div>
                               <div className="flex flex-col">
                                 <span className="text-[9px] uppercase font-bold text-zinc-500 font-mono">Comments</span>
-                                <span className="text-xs font-bold text-[#00ffcc]">{Number(clip.comments || 0).toLocaleString()}</span>
+                                <span className={`text-xs font-bold font-mono ${obsidianTheme.text}`}>{Number(clip.comments || 0).toLocaleString()}</span>
                               </div>
                               <div className="flex flex-col">
                                 <span className="text-[9px] uppercase font-bold text-zinc-500 font-mono">Shares</span>
-                                <span className="text-xs font-bold text-cyan-400">{Number(clip.shares || 0).toLocaleString()}</span>
+                                <span className="text-xs font-bold font-mono text-cyan-400">{Number(clip.shares || 0).toLocaleString()}</span>
                               </div>
                             </div>
                           </div>
@@ -271,16 +274,17 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 10 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-[#090a0f] border border-[#00ffcc]/30 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]"
+              className="bg-[#090a0f] border border-white/10 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]"
             >
-              <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800/80 bg-[#0d0f17] sticky top-0 z-10">
-                <span className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5 font-display text-[#00ffcc]">
-                  <PlaySquare className="w-4 h-4" /> My Clips Grid
+              <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#0d0f17] sticky top-0 z-10">
+                <span className={`text-xs font-black uppercase tracking-wider flex items-center gap-1.5 font-display ${obsidianTheme.text}`}>
+                  <PlaySquare className="w-4 h-4 shrink-0" /> My Clips
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowMyClipsModal(false)}
-                  className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-900/60 cursor-pointer transition-all"
+                  aria-label="Close my clips"
+                  className="text-zinc-400 hover:text-white p-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -290,7 +294,7 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                   {myRealClips.length === 0 ? (
                     <div className="col-span-full py-16 flex flex-col items-center justify-center text-center gap-4">
-                      <div className="w-16 h-16 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500">
+                      <div className="w-16 h-16 rounded-full bg-[#0d0f17] border border-white/10 flex items-center justify-center text-zinc-500">
                         <PlaySquare className="w-8 h-8" />
                       </div>
                       <div>
@@ -305,7 +309,7 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                           setShowMyClipsModal(false);
                           setShowUploadClipModal(true);
                         }}
-                        className="px-4 py-2 bg-gradient-to-r from-[#00ffcc] to-purple-600 text-black rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
+                        className={`px-4 py-2 ${obsidianTheme.ctaSolid} rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer`}
                       >
                         Upload Your First Clip
                       </button>
@@ -317,7 +321,7 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                       return (
                         <div
                           key={clip.id ? `my-clip-${clip.id}-${clipIdx}` : `my-clip-${clipIdx}`}
-                          className="relative aspect-[9/16] bg-zinc-900 rounded-xl overflow-hidden group border border-zinc-800 hover:border-[#00ffcc]/50 transition-all"
+                          className={`relative aspect-[9/16] bg-[#0d0f17] rounded-xl overflow-hidden group border border-white/10 ${obsidianTheme.hoverBorder} transition-all`}
                         >
                           {clip.videoUrl ? (
                             <video
@@ -339,12 +343,12 @@ export const ClipsOverlaysModal: React.FC<ClipsOverlaysModalProps> = ({
                           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
 
                           <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between z-10">
-                            <div className="flex flex-col gap-0.5">
-                              <span className="flex items-center gap-1 text-[10px] font-bold text-white">
-                                <PlayCircle className="w-3 h-3 text-[#00ffcc]" />{' '}
+                            <div className="flex flex-col gap-0.5 tabular-nums">
+                              <span className="flex items-center gap-1 text-[10px] font-bold font-mono text-white">
+                                <PlayCircle className={`w-3 h-3 ${obsidianTheme.text}`} />{' '}
                                 {(clip.views || 0).toLocaleString()}
                               </span>
-                              <span className="flex items-center gap-1 text-[10px] font-bold text-white">
+                              <span className="flex items-center gap-1 text-[10px] font-bold font-mono text-white">
                                 <Heart className="w-3 h-3 text-purple-400" />{' '}
                                 {(clip.likes || 0).toLocaleString()}
                               </span>

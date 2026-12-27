@@ -140,6 +140,7 @@ import {
   InboxWorkspaceType,
 } from '../../utils/groupMessagingUtils';
 import { hasRegisteredWorkspace } from '../../types';
+import { resolveObsidianWorkspaceTheme } from '../../utils/obsidianWorkspaceTheme';
 
 export type { InboxConversation };
 
@@ -422,7 +423,7 @@ const InboxConversationRow: React.FC<{
                 className={`text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md border shrink-0 ${
                   resolvedTheme.id === 'amber'
                     ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
-                    : 'bg-emerald-500/10 border-[#00ffcc]/30 text-[#00ffcc]'
+                    : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
                 }`}
               >
                 Internal
@@ -534,6 +535,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
   const isPromoterScope = scope === 'promoter';
   const isPromoterAccent = accentVariant === 'promoter' || isPromoterScope;
+  const obsidianTheme = resolveObsidianWorkspaceTheme(
+    isPromoterAccent ? 'promoter' : portalRole,
+    storeActiveWorkspace || resolvedInitialUserProfile?.active_workspace
+  );
   const [currentUserId, setCurrentUserId] = useState<string | null>(resolvedInitialUserProfile?.id || null);
   const [myValidUuids, setMyValidUuids] = useState<string[]>(() =>
     resolvedInitialUserProfile?.id && isValidUuid(resolvedInitialUserProfile.id) ? [resolvedInitialUserProfile.id] : []
@@ -4611,8 +4616,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   className={`w-14 h-14 rounded-full bg-zinc-900 border-2 flex items-center justify-center overflow-hidden ${
                     myNote
                       ? isMyNoteFresh
-                        ? 'border-[#00ffcc] scene-note-flash-ring'
-                        : 'border-[#00ffcc]'
+                        ? `${obsidianTheme.borderStrong} scene-note-flash-ring`
+                        : obsidianTheme.borderStrong
                       : 'border-white/[0.12] group-hover:border-zinc-500'
                   }`}
                 >
@@ -4630,7 +4635,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   )}
                 </div>
                 {!myNote && (
-                  <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-[#00ffcc] border-2 border-[#0a0c10] rounded-full flex items-center justify-center text-[#090a0f]">
+                  <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-purple-700 border-2 border-[#0a0c10] rounded-full flex items-center justify-center text-white">
                     <Plus className="w-3 h-3" />
                   </div>
                 )}
@@ -4703,7 +4708,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     <div
                       className={`w-14 h-14 rounded-full bg-zinc-900 flex items-center justify-center overflow-hidden border-2 transition-colors ${
                         showFlashRing
-                          ? 'border-[#00ffcc] scene-note-flash-ring'
+                          ? `${obsidianTheme.borderStrong} scene-note-flash-ring`
                           : story.hasRealUpdate
                           ? 'border-violet-400/80'
                           : 'border-white/[0.1] group-hover:border-zinc-500'
@@ -4733,7 +4738,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                         className="absolute -bottom-0.5 -right-0.5 bg-[#0c0e13] border border-white/[0.15] rounded-full p-1 shadow"
                         title={story.song}
                       >
-                        <Music className="w-2.5 h-2.5 text-[#00ffcc]" />
+                        <Music className={`w-2.5 h-2.5 ${obsidianTheme.text}`} />
                       </div>
                     )}
                   </div>
@@ -4757,7 +4762,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           {loading && conversations.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-zinc-500 gap-2.5">
               <RefreshCw
-                className={`w-5 h-5 animate-spin ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`}
+                className={`w-5 h-5 animate-spin ${isPromoterAccent ? 'text-amber-400' : obsidianTheme.text}`}
               />
               <span className="text-xs font-medium text-zinc-400">
                 {isPromoterScope ? 'Syncing booking threads…' : 'Syncing conversations…'}
@@ -4796,10 +4801,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsNewMessageModalOpen(true)}
-                  className={`px-4 min-h-[44px] rounded-xl text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2 hover:opacity-95 ${
+                  className={`px-4 min-h-[44px] rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-2 ${
                     isPromoterAccent
-                      ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
-                      : 'bg-gradient-to-r from-[#00ffcc] to-violet-500'
+                      ? 'bg-amber-500 hover:bg-amber-400 text-black'
+                      : obsidianTheme.ctaSolid
                   }`}
                 >
                   <SquarePen className="w-3.5 h-3.5" />
@@ -4850,7 +4855,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
             <div
               className={`w-14 h-14 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mb-4 ${
-                isPromoterAccent ? 'text-emerald-400' : 'text-[#00ffcc]'
+                isPromoterAccent ? 'text-amber-400' : obsidianTheme.text
               }`}
             >
               {isPromoterScope ? <MessageSquare className="w-6 h-6" /> : <Users className="w-6 h-6" />}
@@ -4866,10 +4871,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             <button
               type="button"
               onClick={() => setIsNewMessageModalOpen(true)}
-              className={`mt-5 px-5 min-h-[44px] rounded-xl hover:opacity-95 text-[#090a0f] text-xs font-bold transition-opacity cursor-pointer flex items-center gap-2 shadow-lg ${
+              className={`mt-5 px-5 min-h-[44px] rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-2 shadow-lg ${
                 isPromoterAccent
-                  ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
-                  : 'bg-gradient-to-r from-[#00ffcc] to-violet-500'
+                  ? 'bg-amber-500 hover:bg-amber-400 text-black'
+                  : obsidianTheme.ctaSolid
               }`}
             >
               <SquarePen className="w-4 h-4" />
@@ -4945,7 +4950,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                         className={`text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-md border shrink-0 ${
                           isPromoterAccent
                             ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
-                            : 'bg-emerald-500/10 border-[#00ffcc]/30 text-[#00ffcc]'
+                            : obsidianTheme.badge
                         }`}
                       >
                         Your Workspace
@@ -5113,9 +5118,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     className="px-3.5 py-1.5 rounded-full bg-[#141720] hover:bg-white/[0.08] border border-white/[0.1] text-[11px] font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {loadingOlderMessages ? (
-                      <RefreshCw className="w-3 h-3 animate-spin text-[#00ffcc]" />
+                      <RefreshCw className={`w-3 h-3 animate-spin ${obsidianTheme.text}`} />
                     ) : (
-                      <ChevronUp className="w-3.5 h-3.5 text-[#00ffcc]" />
+                      <ChevronUp className={`w-3.5 h-3.5 ${obsidianTheme.text}`} />
                     )}
                     <span>{loadingOlderMessages ? 'Loading older…' : 'Load older messages'}</span>
                   </button>
@@ -5427,18 +5432,18 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                                     openExternalSafeUrl(safeAttachmentUrl);
                                   }}
                                   className={`mb-1.5 flex items-center gap-2.5 p-2.5 rounded-xl bg-black/35 border border-white/[0.12] transition-colors ${
-                                    isPromoterAccent ? 'hover:border-amber-400/50' : 'hover:border-[#00ffcc]/40'
+                                    isPromoterAccent ? 'hover:border-amber-400/50' : obsidianTheme.hoverBorder
                                   }`}
                                 >
                                   <div
                                     className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
                                       isPromoterAccent
                                         ? 'bg-amber-500/15 border-amber-500/35'
-                                        : 'bg-[#00ffcc]/15 border-[#00ffcc]/30'
+                                        : `${obsidianTheme.bgTint} ${obsidianTheme.border}`
                                     }`}
                                   >
                                     <FileText
-                                      className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`}
+                                      className={`w-4 h-4 ${isPromoterAccent ? 'text-amber-400' : obsidianTheme.text}`}
                                     />
                                   </div>
                                   <div className="min-w-0 flex-1">
@@ -5581,7 +5586,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleRetryMessage(msg)}
-                                    className="px-2 py-1 rounded-lg bg-[#00ffcc] text-[#090a0f] font-bold flex items-center gap-1 cursor-pointer"
+                                    className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors ${obsidianTheme.ctaSolid}`}
                                   >
                                     <RotateCw className="w-3 h-3" />
                                     Retry
@@ -5752,8 +5757,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             {attachmentDoc && (
               <div className="px-4 py-2 bg-[#0c0e13] border-t border-white/[0.07] flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-[#00ffcc]/15 border border-[#00ffcc]/30 flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4 text-[#00ffcc]" />
+                  <div className={`w-8 h-8 rounded-lg ${obsidianTheme.bgTint} border ${obsidianTheme.border} flex items-center justify-center shrink-0`}>
+                    <FileText className={`w-4 h-4 ${obsidianTheme.text}`} />
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-white truncate">{attachmentDoc.name}</p>
@@ -5909,7 +5914,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 aria-label="Attach image, document, or audio file"
               >
                 {isUploadingAttachment ? (
-                  <RefreshCw className={`w-4 h-4 animate-spin ${isPromoterAccent ? 'text-amber-400' : 'text-[#00ffcc]'}`} />
+                  <RefreshCw className={`w-4 h-4 animate-spin ${isPromoterAccent ? 'text-amber-400' : obsidianTheme.text}`} />
                 ) : (
                   <Paperclip className="w-4 h-4" />
                 )}

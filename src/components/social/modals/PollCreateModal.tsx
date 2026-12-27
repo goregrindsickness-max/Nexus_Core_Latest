@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Vote, Music, Sparkles, Plus, Trash2, Clock } from 'lucide-react';
+import { X, Vote, Music, Sparkles, Plus, Trash2 } from 'lucide-react';
+import ObsidianToggleSwitch from '../../ui/ObsidianToggleSwitch';
 
 interface PollCreateModalProps {
   isOpen: boolean;
@@ -45,21 +46,24 @@ export const PollCreateModal: React.FC<PollCreateModalProps> = ({
             initial={{ scale: 0.95, opacity: 0, y: 10 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 10 }}
-            className="bg-[#0c0d10] border border-zinc-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl p-5 relative"
+            className="bg-[#090a0f] border border-white/10 rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative"
           >
-            <button 
-              onClick={onClose}
-              className="absolute top-4 right-4 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white p-1.5 rounded-full border border-zinc-800 transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            <div className="flex items-center gap-2 mb-4">
-              <Vote className="w-4 h-4 text-purple-400" />
-              <h3 className="text-sm font-black text-purple-400 uppercase tracking-widest font-display">Create Interactive Poll</h3>
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#0d0f17] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Vote className="w-4 h-4 text-purple-400 shrink-0" />
+                <h3 className="text-sm font-black text-white uppercase tracking-wider font-display truncate">Create Poll</h3>
+              </div>
+              <button 
+                type="button"
+                onClick={onClose}
+                aria-label="Close poll modal"
+                className="bg-white/[0.04] hover:bg-white/[0.1] text-zinc-400 hover:text-white p-1.5 rounded-full border border-white/10 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="space-y-4">
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
               {/* Poll type selector */}
               <div>
                 <label className="block text-[10px] font-black uppercase text-zinc-500 tracking-wide mb-1.5">Poll Purpose</label>
@@ -191,25 +195,19 @@ export const PollCreateModal: React.FC<PollCreateModalProps> = ({
               </div>
 
               {/* Timed Poll */}
-              <div className="pt-3 border-t border-zinc-900 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-mono font-bold text-zinc-300 flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pollIsTimed}
-                      onChange={(e) => setPollIsTimed(e.target.checked)}
-                      className="rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-amber-500/20 w-3.5 h-3.5 cursor-pointer"
-                    />
-                    <span className="flex items-center gap-1.5 text-amber-400 font-extrabold uppercase text-[10px] tracking-wide">
-                      <Clock className="w-3.5 h-3.5 text-amber-400" /> TIMED POLL / SET DEADLINE
-                    </span>
-                  </label>
-                  {pollIsTimed && (
-                    <span className="text-[9px] font-mono text-amber-400/80 uppercase font-bold">
-                      {parseInt(pollTimerDays || '0') > 0 ? `${pollTimerDays}d ` : ''}{pollTimerHours}h limit
-                    </span>
-                  )}
-                </div>
+              <div className="pt-3 border-t border-white/10 space-y-2.5">
+                <ObsidianToggleSwitch
+                  checked={pollIsTimed}
+                  onChange={setPollIsTimed}
+                  label="Timed poll deadline"
+                  description="Auto-close voting after a countdown window"
+                  badge={
+                    pollIsTimed
+                      ? `${parseInt(pollTimerDays || '0') > 0 ? `${pollTimerDays}d ` : ''}${pollTimerHours}h limit`
+                      : undefined
+                  }
+                  trackOnClassName="bg-amber-600"
+                />
 
                 {pollIsTimed && (
                   <div className="p-3 bg-zinc-950 rounded-xl border border-amber-500/30 space-y-2.5 animate-in fade-in duration-200">
@@ -263,14 +261,16 @@ export const PollCreateModal: React.FC<PollCreateModalProps> = ({
               </div>
             </div>
 
-            <div className="flex gap-3 mt-6">
+            <div className="flex gap-3 px-5 py-3.5 border-t border-white/10 bg-[#0d0f17] shrink-0">
               <button 
+                type="button"
                 onClick={onClose}
-                className="flex-1 bg-zinc-900 hover:bg-[#1a1c24] text-zinc-400 hover:text-white font-black text-xs uppercase tracking-widest py-2.5 rounded-lg border border-zinc-800 transition-colors cursor-pointer"
+                className="flex-1 bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 hover:text-white font-black text-xs uppercase tracking-widest py-2.5 rounded-xl border border-white/10 transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button 
+                type="button"
                 onClick={() => {
                   if (!pollQuestion.trim()) {
                     triggerNotification?.("Please enter a question.");
@@ -282,12 +282,12 @@ export const PollCreateModal: React.FC<PollCreateModalProps> = ({
                   }
                   onClose();
                 }}
-                className={`flex-1 font-black text-xs uppercase tracking-widest py-2.5 rounded-lg shadow-lg transition-colors cursor-pointer ${
+                className={`flex-1 font-black text-xs uppercase tracking-widest py-2.5 rounded-xl shadow-lg transition-colors cursor-pointer ${
                   pollVariant === 'encore_setlist'
-                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/20'
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                     : pollVariant === 'promoter_lineup'
-                    ? 'bg-yellow-600 hover:bg-yellow-500 text-black shadow-yellow-900/20'
-                    : 'bg-purple-600 hover:bg-purple-500 text-white shadow-purple-900/20'
+                    ? 'bg-amber-600 hover:bg-amber-500 text-black'
+                    : 'bg-purple-700 hover:bg-purple-600 text-white'
                 }`}
               >
                 Attach Poll

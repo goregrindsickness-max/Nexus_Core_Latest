@@ -59,6 +59,7 @@ import { BirthdayShoutoutBadge } from './BirthdayShoutoutBadge';
 import { buildBirthdayHornsMessage, isMutualConnection } from '../../utils/birthdayUtils';
 import { isProfileFollowedGlobally } from '../../utils/followSyncService';
 import { sendDirectMessage } from '../../store/useChatStore';
+import { resolveObsidianWorkspaceTheme } from '../../utils/obsidianWorkspaceTheme';
 
 export function isAudioUrl(url?: string): boolean {
   if (!url || typeof url !== 'string') return false;
@@ -269,12 +270,12 @@ const NativeMediaUploader: React.FC<NativeMediaUploaderProps> = ({ value, onChan
       />
 
       {isUploading ? (
-        <div className="rounded-xl border border-[#00ffcc]/40 bg-[#090a0f] p-4 flex items-center justify-center gap-3">
-          <div className="w-5 h-5 border-2 border-[#00ffcc] border-t-transparent rounded-full animate-spin" />
-          <span className="text-xs font-bold text-[#00ffcc]">Uploading media to forum storage...</span>
+        <div className="rounded-xl border border-emerald-500/40 bg-[#090a0f] p-4 flex items-center justify-center gap-3">
+          <div className="w-5 h-5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-bold text-emerald-400">Uploading media to forum storage...</span>
         </div>
       ) : value ? (
-        <div className="relative group rounded-xl overflow-hidden border border-[#00ffcc]/35 bg-[#090a0f] p-2.5 flex items-center gap-3 shadow-inner">
+        <div className="relative group rounded-xl overflow-hidden border border-white/15 bg-[#090a0f] p-2.5 flex items-center gap-3 shadow-inner">
           {isAudio ? (
             <div className="w-14 h-14 rounded-lg bg-[#A855F7]/15 border border-[#A855F7]/40 flex flex-col items-center justify-center text-purple-300 shrink-0">
               <FileAudio className="w-6 h-6" />
@@ -295,7 +296,7 @@ const NativeMediaUploader: React.FC<NativeMediaUploaderProps> = ({ value, onChan
           )}
 
           <div className="flex-1 min-w-0">
-            <span className="text-xs font-black text-[#00ffcc] block truncate">
+            <span className="text-xs font-black text-emerald-400 block truncate">
               {isAudio ? 'Music / Audio Track Attached' : isVideo ? 'Video Attached' : 'Image Attached'}
             </span>
             {isAudio ? (
@@ -337,16 +338,16 @@ const NativeMediaUploader: React.FC<NativeMediaUploaderProps> = ({ value, onChan
           onClick={() => fileInputRef.current?.click()}
           className={`border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-all ${
             isDragging
-              ? 'border-[#00ffcc] bg-[#00ffcc]/10 scale-[1.01]'
-              : 'border-zinc-800 hover:border-[#00ffcc]/50 bg-[#090a0f] hover:bg-zinc-900/40'
+              ? 'border-purple-500 bg-purple-500/10 scale-[1.01]'
+              : 'border-white/10 hover:border-purple-500/50 bg-[#090a0f] hover:bg-zinc-900/40'
           }`}
         >
           <div className="flex flex-col items-center justify-center gap-1.5">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[#00ffcc] shadow-sm">
+              <div className="w-8 h-8 rounded-full bg-zinc-900 border border-white/10 flex items-center justify-center text-emerald-400 shadow-sm">
                 <Upload className="w-4 h-4" />
               </div>
-              <div className="w-8 h-8 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[#A855F7] shadow-sm">
+              <div className="w-8 h-8 rounded-full bg-zinc-900 border border-white/10 flex items-center justify-center text-purple-400 shadow-sm">
                 <Music className="w-4 h-4" />
               </div>
             </div>
@@ -364,7 +365,7 @@ const NativeMediaUploader: React.FC<NativeMediaUploaderProps> = ({ value, onChan
                 e.stopPropagation();
                 setShowUrlOption(!showUrlOption);
               }}
-              className="text-[10px] font-semibold text-zinc-400 hover:text-[#00ffcc] underline mt-1 cursor-pointer transition-colors"
+              className="text-[10px] font-semibold text-zinc-400 hover:text-white underline mt-1 cursor-pointer transition-colors"
             >
               {showUrlOption ? 'Hide Web URL Option' : 'Or paste a web media URL instead'}
             </button>
@@ -622,6 +623,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
     profileHandle,
     profileAvatarUrl
   );
+  const obsidianTheme = resolveObsidianWorkspaceTheme(portalRole, userProfile?.active_workspace);
 
   const [forumThreads, setForumThreads] = useState<any[]>(() => {
     const cached = loadForumCache() || [];
@@ -2066,9 +2068,9 @@ export const ForumView: React.FC<ForumViewProps> = ({
           <div className="relative w-full sm:max-w-lg bg-[#090a0f] border-t sm:border border-zinc-800 rounded-t-3xl sm:rounded-2xl px-5 pt-3 pb-10 sm:pb-6 max-h-[85vh] overflow-y-auto shadow-2xl animate-in slide-in-from-bottom-4 duration-200">
             <div className="w-10 h-1 bg-zinc-700 rounded-full mx-auto mb-3 sm:hidden" />
 
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80">
+            <div className="flex items-center justify-between pb-3 border-b border-white/10">
               <div>
-                <h3 className="text-sm font-black uppercase tracking-wider text-[#00ffcc]">
+                <h3 className={`text-sm font-black uppercase tracking-wider ${obsidianTheme.text}`}>
                   Circles & Subscriptions
                 </h3>
                 <p className="text-[11px] text-zinc-400">Switch music circles or manage followed boards</p>
@@ -2085,7 +2087,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
 
             <div className="space-y-4 pt-4">
               {forumMicroGenre !== 'All' && (
-                <div className="flex items-center justify-between gap-3 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-3 bg-[#0d0f17] border border-white/10 rounded-xl px-3.5 py-2.5">
                   <div className="min-w-0">
                     <span className="text-[10px] font-mono uppercase text-zinc-500 block">Active Circle</span>
                     <span className="text-xs font-bold text-white truncate block">{forumMicroGenre}</span>
@@ -2095,18 +2097,18 @@ export const ForumView: React.FC<ForumViewProps> = ({
                     onClick={() => toggleSubscribeSpace(forumMicroGenre)}
                     className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wide border transition-colors cursor-pointer ${
                       isCircleSubscribed
-                        ? 'bg-[#00ffcc]/15 border-[#00ffcc]/50 text-[#00ffcc]'
+                        ? `${obsidianTheme.bgTint} ${obsidianTheme.borderStrong} ${obsidianTheme.text}`
                         : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'
                     }`}
                   >
                     {isCircleSubscribed ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[#00ffcc]" />
+                        <Check className={`w-3.5 h-3.5 ${obsidianTheme.text}`} />
                         <span>Subscribed</span>
                       </>
                     ) : (
                       <>
-                        <BellPlus className="w-3.5 h-3.5 text-[#A855F7]" />
+                        <BellPlus className="w-3.5 h-3.5 text-purple-400" />
                         <span>Subscribe</span>
                       </>
                     )}
@@ -2128,8 +2130,8 @@ export const ForumView: React.FC<ForumViewProps> = ({
                     }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                       forumPrimaryGenre === 'All'
-                        ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc]'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                        ? `${obsidianTheme.bgTint} ${obsidianTheme.borderStrong} ${obsidianTheme.text}`
+                        : 'bg-zinc-900 border-white/10 text-zinc-300 hover:border-zinc-700'
                     }`}
                   >
                     All Genres Collective
@@ -2145,7 +2147,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                         forumPrimaryGenre === cluster.name
                           ? 'bg-[#A855F7]/20 border-[#A855F7]/60 text-purple-200'
-                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                          : 'bg-zinc-900 border-white/10 text-zinc-300 hover:border-zinc-700'
                       }`}
                     >
                       {cluster.name}
@@ -2154,7 +2156,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 </div>
 
                 {forumPrimaryGenre !== 'All' && (
-                  <div className="pt-2 border-t border-zinc-800/70 space-y-2">
+                  <div className="pt-2 border-t border-white/10 space-y-2">
                     <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500 block">
                       Sub-Circles in {forumPrimaryGenre}
                     </span>
@@ -2167,8 +2169,8 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         }}
                         className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
                           forumMicroGenre === 'All'
-                            ? 'bg-[#00ffcc] text-[#090a0f] border-[#00ffcc]'
-                            : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                            ? `${obsidianTheme.ctaSolid} border-transparent`
+                            : 'bg-zinc-900 border-white/10 text-zinc-300 hover:text-white'
                         }`}
                       >
                         All {forumPrimaryGenre}
@@ -2183,8 +2185,8 @@ export const ForumView: React.FC<ForumViewProps> = ({
                           }}
                           className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
                             forumMicroGenre === tag.label
-                              ? 'bg-[#00ffcc] text-[#090a0f] border-[#00ffcc]'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                              ? `${obsidianTheme.ctaSolid} border-transparent`
+                              : 'bg-zinc-900 border-white/10 text-zinc-300 hover:text-white'
                           }`}
                         >
                           {tag.label}
@@ -2195,10 +2197,10 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 )}
               </div>
 
-              <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+              <div className="pt-3 border-t border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-                    <Bell className="w-3 h-3 text-[#00ffcc]" />
+                    <Bell className={`w-3 h-3 ${obsidianTheme.text}`} />
                     Subscribed Spaces ({subscribedSpaces.length})
                   </span>
                   {subscribedSpaces.length > 0 && (
@@ -2208,7 +2210,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         setForumCategory('My Subscriptions');
                         setShowCircleSheet(false);
                       }}
-                      className="text-[11px] font-bold text-[#00ffcc] hover:underline cursor-pointer"
+                      className={`text-[11px] font-bold ${obsidianTheme.text} hover:underline cursor-pointer`}
                     >
                       View Feed →
                     </button>
@@ -2267,9 +2269,9 @@ export const ForumView: React.FC<ForumViewProps> = ({
       {/* Edit Thread Modal Overlay */}
       {editingThreadId && (
         <div className="fixed inset-0 z-[10010] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#090a0f] border border-[#00ffcc]/40 rounded-2xl p-5 sm:p-6 w-full max-w-xl max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl animate-in zoom-in-95 duration-200">
-            <div className="flex justify-between items-center border-b border-zinc-800 pb-3">
-              <h3 className="text-sm font-black uppercase tracking-wider text-[#00ffcc] flex items-center gap-2">
+          <div className="bg-[#090a0f] border border-white/10 rounded-2xl p-5 sm:p-6 w-full max-w-xl max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl animate-in zoom-in-95 duration-200">
+            <div className="flex justify-between items-center border-b border-white/10 pb-3">
+              <h3 className={`text-sm font-black uppercase tracking-wider ${obsidianTheme.text} flex items-center gap-2`}>
                 <Edit2 className="w-4 h-4" /> Edit Discussion Thread
               </h3>
               <button
@@ -2286,7 +2288,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 type="text"
                 value={editThreadTitle}
                 onChange={(e) => setEditThreadTitle(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
+                className={`w-full bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder}`}
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2295,7 +2297,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 <select
                   value={editThreadCategory}
                   onChange={(e) => setEditThreadCategory(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
+                  className={`w-full bg-[#0d0f17] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder}`}
                 >
                   <option value="Album Art">Album Art</option>
                   <option value="Album Reviews">Album Reviews</option>
@@ -2316,7 +2318,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         MASTER_GENRES.find((c) => c.name === nextPrimary)?.tags[0]?.label || 'General';
                       setEditThreadGenre(firstTag);
                     }}
-                    className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
+                    className={`flex-1 min-w-0 bg-[#0d0f17] border border-white/10 rounded-xl px-2.5 py-2.5 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder}`}
                   >
                     {MASTER_GENRES.map((cluster, idx) => (
                       <option key={`edit-cluster-${cluster.name}-${idx}`} value={cluster.name}>
@@ -2327,7 +2329,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                   <select
                     value={editThreadGenre}
                     onChange={(e) => setEditThreadGenre(e.target.value)}
-                    className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
+                    className={`flex-1 min-w-0 bg-[#0d0f17] border border-white/10 rounded-xl px-2.5 py-2.5 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder}`}
                   >
                     {(MASTER_GENRES.find((c) => c.name === editThreadPrimaryGenre)?.tags || []).map(
                       (tag, tagIdx) => (
@@ -2350,7 +2352,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 value={editThreadContent}
                 onChange={(e) => setEditThreadContent(e.target.value)}
                 rows={5}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60 resize-none"
+                className={`w-full bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder} resize-none`}
               />
             </div>
             <div>
@@ -2362,7 +2364,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 value={editThreadYoutubeUrl}
                 onChange={(e) => setEditThreadYoutubeUrl(e.target.value)}
                 placeholder="Paste YouTube URL or 11-character ID"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#A855F7]/60"
+                className="w-full bg-[#0d0f17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500/60"
               />
             </div>
             <div>
@@ -2373,7 +2375,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 label="Attached Media (Image, Audio, or Video)"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
               <button
                 type="button"
                 onClick={() => setEditingThreadId(null)}
@@ -2384,7 +2386,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSaveThreadEdit(editingThreadId)}
-                className="px-5 py-2 bg-[#00ffcc] hover:bg-[#00ffcc]/90 text-[#090a0f] text-xs font-black uppercase rounded-xl transition-colors cursor-pointer"
+                className={`px-5 py-2 ${obsidianTheme.ctaSolid} text-xs font-black uppercase rounded-xl transition-colors cursor-pointer`}
               >
                 Save Changes
               </button>
@@ -2395,13 +2397,13 @@ export const ForumView: React.FC<ForumViewProps> = ({
 
       {/* Create Thread Form Box */}
       {showCreateThread ? (
-        <div className="bg-[#090a0f] border border-zinc-800 rounded-2xl p-5 mx-4 sm:mx-6 mt-4 mb-6 space-y-4 animate-in slide-in-from-top-4 duration-200">
+        <div className="bg-[#090a0f] border border-white/10 rounded-2xl p-5 mx-4 sm:mx-6 mt-4 mb-6 space-y-4 animate-in slide-in-from-top-4 duration-200">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-black uppercase tracking-wider text-[#00ffcc]">
+            <h3 className={`text-sm font-black uppercase tracking-wider ${obsidianTheme.text}`}>
               Start a New Discussion Thread
             </h3>
             {identityScope.isBandWorkspace && (
-              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-[#A855F7]/15 border border-[#A855F7]/40 text-purple-200">
+              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/40 text-purple-200">
                 Posting as {identityScope.authorDisplay}
               </span>
             )}
@@ -2413,7 +2415,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
               placeholder="e.g., Cryptopsy's new mix sounds incredibly punchy..."
               value={newThreadTitle}
               onChange={(e) => setNewThreadTitle(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
+              className={`w-full bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder}`}
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2422,7 +2424,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
               <select
                 value={newThreadCategory}
                 onChange={(e) => setNewThreadCategory(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60 font-bold cursor-pointer"
+                className={`w-full bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder} font-bold cursor-pointer`}
               >
                 <option value="Album Art">Album Art</option>
                 <option value="Album Reviews">Album Reviews</option>
@@ -2442,7 +2444,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                       MASTER_GENRES.find((c) => c.name === e.target.value)?.tags[0]?.label || 'General';
                     setNewThreadMicroGenre(firstTag);
                   }}
-                  className="w-full sm:flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60 font-bold cursor-pointer"
+                  className={`w-full sm:flex-1 bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder} font-bold cursor-pointer`}
                 >
                   {MASTER_GENRES.map((cluster, idx) => (
                     <option key={`cluster-${cluster.name}-${idx}`} value={cluster.name}>
@@ -2453,7 +2455,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                 <select
                   value={newThreadMicroGenre}
                   onChange={(e) => setNewThreadMicroGenre(e.target.value)}
-                  className="w-full sm:flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60 font-bold cursor-pointer"
+                  className={`w-full sm:flex-1 bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder} font-bold cursor-pointer`}
                 >
                   {MASTER_GENRES.find((c) => c.name === newThreadPrimaryGenre)?.tags.map((tag, tagIdx) => (
                     <option key={`tag-${tag.id}-${tagIdx}`} value={tag.label}>
@@ -2471,7 +2473,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
               value={newThreadContent}
               onChange={(e) => setNewThreadContent(e.target.value)}
               rows={5}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60 resize-none"
+              className={`w-full bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder} resize-none`}
             />
           </div>
 
@@ -2484,8 +2486,8 @@ export const ForumView: React.FC<ForumViewProps> = ({
               }}
               className={`flex items-center gap-1 text-[10px] uppercase font-bold px-3 py-1.5 rounded-lg transition-colors border cursor-pointer ${
                 showThreadMediaInput || newThreadMediaUrl
-                  ? 'bg-[#00ffcc]/15 text-[#00ffcc] border-[#00ffcc]/50'
-                  : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
+                  ? `${obsidianTheme.bgTint} ${obsidianTheme.text} ${obsidianTheme.borderStrong}`
+                  : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-white/10'
               }`}
             >
               <Upload className="w-3 h-3" /> + Upload Media / Track
@@ -2498,8 +2500,8 @@ export const ForumView: React.FC<ForumViewProps> = ({
               }}
               className={`flex items-center gap-1 text-[10px] uppercase font-bold px-3 py-1.5 rounded-lg transition-colors border cursor-pointer ${
                 showThreadYoutubeInput || newThreadYoutubeUrl
-                  ? 'bg-[#A855F7]/20 text-purple-200 border-[#A855F7]/50'
-                  : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
+                  ? 'bg-purple-500/20 text-purple-200 border-purple-500/50'
+                  : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-white/10'
               }`}
             >
               <Youtube className="w-3 h-3 text-rose-500" /> + YouTube
@@ -2518,7 +2520,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
           )}
 
           {showThreadYoutubeInput && (
-            <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 flex gap-2 items-center animate-in fade-in duration-200 mt-2">
+            <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-2.5 flex gap-2 items-center animate-in fade-in duration-200 mt-2">
               <input
                 type="text"
                 value={newThreadYoutubeUrl}
@@ -2540,7 +2542,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
             <button
               type="button"
               onClick={handleCreateThread}
-              className="px-5 py-2 bg-[#00ffcc] hover:bg-[#00ffcc]/90 text-[#090a0f] text-xs font-black uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
+              className={`px-5 py-2 ${obsidianTheme.ctaSolid} text-xs font-black uppercase tracking-wider rounded-xl transition-colors cursor-pointer`}
             >
               Post Thread
             </button>
@@ -2577,7 +2579,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                     <button
                       type="button"
                       onClick={handleCloseExpandedThread}
-                      className="flex items-center gap-1.5 text-xs font-bold uppercase text-zinc-400 hover:text-[#00ffcc] transition-colors cursor-pointer py-1"
+                      className={`flex items-center gap-1.5 text-xs font-bold uppercase text-zinc-400 ${obsidianTheme.hoverText} transition-colors cursor-pointer py-1`}
                     >
                       <ArrowRight className="w-4 h-4 rotate-180" /> Back to Forums
                     </button>
@@ -2586,7 +2588,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                       <button
                         type="button"
                         onClick={(e) => handleShareThread(thread, e)}
-                        className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-[#00ffcc] rounded-lg text-[10px] font-bold uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                        className={`px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-zinc-300 ${obsidianTheme.hoverText} rounded-lg text-[10px] font-bold uppercase flex items-center gap-1 transition-colors cursor-pointer`}
                       >
                         <Share2 className="w-3 h-3" /> Share
                       </button>
@@ -2599,7 +2601,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                             label: thread.title,
                           })
                         }
-                        className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-rose-400 rounded-lg text-[10px] font-bold uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                        className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-zinc-300 hover:text-rose-400 rounded-lg text-[10px] font-bold uppercase flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Flag className="w-3 h-3" /> Report
                       </button>
@@ -2609,7 +2611,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleStartEditThread(thread)}
-                            className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[#00ffcc] rounded-lg text-[10px] font-bold uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                            className={`px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-white/10 ${obsidianTheme.text} rounded-lg text-[10px] font-bold uppercase flex items-center gap-1 transition-colors cursor-pointer`}
                           >
                             <Edit2 className="w-3 h-3" /> Edit
                           </button>
@@ -2625,7 +2627,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDelete(null)}
-                                className="px-2 py-1.5 bg-zinc-900 text-zinc-400 rounded-lg text-[10px] font-bold uppercase cursor-pointer"
+                                className="px-2.5 py-1.5 bg-zinc-900 text-zinc-400 rounded-lg text-[10px] font-bold uppercase cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -2647,7 +2649,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/35 px-2.5 py-0.5 rounded-md">
+                        <span className={`text-[10px] font-black uppercase tracking-widest border px-2.5 py-0.5 rounded-md ${obsidianTheme.badge}`}>
                           {thread.category}
                         </span>
                         {thread.genre && (
@@ -2711,9 +2713,9 @@ export const ForumView: React.FC<ForumViewProps> = ({
 
                   {thread.image &&
                     (isAudioUrl(thread.image) ? (
-                      <div className="w-full mt-2 p-3 bg-zinc-950/90 border border-[#00ffcc]/35 rounded-xl space-y-2 shadow-sm">
-                        <div className="flex items-center gap-2 text-[#00ffcc] text-xs font-bold uppercase tracking-wider">
-                          <Volume2 className="w-4 h-4 text-[#00ffcc]" /> Attached Music / Audio Track
+                      <div className={`w-full mt-2 p-3 bg-[#0d0f17] border ${obsidianTheme.border} rounded-xl space-y-2 shadow-sm`}>
+                        <div className={`flex items-center gap-2 ${obsidianTheme.text} text-xs font-bold uppercase tracking-wider`}>
+                          <Volume2 className={`w-4 h-4 ${obsidianTheme.text}`} /> Attached Music / Audio Track
                         </div>
                         <audio
                           controls
@@ -2750,14 +2752,14 @@ export const ForumView: React.FC<ForumViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleVote(thread.id, 'up')}
-                        className={`p-1 hover:text-[#00ffcc] transition-colors cursor-pointer ${
-                          thread.userVote === 'up' ? 'text-[#00ffcc] scale-110' : 'text-zinc-400 hover:text-zinc-200'
+                        className={`p-1 ${obsidianTheme.hoverText} transition-colors cursor-pointer ${
+                          thread.userVote === 'up' ? `${obsidianTheme.text} scale-110` : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                         title="Upvote / Flame"
                       >
                         <Flame className="w-4 h-4 fill-current" />
                       </button>
-                      <span className="text-xs font-mono font-black text-white px-1">{thread.votes}</span>
+                      <span className="text-xs font-mono tabular-nums font-black text-white px-1">{thread.votes}</span>
                       <button
                         type="button"
                         onClick={() => handleVote(thread.id, 'down')}
@@ -2791,12 +2793,12 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') handleAddThreadComment(thread.id);
                         }}
-                        className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/60"
+                        className={`flex-1 min-w-0 bg-[#0d0f17] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder}`}
                       />
                       <button
                         type="button"
                         onClick={() => handleAddThreadComment(thread.id)}
-                        className="px-4 bg-[#00ffcc] hover:bg-[#00ffcc]/90 text-[#090a0f] rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer shrink-0"
+                        className={`px-4 ${obsidianTheme.ctaSolid} rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer shrink-0`}
                       >
                         Comment
                       </button>
@@ -2813,7 +2815,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                           return (
                             <div
                               key={comment.id ? `fcomm-${comment.id}-${cIdx}` : `fcomm-${cIdx}`}
-                              className="bg-zinc-950/60 border border-[#00ffcc]/25 rounded-xl p-3.5 space-y-2 hover:border-[#00ffcc]/45 transition-all"
+                              className="bg-[#0d0f17]/80 border border-white/10 rounded-xl p-3.5 space-y-2 hover:border-white/20 transition-all"
                             >
                               <div className="flex justify-between items-center gap-2">
                                 <div className="flex items-center gap-1.5 flex-wrap min-w-0">
@@ -2846,7 +2848,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => handleStartEditComment(comment)}
-                                        className="min-h-[32px] min-w-[32px] p-1.5 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-[#00ffcc] hover:bg-zinc-900 transition-colors cursor-pointer"
+                                        className={`min-h-[32px] min-w-[32px] p-1.5 inline-flex items-center justify-center rounded-lg text-zinc-400 ${obsidianTheme.hoverText} hover:bg-zinc-900 transition-colors cursor-pointer`}
                                         title="Edit Comment"
                                       >
                                         <Edit2 className="w-3.5 h-3.5" />
@@ -2900,7 +2902,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleSaveCommentEdit(thread.id, comment.id)}
-                                    className="px-3 py-1 bg-[#00ffcc] text-[#090a0f] text-[10px] font-black rounded-lg cursor-pointer shrink-0"
+                                    className={`px-3 py-1 ${obsidianTheme.ctaSolid} text-[10px] font-black rounded-lg cursor-pointer shrink-0`}
                                   >
                                     Save
                                   </button>
@@ -2944,7 +2946,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                                 <button
                                                   type="button"
                                                   onClick={() => handleStartEditReply(rep)}
-                                                  className="min-h-[32px] min-w-[32px] p-1.5 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-[#00ffcc] hover:bg-zinc-900 transition-colors cursor-pointer"
+                                                  className={`min-h-[32px] min-w-[32px] p-1.5 inline-flex items-center justify-center rounded-lg text-zinc-400 ${obsidianTheme.hoverText} hover:bg-zinc-900 transition-colors cursor-pointer`}
                                                   title="Edit Reply"
                                                 >
                                                   <Edit2 className="w-3 h-3" />
@@ -3003,7 +3005,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                               onClick={() =>
                                                 handleSaveReplyEdit(thread.id, comment.id, rep.id)
                                               }
-                                              className="px-2.5 py-1 bg-[#00ffcc] text-[#090a0f] text-[10px] font-black rounded cursor-pointer shrink-0"
+                                              className={`px-2.5 py-1 ${obsidianTheme.ctaSolid} text-[10px] font-black rounded cursor-pointer shrink-0`}
                                             >
                                               Save
                                             </button>
@@ -3025,10 +3027,10 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                             onClick={() =>
                                               handleVoteThreadReply(thread.id, comment.id, rep.id, 'up')
                                             }
-                                            className={`flex items-center gap-1.5 px-2 py-1 rounded transition-colors text-[10px] font-bold uppercase cursor-pointer ${
+                                            className={`flex items-center gap-1.5 px-2 py-1 rounded border transition-colors text-[10px] font-bold uppercase cursor-pointer ${
                                               rep.myVote === 'up'
-                                                ? 'text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/35'
-                                                : 'text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800'
+                                                ? obsidianTheme.badge
+                                                : 'text-zinc-400 hover:text-white bg-zinc-900 border-white/10'
                                             }`}
                                           >
                                             <Flame
@@ -3047,10 +3049,10 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleVoteThreadComment(thread.id, comment.id, 'up')}
-                                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors text-[10px] font-bold uppercase cursor-pointer ${
+                                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors text-[10px] font-bold uppercase cursor-pointer ${
                                     comment.myVote === 'up'
-                                      ? 'text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/35'
-                                      : 'text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800'
+                                      ? obsidianTheme.badge
+                                      : 'text-zinc-400 hover:text-white bg-zinc-900 border-white/10'
                                   }`}
                                 >
                                   <Flame
@@ -3065,14 +3067,14 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                       activeThreadReplyCommentId === comment.id ? null : comment.id
                                     )
                                   }
-                                  className="px-2 py-1 text-[10px] font-black uppercase text-[#A855F7] hover:text-purple-300 tracking-wider transition-colors cursor-pointer"
+                                  className="px-2 py-1 text-[10px] font-black uppercase text-purple-400 hover:text-purple-300 tracking-wider transition-colors cursor-pointer"
                                 >
                                   {activeThreadReplyCommentId === comment.id ? 'Cancel' : 'Reply'}
                                 </button>
                               </div>
 
                               {activeThreadReplyCommentId === comment.id && (
-                                <div className="flex gap-2 mt-2 pt-2 border-t border-zinc-900 min-w-0">
+                                <div className="flex gap-2 mt-2 pt-2 border-t border-white/10 min-w-0">
                                   <input
                                     type="text"
                                     placeholder={`Reply to ${formatForumAuthor(comment.author, comment)}...`}
@@ -3086,12 +3088,12 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter') handleAddThreadReply(thread.id, comment.id);
                                     }}
-                                    className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]/50"
+                                    className={`flex-1 min-w-0 bg-zinc-900 border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none ${obsidianTheme.focusBorder}`}
                                   />
                                   <button
                                     type="button"
                                     onClick={() => handleAddThreadReply(thread.id, comment.id)}
-                                    className="bg-[#00ffcc] hover:bg-[#00ffcc]/90 text-[#090a0f] px-3 rounded-lg text-[10px] font-black uppercase transition-colors cursor-pointer shrink-0"
+                                    className={`${obsidianTheme.ctaSolid} px-3 rounded-lg text-[10px] font-black uppercase transition-colors cursor-pointer shrink-0`}
                                   >
                                     Send
                                   </button>
@@ -3138,7 +3140,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                       onClick={() => setExpandedThreadId(String(thread.id))}
                       className={`px-5 sm:px-7 py-4 hover:bg-zinc-950/70 active:bg-zinc-900/40 cursor-pointer transition-colors duration-150 flex flex-col gap-2.5 group ${
                         highlighted
-                          ? 'bg-gradient-to-r from-[#00ffcc]/[0.07] via-[#090a0f] to-transparent border-l-2 border-l-[#00ffcc]'
+                          ? 'bg-[#0d0f17] border-l-2 border-l-purple-500'
                           : ''
                       }`}
                     >
@@ -3181,8 +3183,8 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         </div>
 
                         {highlighted ? (
-                          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wide text-[#00ffcc] bg-[#00ffcc]/10 border border-[#00ffcc]/40 px-2 py-0.5 rounded-md whitespace-nowrap">
-                            <Skull className="w-2.5 h-2.5 text-[#00ffcc]" />
+                          <span className={`shrink-0 inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wide border px-2 py-0.5 rounded-md whitespace-nowrap ${obsidianTheme.badge}`}>
+                            <Skull className={`w-2.5 h-2.5 ${obsidianTheme.text}`} />
                             <span>Highlighted</span>
                           </span>
                         ) : activity === 'trending' ? (
@@ -3190,13 +3192,13 @@ export const ForumView: React.FC<ForumViewProps> = ({
                             🔥 Trending
                           </span>
                         ) : activity === 'new_replies' ? (
-                          <span className="shrink-0 text-[10px] font-bold text-[#00ffcc] whitespace-nowrap">
+                          <span className={`shrink-0 text-[10px] font-bold ${obsidianTheme.text} whitespace-nowrap`}>
                             New Replies
                           </span>
                         ) : null}
                       </div>
 
-                      <h3 className="text-[15px] sm:text-base font-bold text-white group-hover:text-[#00ffcc] transition-colors leading-snug">
+                      <h3 className="text-[15px] sm:text-base font-bold text-zinc-100 group-hover:text-white transition-colors leading-snug">
                         {thread.title}
                       </h3>
 
@@ -3313,9 +3315,9 @@ export const ForumView: React.FC<ForumViewProps> = ({
                           {hasAudio && (
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              className="px-3 py-2 rounded-xl bg-zinc-900/90 border border-[#00ffcc]/30 space-y-1.5"
+                              className={`px-3 py-2 rounded-xl bg-[#0d0f17] border ${obsidianTheme.border} space-y-1.5`}
                             >
-                              <div className="flex items-center gap-2 text-xs text-[#00ffcc]">
+                              <div className={`flex items-center gap-2 text-xs ${obsidianTheme.text}`}>
                                 <Volume2 className="w-4 h-4 shrink-0" />
                                 <span className="font-bold truncate">Attached Audio Track</span>
                               </div>
@@ -3336,15 +3338,15 @@ export const ForumView: React.FC<ForumViewProps> = ({
                         <div className="flex items-center gap-2 min-w-0">
                           <div
                             onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-0.5 bg-zinc-900/90 border border-zinc-800 hover:border-zinc-700 rounded-xl px-2 py-1 shadow-sm transition-colors shrink-0"
+                            className="inline-flex items-center gap-0.5 bg-zinc-900/90 border border-white/10 hover:border-zinc-700 rounded-xl px-2 py-1 shadow-sm transition-colors shrink-0"
                           >
                             <button
                               type="button"
                               onClick={() => handleVote(thread.id, 'up')}
                               className={`p-0.5 transition-colors cursor-pointer ${
                                 thread.userVote === 'up'
-                                  ? 'text-[#00ffcc] scale-110'
-                                  : 'text-zinc-400 hover:text-[#00ffcc]'
+                                  ? `${obsidianTheme.text} scale-110`
+                                  : `text-zinc-400 ${obsidianTheme.hoverText}`
                               }`}
                               title="Upvote / Flame"
                             >
@@ -3375,7 +3377,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                           <button
                             type="button"
                             onClick={(e) => handleShareThread(thread, e)}
-                            className="p-1.5 rounded-lg bg-zinc-900/90 border border-zinc-800 text-zinc-400 hover:text-[#00ffcc] transition-colors cursor-pointer shrink-0"
+                            className={`p-1.5 rounded-lg bg-zinc-900/90 border border-white/10 text-zinc-400 ${obsidianTheme.hoverText} transition-colors cursor-pointer shrink-0`}
                             title="Copy thread link"
                             aria-label="Share thread"
                           >
@@ -3392,7 +3394,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                                 label: thread.title,
                               });
                             }}
-                            className="p-1.5 rounded-lg bg-zinc-900/90 border border-zinc-800 text-zinc-400 hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+                            className="p-1.5 rounded-lg bg-zinc-900/90 border border-white/10 text-zinc-400 hover:text-rose-400 transition-colors cursor-pointer shrink-0"
                             title="Report thread"
                             aria-label="Report thread"
                           >
@@ -3406,7 +3408,7 @@ export const ForumView: React.FC<ForumViewProps> = ({
                           )}
                         </div>
 
-                        <span className="text-[11px] font-semibold text-zinc-500 group-hover:text-[#00ffcc] inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap">
+                        <span className="text-[11px] font-semibold text-zinc-500 group-hover:text-zinc-200 inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap">
                           <span>Open</span>
                           <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                         </span>

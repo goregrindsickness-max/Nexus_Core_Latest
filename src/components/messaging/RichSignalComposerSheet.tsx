@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, Disc3, Loader2, Mic, Music, Send, Square, Upload, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { fetchCachedShowsList } from '../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../lib/egressCircuitBreaker';
 import { uploadChatAudioToStorage } from '../../lib/storageManager';
 import {
   AudioCardPayload,
@@ -70,6 +71,7 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
     if (mode !== 'offer' && mode !== 'show') return;
     let cancelled = false;
     const loadShows = async () => {
+      if (isEgressCircuitBreakerActive()) return;
       try {
         const data = await fetchCachedShowsList(supabase, { limit: 25, ascending: true });
         if (!cancelled && Array.isArray(data)) {

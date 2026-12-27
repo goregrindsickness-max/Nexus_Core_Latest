@@ -6,6 +6,7 @@ import {
   readScopedStorageItem,
   writeScopedStorageItem,
 } from '../../utils/scopedStorage';
+import { CLIPS_VIEW_VISIBILITY_EVENT } from './player/sceneRadioHelpers';
 
 const POSITION_SCOPE_BASE = 'nexus_floating_cart_pos_v1';
 const POSITION_GUEST_KEY = 'nexus_floating_cart_pos_guest_v1';
@@ -22,6 +23,7 @@ export interface FloatingCartBubbleProps {
   savedCount?: number;
   isCartOpen: boolean;
   isDismissed: boolean;
+  hiddenForClips?: boolean;
   userId?: string | null;
   onOpenCart: () => void;
   onDismiss: () => void;
@@ -103,6 +105,7 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
   savedCount = 0,
   isCartOpen,
   isDismissed,
+  hiddenForClips = false,
   userId,
   onOpenCart,
   onDismiss,
@@ -112,6 +115,7 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isSnapping, setIsSnapping] = useState(false);
+  const [isClipsActive, setIsClipsActive] = useState(false);
 
   const userIdRef = useRef<string | null | undefined>(userId);
   userIdRef.current = userId;
@@ -161,6 +165,19 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
     return () => {
       window.removeEventListener('resize', handleResize);
       window.visualViewport?.removeEventListener('resize', handleResize);
+    };
+  }, []);
+
+  // Auto-hide while full-bleed Clips view is active so right-rail controls stay unobstructed
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleClipsVisibility = (event: Event) => {
+      const detail = (event as CustomEvent<{ active?: boolean }>)?.detail;
+      setIsClipsActive(Boolean(detail?.active));
+    };
+    window.addEventListener(CLIPS_VIEW_VISIBILITY_EVENT, handleClipsVisibility);
+    return () => {
+      window.removeEventListener(CLIPS_VIEW_VISIBILITY_EVENT, handleClipsVisibility);
     };
   }, []);
 
@@ -284,8 +301,8 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
     [onOpenCart]
   );
 
-  // Only render when cart has active items (or saved items if desired? show when active items > 0) and not dismissed/open
-  if (itemCount <= 0 || isDismissed || isCartOpen) return null;
+  // Only render when cart has active items and not dismissed, open, or inside Clips view
+  if (itemCount <= 0 || isDismissed || isCartOpen || hiddenForClips || isClipsActive) return null;
 
   const bubbleNode = (
     <div
@@ -312,10 +329,10 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
             ? 'left 200ms cubic-bezier(0.22, 1, 0.36, 1), top 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms ease'
             : 'transform 150ms ease',
       }}
-      className={`fixed z-[9985] touch-none select-none rounded-full bg-[#090a0f]/95 backdrop-blur-md border flex items-center justify-center shadow-[0_8px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(0,255,204,0.2)] ${
+      className={`fixed z-[9985] touch-none select-none rounded-full bg-[#0d0f17]/95 backdrop-blur-md border flex items-center justify-center shadow-[0_12px_32px_rgba(0,0,0,0.75)] ${
         isDragging
-          ? 'scale-105 border-[#00ffcc] cursor-grabbing ring-2 ring-[#00ffcc]/30'
-          : 'border-zinc-700/90 hover:border-[#00ffcc]/80 hover:scale-105 active:scale-95 cursor-grab'
+          ? 'scale-105 border-white/40 cursor-grabbing ring-2 ring-white/15'
+          : 'border-white/15 hover:border-white/35 hover:scale-105 active:scale-95 cursor-grab'
       }`}
     >
       {/* Tap-accessible dismiss control on top-left corner */}
@@ -329,13 +346,13 @@ export const FloatingCartBubble: React.FC<FloatingCartBubbleProps> = ({
           e.stopPropagation();
           onDismiss();
         }}
-        className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-[#090a0f] border border-zinc-700 hover:border-rose-500/80 hover:text-rose-400 text-zinc-400 flex items-center justify-center shadow-md cursor-pointer transition-colors"
+        className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-[#090a0f] border border-white/15 hover:border-rose-500/80 hover:text-rose-400 text-zinc-400 flex items-center justify-center shadow-md cursor-pointer transition-colors"
       >
         <X className="w-3 h-3" />
       </button>
 
       {/* Cart Icon */}
-      <ShoppingCart className="w-5 h-5 sm:w-6 sm:h-6 text-[#00ffcc] pointer-events-none" />
+      <ShoppingCart className="w-5 h-5 sm:w-6 sm:h-6 text-zinc-100 pointer-events-none" />
 
       {/* Active Cart Count Badge */}
       <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 border border-[#090a0f] flex items-center justify-center text-[10px] font-mono font-black text-white shadow-lg pointer-events-none tabular-nums">

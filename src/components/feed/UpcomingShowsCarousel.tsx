@@ -14,15 +14,26 @@ import {
 } from '../../utils/showDisplayUtils';
 import { tourPackageManager } from '../../lib/tourPackageManager';
 import { getCurrentCoordinates } from '../../services/locationService';
+import {
+  getCommunityShowDisplayTitle,
+  getCommunityShowPreviewLineup,
+} from '../../utils/festivalDisplayHelpers';
 
 export interface LiveTonightGig {
   id: string;
   headliner: string;
+  name?: string;
+  show_name?: string;
+  festival_name?: string;
+  tour_name?: string;
   venue: string;
   time: string;
   date?: string;
   rawDate?: string;
   show_date?: string;
+  end_date?: string;
+  endDate?: string;
+  additional_notes?: any;
   city?: string;
   distance?: string;
   isFollowed?: boolean;
@@ -457,7 +468,8 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                   const countdownBadge = getGigCountdownBadge(gig);
                   const rawFlyer = (gig as any).flyer_url || (gig as any).flyerUrl || (gig as any).image_url || (gig as any).cover_url;
                   const flyerUrl = (typeof rawFlyer === 'string' && !rawFlyer.includes('photo-1514525253161-7a46d19cd819') && !rawFlyer.includes('photo-1470225620780-dba8ba36b745') && !rawFlyer.includes('photo-1516450360452-9312f5e86fc7')) ? rawFlyer : undefined;
-                  const supportPreview = formatSupportActsPreview(gig, 2);
+                  const cardTitle = getCommunityShowDisplayTitle(gig, gig.headliner || 'Live Show');
+                  const supportPreview = getCommunityShowPreviewLineup(gig, 2);
                   
                   return (
                     <div
@@ -497,7 +509,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                       )}
                       <div className="w-14 h-[68px] sm:w-[60px] sm:h-[72px] rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 overflow-hidden relative z-10 shadow-inner">
                         {flyerUrl ? (
-                          <img src={flyerUrl} alt={gig.headliner} loading="lazy" decoding="async" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                          <img src={flyerUrl} alt={cardTitle} loading="lazy" decoding="async" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                         ) : (
                           <div className="flex flex-col items-center justify-center text-amber-400">
                             <Building2 className="w-5 h-5 text-amber-400" />
@@ -507,10 +519,13 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
 
                       <div className="flex-1 space-y-0.5 min-w-0 overflow-hidden pl-0.5 relative z-10">
                         <div className="flex items-center gap-1 min-w-0 flex-wrap">
-                          <div className={`text-xs font-black text-white uppercase tracking-wide ${
-                            isBand ? 'group-hover:text-[#39ff14]' : isLabel ? 'group-hover:text-orange-300' : isCreative ? 'group-hover:text-pink-300' : isIndustryPro ? 'group-hover:text-purple-300' : 'group-hover:text-rose-400'
-                          } transition-colors truncate max-w-full`}>
-                            {gig.headliner}
+                          <div
+                            className={`text-xs font-black text-white uppercase tracking-wide ${
+                              isBand ? 'group-hover:text-[#39ff14]' : isLabel ? 'group-hover:text-orange-300' : isCreative ? 'group-hover:text-pink-300' : isIndustryPro ? 'group-hover:text-purple-300' : 'group-hover:text-rose-400'
+                            } transition-colors truncate max-w-full`}
+                            title={cardTitle}
+                          >
+                            {cardTitle}
                           </div>
 
                           {countdownBadge && (

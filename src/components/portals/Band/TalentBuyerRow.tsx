@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { PROMOTER_CARD_COLUMNS, cachedSupabaseQuery } from '../../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 
 export interface ResolvedBuyerRecord {
   id?: string;
@@ -87,7 +88,7 @@ export async function batchResolveVenueBuyers(
     byName: {},
     byPromoterId: {},
   };
-  if (!client || !Array.isArray(venues) || venues.length === 0) {
+  if (!client || !Array.isArray(venues) || venues.length === 0 || isEgressCircuitBreakerActive()) {
     return emptyResult;
   }
 

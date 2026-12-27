@@ -5,6 +5,7 @@ import { authFetch, getApiFallbackEndpoints, getSupabaseAccessToken } from '../u
 import { haversineMiles } from '../utils/showDisplayUtils';
 import { resolveLocationCoordinates } from '../lib/geoResolution';
 import { cachedSupabaseQuery } from '../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 
 export interface VenueResult {
   id: string;
@@ -56,6 +57,13 @@ export interface VenueResult {
   updated_at?: string;
   deleted_at?: string | null;
   distanceMiles?: number;
+  operational_status?: 'open' | 'temp_closed' | 'closed' | 'unverified' | string | null;
+  age_policy?: 'all_ages' | '18+' | '21+' | string | null;
+  booking_form_url?: string | null;
+  social_links?: Record<string, string | null | undefined> | string[] | null;
+  contact_verified_at?: string | null;
+  last_show_at?: string | null;
+  claim_status?: 'unclaimed' | 'pending' | 'claimed' | 'verified' | string | null;
 }
 
 export interface VenueQueryOptions {
@@ -219,6 +227,13 @@ function mapRawVenueToResult(v: any, idPrefix = 'srv'): VenueResult {
     updated_by: v.updated_by || undefined,
     updated_at: v.updated_at || undefined,
     deleted_at: v.deleted_at ?? null,
+    operational_status: v.operational_status ?? null,
+    age_policy: v.age_policy ?? null,
+    booking_form_url: v.booking_form_url ?? null,
+    social_links: v.social_links ?? null,
+    contact_verified_at: v.contact_verified_at ?? null,
+    last_show_at: v.last_show_at ?? null,
+    claim_status: v.claim_status ?? null,
     source: v.source || 'blackbook',
     displayText:
       v.displayText ||
@@ -234,6 +249,37 @@ export async function getAllBlackBookVenues(options: VenueQueryOptions = {}): Pr
   const from = Math.max(0, page * pageSize);
   const to = from + pageSize - 1;
   const cleanQuery = query.trim();
+
+  if (isEgressCircuitBreakerActive()) {
+    const aggregated: VenueResult[] = [];
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    try {
+      const stored = await venuesStore.getItem<any>('nexus_master_venues');
+      const dbVenues: any[] = stored ? (typeof stored === 'string' ? JSON.parse(stored) : stored) : [];
+      if (Array.isArray(dbVenues)) {
+        const needle = cleanQuery.toLowerCase();
+        const filtered = needle
+          ? dbVenues.filter((v) => {
+              const hay = `${v?.name || ''} ${v?.city || ''} ${v?.state || ''} ${v?.state_province || ''}`.toLowerCase();
+              return hay.includes(needle);
+            })
+          : dbVenues;
+        filtered.slice(from, to + 1).forEach((v) => {
+          if (!v?.name || v?.deleted_at) return;
+          const key = `${v.name.toLowerCase().trim()}_${(v.city || '').toLowerCase().trim()}`;
+          if (seenNames.has(key)) return;
+          const mapped = mapRawVenueToResult(v, 'db');
+          if (seenIds.has(mapped.id.toLowerCase())) return;
+          seenNames.add(key);
+          seenIds.add(mapped.id.toLowerCase());
+          aggregated.push(mapped);
+        });
+      }
+    } catch (_) {}
+    return aggregated;
+  }
+
   const cacheKey = `venues:search:p:${page}:s:${pageSize}:q:${cleanQuery.toLowerCase()}`;
 
   return cachedSupabaseQuery(
@@ -659,43 +705,45 @@ export function saveVenueToBlackBook(venueData: {
     source: 'blackbook'
   };
 
-  // Persist to Supabase `venues` table directly if client available
-  try {
-    const client = getSupabase();
-    if (client) {
-      client
-        .from('venues')
-        .upsert(
-          {
-            id: venueId,
-            name: newVenueRecord.name,
-            city: newVenueRecord.city,
-            state_province: newVenueRecord.state_province,
-            country: newVenueRecord.country,
-            address: newVenueRecord.address,
-            capacity: newVenueRecord.capacity,
-            email: newVenueRecord.email,
-            buyers: newVenueRecord.buyers,
-            website: newVenueRecord.website,
-            place_type: 'venue',
-          },
-          { onConflict: 'id' }
-        )
-        .then(() => {}, () => {});
-    }
-  } catch (_) {}
+  // Persist to Supabase `venues` table directly if client available and egress breaker is inactive
+  if (!isEgressCircuitBreakerActive()) {
+    try {
+      const client = getSupabase();
+      if (client) {
+        client
+          .from('venues')
+          .upsert(
+            {
+              id: venueId,
+              name: newVenueRecord.name,
+              city: newVenueRecord.city,
+              state_province: newVenueRecord.state_province,
+              country: newVenueRecord.country,
+              address: newVenueRecord.address,
+              capacity: newVenueRecord.capacity,
+              email: newVenueRecord.email,
+              buyers: newVenueRecord.buyers,
+              website: newVenueRecord.website,
+              place_type: 'venue',
+            },
+            { onConflict: 'id' }
+          )
+          .then(() => {}, () => {});
+      }
+    } catch (_) {}
 
-  // Persist to server API endpoint
-  try {
-    getSupabaseAccessToken().then((token) => {
-      if (!token) return;
-      authFetch('/api/venues', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue: newVenueRecord })
+    // Persist to server API endpoint
+    try {
+      getSupabaseAccessToken().then((token) => {
+        if (!token) return;
+        authFetch('/api/venues', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ venue: newVenueRecord })
+        }).catch(() => {});
       }).catch(() => {});
-    }).catch(() => {});
-  } catch (_) {}
+    } catch (_) {}
+  }
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('nexus_venues_updated', { detail: newVenueRecord }));

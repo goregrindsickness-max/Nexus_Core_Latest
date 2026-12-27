@@ -46,6 +46,7 @@ import {
   RegisteredWorkspaceRef
 } from './auth/authConstants';
 import { isMiguelNameOrProfile } from './social/utils/profileUtils';
+import { registerOrUpdateLabelEntity } from '../services/labelService';
 import { hasRegisteredWorkspace } from '../types';
 import { COUNTRIES, US_STATES, normalizeCountryCode, isStateRequiredCountry } from '../constants/location';
 import { formatCurrency, readStoredLocalePreferences } from '../utils/localePreferences';
@@ -63,6 +64,14 @@ import { VisualIdentityStep } from './auth/VisualIdentityStep';
 import { useSessionStore } from '../store/useSessionStore';
 import { useNotificationStore } from '../store/useNotificationStore';
 import { resolveSettingsAccent } from './settings/SettingsShell';
+import {
+  buildProfileIdentityPrivacyPayload,
+  getEffectiveDisplayName,
+  getEffectiveLegalName,
+  getPublicProfileDisplayName,
+  saveProfilePrivacyPrefsOffline,
+  shouldHideLegalNamePublicly,
+} from '../utils/profilePrivacyUtils';
 
 interface LoginViewProps {
   onLogin: (user: any, band?: any, bandId?: string) => void;
@@ -162,7 +171,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [isPersonalProfileAccordionOpen, setIsPersonalProfileAccordionOpen] = useState(() => !isWorkspaceRegistration);
 
   // Personal / Fan Registration Fields
-  const [legalName, setLegalName] = useState(() => isUpgradeMode ? userProfile?.full_name || userProfile?.name || '' : '');
+  const [legalName, setLegalName] = useState(() =>
+    isUpgradeMode ? getEffectiveLegalName(userProfile) || userProfile?.name || '' : ''
+  );
+  const [displayName, setDisplayName] = useState(() =>
+    isUpgradeMode ? getEffectiveDisplayName(userProfile) : ''
+  );
+  const [hideLegalNamePublicly, setHideLegalNamePublicly] = useState<boolean>(() =>
+    isUpgradeMode ? shouldHideLegalNamePublicly(userProfile) : false
+  );
+  const [hideLegalTouched, setHideLegalTouched] = useState<boolean>(false);
   const [handle, setHandle] = useState(() => isUpgradeMode ? userProfile?.console_handle || '' : '');
   const [signupEmail, setSignupEmail] = useState(() => {
     if (isUpgradeMode && userProfile?.email) return userProfile?.email;
@@ -186,6 +204,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const setFullName = setLegalName;
   const screenName = handle;
   const setScreenName = setHandle;
+
+  const handleDisplayNameChange = (val: string) => {
+    setDisplayName(val);
+    if (!hideLegalTouched) {
+      setHideLegalNamePublicly(val.trim().length > 0);
+    }
+  };
+
+  const handleHideLegalNameChange = (checked: boolean) => {
+    setHideLegalTouched(true);
+    setHideLegalNamePublicly(checked);
+  };
 
   // Visual Identity Page 2 State
   const [profileAvatar, setProfileAvatar] = useState<string>(() => isUpgradeMode ? userProfile?.avatar_url || '' : '');
@@ -1145,10 +1175,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
       banner_url: resolvedBandBanner
     } : undefined;
 
+    const resolvedLegalNameValue = existingBaseProfile
+      ? (existingBaseProfile.legal_name || existingBaseProfile.full_name || legalName.trim() || fullName.trim() || 'New User')
+      : (legalName.trim() || fullName.trim() || 'New User');
+    const resolvedDisplayNameInput = displayName.trim() || existingBaseProfile?.display_name || '';
+    const identityPrivacy = buildProfileIdentityPrivacyPayload({
+      legalName: resolvedLegalNameValue,
+      displayName: resolvedDisplayNameInput,
+      hideLegalNamePublicly: hideLegalTouched
+        ? hideLegalNamePublicly
+        : (resolvedDisplayNameInput.length > 0 ? true : Boolean(existingBaseProfile?.hide_legal_name_publicly ?? hideLegalNamePublicly)),
+    });
+    const publicPersonalDisplayName = getPublicProfileDisplayName(
+      {
+        ...identityPrivacy,
+        console_handle: consoleHandle.trim() || handle.trim() || finalScreenName.trim(),
+      },
+      finalScreenName.trim() || identityPrivacy.display_name || 'Operator'
+    );
+
     const resPayload: any = {
       ...(existingBaseProfile || {}),
       id: finalProfileId,
-      full_name: existingBaseProfile ? (existingBaseProfile.full_name || legalName.trim() || fullName.trim() || 'New User') : (legalName.trim() || fullName.trim() || 'New User'),
+      full_name: identityPrivacy.full_name,
+      legal_name: identityPrivacy.legal_name,
+      legalName: identityPrivacy.legal_name,
+      display_name: identityPrivacy.display_name,
+      hide_legal_name_publicly: identityPrivacy.hide_legal_name_publicly,
       name: (hasPromoter && promoterAgencyName)
         ? promoterAgencyName
         : (hasLabel && labelCompanyName.trim())
@@ -1158,8 +1211,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             : (hasBand && bandName.trim())
               ? bandName.trim()
               : existingBaseProfile
-                ? (existingBaseProfile.name || existingBaseProfile.full_name || fullName.trim() || finalScreenName.trim() || 'Operator')
-                : (finalScreenName.trim() || fullName.trim() || 'Operator'),
+                ? (existingBaseProfile.display_name || publicPersonalDisplayName || existingBaseProfile.name || 'Operator')
+                : (publicPersonalDisplayName || finalScreenName.trim() || 'Operator'),
       email: signupEmail.trim() || 'operator@nexus.core',
       pin: signUpUnlockPin.trim() || signUpPassword.trim() || '0000',
       avatar_url: resolvedAvatar || existingBaseProfile?.avatar_url,
@@ -1622,14 +1675,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
         const userAccountType = isWorkspaceRegistration ? 'industry_pro' : (accountTypeToggle === 'Industry Pro' ? 'pro' : 'fan');
         const userRole = isWorkspaceRegistration ? 'Industry Pro' : (accountTypeToggle === 'Industry Pro' ? 'Industry Pro' : 'Fan Listener');
 
+        const signupPrivacy = buildProfileIdentityPrivacyPayload({
+          legalName: rootFullName,
+          displayName: displayName.trim(),
+          hideLegalNamePublicly: hideLegalTouched
+            ? hideLegalNamePublicly
+            : displayName.trim().length > 0,
+        });
+
         const { data: authData, error: authError } = await supabase.auth.signUp({
           email: rootEmail,
           password: authPass,
           options: {
             data: {
-              full_name: rootFullName,
-              name: rootFullName,
-              display_name: rootFullName,
+              full_name: signupPrivacy.full_name,
+              legal_name: signupPrivacy.legal_name,
+              name: signupPrivacy.display_name,
+              display_name: signupPrivacy.display_name,
+              hide_legal_name_publicly: signupPrivacy.hide_legal_name_publicly,
               console_handle: userConsoleHandle,
               handle: userConsoleHandle,
               account_type: userAccountType,
@@ -1685,6 +1748,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const initialBand = buildBandObject(undefined, undefined, newBandId, newProfileId);
       const initialCreative = buildCreativeObject(newCreativeId, undefined, undefined, newProfileId);
       const initialPromoter = buildPromoterObject(newPromoterId, undefined, undefined, newProfileId);
+
+      saveProfilePrivacyPrefsOffline(initialProfile, {
+        legal_name: initialProfile.legal_name || '',
+        display_name: initialProfile.display_name || '',
+        hide_legal_name_publicly: Boolean(initialProfile.hide_legal_name_publicly),
+      });
 
       if (supabase && newProfileId) {
         setStatusMessage('Establishing secure database credentials...');
@@ -2140,6 +2209,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
             if (promoterRes?.error) {
               console.warn('Promoter secondary table visuals update warning (bypassed):', promoterRes.error);
             }
+          }
+        }
+        if (hasLabel && (labelCompanyName.trim() || labelUrlSlug.trim())) {
+          try {
+            const labelRes = await registerOrUpdateLabelEntity(profileToUse, {
+              companyName: labelCompanyName.trim() || labelUrlSlug.trim(),
+              urlSlug: labelUrlSlug.trim() || undefined,
+              headquarters: labelHeadquarters.trim() || undefined,
+              foundedYear: labelFoundedYear.trim() || undefined,
+              legalEntityType: labelLegalEntityType,
+              taxId: labelTaxRegistrationNumber.trim() || undefined,
+              distroModel: labelMasterDistroModel,
+              defaultContractSplit: labelDefaultContractSplit,
+              genres: labelGenres,
+              avatarUrl: processedLabelAvatar || undefined,
+              bannerUrl: processedLabelBanner || undefined,
+            });
+            if (labelRes?.updatedProfile) {
+              profileToUse.label_id = labelRes.labelId;
+              profileToUse.label_company_name = labelRes.updatedProfile.label_company_name;
+              profileToUse.label_url_slug = labelRes.updatedProfile.label_url_slug;
+              profileToUse.label_metadata = labelRes.updatedProfile.label_metadata;
+              profileToUse.registered_workspaces = labelRes.updatedProfile.registered_workspaces;
+            }
+          } catch (labelErr) {
+            console.warn('Label secondary table registration warning (bypassed):', labelErr);
           }
         }
       }
@@ -2836,6 +2931,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <FanRegistrationSection
                       fullName={fullName}
                       setFullName={setFullName}
+                      displayName={displayName}
+                      setDisplayName={handleDisplayNameChange}
+                      hideLegalNamePublicly={hideLegalNamePublicly}
+                      setHideLegalNamePublicly={handleHideLegalNameChange}
                       screenName={screenName}
                       setScreenName={setScreenName}
                       signupEmail={signupEmail}

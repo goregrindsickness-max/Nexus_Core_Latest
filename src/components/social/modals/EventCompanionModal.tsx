@@ -50,6 +50,11 @@ import {
   getEffectiveShowStartDate,
 } from '../../../utils/showDisplayUtils';
 import {
+  getCleanHeadlinerForShow,
+  getCommunityShowDisplayTitle,
+  isMultiDayFestivalShow,
+} from '../../../utils/festivalDisplayHelpers';
+import {
   useLocalePreferences,
   formatClockTime,
   formatTimezoneShort,
@@ -728,7 +733,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-white font-black uppercase tracking-wider leading-tight text-sm sm:text-base truncate">
-                    {activeEventData.headliner || activeEventData.title}
+                    {getCommunityShowDisplayTitle(activeEventData, activeEventData.headliner || activeEventData.title || 'Live Show')}
                   </h2>
                   {(activeEventData.date || getEffectiveShowStartDate(activeEventData)) && (
                     <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-rose-950/80 border border-rose-500/40 text-rose-300">
@@ -743,6 +748,19 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     </span>
                   )}
                 </div>
+                {(() => {
+                  const isFest = isMultiDayFestivalShow(activeEventData);
+                  const festTitle = getCommunityShowDisplayTitle(activeEventData, '');
+                  const cleanHeadliner = getCleanHeadlinerForShow(activeEventData);
+                  if (!isFest || !cleanHeadliner || cleanHeadliner.toLowerCase() === festTitle.toLowerCase()) {
+                    return null;
+                  }
+                  return (
+                    <div className="text-[10px] text-amber-300/90 font-mono truncate mt-0.5">
+                      Headlining: {cleanHeadliner}
+                    </div>
+                  );
+                })()}
                 <div className="text-[10px] text-zinc-400 font-mono flex items-center gap-1.5 truncate mt-0.5">
                   <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
                   <span className="truncate">{activeEventData.venue}</span>
@@ -758,7 +776,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     setIsEventModeActive(false);
                     onEditShow(activeEventData);
                   }}
-                  className="w-9 h-9 bg-zinc-900 hover:bg-zinc-800 text-[#00ffcc] rounded-full flex items-center justify-center transition-colors border border-zinc-800 cursor-pointer shrink-0 shadow-md"
+                  className="w-9 h-9 bg-zinc-900 hover:bg-zinc-800 text-emerald-400 rounded-full flex items-center justify-center transition-colors border border-white/10 cursor-pointer shrink-0 shadow-md"
                   title="Edit Show Details"
                 >
                   <span className="text-sm">✏️</span>
@@ -800,7 +818,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   <span>Permanently Delete Upcoming Show?</span>
                 </div>
                 <p className="text-[11px] text-zinc-300 leading-relaxed">
-                  Remove <strong className="text-white">"{activeEventData.headliner}"</strong> ({activeEventData.date} at {activeEventData.venue})? This will permanently erase it from your schedules and database so it never comes back.
+                  Remove <strong className="text-white">"{getCommunityShowDisplayTitle(activeEventData, activeEventData.headliner || 'this show')}"</strong> ({activeEventData.date} at {activeEventData.venue})? This will permanently erase it from your schedules and database so it never comes back.
                 </p>
                 <div className="flex items-center justify-center gap-2.5 pt-1">
                   <button
@@ -1376,13 +1394,13 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     <div className="bg-[#0b0d10] border border-zinc-800/90 rounded-2xl p-4 space-y-3.5 shadow-lg relative overflow-hidden">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <MapPin className="w-4 h-4 text-[#00ffcc]" />
+                          <MapPin className="w-4 h-4 text-emerald-400" />
                           <span className="text-xs font-black text-white uppercase tracking-wider font-mono">
                             Venue Information
                           </span>
                         </div>
                         {capacityVal ? (
-                          <div className="px-2.5 py-0.5 rounded-md bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-[#00ffcc] text-[10px] font-mono font-bold flex items-center gap-1">
+                          <div className="px-2.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold flex items-center gap-1">
                             <Users className="w-3 h-3" />
                             <span>{capacityVal} Cap</span>
                           </div>
@@ -1778,7 +1796,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         S
                       </div>
                       {rsvpStatus === 'going' && (
-                        <div className="w-6 h-6 rounded-full bg-[#00ffcc] border-2 border-black flex items-center justify-center text-[9px] font-black text-black">
+                        <div className="w-6 h-6 rounded-full bg-emerald-500 border-2 border-black flex items-center justify-center text-[9px] font-black text-black">
                           YOU
                         </div>
                       )}

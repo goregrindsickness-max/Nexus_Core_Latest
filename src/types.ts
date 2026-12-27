@@ -10,15 +10,15 @@ export interface Venue {
   lat?: number;
   lng?: number;
   capacity?: number;
-  email?: string;
-  booking_email?: string;
+  email?: string | null;
+  booking_email?: string | null;
   phone?: string;
   website?: string;
-  genre_fit?: number;
-  payout_rating?: number;
-  load_in_rating?: number;
-  buyers?: string;
-  talent_buyer?: string;
+  genre_fit?: number | null;
+  payout_rating?: number | null;
+  load_in_rating?: number | null;
+  buyers?: string | null;
+  talent_buyer?: string | null;
   sound_specs?: string;
   load_in_notes?: string;
   intel_entries?: string[];
@@ -30,10 +30,17 @@ export interface Venue {
   standby_notes?: string;
   is_blacklisted?: boolean;
   blacklist_reason?: string;
-  created_by?: string;
+  created_by?: string | null;
   updated_by?: string;
   updated_at?: string;
   deleted_at?: string | null;
+  operational_status?: 'open' | 'temp_closed' | 'closed' | 'unverified' | string | null;
+  age_policy?: 'all_ages' | '18+' | '21+' | string | null;
+  booking_form_url?: string | null;
+  social_links?: Record<string, string | null | undefined> | string[] | null;
+  contact_verified_at?: string | null;
+  last_show_at?: string | null;
+  claim_status?: 'unclaimed' | 'pending' | 'claimed' | 'verified' | string | null;
 }
 
 export interface VenueCrewMember {
@@ -622,6 +629,10 @@ export interface UserProfile {
   full_name?: string;
   legal_name?: string;
   legalName?: string;
+  display_name?: string;
+  displayName?: string;
+  hide_legal_name_publicly?: boolean;
+  hideLegalNamePublicly?: boolean;
   email: string;
   role: string;
   pin?: string;

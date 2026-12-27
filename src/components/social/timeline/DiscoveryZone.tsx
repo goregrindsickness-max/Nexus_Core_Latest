@@ -47,6 +47,15 @@ import {
   fetchCachedLabelsDirectory,
   fetchCachedPromotersDirectory,
 } from '../../../lib/supabaseQueryCache';
+import {
+  filterAndSortNewToScene,
+  isNewToSceneEntity,
+  isProvisionalOrUnclaimedEntity,
+  PostFollowStripState,
+  reducePostFollowStripState,
+  resolveDiscoveryWorkspaceAccent,
+} from '../../../utils/discoverySuggestions';
+import { PostFollowSuggestionsStrip } from './PostFollowSuggestionsStrip';
 
 export interface DiscoveryProfile {
   id: string;
@@ -70,13 +79,21 @@ export interface DiscoveryProfile {
   banner_url?: string;
   cover_url?: string;
   location?: string;
+  city?: string;
+  state?: string;
+  state_province?: string;
+  country?: string;
   genre?: string;
+  genres?: string[];
+  subgenres?: string[];
+  created_at?: string | number | Date | null;
   followed?: boolean;
   followedBack?: boolean;
   isBandProfile?: boolean;
   isRealBand?: boolean;
   is_community_archive?: boolean;
   is_seeded?: boolean;
+  is_provisional?: boolean;
   verification_status?: string;
   is_verified?: boolean;
   claimed_by_user_id?: string | null;
@@ -96,6 +113,10 @@ export interface DiscoveryZoneProps {
   discoverProfiles?: DiscoveryProfile[];
   currentUserId?: string;
   currentUserName?: string;
+  portalRole?: string;
+  activeWorkspace?: string;
+  initialNewToSceneOnly?: boolean;
+  initialPostFollowContext?: PostFollowStripState<DiscoveryProfile> | null;
   onOpenProfile?: (authorId: any, authorName: any) => void;
   onFollowProfile?: (profile: any, action?: 'follow' | 'unfollow') => void;
   onTriggerNotification?: (msg: string) => void;
@@ -349,6 +370,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
   discoverProfiles = [],
   currentUserId,
   currentUserName,
+  portalRole,
+  activeWorkspace,
+  initialNewToSceneOnly = false,
+  initialPostFollowContext = null,
   onOpenProfile,
   onFollowProfile,
   onTriggerNotification,
@@ -362,6 +387,9 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [newToSceneOnly, setNewToSceneOnly] = useState<boolean>(Boolean(initialNewToSceneOnly));
+  const [postFollowContext, setPostFollowContext] =
+    useState<PostFollowStripState<DiscoveryProfile> | null>(initialPostFollowContext);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [localFollowedMap, setLocalFollowedMap] = useState<Record<string, boolean>>({});
 
@@ -416,6 +444,15 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
       return null;
     }
   }, [currentUserId]);
+
+  const workspaceAccent = useMemo(
+    () =>
+      resolveDiscoveryWorkspaceAccent(
+        portalRole,
+        activeWorkspace || currentUserProfile?.active_workspace
+      ),
+    [portalRole, activeWorkspace, currentUserProfile?.active_workspace]
+  );
 
   // Synchronize and query real profiles strictly from Supabase tables
   const fetchSupabaseData = useCallback(async () => {
@@ -535,7 +572,12 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             portalRole: 'band',
             category: 'bands',
             genre: genreStr,
+            subgenres: Array.isArray(b.micro_genres) ? b.micro_genres : undefined,
             location: locationStr,
+            city: b.city || undefined,
+            state_province: b.state_province || undefined,
+            country: b.country || undefined,
+            created_at: b.created_at || localMatch?.created_at || null,
             desc: b.bio || `${genreStr}${locationStr ? ` • ${locationStr}` : ''}`,
             avatar: avatarUrl,
             image: avatarUrl,
@@ -598,7 +640,12 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             portalRole: 'creative',
             category: 'creatives',
             genre: genreStr,
+            genres: Array.isArray(c.genres) ? c.genres : undefined,
             location: locStr,
+            city: c.city || undefined,
+            state_province: c.state_province || undefined,
+            country: c.country || undefined,
+            created_at: c.created_at || null,
             desc: c.bio || c.pricing_notes || `${cRole} on Nexus Network`,
             avatar: cAvatar,
             image: cAvatar,
@@ -709,6 +756,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                 portalRole: 'band',
                 category: 'bands',
                 location: locStr,
+                city: p.city || undefined,
+                state_province: p.state_province || undefined,
+                country: p.country || undefined,
+                created_at: p.created_at || null,
                 desc: displayBio || 'Artist Profile on Nexus',
                 avatar: displayAvatar,
                 image: displayAvatar,
@@ -735,6 +786,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                 portalRole: 'creative',
                 category: 'creatives',
                 location: locStr,
+                city: p.city || undefined,
+                state_province: p.state_province || undefined,
+                country: p.country || undefined,
+                created_at: p.created_at || null,
                 desc: displayBio || 'Creative Specialist on Nexus',
                 avatar: displayAvatar,
                 image: displayAvatar,
@@ -757,6 +812,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
               role: role,
               category: cat,
               location: locStr,
+              city: p.city || undefined,
+              state_province: p.state_province || undefined,
+              country: p.country || undefined,
+              created_at: p.created_at || null,
               desc: displayBio || `${role} on Nexus Network`,
               avatar: displayAvatar,
               image: displayAvatar,
@@ -783,6 +842,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             name: lName.trim(),
             role: 'Record Label',
             category: 'labels',
+            created_at: l.created_at || null,
             desc: 'Independent Extreme Record Label',
             avatar: '',
             image: '',
@@ -808,6 +868,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             role: 'Promoter / Venue',
             category: 'venues',
             location: pr.location || undefined,
+            created_at: pr.created_at || null,
             desc: pr.bio || pr.location || 'Live Venue & Tour Booking',
             avatar: prAvatar,
             image: prAvatar,
@@ -978,10 +1039,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
     }
 
     return interleaved;
-  }, [supabaseBands, supabaseOthers, currentUserId, currentUserName, dismissedIds, shuffleSeed]);
+  }, [supabaseBands, supabaseOthers, discoverProfiles, currentUserId, currentUserName, dismissedIds, shuffleSeed]);
 
   // Filter profiles based on selected category tab
-  const filteredProfiles = useMemo(() => {
+  const categoryFilteredProfiles = useMemo(() => {
     if (selectedCategory === 'all') {
       return allRealProfiles;
     }
@@ -1018,6 +1079,22 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
 
     return allRealProfiles;
   }, [allRealProfiles, selectedCategory]);
+
+  // Apply "New to the Scene" filter/sort when active (14-day created_at window + graceful provisional/newest fallback)
+  const filteredProfiles = useMemo(() => {
+    if (!newToSceneOnly) {
+      return categoryFilteredProfiles;
+    }
+    return filterAndSortNewToScene(categoryFilteredProfiles);
+  }, [categoryFilteredProfiles, newToSceneOnly]);
+
+  const newToSceneMatchCount = useMemo(
+    () =>
+      categoryFilteredProfiles.filter(
+        (p) => isNewToSceneEntity(p) || isProvisionalOrUnclaimedEntity(p)
+      ).length,
+    [categoryFilteredProfiles]
+  );
 
   // Counts for each category
   const categoryCounts = useMemo(() => {
@@ -1255,23 +1332,105 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
     onTriggerNotification?.("⚡ Discovery Zone synced with Supabase");
   };
 
-  const handleToggleFollow = (profile: DiscoveryProfile) => {
-    const currentFollowed = isProfileFollowedGlobally(profile);
+  const isProfileCurrentlyFollowed = useCallback(
+    (profile: DiscoveryProfile): boolean => {
+      const profileKeys = getTargetFollowKeys(profile);
+      for (const k of profileKeys) {
+        if (localFollowedMap[k] !== undefined) {
+          return localFollowedMap[k];
+        }
+      }
+      return isProfileFollowedGlobally(profile);
+    },
+    [localFollowedMap]
+  );
+
+  const openDiscoveryProfile = useCallback(
+    (profile: DiscoveryProfile) => {
+      if (profile.name && profile.name.toLowerCase().includes('nexus live')) {
+        onOpenProfile?.('promoter-nexus-live-official', {
+          id: 'promoter-nexus-live-official',
+          raw_id: 'promoter-nexus-live-official',
+          name: 'Nexus Live Productions',
+          brand_name: 'Nexus Live Productions',
+          role: 'Promoter / Venue',
+          account_type: 'promoter',
+          type: 'promoter',
+          portalRole: 'promoter',
+          isPromoterProfile: true,
+          avatar: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601',
+          banner: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635',
+          banner_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635',
+          cover_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635',
+          location: 'Chicago, IL / Texas / National Tour Booking',
+        });
+        return;
+      }
+      onOpenProfile?.(profile.raw_id || profile.band_id || profile.id, profile as any);
+    },
+    [onOpenProfile]
+  );
+
+  const handleToggleFollow = (
+    profile: DiscoveryProfile,
+    options?: { fromSuggestionsStrip?: boolean }
+  ) => {
+    const currentFollowed = isProfileCurrentlyFollowed(profile);
     const nextState = !currentFollowed;
     saveFollowStateGlobally(profile, nextState);
 
     const keys = getTargetFollowKeys(profile);
-    setLocalFollowedMap(prev => {
-      const next = { ...prev };
-      keys.forEach(k => {
-        next[k] = nextState;
-      });
-      return next;
+    const nextLocalMap = { ...localFollowedMap };
+    keys.forEach((k) => {
+      nextLocalMap[k] = nextState;
     });
+    setLocalFollowedMap(nextLocalMap);
 
     if (onFollowProfile) {
       onFollowProfile(profile, nextState ? 'follow' : 'unfollow');
     }
+
+    if (nextState) {
+      const alreadyFollowedIds = new Set<string>();
+      Object.entries(nextLocalMap).forEach(([k, val]) => {
+        if (val) alreadyFollowedIds.add(k);
+      });
+      allRealProfiles.forEach((candidate) => {
+        const candKeys = getTargetFollowKeys(candidate);
+        let candFollowed = false;
+        let overrideFound = false;
+        for (const ck of candKeys) {
+          if (nextLocalMap[ck] !== undefined) {
+            candFollowed = nextLocalMap[ck];
+            overrideFound = true;
+            break;
+          }
+        }
+        if (!overrideFound) {
+          candFollowed = isProfileFollowedGlobally(candidate);
+        }
+        if (candFollowed) {
+          candKeys.forEach((ck) => alreadyFollowedIds.add(ck));
+          if (candidate.id) alreadyFollowedIds.add(candidate.id);
+        }
+      });
+
+      setPostFollowContext((prev) =>
+        reducePostFollowStripState(prev, {
+          type: 'follow',
+          target: profile,
+          candidatePool: allRealProfiles,
+          alreadyFollowedIds,
+          limit: 4,
+          fromSuggestionsStrip: options?.fromSuggestionsStrip,
+        })
+      );
+    } else {
+      setPostFollowContext((prev) =>
+        reducePostFollowStripState(prev, { type: 'unfollow', targetId: profile.id })
+      );
+    }
+
     onTriggerNotification?.(nextState ? `✨ Now following ${profile.name}!` : `💔 Unfollowed ${profile.name}`);
   };
 
@@ -1554,6 +1713,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             {/* Primary Follow Button (Facebook Blue style / Followed style) */}
             <motion.button
               type="button"
+              data-testid={`discovery-follow-btn-${profile.id}`}
               whileTap={{ scale: 0.96 }}
               onClick={(e) => {
                 e.stopPropagation();
@@ -1646,7 +1806,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
           </div>
         </div>
 
-        {/* Category Filter Pills Bar */}
+        {/* Category Filter Pills Bar + New to the Scene Chip */}
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-3 mb-2">
           {categoryTabs.map((cat, catIdx) => {
             const isSelected = selectedCategory === cat.id;
@@ -1675,6 +1835,33 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
               </button>
             );
           })}
+
+          <div className="w-[1px] h-5 bg-zinc-800/90 mx-0.5 shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            data-testid="discovery-new-to-scene-chip"
+            aria-pressed={newToSceneOnly}
+            onClick={() => setNewToSceneOnly((prev) => !prev)}
+            className={`text-[11px] font-bold px-3 py-1.5 rounded-lg transition-all duration-150 whitespace-nowrap cursor-pointer active:scale-95 flex items-center gap-1.5 border ${
+              newToSceneOnly
+                ? workspaceAccent.activeClass
+                : 'bg-zinc-900/75 text-zinc-300 hover:text-white border-zinc-800 hover:border-zinc-700'
+            }`}
+            title="Surface recently added (last 14 days) or provisional scene accounts"
+          >
+            <Sparkles className="w-3 h-3 shrink-0" />
+            <span>New to the Scene</span>
+            {newToSceneMatchCount > 0 && (
+              <span
+                className={`text-[9.5px] px-1.5 py-0.2 rounded-md font-mono ${
+                  newToSceneOnly ? workspaceAccent.badgeClass : 'bg-zinc-800 text-zinc-400'
+                }`}
+              >
+                {newToSceneMatchCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Horizontal Carousel Container for Large Cards */}
@@ -1750,6 +1937,23 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
           )}
         </div>
 
+        {/* Post-Follow Contextual Inline "Also check out" Strip */}
+        <AnimatePresence>
+          {postFollowContext && postFollowContext.suggestions.length > 0 && (
+            <PostFollowSuggestionsStrip
+              followedEntity={postFollowContext.target}
+              suggestions={postFollowContext.suggestions}
+              isEntityFollowed={(entity) => isProfileCurrentlyFollowed(entity as DiscoveryProfile)}
+              onToggleFollow={(entity) =>
+                handleToggleFollow(entity as DiscoveryProfile, { fromSuggestionsStrip: true })
+              }
+              onOpenProfile={(entity) => openDiscoveryProfile(entity as DiscoveryProfile)}
+              onDismiss={() => setPostFollowContext(null)}
+              workspaceAccentHex={workspaceAccent.hex}
+            />
+          )}
+        </AnimatePresence>
+
         {/* Facebook-style Bottom "See all >" Action */}
         <div className="mt-2 pt-2 border-t border-zinc-800/60 flex items-center justify-center">
           <button
@@ -1816,7 +2020,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                   )}
                 </div>
 
-                {/* Categories */}
+                {/* Categories + New to the Scene Chip */}
                 <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto scrollbar-none">
                   {categoryTabs.map((cat) => (
                     <button
@@ -1832,11 +2036,46 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                       {cat.label} ({cat.count})
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    aria-pressed={newToSceneOnly}
+                    onClick={() => setNewToSceneOnly((prev) => !prev)}
+                    className={`text-xs font-semibold px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1 border ${
+                      newToSceneOnly
+                        ? workspaceAccent.activeClass
+                        : 'bg-zinc-950/60 text-zinc-300 hover:text-white border-zinc-800'
+                    }`}
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>New to the Scene</span>
+                  </button>
                 </div>
               </div>
 
               {/* Modal Grid of Cards */}
               <div className="p-4 sm:p-6 overflow-y-auto flex-1 scrollbar-thin scrollbar-thumb-zinc-700">
+                <AnimatePresence>
+                  {postFollowContext && postFollowContext.suggestions.length > 0 && (
+                    <div className="mb-4">
+                      <PostFollowSuggestionsStrip
+                        followedEntity={postFollowContext.target}
+                        suggestions={postFollowContext.suggestions}
+                        isEntityFollowed={(entity) =>
+                          isProfileCurrentlyFollowed(entity as DiscoveryProfile)
+                        }
+                        onToggleFollow={(entity) =>
+                          handleToggleFollow(entity as DiscoveryProfile, {
+                            fromSuggestionsStrip: true,
+                          })
+                        }
+                        onOpenProfile={(entity) => openDiscoveryProfile(entity as DiscoveryProfile)}
+                        onDismiss={() => setPostFollowContext(null)}
+                        workspaceAccentHex={workspaceAccent.hex}
+                      />
+                    </div>
+                  )}
+                </AnimatePresence>
+
                 {(() => {
                   let list = allRealProfiles;
                   if (seeAllCategory !== 'all') {
@@ -1851,6 +2090,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                     } else if (seeAllCategory === 'fans') {
                       list = list.filter(p => p.category === 'fans' || (p.role || '').toLowerCase().includes('fan') || (p.role || '').toLowerCase().includes('member'));
                     }
+                  }
+
+                  if (newToSceneOnly) {
+                    list = filterAndSortNewToScene(list);
                   }
 
                   if (seeAllSearchQuery.trim()) {

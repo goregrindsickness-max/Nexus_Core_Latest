@@ -253,7 +253,7 @@ export async function getPlaylistTracksResilient(playlistId: string): Promise<Ra
 
   // Tier 3: Fallback to seed catalog
   const fallbackList: RadioTrackMeta[] = FRONTEND_FALLBACK_PLAYLISTS[playlistId] || [
-    { videoId: 's7oZ4xV_f_k', title: 'Metal Scene Radio', author: 'Scene Radio', thumbnailUrl: 'https://img.youtube.com/vi/s7oZ4xV_f_k/hqdefault.jpg' }
+    { videoId: 'IJ-xt1eyk40', title: 'Metal Scene Radio', author: 'Scene Radio', thumbnailUrl: 'https://i.ytimg.com/vi/IJ-xt1eyk40/hqdefault.jpg' }
   ];
 
   try {

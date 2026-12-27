@@ -13,6 +13,10 @@ import {
 } from '../../../utils/bandProfileUtils';
 import { isMiguelNameOrProfile } from './profileUtils';
 import {
+  getPublicProfileDisplayName,
+  shouldHideLegalNamePublicly,
+} from '../../../utils/profilePrivacyUtils';
+import {
   getUserManagedEntities,
   getLinkedEntityForPromoterWorkspace,
   ENTITY_CATEGORY_META,
@@ -80,7 +84,21 @@ export function getAvailablePersonas({
         !isPromoterAvatarUrl(cand, userProfile) &&
         !isCreativeAvatarUrl(cand, userProfile)
     ) || (isMiguelNameOrProfile(userProfile) ? MIGUEL_DEFAULT_AVATAR : undefined);
-  const legalName = profileFullLegalName || userProfile?.full_name || userProfile?.legal_name || userProfile?.name;
+  const hasPublicAliasOrPrivacy = Boolean(
+    userProfile?.display_name ||
+      userProfile?.displayName ||
+      shouldHideLegalNamePublicly(userProfile)
+  );
+  const legalName = hasPublicAliasOrPrivacy
+    ? getPublicProfileDisplayName(
+        {
+          ...(userProfile || {}),
+          full_name: userProfile?.full_name || profileFullLegalName,
+          console_handle: userProfile?.console_handle || profileHandle,
+        },
+        profileFullLegalName || userProfile?.name || 'Scene Member'
+      )
+    : profileFullLegalName || userProfile?.full_name || userProfile?.legal_name || userProfile?.name;
 
   const addPersona = (p: PostingPersona, isPrimary = false) => {
     if (!registeredIds.has(p.id)) {
@@ -550,7 +568,12 @@ export function resolveReactionActor(params: {
 
   // 6. PERSONAL PROFILE (INDUSTRY PRO DEFAULT)
   const isMiguel = baseUserId === '5403162d-1947-43aa-b5f6-38a1bd2a1b80' || (profile?.full_name && profile.full_name.toLowerCase().includes('miguel'));
-  const fullName = profile?.full_name || profile?.name || (isMiguel ? 'Miguel "Goregrinder" Medina' : 'Scene Member');
+  const hasPublicAliasOrPrivacy = Boolean(
+    profile?.display_name || profile?.displayName || shouldHideLegalNamePublicly(profile)
+  );
+  const fullName = hasPublicAliasOrPrivacy
+    ? getPublicProfileDisplayName(profile, isMiguel ? 'Miguel "Goregrinder" Medina' : 'Scene Member')
+    : profile?.full_name || profile?.name || (isMiguel ? 'Miguel "Goregrinder" Medina' : 'Scene Member');
   const avatarUrl = profile?.avatar_url || profile?.avatar || (isMiguel ? 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=150&auto=format&fit=crop&q=80' : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150');
 
   return {

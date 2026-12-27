@@ -72,6 +72,12 @@ import {
   resolveCityCoords,
   calculateShowDistanceMiles,
 } from '../../../utils/showDisplayUtils';
+import {
+  getCleanHeadlinerForShow,
+  getCommunityShowDisplayTitle,
+  getEffectiveFestivalName,
+  isMultiDayFestivalShow,
+} from '../../../utils/festivalDisplayHelpers';
 import { tourPackageManager } from '../../../lib/tourPackageManager';
 import { authFetch } from '../../../utils/apiConfig';
 import {
@@ -253,8 +259,37 @@ export const normalizeShowToEventDirectoryItem = (show: any, idx: number = 0, us
     );
   };
 
-  const rawHeadliner = show.headliner || extraNotes.headliner || show.band_name || extraNotes.band_name;
-  const tourName = show.tour_name || extraNotes.tour_name || show.festival_name || extraNotes.festival_name;
+  const rawDate = show.rawDate || show.date || show.show_date;
+  const resolvedEndDate = getEffectiveShowEndDate({ ...show, additional_notes: extraNotes });
+  const resolvedFestivalCandidate = getEffectiveFestivalName({
+    ...show,
+    end_date: resolvedEndDate,
+    additional_notes: extraNotes,
+  });
+  const isMultiDayFestival = isMultiDayFestivalShow({
+    ...show,
+    end_date: resolvedEndDate,
+    festival_name: resolvedFestivalCandidate || show.festival_name,
+    additional_notes: extraNotes,
+  });
+
+  const rawHeadliner =
+    getCleanHeadlinerForShow({
+      ...show,
+      end_date: resolvedEndDate,
+      festival_name: resolvedFestivalCandidate || show.festival_name,
+      additional_notes: extraNotes,
+    }) ||
+    show.headliner ||
+    extraNotes.headliner ||
+    show.band_name ||
+    extraNotes.band_name;
+  const tourName =
+    resolvedFestivalCandidate ||
+    show.tour_name ||
+    extraNotes.tour_name ||
+    show.festival_name ||
+    extraNotes.festival_name;
 
   let headliner = 'Live Act';
   if (!isGeneric(rawHeadliner)) {
@@ -282,8 +317,6 @@ export const normalizeShowToEventDirectoryItem = (show: any, idx: number = 0, us
   const isCommunityShow = !isPersonallyBooked || Boolean(show.is_community_submitted || show.is_community || show.source === 'community');
 
   // Format date display and calculate isPast accurately (respecting multi-day end_date)
-  const rawDate = show.rawDate || show.date || show.show_date;
-  const resolvedEndDate = getEffectiveShowEndDate({ ...show, additional_notes: extraNotes });
   let dateDisplay = rawDate ? formatShowDateRange(String(rawDate), resolvedEndDate) || String(rawDate) : 'Upcoming';
   const isPast = isShowPastOrEnded({ ...show, rawDate, end_date: resolvedEndDate, additional_notes: extraNotes });
 
@@ -372,7 +405,14 @@ export const normalizeShowToEventDirectoryItem = (show: any, idx: number = 0, us
   return {
     ...show,
     id: show.id || `show-table-${idx}`,
-    title: show.festival_name ? `${show.festival_name} (${venue})` : (show.name?.includes('Live') ? show.name : `${headliner} at ${venue}`),
+    title:
+      isMultiDayFestival && resolvedFestivalCandidate
+        ? resolvedFestivalCandidate
+        : show.festival_name
+        ? `${show.festival_name} (${venue})`
+        : show.name?.includes('Live')
+        ? show.name
+        : `${headliner} at ${venue}`,
     headliner,
     venue,
     venue_name: venue,
@@ -388,8 +428,8 @@ export const normalizeShowToEventDirectoryItem = (show: any, idx: number = 0, us
     isPersonallyBooked,
     isCommunityShow,
     is_community_submitted: Boolean(show.is_community_submitted || isCommunityShow),
-    tour_name: show.tour_name || show.festival_name || resolvedTourName || extraNotes.tour_name || extraNotes.tour_title,
-    festival_name: show.festival_name || resolvedTourName || show.tour_name,
+    tour_name: show.tour_name || resolvedFestivalCandidate || show.festival_name || resolvedTourName || extraNotes.tour_name || extraNotes.tour_title,
+    festival_name: resolvedFestivalCandidate || show.festival_name || resolvedTourName || show.tour_name,
     time: timeDisplay,
     price: priceDisplay,
     presale_price: show.presale_price,
@@ -682,7 +722,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         if (!client) {
           remoteError = 'Supabase client unavailable.';
           console.error('[EventsDirectoryModal] Supabase client unavailable when loading shows.');
-        } else if (!forceRefresh && isEgressCircuitBreakerActive()) {
+        } else if (
+          isEgressCircuitBreakerActive() &&
+          (!forceRefresh || getEgressCircuitBreakerSnapshot().trippedReason === 'quota')
+        ) {
           const snap = getEgressCircuitBreakerSnapshot();
           if (snap.trippedReason === 'quota') {
             remoteError = snap.bannerMessage;
@@ -1114,13 +1157,14 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       const q = (archiveSearchQuery || searchQuery).trim().toLowerCase();
       if (q) {
         const inHeadliner = (evt.headliner || '').toLowerCase().includes(q);
+        const inFestival = (evt.festival_name || evt.tour_name || '').toLowerCase().includes(q);
         const inTitle = (evt.title || '').toLowerCase().includes(q);
         const inVenue = (evt.venue || '').toLowerCase().includes(q);
         const inCity = (evt.city || '').toLowerCase().includes(q);
         const inGenre = (evt.genre || '').toLowerCase().includes(q);
         const inDesc = (evt.description || '').toLowerCase().includes(q);
         const inSupport = Array.isArray(evt.support) && evt.support.some((act: string) => act.toLowerCase().includes(q));
-        if (!inHeadliner && !inTitle && !inVenue && !inCity && !inGenre && !inDesc && !inSupport) {
+        if (!inHeadliner && !inFestival && !inTitle && !inVenue && !inCity && !inGenre && !inDesc && !inSupport) {
           return false;
         }
       }
@@ -1311,11 +1355,12 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const inHeadliner = evt.headliner.toLowerCase().includes(q);
+        const inFestival = (evt.festival_name || evt.tour_name || '').toLowerCase().includes(q);
         const inVenue = evt.venue.toLowerCase().includes(q);
         const inCity = evt.city.toLowerCase().includes(q);
         const inGenre = evt.genre.toLowerCase().includes(q);
         const inSupport = evt.support.some((act: string) => act.toLowerCase().includes(q));
-        if (!inHeadliner && !inVenue && !inCity && !inGenre && !inSupport) {
+        if (!inHeadliner && !inFestival && !inVenue && !inCity && !inGenre && !inSupport) {
           return false;
         }
       }
@@ -1663,7 +1708,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                     }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                       viewMode === 'extreme_discovery'
-                        ? 'bg-[#00ffcc] text-black shadow-md'
+                        ? 'bg-emerald-500 text-black shadow-md'
                         : 'text-zinc-400 hover:text-white'
                     }`}
                   >
@@ -1741,8 +1786,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                     }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                       viewMode === 'street_team'
-                        ? 'bg-[#00ffcc] text-black shadow-md'
-                        : 'text-[#00ffcc]/80 hover:text-[#00ffcc]'
+                        ? 'bg-emerald-500 text-black shadow-md'
+                        : 'text-emerald-400/80 hover:text-emerald-300'
                     }`}
                   >
                     <MapPin className="w-3.5 h-3.5" />
@@ -1791,7 +1836,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         onClose();
                         onOpenShowCreator();
                       }}
-                      className="hidden sm:flex text-xs font-mono uppercase font-bold text-black bg-[#00ffcc] hover:bg-[#00ffcc]/90 px-3 py-1.5 rounded-xl items-center gap-1.5 transition-all shadow cursor-pointer active:scale-95"
+                      className="hidden sm:flex text-xs font-mono uppercase font-bold text-white bg-purple-700 hover:bg-purple-600 px-3 py-1.5 rounded-xl items-center gap-1.5 transition-colors shadow cursor-pointer active:scale-95"
                     >
                       + Post Show
                     </button>
@@ -2233,8 +2278,12 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     </span>
                                   )}
 
-                                  {/* Tour Stop Indicator */}
-                                  {evt.isTourStop || evt.tour_name ? (
+                                  {/* Multi-Day Festival vs Tour Stop Indicator */}
+                                  {isMultiDayFestivalShow(evt) && !(evt.totalTourDates && evt.totalTourDates > 1) ? (
+                                    <span className="bg-amber-950/80 border border-amber-500/60 text-amber-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1" title="Multi-day festival">
+                                      <Sparkles className="w-3 h-3 text-amber-400" /> Festival
+                                    </span>
+                                  ) : evt.isTourStop || evt.tour_name ? (
                                     <span className="bg-purple-950/80 border border-purple-500/60 text-purple-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1" title={evt.totalTourDates && evt.totalTourDates > 1 ? `Part of ${evt.totalTourDates}-city tour: "${evt.tourName || evt.tour_name}". Showing nearest date.` : 'Tour stop'}>
                                       <Radio className="w-3 h-3 text-purple-400" /> Tour Stop
                                     </span>
@@ -2268,22 +2317,33 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                               </div>
 
                               {/* Headliner & Title */}
-                              <div className="relative z-10 space-y-1 mb-2">
-                                <h3 className="text-sm sm:text-base font-black text-white group-hover:text-cyan-300 transition-colors font-mono tracking-tight leading-snug flex items-center flex-wrap gap-1.5">
-                                  <span>{evt.headliner}</span>
-                                  {evt.tour_name && !evt.headliner.toLowerCase().includes(evt.tour_name.toLowerCase()) && evt.tour_name.toLowerCase() !== 'tour show' && (
-                                    <span className="text-[10px] font-semibold text-cyan-400 font-mono px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40">
-                                      Tour: {evt.tour_name}
-                                    </span>
-                                  )}
-                                </h3>
-                                <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
-                                  <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                                  <span className="text-zinc-300 font-bold">{evt.venue}</span>
-                                  <span className="text-zinc-600">•</span>
-                                  <span className="text-zinc-400">{evt.city}</span>
-                                </div>
-                              </div>
+                              {(() => {
+                                const isMultiDayFestCard = isMultiDayFestivalShow(evt);
+                                const cardDisplayTitle = getCommunityShowDisplayTitle(evt, evt.headliner);
+                                const cleanHeadliner = getCleanHeadlinerForShow(evt) || evt.headliner;
+                                return (
+                                  <div className="relative z-10 space-y-1 mb-2">
+                                    <h3 className="text-sm sm:text-base font-black text-white group-hover:text-cyan-300 transition-colors font-mono tracking-tight leading-snug flex items-center flex-wrap gap-1.5">
+                                      <span>{cardDisplayTitle}</span>
+                                      {isMultiDayFestCard && cleanHeadliner && cleanHeadliner.toLowerCase() !== cardDisplayTitle.toLowerCase() ? (
+                                        <span className="text-[10px] font-semibold text-amber-300 font-mono px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/40">
+                                          Headlining: {cleanHeadliner}
+                                        </span>
+                                      ) : !isMultiDayFestCard && evt.tour_name && !evt.headliner.toLowerCase().includes(evt.tour_name.toLowerCase()) && evt.tour_name.toLowerCase() !== 'tour show' ? (
+                                        <span className="text-[10px] font-semibold text-cyan-400 font-mono px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40">
+                                          Tour: {evt.tour_name}
+                                        </span>
+                                      ) : null}
+                                    </h3>
+                                    <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
+                                      <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                                      <span className="text-zinc-300 font-bold">{evt.venue}</span>
+                                      <span className="text-zinc-600">•</span>
+                                      <span className="text-zinc-400">{evt.city}</span>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
 
                               {/* Support Bands Lineup Chips */}
                               {evt.support && evt.support.length > 0 && (
@@ -2350,7 +2410,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      toggleShowRsvp(evt.id, evt.headliner);
+                                      toggleShowRsvp(evt.id, getCommunityShowDisplayTitle(evt, evt.headliner));
                                     }}
                                     className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer ${
                                       rsvpedShowIds.has(evt.id)
@@ -2465,12 +2525,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                             <span>{activeEvent.genre}</span>
                           </div>
                           <h3 className="text-base font-black text-white font-mono leading-tight">
-                            {activeEvent.title}
+                            {isMultiDayFestivalShow(activeEvent)
+                              ? getCommunityShowDisplayTitle(activeEvent, activeEvent.title || activeEvent.headliner)
+                              : activeEvent.title}
                           </h3>
                         </div>
 
                         {/* Tour Date Banner if part of a multi-city tour */}
-                        {(activeEvent.isTourStop || activeEvent.tour_name || activeEvent.tourName) && (
+                        {(activeEvent.isTourStop || activeEvent.tour_name || activeEvent.tourName) &&
+                          !(isMultiDayFestivalShow(activeEvent) && !(activeEvent.totalTourDates && activeEvent.totalTourDates > 1)) && (
                           <div className="bg-gradient-to-r from-purple-950/70 to-indigo-950/60 border border-purple-500/40 p-3 rounded-xl flex items-center justify-between gap-2 shadow-[0_0_15px_rgba(168,85,247,0.15)]">
                             <div className="space-y-0.5 min-w-0">
                               <div className="flex items-center gap-1.5 text-purple-300 font-mono font-bold text-[10px] uppercase">
@@ -2751,22 +2814,33 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                   </div>
 
                                   {/* Headliner & Show Title */}
-                                  <div className="relative z-10 space-y-1 mb-2.5">
-                                    <h3 className="text-sm sm:text-base font-black text-white group-hover:text-amber-300 transition-colors font-mono tracking-tight leading-snug">
-                                      {evt.headliner}
-                                    </h3>
-                                    {evt.show_name && evt.show_name !== evt.headliner && (
-                                      <p className="text-xs font-mono text-amber-400/80 font-bold truncate">
-                                        {evt.show_name}
-                                      </p>
-                                    )}
-                                    <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
-                                      <Building className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                                      <span className="text-zinc-300 font-bold">{evt.venue}</span>
-                                      <span className="text-zinc-600">•</span>
-                                      <span className="text-zinc-400">{evt.city}</span>
-                                    </div>
-                                  </div>
+                                  {(() => {
+                                    const archiveTitle = getCommunityShowDisplayTitle(evt, evt.headliner);
+                                    const archiveIsFest = isMultiDayFestivalShow(evt);
+                                    const archiveHeadliner = getCleanHeadlinerForShow(evt) || evt.headliner;
+                                    return (
+                                      <div className="relative z-10 space-y-1 mb-2.5">
+                                        <h3 className="text-sm sm:text-base font-black text-white group-hover:text-amber-300 transition-colors font-mono tracking-tight leading-snug">
+                                          {archiveTitle}
+                                        </h3>
+                                        {archiveIsFest && archiveHeadliner && archiveHeadliner.toLowerCase() !== archiveTitle.toLowerCase() ? (
+                                          <p className="text-xs font-mono text-amber-400/80 font-bold truncate">
+                                            Headlining: {archiveHeadliner}
+                                          </p>
+                                        ) : evt.show_name && evt.show_name !== archiveTitle && evt.show_name !== evt.headliner ? (
+                                          <p className="text-xs font-mono text-amber-400/80 font-bold truncate">
+                                            {evt.show_name}
+                                          </p>
+                                        ) : null}
+                                        <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
+                                          <Building className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                          <span className="text-zinc-300 font-bold">{evt.venue}</span>
+                                          <span className="text-zinc-600">•</span>
+                                          <span className="text-zinc-400">{evt.city}</span>
+                                        </div>
+                                      </div>
+                                    );
+                                  })()}
 
                                   {/* Description / Archive notes */}
                                   {evt.description && (

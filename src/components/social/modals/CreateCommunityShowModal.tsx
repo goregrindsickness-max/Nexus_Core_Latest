@@ -25,7 +25,13 @@ import {
   Eye,
   Building2,
   Wand2,
+  FileJson,
 } from 'lucide-react';
+import { ShowJsonImportPanel } from './ShowJsonImportPanel';
+import {
+  deriveTourBatchFromImportedShows,
+  type NormalizedShowImport,
+} from './showJsonImportUtils';
 import { compressImageInSocialFeed, getShowTicketTiers } from '../../../utils/socialFeedUtils';
 import {
   findMatchingExistingShowForBatchStop,
@@ -34,6 +40,10 @@ import {
   parseShowExtraNotes,
   shiftIsoDateYear,
 } from '../../../utils/showDisplayUtils';
+import {
+  getCleanHeadlinerForShow,
+  getEffectiveFestivalName,
+} from '../../../utils/festivalDisplayHelpers';
 import { showsStore, venuesStore } from '../../../utils/indexedDB';
 import {
   getSupabase,
@@ -64,14 +74,27 @@ export interface CreateCommunityShowModalProps {
 
 export interface TourStopItem {
   id: string;
+  title?: string;
   show_date: string;
   end_date?: string;
   city: string;
   state: string;
+  country?: string;
   venue_name: string;
+  street_address?: string;
+  capacity?: string;
   doors_time?: string;
   set_time?: string;
+  door_price?: string;
+  presale_price?: string;
+  age_policy?: string;
   ticket_url?: string;
+  ticket_tiers?: TicketTier[];
+  flyer_url?: string;
+  source_url?: string;
+  notes?: string;
+  subgenres?: string[];
+  support_lineup?: string[];
 }
 
 interface BandSuggestionItem {
@@ -439,8 +462,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
   const [supportBands, setSupportBands] = useState<string[]>([]);
   const [newSupportBandInput, setNewSupportBandInput] = useState('');
+  const [subgenresInput, setSubgenresInput] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [showNotes, setShowNotes] = useState('');
   const [isDraggingSingleFlyer, setIsDraggingSingleFlyer] = useState(false);
   const [showAdvancedSingle, setShowAdvancedSingle] = useState(false);
+
+  // Shared Offline JSON Auto-Fill Importer Panel Toggle
+  const [isJsonImportOpen, setIsJsonImportOpen] = useState(false);
 
   // ----------------------------------------------------
   // TAB B: Tour Dates (Batch Multi-Date) State
@@ -450,6 +479,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
   const [newTourSupportInput, setNewTourSupportInput] = useState('');
   const [tourPackageName, setTourPackageName] = useState('');
   const [tourFlyerUrl, setTourFlyerUrl] = useState('');
+  const [tourSubgenresInput, setTourSubgenresInput] = useState('');
+  const [tourSourceUrl, setTourSourceUrl] = useState('');
+  const [tourNotes, setTourNotes] = useState('');
   const [tourStops, setTourStops] = useState<TourStopItem[]>([]);
   const [isDraggingTourFlyer, setIsDraggingTourFlyer] = useState(false);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
@@ -642,14 +674,28 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         );
       };
 
-      let headlinerVal = editingShow.headliner || editingShow.band_name || editingShow.artist_name || '';
+      const extraEditEarly = parseShowExtraNotes(editingShow);
+      let festivalVal =
+        getEffectiveFestivalName({ ...editingShow, additional_notes: extraEditEarly }) ||
+        editingShow.festival_name ||
+        editingShow.tour_name ||
+        '';
+      let headlinerVal =
+        getCleanHeadlinerForShow({
+          ...editingShow,
+          festival_name: festivalVal || editingShow.festival_name,
+          additional_notes: extraEditEarly,
+        }) ||
+        editingShow.headliner ||
+        editingShow.band_name ||
+        editingShow.artist_name ||
+        '';
       let venueVal =
         editingShow.venue_name ||
         (editingShow.venue && !editingShow.venue.toLowerCase().includes('live show') ? editingShow.venue : '') ||
         '';
       let cityVal = editingShow.city || '';
       let stateVal = editingShow.state_province || editingShow.state || '';
-      let festivalVal = editingShow.festival_name || editingShow.tour_name || '';
 
       const compositeStr = editingShow.name || editingShow.show_name || editingShow.title || '';
 
@@ -762,13 +808,39 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       const loadedSafety = editingShow.safety_code || editingShow.safetyCode || '';
       setSafetyCode(loadedSafety);
 
+      const loadedSubgenres = Array.isArray(extraEdit.subgenres)
+        ? extraEdit.subgenres.join(', ')
+        : Array.isArray(editingShow.subgenres)
+        ? editingShow.subgenres.join(', ')
+        : typeof editingShow.genre === 'string'
+        ? editingShow.genre
+        : '';
+      const loadedSourceUrl =
+        (typeof extraEdit.source_url === 'string' ? extraEdit.source_url : '') ||
+        (typeof editingShow.source_url === 'string' ? editingShow.source_url : '');
+      const loadedNotes =
+        (typeof extraEdit.notes === 'string' ? extraEdit.notes : '') ||
+        (typeof editingShow.notes === 'string' ? editingShow.notes : '');
+      setSubgenresInput(loadedSubgenres);
+      setSourceUrl(loadedSourceUrl);
+      setShowNotes(loadedNotes);
+      setIsJsonImportOpen(false);
+
       // Automatically expand advanced accordion if editing show has advanced properties populated
       setShowAdvancedSingle(
         Boolean(loadedTiers.length > 0 || rawVAddr || rawCap || loadedSafety)
       );
       setOpenSingleSections({
         core: true,
-        lineup: Boolean(editingShow.flyer_url || editingShow.festival_name || editingShow.support_bands || (Array.isArray(editingShow.support_lineup) && editingShow.support_lineup.length > 0)),
+        lineup: Boolean(
+          editingShow.flyer_url ||
+            editingShow.festival_name ||
+            editingShow.support_bands ||
+            loadedSubgenres ||
+            loadedSourceUrl ||
+            loadedNotes ||
+            (Array.isArray(editingShow.support_lineup) && editingShow.support_lineup.length > 0)
+        ),
         tickets: Boolean(dosP || advP || editingShow.external_ticket_url || loadedTiers.length > 0 || loadedSafety),
       });
 
@@ -812,7 +884,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setSafetyCode('');
       setSupportBands([]);
       setNewSupportBandInput('');
+      setSubgenresInput('');
+      setSourceUrl('');
+      setShowNotes('');
       setShowAdvancedSingle(false);
+      setIsJsonImportOpen(false);
       setOpenSingleSections({ core: true, lineup: false, tickets: false });
 
       // Reset tour batch form
@@ -821,6 +897,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setNewTourSupportInput('');
       setTourPackageName('');
       setTourFlyerUrl('');
+      setTourSubgenresInput('');
+      setTourSourceUrl('');
+      setTourNotes('');
       setTourStops([]);
       setStopDate('');
       setStopEndDate('');
@@ -1103,6 +1182,141 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     triggerNotification?.('Updated past tour stop dates to next year.');
   };
 
+  // Offline Paste JSON / Auto-Fill Handlers (zero network/Supabase calls)
+  const handleApplyJsonToSingle = (imported: NormalizedShowImport) => {
+    setActiveTab('single');
+    setName(imported.title);
+    setSubgenresInput(imported.subgenres.join(', '));
+    setFestivalName(imported.packageName);
+    setIsMultiDayFest(imported.isMultiDayFest);
+    setDate(imported.date);
+    setEndDate(imported.endDate);
+    setDoorsTime(imported.doorsTime || '19:00');
+    setSetTime(imported.showTime || '20:00');
+    setSupportBands(imported.supportLineup);
+    setVenueName(imported.venueName);
+    setVenueAddress(imported.streetAddress);
+    setCity(imported.city);
+    setStateProvince(imported.state);
+    setCountry(imported.country || defaultLocation.country || 'United States');
+    setCapacity(imported.capacity);
+    setDayOfShowPrice(imported.doorPrice);
+    setPresalePrice(imported.presalePrice);
+    setAgeRestriction(imported.agePolicy || 'All Ages');
+    setExternalTicketUrl(imported.ticketUrl);
+    setTicketTiers(imported.customTicketTiers);
+    setFlyerUrl(imported.flyerUrl);
+    setSourceUrl(imported.sourceUrl);
+    setShowNotes(imported.notes);
+
+    const hasLineupData = Boolean(
+      imported.packageName ||
+        imported.supportLineup.length > 0 ||
+        imported.flyerUrl ||
+        imported.subgenres.length > 0 ||
+        imported.sourceUrl ||
+        imported.notes
+    );
+    const hasAdvancedData = Boolean(
+      imported.streetAddress ||
+        imported.capacity ||
+        imported.customTicketTiers.length > 0 ||
+        (imported.country && imported.country.toLowerCase() !== 'united states')
+    );
+    const hasTicketsData = Boolean(
+      imported.doorPrice ||
+        imported.presalePrice ||
+        imported.agePolicy ||
+        imported.ticketUrl ||
+        hasAdvancedData
+    );
+
+    setShowAdvancedSingle(hasAdvancedData);
+    setOpenSingleSections({
+      core: true,
+      lineup: hasLineupData,
+      tickets: hasTicketsData,
+    });
+    setIsJsonImportOpen(false);
+
+    const summaryLocation = [imported.city, imported.state].filter(Boolean).join(', ');
+    triggerNotification?.(
+      `Auto-filled Single Show${imported.title ? `: ${imported.title}` : ''}${
+        imported.date ? ` (${imported.date}${summaryLocation ? ` · ${summaryLocation}` : ''})` : ''
+      }.`
+    );
+  };
+
+  const handleApplyJsonToTourBatch = (
+    importedShows: NormalizedShowImport[],
+    mode: 'append' | 'replace'
+  ) => {
+    const derived = deriveTourBatchFromImportedShows(importedShows);
+    if (derived.stops.length === 0) {
+      triggerNotification?.('No valid tour stops found in the pasted JSON.');
+      return;
+    }
+
+    if (!editingShow) {
+      setActiveTab('tour');
+    }
+
+    if (derived.headliner && (mode === 'replace' || !tourHeadliner.trim())) {
+      setTourHeadliner(derived.headliner);
+    }
+    if (derived.packageName && (mode === 'replace' || !tourPackageName.trim())) {
+      setTourPackageName(derived.packageName);
+    }
+    if (derived.flyerUrl && (mode === 'replace' || !tourFlyerUrl.trim())) {
+      setTourFlyerUrl(derived.flyerUrl);
+    }
+    if (derived.supportBands.length > 0) {
+      setTourSupportBands((prev) => {
+        if (mode === 'replace' || prev.length === 0) return derived.supportBands;
+        const seen = new Set(prev.map((b) => b.toLowerCase()));
+        const merged = [...prev];
+        for (const band of derived.supportBands) {
+          if (!seen.has(band.toLowerCase())) {
+            seen.add(band.toLowerCase());
+            merged.push(band);
+          }
+        }
+        return merged;
+      });
+    }
+    if (derived.subgenres.length > 0 && (mode === 'replace' || !tourSubgenresInput.trim())) {
+      setTourSubgenresInput(derived.subgenres.join(', '));
+    }
+    if (derived.sourceUrl && (mode === 'replace' || !tourSourceUrl.trim())) {
+      setTourSourceUrl(derived.sourceUrl);
+    }
+    if (derived.notes && (mode === 'replace' || !tourNotes.trim())) {
+      setTourNotes(derived.notes);
+    }
+
+    setTourStops((prev) => {
+      const nextStops = mode === 'replace' ? [...derived.stops] : [...prev, ...derived.stops];
+      return nextStops.sort((a, b) => {
+        if (!a.show_date && !b.show_date) return 0;
+        if (!a.show_date) return 1;
+        if (!b.show_date) return -1;
+        return a.show_date.localeCompare(b.show_date);
+      });
+    });
+
+    const lastDatedStop = [...derived.stops].reverse().find((s) => Boolean(s.show_date));
+    if (lastDatedStop?.show_date) {
+      setStopDate(addDaysToIsoDate(lastDatedStop.show_date, 1));
+    }
+
+    setIsJsonImportOpen(false);
+    triggerNotification?.(
+      `Imported ${derived.stops.length} tour ${derived.stops.length === 1 ? 'stop' : 'stops'} from JSON${
+        derived.headliner ? ` (${derived.headliner})` : ''
+      }.`
+    );
+  };
+
   // Computed Preview Price String for Live Event Card Preview
   const previewPriceLabel = useMemo(() => {
     const cleanDos = dayOfShowPrice.trim();
@@ -1159,8 +1373,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     const explicitVenueAddress = venueAddress.trim();
     const explicitCapacity = capacity.trim() ? parseInt(capacity.trim(), 10) : undefined;
     const trimmedFestival = festivalName.trim();
+    const effectiveEndDate = isMultiDayFest && endDate && endDate > date ? endDate : undefined;
+    const isMultiDayFestivalSubmission = Boolean((isMultiDayFest || effectiveEndDate) && trimmedFestival);
 
-    const finalShowName = trimmedFestival ? `${headlinerVal} (${trimmedFestival})` : headlinerVal;
+    const finalShowName = isMultiDayFestivalSubmission
+      ? trimmedFestival
+      : trimmedFestival
+      ? `${headlinerVal} (${trimmedFestival})`
+      : headlinerVal;
 
     const formattedSupportLineup = supportBands.map((bandName) => ({
       band_name: bandName,
@@ -1207,7 +1427,12 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       computedPrice = 'External Tickets';
     }
 
-    const effectiveEndDate = isMultiDayFest && endDate && endDate > date ? endDate : undefined;
+    const parsedSubgenres = subgenresInput
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const cleanSourceUrl = sourceUrl.trim();
+    const cleanNotes = showNotes.trim();
 
     const showId = editingShow?.id ? ensureUUID(editingShow.id) : generateUUID();
     const showPayload = {
@@ -1217,6 +1442,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       headliner: headlinerVal,
       festival_name: trimmedFestival || undefined,
       tour_name: trimmedFestival || undefined,
+      genre: parsedSubgenres.length > 0 ? parsedSubgenres.join(', ') : editingShow?.genre || undefined,
+      subgenres: parsedSubgenres.length > 0 ? parsedSubgenres : undefined,
       date,
       show_date: date,
       end_date: effectiveEndDate,
@@ -1246,15 +1473,22 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       external_ticket_url: externalTicketUrl.trim() || undefined,
       ticket_url: externalTicketUrl.trim() || undefined,
       flyer_url: flyerUrl || undefined,
+      source_url: cleanSourceUrl || undefined,
+      notes: cleanNotes || undefined,
       support_lineup: formattedSupportLineup,
       support_bands: supportBands.join(', '),
       is_time_24h: isTime24Hour,
       is_community_submitted: true,
       additional_notes: JSON.stringify({
+        festival_name: trimmedFestival || undefined,
         tour_name: trimmedFestival || undefined,
         tour_title: trimmedFestival || undefined,
+        format: isMultiDayFest ? 'multi_day' : 'single_night',
         end_date: effectiveEndDate,
         flyer_url: flyerUrl && !flyerUrl.startsWith('data:image/') ? flyerUrl : undefined,
+        ...(parsedSubgenres.length > 0 ? { subgenres: parsedSubgenres } : {}),
+        ...(cleanSourceUrl ? { source_url: cleanSourceUrl } : {}),
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
         ...(validTiers.length > 0 ? { ticket_tiers: validTiers } : {}),
       }),
       created_at: editingShow?.created_at || new Date().toISOString(),
@@ -1338,9 +1572,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       };
 
       for (const stop of tourStops) {
+        const stopHeadliner = stop.title?.trim() || headlinerVal;
         const existingShow = findMatchingExistingShowForBatchStop(
           existingShowsList,
-          headlinerVal,
+          stopHeadliner,
           stop.show_date,
           stop.city
         );
@@ -1348,7 +1583,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         const showId = ensureUUID(existingShow?.id || generateUUID());
         const venueVal =
           stop.venue_name || existingShow?.venue_name || existingShow?.venue || 'Live Venue';
-        const finalName = `${headlinerVal} at ${venueVal}`;
+        const finalName = `${stopHeadliner} at ${venueVal}`;
 
         let resolvedStopVenueId: string | undefined = existingShow?.venue_id || undefined;
         let resolvedStopVenueSource: string | undefined = existingShow?.venue_source || undefined;
@@ -1364,6 +1599,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         } catch (_) {}
 
         let resolvedStopFlyer: string | undefined =
+          (typeof stop.flyer_url === 'string' ? stop.flyer_url.trim() : '') ||
           sharedTourFlyerUrl ||
           (typeof existingShow?.flyer_url === 'string' ? existingShow.flyer_url.trim() : '') ||
           (typeof existingShow?.flyerUrl === 'string' ? existingShow.flyerUrl.trim() : '') ||
@@ -1383,6 +1619,35 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           }
         }
         const resolvedStopEndDate = stop.end_date || existingShow?.end_date || undefined;
+        const stopSupportList =
+          stop.support_lineup && stop.support_lineup.length > 0
+            ? stop.support_lineup
+            : tourSupportBands;
+        const stopSupportJoined = stopSupportList.join(', ');
+        const stopLineupObjects = stopSupportList.map((b) => ({
+          band_name: b,
+          set_duration: '35 mins',
+        }));
+        const parsedTourSubgenres = tourSubgenresInput
+          .split(/[,;\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const stopSubgenres =
+          stop.subgenres && stop.subgenres.length > 0 ? stop.subgenres : parsedTourSubgenres;
+        const stopSourceUrl = stop.source_url?.trim() || tourSourceUrl.trim() || undefined;
+        const stopNotes = stop.notes?.trim() || tourNotes.trim() || undefined;
+        const stopCapacity = stop.capacity ? parseInt(stop.capacity, 10) || undefined : undefined;
+        const stopDos = stop.door_price?.trim() || existingShow?.day_of_show_price || undefined;
+        const stopPresale = stop.presale_price?.trim() || existingShow?.presale_price || undefined;
+        const stopComputedPrice =
+          stopDos && stopPresale
+            ? `$${stopPresale.replace(/^\$/, '')} adv / $${stopDos.replace(/^\$/, '')} dos`
+            : stopDos || (stopPresale ? `$${stopPresale.replace(/^\$/, '')} adv` : existingShow?.price || 'Cover at Door');
+        const stopTiers =
+          stop.ticket_tiers && stop.ticket_tiers.length > 0
+            ? stop.ticket_tiers
+            : existingShow?.ticket_tiers;
+
         const {
           isPast: _staleIsPast,
           isArchived: _staleIsArchived,
@@ -1396,9 +1661,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           creator_id: existingShow?.creator_id,
           name: finalName,
           show_name: finalName,
-          headliner: headlinerVal,
+          headliner: stopHeadliner,
           festival_name: activeTourName,
           tour_name: activeTourName,
+          genre: stopSubgenres.length > 0 ? stopSubgenres.join(', ') : existingShow?.genre || undefined,
+          subgenres: stopSubgenres.length > 0 ? stopSubgenres : undefined,
           date: stop.show_date,
           show_date: stop.show_date,
           status: 'Active',
@@ -1406,30 +1673,42 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
             ? { end_date: resolvedStopEndDate, endDate: resolvedStopEndDate }
             : {}),
           doors_time: stop.doors_time || existingShow?.doors_time || '19:00',
-          set_time: '20:00',
+          set_time: stop.set_time || existingShow?.set_time || '20:00',
           venue_name: venueVal,
+          venue_address: stop.street_address || existingShow?.venue_address || undefined,
           venue: venueVal,
           venue_id: resolvedStopVenueId,
           venue_source: resolvedStopVenueSource,
+          capacity: stopCapacity || existingShow?.capacity || undefined,
+          venue_capacity: stopCapacity || existingShow?.venue_capacity || undefined,
           city: (stop.city && String(stop.city).trim()) || existingShow?.city || 'Austin, TX',
           state_province: stop.state || existingShow?.state_province || undefined,
           state: stop.state || existingShow?.state || undefined,
-          country: 'United States',
-          price: existingShow?.price || 'Cover at Door',
-          day_of_show_price: existingShow?.day_of_show_price || 'Cover at Door',
-          age_restriction: existingShow?.age_restriction || 'All Ages',
+          country: stop.country || existingShow?.country || 'United States',
+          price: stopComputedPrice,
+          day_of_show_price: stopDos || 'Cover at Door',
+          presale_price: stopPresale,
+          age_restriction: stop.age_policy || existingShow?.age_restriction || 'All Ages',
+          age: stop.age_policy || existingShow?.age || 'All Ages',
+          ticket_tiers: stopTiers,
           ticket_url: stop.ticket_url || existingShow?.ticket_url || undefined,
           external_ticket_url:
             stop.ticket_url || existingShow?.external_ticket_url || undefined,
           flyer_url: resolvedStopFlyer,
           flyerUrl: resolvedStopFlyer,
-          support_bands: sharedSupport || existingShow?.support_bands,
-          support_lineup: sharedLineup.length > 0 ? sharedLineup : existingShow?.support_lineup,
+          source_url: stopSourceUrl,
+          notes: stopNotes,
+          support_bands: stopSupportJoined || sharedSupport || existingShow?.support_bands,
+          support_lineup: stopLineupObjects.length > 0 ? stopLineupObjects : existingShow?.support_lineup,
           is_community_submitted: true,
           additional_notes: JSON.stringify({
             tour_name: activeTourName,
             tour_title: activeTourName,
             ...(resolvedStopEndDate ? { end_date: resolvedStopEndDate } : {}),
+            ...(stopSubgenres.length > 0 ? { subgenres: stopSubgenres } : {}),
+            ...(stopSourceUrl ? { source_url: stopSourceUrl } : {}),
+            ...(stopNotes ? { notes: stopNotes } : {}),
+            ...(stopTiers && stopTiers.length > 0 ? { ticket_tiers: stopTiers } : {}),
             stop_id: showId,
             flyer_url:
               resolvedStopFlyer && !resolvedStopFlyer.startsWith('data:image/')
@@ -1600,12 +1879,47 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               )}
             </div>
 
-            {bandCatalog.length > 0 && (
-              <span className="hidden md:inline-block text-[10px] font-mono text-zinc-500 pb-2 tabular-nums">
-                {bandCatalog.length} bands • {venueCatalog.length} venues indexed
-              </span>
-            )}
+            <div className="flex items-center gap-3 pb-1.5 shrink-0">
+              {bandCatalog.length > 0 && (
+                <span className="hidden md:inline-block text-[10px] font-mono text-zinc-500 tabular-nums">
+                  {bandCatalog.length} bands · {venueCatalog.length} venues
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsJsonImportOpen((prev) => !prev)}
+                aria-expanded={isJsonImportOpen}
+                className={`px-2.5 py-1.5 rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap shrink-0 ${
+                  isJsonImportOpen
+                    ? theme.pillActive + ' border-transparent'
+                    : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700/90'
+                }`}
+              >
+                <FileJson className={`w-3.5 h-3.5 ${isJsonImportOpen ? '' : theme.accentText}`} />
+                <span>Paste JSON</span>
+              </button>
+            </div>
           </div>
+
+          {/* Shared Offline Paste JSON / Auto-Fill Panel (works for both Single Show & Tour Batch) */}
+          {isJsonImportOpen && (
+            <ShowJsonImportPanel
+              activeTab={activeTab}
+              canSwitchToTour={!editingShow}
+              existingTourStopsCount={tourStops.length}
+              theme={{
+                accentText: theme.accentText,
+                accentSoftText: theme.accentSoftText,
+                focusBorder: theme.focusBorder,
+                pillActive: theme.pillActive,
+                primaryBtn: theme.primaryBtn,
+              }}
+              onApplySingle={handleApplyJsonToSingle}
+              onApplyTourBatch={handleApplyJsonToTourBatch}
+              onClose={() => setIsJsonImportOpen(false)}
+              triggerNotification={triggerNotification}
+            />
+          )}
 
           {/* ======================================================== */}
           {/* TAB A: SINGLE SHOW FORM                                   */}
@@ -1662,24 +1976,67 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           <span className={`text-[10px] font-mono font-bold ${theme.accentSoftText}`}>
                             {previewPriceLabel}
                           </span>
-                          {festivalName.trim() && (
+                          {festivalName.trim() && isMultiDayFest ? (
+                            <>
+                              <span className="text-zinc-700">•</span>
+                              <span className="text-[10px] font-mono font-bold text-amber-300">
+                                {endDate && date && endDate > date
+                                  ? `${getMultiDaySpanDays(date, endDate)}d Festival`
+                                  : 'Multi-Day Festival'}
+                              </span>
+                            </>
+                          ) : festivalName.trim() ? (
                             <>
                               <span className="text-zinc-700">•</span>
                               <span className="text-[10px] font-mono text-zinc-300 truncate max-w-[140px]">
                                 {festivalName.trim()}
                               </span>
                             </>
-                          )}
+                          ) : null}
                         </div>
 
-                        <h4 className="text-sm font-black text-white font-mono truncate mt-0.5">
-                          {name.trim() || 'Headliner / Event Title'}
-                          {supportBands.length > 0 && (
-                            <span className="font-normal text-zinc-400 text-xs ml-1.5">
-                              w/ {supportBands.slice(0, 2).join(', ')}{supportBands.length > 2 ? ` +${supportBands.length - 2}` : ''}
-                            </span>
-                          )}
-                        </h4>
+                        {(() => {
+                          const trimmedFest = festivalName.trim();
+                          const trimmedHeadliner = name.trim();
+                          const prioritizeFest = Boolean(isMultiDayFest && trimmedFest);
+                          if (prioritizeFest) {
+                            const festLower = trimmedFest.toLowerCase();
+                            const lineupPreview: string[] = [];
+                            const seen = new Set<string>();
+                            const addAct = (act: string) => {
+                              const cleaned = act.trim();
+                              if (!cleaned) return;
+                              const key = cleaned.toLowerCase();
+                              if (key === festLower || seen.has(key)) return;
+                              seen.add(key);
+                              lineupPreview.push(cleaned);
+                            };
+                            if (trimmedHeadliner) addAct(trimmedHeadliner);
+                            supportBands.forEach(addAct);
+                            return (
+                              <h4 className="text-sm font-black text-white font-mono truncate mt-0.5">
+                                {trimmedFest}
+                                {lineupPreview.length > 0 && (
+                                  <span className="font-normal text-zinc-400 text-xs ml-1.5">
+                                    ft. {lineupPreview.slice(0, 2).join(', ')}
+                                    {lineupPreview.length > 2 ? ` +${lineupPreview.length - 2}` : ''}
+                                  </span>
+                                )}
+                              </h4>
+                            );
+                          }
+                          return (
+                            <h4 className="text-sm font-black text-white font-mono truncate mt-0.5">
+                              {trimmedHeadliner || 'Headliner / Event Title'}
+                              {supportBands.length > 0 && (
+                                <span className="font-normal text-zinc-400 text-xs ml-1.5">
+                                  w/ {supportBands.slice(0, 2).join(', ')}
+                                  {supportBands.length > 2 ? ` +${supportBands.length - 2}` : ''}
+                                </span>
+                              )}
+                            </h4>
+                          );
+                        })()}
 
                         <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 truncate mt-0.5">
                           <MapPin className={`w-3 h-3 shrink-0 ${theme.accentText}`} />
@@ -2431,6 +2788,47 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           )}
                         </div>
                       </div>
+                      {/* Subgenres, Source URL & Notes (Optional / Auto-Filled via JSON) */}
+                      <div className="pt-2 border-t border-zinc-800/70 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                              Subgenres (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={subgenresInput}
+                              onChange={(e) => setSubgenresInput(e.target.value)}
+                              placeholder="e.g. death metal, slam, goregrind"
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                              Source Announcement URL (Optional)
+                            </label>
+                            <input
+                              type="url"
+                              value={sourceUrl}
+                              onChange={(e) => setSourceUrl(e.target.value)}
+                              placeholder="https://..."
+                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
+                            Announcement / Update Notes (Optional)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={showNotes}
+                            onChange={(e) => setShowNotes(e.target.value)}
+                            placeholder="1-2 sentence announcement or update summary"
+                            className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder} resize-y`}
+                          />
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2740,18 +3138,32 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     <Music className="w-3.5 h-3.5" />
                     <span>Tour Package & Shared Lineup</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsQuickPasteOpen((prev) => !prev)}
-                    className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border ${
-                      isQuickPasteOpen
-                        ? 'bg-emerald-400 text-black border-emerald-300'
-                        : 'bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-300 border-emerald-500/40'
-                    }`}
-                  >
-                    <ClipboardPaste className="w-3.5 h-3.5" />
-                    <span>Quick-Paste Tour Dates</span>
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setIsJsonImportOpen((prev) => !prev)}
+                      className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap ${
+                        isJsonImportOpen
+                          ? 'bg-emerald-400 text-black border-emerald-300'
+                          : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700'
+                      }`}
+                    >
+                      <FileJson className="w-3.5 h-3.5" />
+                      <span>Paste JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsQuickPasteOpen((prev) => !prev)}
+                      className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap ${
+                        isQuickPasteOpen
+                          ? 'bg-emerald-400 text-black border-emerald-300'
+                          : 'bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-300 border-emerald-500/40'
+                      }`}
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5" />
+                      <span>Quick-Paste Tour Dates</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2926,6 +3338,48 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     </div>
                   )}
                 </div>
+
+                {/* Optional Tour Metadata imported via JSON (Subgenres, Source URL, Notes) */}
+                {(tourSubgenresInput.trim() || tourSourceUrl.trim() || tourNotes.trim()) && (
+                  <div className="pt-2 border-t border-zinc-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-mono text-[10px] text-zinc-400 uppercase tracking-wider mb-1">
+                        Tour Subgenres
+                      </label>
+                      <input
+                        type="text"
+                        value={tourSubgenresInput}
+                        onChange={(e) => setTourSubgenresInput(e.target.value)}
+                        placeholder="e.g. death metal, slam"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-mono text-[10px] text-zinc-400 uppercase tracking-wider mb-1">
+                        Source URL
+                      </label>
+                      <input
+                        type="url"
+                        value={tourSourceUrl}
+                        onChange={(e) => setTourSourceUrl(e.target.value)}
+                        placeholder="https://..."
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-mono text-[10px] text-zinc-400 uppercase tracking-wider mb-1">
+                        Tour Notes
+                      </label>
+                      <input
+                        type="text"
+                        value={tourNotes}
+                        onChange={(e) => setTourNotes(e.target.value)}
+                        placeholder="Announcement summary"
+                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {/* Collapsible Quick-Paste Tour Routing Parser */}
                 {isQuickPasteOpen && (

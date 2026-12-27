@@ -3,6 +3,7 @@ import { MustVisitCityPin, Offer, TourLegValidation, TourRouteConfig } from '../
 import { TourPackageStop } from './tourPackageManager';
 import { getAllBlackBookVenues } from '../services/venueSearchService';
 import { ensureUUID } from '../supabase';
+import { isEgressCircuitBreakerActive } from './egressCircuitBreaker';
 
 export interface MatchedVenueCandidate {
   id: string;
@@ -683,7 +684,7 @@ export async function matchVenuesForStop(
 
   let results: MatchedVenueCandidate[] = [];
 
-  if (supabaseClient) {
+  if (supabaseClient && !isEgressCircuitBreakerActive()) {
     try {
       let query = supabaseClient
         .from('venues')

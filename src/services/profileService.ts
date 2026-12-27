@@ -12,12 +12,20 @@ import {
   saveBirthdayPrefsToStorage,
   resolveBirthdayUserKey,
 } from '../utils/birthdayUtils';
+import {
+  getPublicProfileDisplayName,
+  loadProfilePrivacyPrefsOffline,
+  saveProfilePrivacyPrefsOffline,
+} from '../utils/profilePrivacyUtils';
 
 export const PROFILES_COLUMNS = [
   'id',
   'created_at',
   'email',
   'full_name',
+  'legal_name',
+  'display_name',
+  'hide_legal_name_publicly',
   'console_handle',
   'avatar_url',
   'banner_url',
@@ -91,9 +99,26 @@ export function normalizeLoadedProfile(data: any): any {
     }
   }
 
-  // 1. Map 'full_name' back to 'name' for frontend code compatibility
-  normalized.name =
-    normalized.name || normalized.full_name || normalized.display_name || normalized.console_handle || 'User';
+  // 1. Hydrate offline legal/display name privacy fields and derive public-safe display name
+  const offlinePrivacy = loadProfilePrivacyPrefsOffline(normalized);
+  if (offlinePrivacy) {
+    if (!normalized.legal_name && offlinePrivacy.legal_name) {
+      normalized.legal_name = offlinePrivacy.legal_name;
+    }
+    if (!normalized.display_name && offlinePrivacy.display_name) {
+      normalized.display_name = offlinePrivacy.display_name;
+    }
+    if (typeof normalized.hide_legal_name_publicly !== 'boolean') {
+      normalized.hide_legal_name_publicly = offlinePrivacy.hide_legal_name_publicly;
+    }
+  }
+  const hasPrivacyAlias = Boolean(
+    normalized.hide_legal_name_publicly ||
+      (typeof normalized.display_name === 'string' && normalized.display_name.trim())
+  );
+  normalized.name = hasPrivacyAlias
+    ? getPublicProfileDisplayName(normalized, 'User')
+    : normalized.name || normalized.full_name || normalized.display_name || normalized.console_handle || 'User';
   normalized.role = normalized.role || normalized.account_type || 'Fan Listener';
   normalized.avatar = normalized.avatar || normalized.avatar_url || '👤';
 
@@ -478,8 +503,8 @@ export function sanitizeProfilePayload(rawPayload: any): any {
 
   if (Object.keys(existingLabelMeta).length > 0 || Object.keys(extractedLabelProps).length > 0) {
     cleanProfilePayload.label_metadata = {
-      ...extractedLabelProps,
       ...existingLabelMeta,
+      ...extractedLabelProps,
     };
   }
 
@@ -510,24 +535,49 @@ export function sanitizeProfilePayload(rawPayload: any): any {
   }
 
   // 3. Map explicit fallback/alias fields for key database columns:
+  if (cleanProfilePayload.legal_name === undefined && typeof rawPayload.legalName === 'string') {
+    cleanProfilePayload.legal_name = rawPayload.legalName;
+  }
+  if (cleanProfilePayload.display_name === undefined && typeof rawPayload.displayName === 'string') {
+    cleanProfilePayload.display_name = rawPayload.displayName;
+  }
+  if (
+    cleanProfilePayload.hide_legal_name_publicly === undefined &&
+    typeof rawPayload.hideLegalNamePublicly === 'boolean'
+  ) {
+    cleanProfilePayload.hide_legal_name_publicly = rawPayload.hideLegalNamePublicly;
+  }
+
+  const hideLegalPublicly = cleanProfilePayload.hide_legal_name_publicly === true;
+
   if (
     !cleanProfilePayload.full_name &&
     (rawPayload.full_name !== undefined ||
       rawPayload.name !== undefined ||
+      rawPayload.display_name !== undefined ||
+      rawPayload.displayName !== undefined ||
       rawPayload.legal_name !== undefined ||
       rawPayload.legalName !== undefined ||
       rawPayload.CreativeName !== undefined ||
       rawPayload.creative_business_name !== undefined ||
       rawPayload.creativename !== undefined)
   ) {
-    const candidateName =
-      rawPayload.full_name ||
-      rawPayload.name ||
-      rawPayload.legal_name ||
-      rawPayload.legalName ||
-      rawPayload.CreativeName ||
-      rawPayload.creative_business_name ||
-      rawPayload.creativename;
+    const candidateName = hideLegalPublicly
+      ? rawPayload.display_name ||
+        rawPayload.displayName ||
+        rawPayload.full_name ||
+        rawPayload.CreativeName ||
+        rawPayload.creative_business_name ||
+        rawPayload.creativename
+      : rawPayload.full_name ||
+        rawPayload.name ||
+        rawPayload.legal_name ||
+        rawPayload.legalName ||
+        rawPayload.display_name ||
+        rawPayload.displayName ||
+        rawPayload.CreativeName ||
+        rawPayload.creative_business_name ||
+        rawPayload.creativename;
     if (candidateName) {
       cleanProfilePayload.full_name = candidateName;
     }
@@ -1140,6 +1190,22 @@ export async function executeSanitizedProfileUpsert(
             })
             .catch(() => {});
         }
+      }
+      if (
+        payloadToCache.legal_name !== undefined ||
+        payloadToCache.display_name !== undefined ||
+        payloadToCache.hide_legal_name_publicly !== undefined
+      ) {
+        saveProfilePrivacyPrefsOffline(
+          { ...rawPayload, ...payloadToCache, id: userId },
+          {
+            legal_name: payloadToCache.legal_name || rawPayload?.legal_name || '',
+            display_name: payloadToCache.display_name || rawPayload?.display_name || '',
+            hide_legal_name_publicly: Boolean(
+              payloadToCache.hide_legal_name_publicly ?? rawPayload?.hide_legal_name_publicly
+            ),
+          }
+        );
       }
       cacheProfileMetadata(userId, payloadToCache).catch(() => {});
       const handle = payloadToCache.console_handle || payloadToCache.username;

@@ -2,6 +2,7 @@ import { getSupabase } from './clientService';
 import { executeWithSchemaResilience } from './schemaResilienceService';
 import { uploadArchiveFlyer } from './storageService';
 import { fetchCachedShowsList } from '../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 import { isShowPastOrEnded } from '../utils/showDisplayUtils';
 
 export interface ArchiveShowItem {
@@ -246,7 +247,9 @@ export async function fetchArchiveShowsFromDatabase(userId = '5403162d-1947-43aa
 
     // Automatically import past shows from the public.shows table (dates prior to today)
     try {
-      const pastShowsData = await fetchCachedShowsList(supabase, { limit: 500, ascending: false });
+      const pastShowsData = isEgressCircuitBreakerActive()
+        ? []
+        : await fetchCachedShowsList(supabase, { limit: 500, ascending: false });
 
       if (pastShowsData && Array.isArray(pastShowsData)) {
         const pastFromShowsTable: ArchiveShowItem[] = pastShowsData

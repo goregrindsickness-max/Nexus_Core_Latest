@@ -77,6 +77,16 @@ import {
   SharedLocalePreferencesPanel,
   SharedPayoutsBillingPanel,
 } from './settings';
+import { resolveSettingsAccent } from './settings/SettingsShell';
+import {
+  buildProfileIdentityPrivacyPayload,
+  getEffectiveDisplayName,
+  getEffectiveLegalName,
+  getPublicProfileDisplayName,
+  loadProfilePrivacyPrefsOffline,
+  saveProfilePrivacyPrefsOffline,
+  shouldHideLegalNamePublicly,
+} from '../utils/profilePrivacyUtils';
 
 interface SettingsViewProps {
   userProfile: UserProfile;
@@ -261,7 +271,8 @@ export default function SettingsView({
   }, [portalType]);
 
   // State for collapsible panels -> set false by default for flat full width settings layout
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(() => ({
+    privacy: false,
     processors: false,
     team: false,
     notifications: false,
@@ -272,12 +283,14 @@ export default function SettingsView({
     security: false,
     advanced: false,
     developer: false,
-    dangerZone: false
-  });
+    dangerZone: false,
+    ...(initialExpandedSection ? { [initialExpandedSection]: true } : {}),
+  }));
 
   React.useEffect(() => {
     if (initialExpandedSection) {
       setExpandedSections({
+        privacy: false,
         processors: false,
         team: false,
         notifications: false,
@@ -293,6 +306,133 @@ export default function SettingsView({
       });
     }
   }, [initialExpandedSection]);
+
+  // Display Name & Legal Name Privacy Controls (100% offline-safe)
+  const settingsAccent = useMemo(
+    () => resolveSettingsAccent(portalType || userProfile?.active_workspace),
+    [portalType, userProfile?.active_workspace]
+  );
+  const [privacyDisplayName, setPrivacyDisplayName] = useState<string>(() => {
+    const offline = loadProfilePrivacyPrefsOffline(userProfile);
+    return getEffectiveDisplayName(userProfile) || offline?.display_name || '';
+  });
+  const [privateLegalName, setPrivateLegalName] = useState<string>(() => {
+    const offline = loadProfilePrivacyPrefsOffline(userProfile);
+    return getEffectiveLegalName(userProfile) || offline?.legal_name || '';
+  });
+  const [hideLegalNamePublicly, setHideLegalNamePublicly] = useState<boolean>(() => {
+    const offline = loadProfilePrivacyPrefsOffline(userProfile);
+    if (typeof userProfile?.hide_legal_name_publicly === 'boolean') {
+      return userProfile.hide_legal_name_publicly;
+    }
+    if (offline) return offline.hide_legal_name_publicly;
+    return shouldHideLegalNamePublicly(userProfile);
+  });
+  const [isPrivateLegalRevealed, setIsPrivateLegalRevealed] = useState(false);
+  const [isEditingPrivateLegal, setIsEditingPrivateLegal] = useState(false);
+  const [isSavingPrivacy, setIsSavingPrivacy] = useState(false);
+
+  React.useEffect(() => {
+    const offline = loadProfilePrivacyPrefsOffline(userProfile);
+    setPrivacyDisplayName(getEffectiveDisplayName(userProfile) || offline?.display_name || '');
+    setPrivateLegalName(getEffectiveLegalName(userProfile) || offline?.legal_name || '');
+    if (typeof userProfile?.hide_legal_name_publicly === 'boolean') {
+      setHideLegalNamePublicly(userProfile.hide_legal_name_publicly);
+    } else if (offline) {
+      setHideLegalNamePublicly(offline.hide_legal_name_publicly);
+    } else {
+      setHideLegalNamePublicly(shouldHideLegalNamePublicly(userProfile));
+    }
+  }, [
+    userProfile?.id,
+    userProfile?.display_name,
+    userProfile?.legal_name,
+    userProfile?.full_name,
+    userProfile?.hide_legal_name_publicly,
+  ]);
+
+  const publicPreviewDisplayName = useMemo(
+    () =>
+      getPublicProfileDisplayName(
+        {
+          ...(userProfile || {}),
+          legal_name: privateLegalName,
+          display_name: privacyDisplayName,
+          hide_legal_name_publicly: hideLegalNamePublicly,
+        },
+        'Scene Member'
+      ),
+    [userProfile, privateLegalName, privacyDisplayName, hideLegalNamePublicly]
+  );
+
+  const handleSaveDisplayNamePrivacy = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const resolvedLegal = (privateLegalName || getEffectiveLegalName(userProfile) || '').trim();
+    if (!resolvedLegal) {
+      triggerNotification('Legal Name is required for account recovery, payouts, and safety.', 'error');
+      return;
+    }
+
+    setIsSavingPrivacy(true);
+    try {
+      const privacyPayload = buildProfileIdentityPrivacyPayload({
+        legalName: resolvedLegal,
+        displayName: privacyDisplayName.trim(),
+        hideLegalNamePublicly,
+      });
+
+      const nextPublicName = getPublicProfileDisplayName(
+        {
+          ...(userProfile || {}),
+          ...privacyPayload,
+        },
+        privacyPayload.display_name || resolvedLegal
+      );
+
+      setUserProfile((prev) => ({
+        ...prev,
+        legal_name: privacyPayload.legal_name,
+        legalName: privacyPayload.legal_name,
+        display_name: privacyPayload.display_name,
+        displayName: privacyPayload.display_name,
+        hide_legal_name_publicly: privacyPayload.hide_legal_name_publicly,
+        hideLegalNamePublicly: privacyPayload.hide_legal_name_publicly,
+        full_name: privacyPayload.full_name,
+        name: nextPublicName,
+      }));
+
+      saveProfilePrivacyPrefsOffline(userProfile, {
+        legal_name: privacyPayload.legal_name,
+        display_name: privacyPayload.display_name,
+        hide_legal_name_publicly: privacyPayload.hide_legal_name_publicly,
+      });
+
+      const supabase = getSupabase();
+      if (supabase && userProfile?.id && userProfile.id !== 'profile_admin') {
+        try {
+          await executeSanitizedProfileUpsert(supabase, {
+            ...(userProfile || {}),
+            id: userProfile.id,
+            legal_name: privacyPayload.legal_name,
+            display_name: privacyPayload.display_name,
+            hide_legal_name_publicly: privacyPayload.hide_legal_name_publicly,
+            full_name: privacyPayload.full_name,
+          });
+        } catch {
+          // Offline-safe: local state & offline privacy storage already updated
+        }
+      }
+
+      setIsEditingPrivateLegal(false);
+      triggerNotification(
+        privacyPayload.hide_legal_name_publicly
+          ? `Public name updated to "${nextPublicName}". Your Legal Name remains private.`
+          : `Display Name & Privacy preferences saved ("${nextPublicName}").`
+      );
+    } finally {
+      setIsSavingPrivacy(false);
+    }
+  };
 
   const handlePinChange = (val: string) => {
     const cleaned = val.replace(/\D/g, '').substring(0, 6);
@@ -749,13 +889,25 @@ export default function SettingsView({
     const finalTopSongTitle = (editUserForm.top_song_title || '').trim();
     const finalTopSongUrl = (editUserForm.top_song_url || '').trim();
 
+    const modalPrivacyPayload = buildProfileIdentityPrivacyPayload({
+      legalName: finalUserFullName,
+      displayName: privacyDisplayName || getEffectiveDisplayName(userProfile),
+      hideLegalNamePublicly,
+    });
+
     // Save User
     setUserProfile(prev => ({
       ...prev,
-      name: finalUserName,
-      full_name: finalUserFullName,
-      legal_name: finalUserFullName,
-      legalName: finalUserFullName,
+      name: modalPrivacyPayload.hide_legal_name_publicly
+        ? getPublicProfileDisplayName({ ...prev, ...modalPrivacyPayload }, finalUserName)
+        : finalUserName,
+      full_name: modalPrivacyPayload.full_name,
+      legal_name: modalPrivacyPayload.legal_name,
+      legalName: modalPrivacyPayload.legal_name,
+      display_name: modalPrivacyPayload.display_name,
+      displayName: modalPrivacyPayload.display_name,
+      hide_legal_name_publicly: modalPrivacyPayload.hide_legal_name_publicly,
+      hideLegalNamePublicly: modalPrivacyPayload.hide_legal_name_publicly,
       email: finalUserEmail,
       role: finalUserRole,
       avatar_url: finalUserAvatar,
@@ -774,6 +926,12 @@ export default function SettingsView({
         venue_id: finalVenueId
       }
     }));
+
+    saveProfilePrivacyPrefsOffline(userProfile, {
+      legal_name: modalPrivacyPayload.legal_name,
+      display_name: modalPrivacyPayload.display_name,
+      hide_legal_name_publicly: modalPrivacyPayload.hide_legal_name_publicly,
+    });
 
     try {
       localStorage.setItem('nexus_full_legal_name', finalUserFullName);
@@ -794,10 +952,14 @@ export default function SettingsView({
     const bandId = activeBand?.id;
 
     const updatedProfilePayload = {
-      name: finalUserName,
-      full_name: finalUserFullName,
-      legal_name: finalUserFullName,
-      legalName: finalUserFullName,
+      name: modalPrivacyPayload.hide_legal_name_publicly
+        ? getPublicProfileDisplayName({ ...(userProfile || {}), ...modalPrivacyPayload }, finalUserName)
+        : finalUserName,
+      full_name: modalPrivacyPayload.full_name,
+      legal_name: modalPrivacyPayload.legal_name,
+      legalName: modalPrivacyPayload.legal_name,
+      display_name: modalPrivacyPayload.display_name,
+      hide_legal_name_publicly: modalPrivacyPayload.hide_legal_name_publicly,
       email: finalUserEmail,
       role: finalUserRole,
       avatar_url: finalUserAvatar,
@@ -1811,7 +1973,14 @@ Powered by NEXUS CORE
         }
       } else if (portalType === 'label' && userProfile?.id) {
         if (supabase) {
-          await supabase.from('labels').delete().eq('creator_id', userProfile.id);
+          await supabase
+            .from('labels')
+            .delete()
+            .or(
+              `owner_id.eq.${userProfile.id},creator_id.eq.${userProfile.id}${
+                userProfile.label_id ? `,id.eq.${userProfile.label_id}` : ''
+              }`
+            );
         }
       }
       
@@ -2308,6 +2477,188 @@ ALTER TABLE public.nexus_posts ADD COLUMN IF NOT EXISTS data JSONB;`}
           )}
         </AnimatePresence>
 
+
+        {/* DISPLAY NAME & PRIVACY */}
+        <div className="bg-[#090b0e]/80 border-y border-zinc-900 w-full overflow-hidden transition-all duration-300">
+          <button
+            type="button"
+            onClick={() => toggleSection('privacy')}
+            className="w-full flex items-center justify-between p-5 text-left border-b border-zinc-900/60 hover:bg-zinc-900/30 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <div
+                className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: `${settingsAccent.hex}18`,
+                  borderColor: `${settingsAccent.hex}40`,
+                }}
+              >
+                <Shield className="w-5 h-5" style={{ color: settingsAccent.hex }} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs font-mono font-bold tracking-widest text-zinc-200 uppercase">
+                  DISPLAY NAME &amp; PRIVACY
+                </h3>
+                <p className="text-[11px] text-zinc-400 font-sans mt-0.5 truncate">
+                  Control your public stage name / alias and keep your Legal Name private.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono border bg-zinc-950/90 text-zinc-200 max-w-[160px] truncate"
+                style={{ borderColor: `${settingsAccent.hex}45` }}
+              >
+                {publicPreviewDisplayName}
+              </span>
+              {expandedSections.privacy ? (
+                <ChevronDown className="w-4 h-4 text-zinc-500" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-zinc-550" />
+              )}
+            </div>
+          </button>
+
+          <AnimatePresence initial={false}>
+            {expandedSections.privacy && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="overflow-hidden"
+              >
+                <form onSubmit={handleSaveDisplayNamePrivacy} className="p-5 space-y-4">
+                  <div className="bg-[#111319]/60 border border-zinc-850 p-4 rounded-xl space-y-4">
+                    {/* Public Preview Banner */}
+                    <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-zinc-900">
+                      <div>
+                        <span className="text-[9px] font-mono uppercase tracking-widest text-zinc-500 block">
+                          Public Scene Name Preview
+                        </span>
+                        <span className="text-sm font-bold text-white">
+                          {publicPreviewDisplayName}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-md border ${
+                          hideLegalNamePublicly
+                            ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                        }`}
+                      >
+                        {hideLegalNamePublicly ? 'Legal Name Hidden' : 'Legal Name Visible if No Alias'}
+                      </span>
+                    </div>
+
+                    {/* Public Display Name / Stage Name */}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="settings-display-name"
+                        className="text-[10px] font-mono text-zinc-300 uppercase tracking-widest block"
+                      >
+                        Public Display Name / Stage Name
+                      </label>
+                      <input
+                        id="settings-display-name"
+                        type="text"
+                        value={privacyDisplayName}
+                        onChange={(e) => setPrivacyDisplayName(e.target.value)}
+                        placeholder="Enter stage name or public alias (leave blank to use Legal Name or @handle)"
+                        className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-lg px-3.5 py-2.5 font-sans text-xs placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
+                      />
+                    </div>
+
+                    {/* Privacy Toggle */}
+                    <label className="flex items-start gap-3 p-3 rounded-lg bg-zinc-950/80 border border-zinc-800/90 hover:border-zinc-700 transition-colors cursor-pointer select-none">
+                      <input
+                        id="settings-hide-legal-name"
+                        type="checkbox"
+                        checked={hideLegalNamePublicly}
+                        onChange={(e) => setHideLegalNamePublicly(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-950 cursor-pointer shrink-0"
+                        style={{ accentColor: settingsAccent.hex }}
+                      />
+                      <div className="space-y-0.5">
+                        <span className="text-xs font-semibold text-zinc-100 block leading-snug">
+                          Use my Display Name / Stage Name publicly (keep Legal Name private)
+                        </span>
+                        <span className="text-[11px] text-zinc-400 block leading-snug">
+                          When enabled, public cards, posts, and directory listings show your Display Name or @handle and never expose your Legal Name.
+                        </span>
+                      </div>
+                    </label>
+
+                    {/* Stored Private Legal Name (Owner-only) */}
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <label
+                          htmlFor="settings-private-legal-name"
+                          className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-1.5"
+                        >
+                          <Lock className="w-3 h-3 text-zinc-500" />
+                          <span>Legal Name (Private — Account Owner Only)</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setIsPrivateLegalRevealed((prev) => !prev)}
+                            className="text-[10px] font-mono text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {isPrivateLegalRevealed ? (
+                              <>
+                                <EyeOff className="w-3 h-3" /> Hide
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3 h-3" /> Reveal
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsEditingPrivateLegal((prev) => !prev);
+                              setIsPrivateLegalRevealed(true);
+                            }}
+                            className="text-[10px] font-mono text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit2 className="w-3 h-3" /> {isEditingPrivateLegal ? 'Lock' : 'Edit'}
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        id="settings-private-legal-name"
+                        type={isPrivateLegalRevealed || isEditingPrivateLegal ? 'text' : 'password'}
+                        value={privateLegalName}
+                        readOnly={!isEditingPrivateLegal}
+                        onChange={(e) => setPrivateLegalName(e.target.value)}
+                        className={`w-full rounded-lg px-3.5 py-2 font-mono text-xs focus:outline-none border ${
+                          isEditingPrivateLegal
+                            ? 'bg-zinc-950 border-zinc-700 text-white focus:border-zinc-500'
+                            : 'bg-zinc-950/60 border-zinc-900 text-zinc-400 cursor-default'
+                        }`}
+                      />
+                      <p className="text-[11px] text-zinc-500 leading-snug">
+                        Private — only used for account recovery, payouts, and safety. Never shown on public profile cards when hidden.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-end pt-1">
+                      <button
+                        type="submit"
+                        disabled={isSavingPrivacy}
+                        className="px-4 py-2 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider text-black transition cursor-pointer disabled:opacity-50 hover:brightness-110"
+                        style={{ backgroundColor: settingsAccent.hex }}
+                      >
+                        {isSavingPrivacy ? 'Saving...' : 'Save Display Name & Privacy'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
 
         {/* 1. PAYMENT PROCESSORS */}
         {!hideSectionProcessors && (

@@ -7,6 +7,10 @@ import {
   ENABLE_COMPACT_COMPOSER_STRIP_AB_TEST,
   UpcomingShowsCarousel,
 } from "../feed";
+import {
+  getEffectiveFestivalName,
+  isMultiDayFestivalShow,
+} from "../../utils/festivalDisplayHelpers";
 import { resolveActivePersona } from "./utils/personaResolution";
 import { useTapePlayer } from "./hooks/useTapePlayer";
 import { useSocialFollowsAndProfiles } from "./hooks/useSocialFollowsAndProfiles";
@@ -414,10 +418,18 @@ export function UniversalSocialFeed({
     const timestamp = payload.created_at || new Date().toISOString();
 
     const headlinerVal = payload.headliner || payload.name || 'Live Show';
-    const inputTitle = payload.show_name || payload.festival_name || payload.title || payload.name || payload.headliner;
+    const resolvedEndDate = getEffectiveShowEndDate(payload);
+    const resolvedFestivalName = getEffectiveFestivalName(payload);
+    const isMultiDayFestival = isMultiDayFestivalShow({
+      ...payload,
+      end_date: resolvedEndDate,
+      festival_name: resolvedFestivalName || payload.festival_name,
+    });
+    const inputTitle = isMultiDayFestival && resolvedFestivalName
+      ? resolvedFestivalName
+      : (payload.show_name || payload.festival_name || payload.title || payload.name || payload.headliner);
     const finalShowName = inputTitle || `${headlinerVal} Live`;
 
-    const resolvedEndDate = getEffectiveShowEndDate(payload);
     const rawVenueName = String(payload.venue_name || payload.venue || '').trim();
     const rawVenueCity = String(payload.city || '').trim();
 
@@ -455,7 +467,8 @@ export function UniversalSocialFeed({
       name: finalShowName,
       show_name: finalShowName,
       headliner: headlinerVal,
-      festival_name: payload.festival_name || payload.tour_name || payload.tourTitle || payload.tour_title,
+      festival_name: resolvedFestivalName || payload.festival_name || payload.tour_name || payload.tourTitle || payload.tour_title,
+      tour_name: payload.tour_name || resolvedFestivalName || payload.festival_name || payload.tourTitle || payload.tour_title,
       date: payload.date,
       show_date: payload.show_date || payload.date,
       ...(resolvedEndDate ? { end_date: resolvedEndDate, endDate: resolvedEndDate } : {}),
@@ -1335,6 +1348,13 @@ export function UniversalSocialFeed({
               const rawFlyer = extra?.flyer_url || extra?.flyerUrl || s.flyer_url || s.flyerUrl || extraNotes?.flyer_url || extraNotes?.flyerUrl || s.image_url || s.cover_url || undefined;
               const resolvedFlyer = (typeof rawFlyer === 'string' && !rawFlyer.includes('photo-1514525253161-7a46d19cd819') && !rawFlyer.includes('photo-1470225620780-dba8ba36b745') && !rawFlyer.includes('photo-1516450360452-9312f5e86fc7')) ? rawFlyer : undefined;
 
+              const resolvedFestivalName = getEffectiveFestivalName({
+                ...s,
+                ...(extra || {}),
+                end_date: resolvedEndDate,
+                additional_notes: extraNotes,
+              });
+
               return {
                 ...s,
                 ...(extra || {}),
@@ -1345,6 +1365,7 @@ export function UniversalSocialFeed({
                 capacity: capVal,
                 venue_capacity: capVal,
                 headliner: headlinerClean,
+                ...(resolvedFestivalName ? { festival_name: resolvedFestivalName, tour_name: extra?.tour_name || s.tour_name || resolvedFestivalName } : {}),
                 time: timeDisplay,
                 date: dateDisplay,
                 rawDate: rawDate,
@@ -1442,6 +1463,12 @@ export function UniversalSocialFeed({
               const timeDisplay = doorsVal 
                 ? (String(doorsVal).toLowerCase().includes('door') ? doorsVal : `Doors ${doorsVal}`) 
                 : (localShow.set_time ? `Set ${localShow.set_time}` : 'Doors 7:30 PM');
+              const localEndDate = getEffectiveShowEndDate(localShow);
+              const localRawDate = localShow.rawDate || localShow.date || localShow.show_date;
+              const localFestivalName = getEffectiveFestivalName({
+                ...localShow,
+                end_date: localEndDate,
+              });
 
               return {
                 ...localShow,
@@ -1452,8 +1479,13 @@ export function UniversalSocialFeed({
                 capacity: localShow.capacity || localShow.venue_capacity,
                 venue_capacity: localShow.capacity || localShow.venue_capacity,
                 headliner: headlinerClean,
+                ...(localFestivalName ? { festival_name: localFestivalName, tour_name: localShow.tour_name || localFestivalName } : {}),
                 time: timeDisplay,
-                date: localShow.date || 'Upcoming',
+                date: localRawDate
+                  ? formatShowDateRange(String(localRawDate), localEndDate) || localShow.date || 'Upcoming'
+                  : 'Upcoming',
+                rawDate: localRawDate,
+                ...(localEndDate ? { end_date: localEndDate, endDate: localEndDate } : {}),
                 city: localShow.city,
                 state_province: localShow.state_province,
                 country: localShow.country,
@@ -7219,6 +7251,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
               personaName={triggerPersona.name}
               postingLabel={triggerPostingLabel}
               portalRole={portalRole}
+              activeWorkspace={userProfile?.active_workspace}
               onOpenComposer={() => setIsComposerModalOpen(true)}
             />
           );

@@ -1,6 +1,11 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { filterBeaconsForBand, isBeaconExpired } from '../../../utils/routingOffersHelpers';
+import {
+  normalizeScopeId,
+  readScopedStorageItem,
+  resolveActiveAuthScopeId,
+} from '../../../utils/scopedStorage';
 
 interface Band {
   id: string;
@@ -12,13 +17,15 @@ interface BlackBookCardProps {
   setBlackBookCardActiveSlot: (slot: string) => void;
   setActiveTab: (tab: string) => void;
   activeBand: Band | null;
+  userId?: string | null;
 }
 
 export default function BlackBookCard({
   blackBookCardActiveSlot,
   setBlackBookCardActiveSlot,
   setActiveTab,
-  activeBand
+  activeBand,
+  userId
 }: BlackBookCardProps) {
   return (
     <div className="px-5 pt-4 pb-2">
@@ -94,11 +101,18 @@ export default function BlackBookCard({
                     </div>
                     <span className="text-[8.5px] text-[#00ffcc] uppercase tracking-widest">{activeBand?.name}</span>
                   </div>
-                  <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                  <div
+                    key={`bb-beacons-scope-${userId !== undefined ? normalizeScopeId(userId) || 'no-scope' : resolveActiveAuthScopeId() || 'no-scope'}`}
+                    className="max-h-48 overflow-y-auto custom-scrollbar"
+                  >
                     {(() => {
                       let beacons: any[] = [];
                       try {
-                        const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
+                        const scopeId =
+                          userId !== undefined
+                            ? normalizeScopeId(userId)
+                            : resolveActiveAuthScopeId();
+                        const localStr = scopeId ? readScopedStorageItem('nexus_core_routing_beacons_v1', scopeId) : null;
                         const parsed = localStr ? JSON.parse(localStr) : [];
                         beacons = filterBeaconsForBand(parsed, activeBand?.id, activeBand?.name);
                       } catch (_) {

@@ -64,6 +64,7 @@ import {
 import { GENERAL_IMAGE_MAX_DIMENSION, guardAndPrepareUpload, isUploadSizeLimitError } from '../../lib/uploadGuard';
 import { PHOTO_PIT_FALLBACK_SVG, SILHOUETTE_USER_SVG } from '../../utils/imageFallbacks';
 import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
+import { resolveObsidianWorkspaceTheme } from '../../utils/obsidianWorkspaceTheme';
 
 export const loadSavedFolders = loadSavedPhotoPitFolders;
 
@@ -117,6 +118,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
   setActiveTab,
 }) => {
   const currentUserId = userProfile?.id || userProfile?.uuid || userProfile?.user_id || '';
+  const obsidianTheme = resolveObsidianWorkspaceTheme(portalRole, userProfile?.active_workspace);
 
   const vaultScope = useMemo(
     () => resolvePhotoPitScope(userProfile, portalRole, activeBand),
@@ -2187,15 +2189,15 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 type="button"
                 onClick={handleFullResyncWithProfile}
                 disabled={isResyncingProfile}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#090a0f] border border-zinc-800 hover:border-[#00ffcc]/50 text-[10px] font-mono uppercase text-zinc-400 hover:text-[#00ffcc] transition-colors cursor-pointer disabled:opacity-50"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#090a0f] border border-white/10 ${obsidianTheme.hoverBorder} text-[10px] font-mono uppercase text-zinc-400 ${obsidianTheme.hoverText} transition-colors cursor-pointer disabled:opacity-50`}
                 title="Refresh vault from cloud"
               >
-                <RefreshCw className={`w-3 h-3 ${isResyncingProfile ? 'animate-spin text-[#00ffcc]' : ''}`} />
+                <RefreshCw className={`w-3 h-3 ${isResyncingProfile ? `animate-spin ${obsidianTheme.text}` : ''}`} />
                 <span className="hidden sm:inline">Sync</span>
               </button>
 
               <div
-                className="inline-flex items-center rounded-lg bg-[#090a0f] border border-zinc-800 p-0.5"
+                className="inline-flex items-center rounded-lg bg-[#090a0f] border border-white/10 p-0.5"
                 role="group"
                 aria-label="Grid image framing"
               >
@@ -2204,7 +2206,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   onClick={() => setGridFitMode('cover')}
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono font-bold uppercase transition-colors cursor-pointer ${
                     gridFitMode === 'cover'
-                      ? 'bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/40'
+                      ? `${obsidianTheme.bgTint} ${obsidianTheme.text} border ${obsidianTheme.border}`
                       : 'text-zinc-500 hover:text-zinc-200 border border-transparent'
                   }`}
                   title="Fill square tiles (crop edges)"
@@ -2269,7 +2271,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                     });
                   }
                 }}
-                className="group relative aspect-square bg-[#090a0f] border border-zinc-900 hover:border-[#00ffcc]/50 ring-1 ring-inset ring-white/[0.06] rounded-xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_4px_18px_rgba(0,255,204,0.12)]"
+                className={`group relative aspect-square bg-[#090a0f] border border-white/10 ${obsidianTheme.hoverBorder} ring-1 ring-inset ring-white/[0.06] rounded-xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl`}
               >
                 <img
                   src={item.url}
@@ -2312,7 +2314,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                       e.stopPropagation();
                       setSelectedGalleryItem(item);
                     }}
-                    className="px-2 py-1 bg-black/85 backdrop-blur-md hover:bg-zinc-900 text-[#00ffcc] hover:text-white border border-[#00ffcc]/40 rounded-full text-[9px] font-mono font-bold uppercase cursor-pointer shadow-md"
+                    className={`px-2 py-1 bg-black/85 backdrop-blur-md hover:bg-zinc-900 ${obsidianTheme.text} hover:text-white border ${obsidianTheme.border} rounded-full text-[9px] font-mono font-bold uppercase cursor-pointer shadow-md`}
                     title="Manage photo, tags, replace, or delete"
                   >
                     Manage
@@ -2340,7 +2342,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                       </span>
                     )}
                     {item.taggedEvent && (
-                      <span className="px-1.5 py-0.5 rounded bg-black/80 border border-[#00ffcc]/40 text-[8px] font-mono text-[#00ffcc] truncate max-w-[110px]">
+                      <span className={`px-1.5 py-0.5 rounded bg-black/80 border ${obsidianTheme.border} text-[8px] font-mono ${obsidianTheme.text} truncate max-w-[110px]`}>
                         {item.taggedEvent}
                       </span>
                     )}
@@ -2464,8 +2466,8 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                 </div>
 
                 {/* Optional Scene Tags: Band / Venue / Event */}
-                <div className="p-3 rounded-2xl bg-[#090a0f] border border-zinc-800/90 space-y-2.5">
-                  <div className="flex items-center gap-1.5 text-[9px] font-mono font-bold uppercase tracking-wider text-[#00ffcc]">
+                <div className="p-3 rounded-2xl bg-[#090a0f] border border-white/10 space-y-2.5">
+                  <div className={`flex items-center gap-1.5 text-[9px] font-mono font-bold uppercase tracking-wider ${obsidianTheme.text}`}>
                     <Tag className="w-3 h-3" />
                     <span>Optional Band / Venue / Event Tags</span>
                   </div>
@@ -2483,14 +2485,14 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                       />
                     </div>
                     <div className="relative">
-                      <MapPin className="w-3 h-3 text-[#00ffcc] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <MapPin className={`w-3 h-3 ${obsidianTheme.text} absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none`} />
                       <input
                         type="text"
                         placeholder="Tag Venue..."
                         value={pendingTaggedVenue}
                         onChange={(e) => setPendingTaggedVenue(e.target.value)}
                         disabled={isSubmittingPhotos}
-                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-[#00ffcc]/60 rounded-xl pl-7 pr-2.5 py-2 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                        className={`w-full bg-zinc-900/90 border border-zinc-800 ${obsidianTheme.focusBorder} rounded-xl pl-7 pr-2.5 py-2 text-[11px] text-white placeholder-zinc-500 focus:outline-none`}
                       />
                     </div>
                     <div className="relative">
@@ -2794,8 +2796,8 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                   </div>
 
                   {/* Optional Band / Venue / Event Tags Editor */}
-                  <div className="bg-[#090a0f] border border-zinc-800/90 p-3 rounded-xl space-y-2">
-                    <span className="text-[8px] font-mono text-[#00ffcc] font-bold uppercase tracking-widest flex items-center gap-1">
+                  <div className="bg-[#090a0f] border border-white/10 p-3 rounded-xl space-y-2">
+                    <span className={`text-[8px] font-mono ${obsidianTheme.text} font-bold uppercase tracking-widest flex items-center gap-1`}>
                       <Tag className="w-3 h-3" />
                       <span>Scene Tags (Band / Venue / Event)</span>
                     </span>
@@ -2813,7 +2815,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                         placeholder="Venue name..."
                         value={manageTaggedVenue}
                         onChange={(e) => setManageTaggedVenue(e.target.value)}
-                        className="w-full bg-zinc-900/90 border border-zinc-800 focus:border-[#00ffcc]/60 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:outline-none"
+                        className={`w-full bg-zinc-900/90 border border-zinc-800 ${obsidianTheme.focusBorder} rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:outline-none`}
                       />
                       <input
                         type="text"
@@ -2828,7 +2830,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                       type="button"
                       disabled={isSavingTags || selectedGalleryItem.isSyntheticProfileAsset}
                       onClick={handleSaveManageTags}
-                      className="w-full py-1.5 rounded-lg bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/40 text-[#00ffcc] text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-40"
+                      className={`w-full py-1.5 rounded-lg ${obsidianTheme.bgTint} hover:opacity-90 border ${obsidianTheme.border} ${obsidianTheme.text} text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-40`}
                     >
                       {isSavingTags ? 'Saving Tags...' : 'Save Scene Tags'}
                     </button>
@@ -2908,7 +2910,7 @@ export const PhotoPitView: React.FC<PhotoPitViewProps> = ({
                           : 'bg-zinc-900 hover:bg-zinc-850 border-zinc-800 text-white'
                       }`}
                     >
-                      <Heart className={`w-3.5 h-3.5 ${likedManagedPhotoMap[selectedGalleryItem.id] ? 'fill-purple-400 text-purple-400' : 'text-[#00ffcc]'}`} />
+                      <Heart className={`w-3.5 h-3.5 ${likedManagedPhotoMap[selectedGalleryItem.id] ? 'fill-purple-400 text-purple-400' : obsidianTheme.text}`} />
                       <span>{likedManagedPhotoMap[selectedGalleryItem.id] ? 'Liked' : 'Like'}</span>
                     </button>
                     <button

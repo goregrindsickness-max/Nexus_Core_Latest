@@ -6,6 +6,10 @@ import { MASTER_GENRES } from '../../constants/genres';
 export interface FanRegistrationSectionProps {
   fullName: string;
   setFullName: (val: string) => void;
+  displayName?: string;
+  setDisplayName?: (val: string) => void;
+  hideLegalNamePublicly?: boolean;
+  setHideLegalNamePublicly?: (val: boolean) => void;
   screenName: string;
   setScreenName: (val: string) => void;
   signupEmail: string;
@@ -38,6 +42,10 @@ export interface FanRegistrationSectionProps {
 export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
   fullName,
   setFullName,
+  displayName = '',
+  setDisplayName,
+  hideLegalNamePublicly = false,
+  setHideLegalNamePublicly,
   screenName,
   setScreenName,
   signupEmail,
@@ -71,9 +79,16 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
       {/* Tier 1: Personal Identifiers */}
       <div className="space-y-3">
         <div>
-          <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">Full Legal Name</label>
+          <label
+            htmlFor="signup-legal-name"
+            className="text-[10px] font-mono uppercase text-zinc-400 block mb-1"
+          >
+            Legal Name <span className="text-rose-400">*</span>
+          </label>
           <input
+            id="signup-legal-name"
             type="text"
+            required
             placeholder="Full Legal Name"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
@@ -81,7 +96,42 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
             data-lpignore="true"
             className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-sm font-sans text-emerald-500 placeholder-zinc-700 focus:border-emerald-500/80 transition-all outline-none"
           />
+          <p className="mt-1.5 text-[11px] text-zinc-400 leading-snug">
+            Private — only used for account recovery, payouts, and safety. Your Display Name or @handle is what the scene sees.
+          </p>
         </div>
+
+        <div>
+          <label
+            htmlFor="signup-display-name"
+            className="text-[10px] font-mono uppercase text-zinc-400 block mb-1"
+          >
+            Display Name / Stage Name <span className="text-zinc-500">(Optional)</span>
+          </label>
+          <input
+            id="signup-display-name"
+            type="text"
+            placeholder="Stage name or public alias (defaults to Legal Name if blank)"
+            value={displayName}
+            onChange={(e) => setDisplayName?.(e.target.value)}
+            autoComplete="off"
+            data-lpignore="true"
+            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-sm font-sans text-emerald-500 placeholder-zinc-700 focus:border-emerald-500/80 transition-all outline-none"
+          />
+        </div>
+
+        <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-[#0d1017] border border-zinc-800/90 hover:border-zinc-700 transition-colors cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={Boolean(hideLegalNamePublicly)}
+            onChange={(e) => setHideLegalNamePublicly?.(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-950 text-emerald-500 focus:ring-emerald-500/40 cursor-pointer shrink-0 accent-emerald-500"
+          />
+          <span className="text-xs text-zinc-200 leading-snug">
+            Keep my Legal Name hidden from public view.
+          </span>
+        </label>
+
         <div>
           <label className="text-[10px] font-mono uppercase text-zinc-400 block mb-1">Handle / Screen Name</label>
           <input

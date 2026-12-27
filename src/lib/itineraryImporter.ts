@@ -1,4 +1,6 @@
 import { MatchedVenueCandidate, splitCityState } from './tourRoutingEngine';
+import { venuesStore } from '../utils/indexedDB';
+import { isEgressCircuitBreakerActive } from './egressCircuitBreaker';
 
 export interface ParsedItineraryStopDraft {
   id: string;
@@ -294,20 +296,37 @@ export async function matchDraftStopsWithVenues(
   supabaseClient: any,
   drafts: ParsedItineraryStopDraft[]
 ): Promise<ParsedItineraryStopDraft[]> {
-  if (!drafts.length || !supabaseClient) return drafts;
+  if (!drafts.length) return drafts;
 
   const uniqueCities = Array.from(new Set(drafts.map((d) => d.city.trim()).filter((c) => c && c !== 'TBD')));
   if (uniqueCities.length === 0) return drafts;
 
   try {
-    const orFilter = uniqueCities.map((c) => `city.ilike.%${c}%`).join(',');
-    const { data, error } = await supabaseClient
-      .from('venues')
-      .select('id, name, city, state_province, country, address, capacity, genre_fit, payout_rating, email, buyers')
-      .or(orFilter)
-      .limit(100);
+    let data: any[] = [];
+    if (isEgressCircuitBreakerActive() || !supabaseClient) {
+      const stored = await venuesStore.getItem<any>('nexus_master_venues');
+      const localList: any[] = stored ? (typeof stored === 'string' ? JSON.parse(stored) : stored) : [];
+      if (Array.isArray(localList)) {
+        const cityNeedles = uniqueCities.map((c) => c.toLowerCase());
+        data = localList.filter((v) => {
+          if (!v || v.deleted_at) return false;
+          const vCity = String(v.city || '').toLowerCase();
+          return cityNeedles.some((needle) => vCity.includes(needle));
+        });
+      }
+    } else {
+      const orFilter = uniqueCities.map((c) => `city.ilike.%${c}%`).join(',');
+      const res = await supabaseClient
+        .from('venues')
+        .select('id, name, city, state_province, country, address, capacity, genre_fit, payout_rating, email, buyers')
+        .or(orFilter)
+        .limit(100);
+      if (!res.error && Array.isArray(res.data)) {
+        data = res.data;
+      }
+    }
 
-    if (error || !Array.isArray(data) || data.length === 0) {
+    if (!Array.isArray(data) || data.length === 0) {
       return drafts;
     }
 

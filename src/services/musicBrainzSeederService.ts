@@ -1,6 +1,86 @@
 import { getSupabase } from './clientService';
 import { Venue } from '../types';
 
+export const VENUE_UPSERT_CHUNK_SIZE = 50;
+
+export function chunkArray<T>(items: T[], chunkSize = VENUE_UPSERT_CHUNK_SIZE): T[][] {
+  const safeSize = Math.max(1, Math.floor(chunkSize));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
+  }
+  return chunks;
+}
+
+export async function upsertVenuesInChunks(
+  client: any,
+  records: Record<string, any>[],
+  options: {
+    chunkSize?: number;
+    toBaseRecord?: (record: Record<string, any>) => Record<string, any>;
+    onChunkError?: (err: any) => void;
+  } = {}
+): Promise<number> {
+  if (!client || !Array.isArray(records) || records.length === 0) {
+    return 0;
+  }
+  const chunks = chunkArray(records, options.chunkSize ?? VENUE_UPSERT_CHUNK_SIZE);
+  let syncedCount = 0;
+
+  for (const chunk of chunks) {
+    try {
+      const { error: upsertErr } = await client
+        .from('venues')
+        .upsert(chunk, { onConflict: 'id' });
+
+      if (!upsertErr) {
+        syncedCount += chunk.length;
+        continue;
+      }
+
+      const errMsg = String(upsertErr.message || '').toLowerCase();
+      if (
+        errMsg.includes('permission denied') ||
+        upsertErr.code === '42501' ||
+        upsertErr.code === '401' ||
+        upsertErr.code === '403'
+      ) {
+        syncedCount += chunk.length;
+        continue;
+      }
+
+      if (options.toBaseRecord) {
+        const baseChunk = chunk.map(options.toBaseRecord);
+        const { error: fallbackErr } = await client
+          .from('venues')
+          .upsert(baseChunk, { onConflict: 'id' });
+
+        if (!fallbackErr) {
+          syncedCount += chunk.length;
+        } else {
+          const fbMsg = String(fallbackErr.message || '').toLowerCase();
+          if (fbMsg.includes('permission denied') || fallbackErr.code === '42501') {
+            syncedCount += chunk.length;
+          } else {
+            options.onChunkError?.(fallbackErr);
+          }
+        }
+      } else {
+        options.onChunkError?.(upsertErr);
+      }
+    } catch (dbErr: any) {
+      const errStr = String(dbErr?.message || dbErr || '').toLowerCase();
+      if (errStr.includes('permission denied') || errStr.includes('42501')) {
+        syncedCount += chunk.length;
+      } else {
+        options.onChunkError?.(dbErr);
+      }
+    }
+  }
+
+  return syncedCount;
+}
+
 export type PlaceCategory = 'venue' | 'studio' | 'rehearsal' | 'other';
 
 export interface ClassifiedPlaceInfo {
@@ -387,11 +467,11 @@ export async function fetchVenuesFromMusicBrainz(cityQuery: string): Promise<Ven
       lng: isNaN(lng as number) ? undefined : lng,
       capacity: classification.estimated_capacity,
       place_type: classification.place_type,
-      email: '',
-      genre_fit: 85,
-      payout_rating: 4.5,
-      load_in_rating: 4.0,
-      buyers: 'Local Booking Coordinator',
+      email: null,
+      genre_fit: null,
+      payout_rating: null,
+      load_in_rating: null,
+      buyers: null,
       intel_entries: [
         `Verified via MusicBrainz Database (${classification.type_label}).`,
         lat && lng ? `GPS Coordinates: [${lat.toFixed(4)}, ${lng.toFixed(4)}] calibrated for tour routing.` : 'Address verified in regional directory.'
@@ -421,7 +501,7 @@ export async function seedVenuesForCities(
     errors: []
   };
 
-  const client = supabaseClient || getSupabase();
+  const client = supabaseClient === null ? null : (supabaseClient || getSupabase());
   const totalCities = cities.length;
 
   for (let i = 0; i < totalCities; i++) {
@@ -441,107 +521,63 @@ export async function seedVenuesForCities(
         onProgress(`Discovered ${fetchedVenues.length} venues in ${city}. Syncing to Supabase...`, city, progress);
       }
 
-      // Upsert into Supabase if client is available and table is writable
+      // Upsert into Supabase in 50-row chunks if client is available
       if (client && fetchedVenues.length > 0) {
-        for (const venue of fetchedVenues) {
+        const venueRecords = fetchedVenues.map((venue) => {
           const venueId = venue.id || `mb_${venue.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${venue.city.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
-          const venueRecord = {
+          return {
             id: venueId,
             name: venue.name,
             address: venue.address || null,
             city: venue.city,
             state_province: venue.state_province || null,
             country: venue.country || 'USA',
-            lat: venue.lat || null,
-            lng: venue.lng || null,
+            lat: venue.lat ?? null,
+            lng: venue.lng ?? null,
             place_type: venue.place_type || 'venue',
-            capacity: venue.capacity || null,
+            capacity: venue.capacity ?? null,
             email: venue.email || null,
-            buyers: venue.buyers || 'Local Booking Coordinator',
-            genre_fit: (venue as any).genreFit || venue.genre_fit || 85,
-            payout_rating: (venue as any).payoutRating || venue.payout_rating || 4.5,
-            load_in_rating: (venue as any).loadInRating || venue.load_in_rating || 4.0,
+            buyers: venue.buyers || null,
+            genre_fit: (venue as any).genreFit ?? venue.genre_fit ?? null,
+            payout_rating: (venue as any).payoutRating ?? venue.payout_rating ?? null,
+            load_in_rating: (venue as any).loadInRating ?? venue.load_in_rating ?? null,
             source: 'MusicBrainz',
             intel_entries: venue.intel_entries || (venue as any).intelEntries || [
               venue.lat && venue.lng ? `GPS: [${venue.lat.toFixed(4)}, ${venue.lng.toFixed(4)}] calibrated for tour routing.` : 'Verified venue.'
             ]
           };
+        });
 
-          try {
-            // First attempt: upsert with full extended columns
-            const { error: upsertErr } = await client
-              .from('venues')
-              .upsert(venueRecord, { onConflict: 'id' });
-
-            if (!upsertErr) {
-              result.totalVenuesSeeded++;
-            } else {
-              const errMsg = (upsertErr.message || '').toLowerCase();
-              if (errMsg.includes('permission denied') || upsertErr.code === '42501' || upsertErr.code === '401' || upsertErr.code === '403') {
-                // Table is write-protected in remote Supabase project; gracefully persist locally
-                result.totalVenuesSeeded++;
-                continue;
-              }
-
-              // Second attempt: Fallback to confirmed base schema columns
-              const baseRecord = {
-                id: venueRecord.id,
-                name: venueRecord.name,
-                city: venueRecord.city,
-                state_province: venueRecord.state_province,
-                country: venueRecord.country,
-                capacity: venueRecord.capacity,
-                email: venueRecord.email,
-                buyers: venueRecord.buyers,
-                genre_fit: venueRecord.genre_fit,
-                payout_rating: venueRecord.payout_rating,
-                load_in_rating: venueRecord.load_in_rating,
-                intel_entries: [
-                  ...(venueRecord.intel_entries || []),
-                  `Address: ${venueRecord.address || 'Inquire with promoter'}`,
-                  venueRecord.lat && venueRecord.lng ? `Coordinates: [${venueRecord.lat}, ${venueRecord.lng}]` : ''
-                ].filter(Boolean)
-              };
-
-              const { error: fallbackErr } = await client
-                .from('venues')
-                .upsert(baseRecord, { onConflict: 'id' });
-
-              if (!fallbackErr) {
-                result.totalVenuesSeeded++;
-              } else {
-                const fbMsg = (fallbackErr.message || '').toLowerCase();
-                if (fbMsg.includes('permission denied') || fallbackErr.code === '42501') {
-                  result.totalVenuesSeeded++;
-                } else {
-                  console.warn(`Supabase upsert failed for "${venue.name}":`, fallbackErr.message);
-                }
-              }
-            }
-          } catch (dbErr: any) {
-            const errStr = (dbErr?.message || String(dbErr)).toLowerCase();
-            if (!errStr.includes('permission denied') && !errStr.includes('42501')) {
-              console.warn(`Database insert skipped for "${venue.name}":`, dbErr?.message || dbErr);
-            }
-            result.totalVenuesSeeded++;
+        const synced = await upsertVenuesInChunks(client, venueRecords, {
+          chunkSize: VENUE_UPSERT_CHUNK_SIZE,
+          toBaseRecord: (venueRecord) => ({
+            id: venueRecord.id,
+            name: venueRecord.name,
+            city: venueRecord.city,
+            state_province: venueRecord.state_province,
+            country: venueRecord.country,
+            capacity: venueRecord.capacity,
+            email: venueRecord.email,
+            buyers: venueRecord.buyers,
+            genre_fit: venueRecord.genre_fit,
+            payout_rating: venueRecord.payout_rating,
+            load_in_rating: venueRecord.load_in_rating,
+            intel_entries: [
+              ...(venueRecord.intel_entries || []),
+              venueRecord.address ? `Address: ${venueRecord.address}` : '',
+              venueRecord.lat && venueRecord.lng ? `Coordinates: [${venueRecord.lat}, ${venueRecord.lng}]` : ''
+            ].filter(Boolean)
+          }),
+          onChunkError: (err) => {
+            console.warn(`Supabase chunked upsert failed for "${city}":`, err?.message || err);
           }
-        }
+        });
+        result.totalVenuesSeeded += synced;
       } else {
         result.totalVenuesSeeded += fetchedVenues.length;
       }
 
       result.venues.push(...fetchedVenues);
-
-      // Save to local offline venues cache
-      try {
-        const cachedRaw = localStorage.getItem('nexus_musicbrainz_venues');
-        const existing: Venue[] = cachedRaw ? JSON.parse(cachedRaw) : [];
-        const existingNames = new Set(existing.map(v => `${v.name.toLowerCase()}_${v.city.toLowerCase()}`));
-        
-        const newlyAdded = fetchedVenues.filter(v => !existingNames.has(`${v.name.toLowerCase()}_${v.city.toLowerCase()}`));
-        const updated = [...existing, ...newlyAdded];
-        localStorage.setItem('nexus_musicbrainz_venues', JSON.stringify(updated));
-      } catch (_) {}
 
       // Rate limit delay between cities to follow MusicBrainz 1 req/sec guidelines
       if (i < totalCities - 1) {

@@ -4,7 +4,9 @@ import { useModalStore } from '../../store/useModalStore';
 import { requestPauseSceneRadio } from './utils/mediaPlaybackCoordinator';
 import { isProfileFollowedGlobally, saveFollowStateGlobally } from '../../utils/followSyncService';
 import {
+  ArrowLeft,
   ArrowRight,
+  MoreHorizontal,
   PlayCircle,
   User,
   Music,
@@ -42,6 +44,7 @@ import {
   Users,
   Search,
 } from 'lucide-react';
+import { CLIPS_VIEW_VISIBILITY_EVENT } from './player/sceneRadioHelpers';
 import { UploadClipModal, ClipPinnedAttachmentInput } from './modals/UploadClipModal';
 import {
   resolveClipVideoPlaybackUrl,
@@ -84,6 +87,71 @@ import { SingleClipPlayerCard } from './clips/SingleClipPlayerCard';
 export type { ClipItem, ClipCommentItem };
 
 const DEFAULT_CLIPS: ClipItem[] = buildDefaultClips(SILHOUETTE_BAND_SVG);
+
+export type ClipsWorkspaceAccentKey =
+  | 'band'
+  | 'label'
+  | 'promoter'
+  | 'creative'
+  | 'fan'
+  | 'industry_pro';
+
+export interface ClipsWorkspaceAccent {
+  key: ClipsWorkspaceAccentKey;
+  underline: string;
+  icon: string;
+}
+
+const CLIPS_WORKSPACE_ACCENTS: Record<ClipsWorkspaceAccentKey, ClipsWorkspaceAccent> = {
+  band: {
+    key: 'band',
+    underline: 'bg-[#39ff14] shadow-[0_0_10px_rgba(57,255,20,0.55)]',
+    icon: 'text-[#39ff14]',
+  },
+  label: {
+    key: 'label',
+    underline: 'bg-orange-400 shadow-[0_0_10px_rgba(249,115,22,0.5)]',
+    icon: 'text-orange-400',
+  },
+  promoter: {
+    key: 'promoter',
+    underline: 'bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.5)]',
+    icon: 'text-amber-400',
+  },
+  creative: {
+    key: 'creative',
+    underline: 'bg-pink-400 shadow-[0_0_10px_rgba(236,72,153,0.5)]',
+    icon: 'text-pink-400',
+  },
+  fan: {
+    key: 'fan',
+    underline: 'bg-cyan-400 shadow-[0_0_10px_rgba(6,182,212,0.5)]',
+    icon: 'text-cyan-400',
+  },
+  industry_pro: {
+    key: 'industry_pro',
+    underline: 'bg-purple-400 shadow-[0_0_10px_rgba(168,85,247,0.55)]',
+    icon: 'text-purple-400',
+  },
+};
+
+export function resolveClipsWorkspaceAccent(
+  portalRole?: string,
+  activeWorkspace?: string
+): ClipsWorkspaceAccent {
+  const roleLower = (portalRole || '').toLowerCase().trim();
+  const effective =
+    roleLower && roleLower !== 'industry_pro'
+      ? roleLower
+      : (activeWorkspace || roleLower || 'industry_pro').toLowerCase().trim();
+
+  if (effective === 'band') return CLIPS_WORKSPACE_ACCENTS.band;
+  if (effective === 'label') return CLIPS_WORKSPACE_ACCENTS.label;
+  if (effective === 'promoter') return CLIPS_WORKSPACE_ACCENTS.promoter;
+  if (effective === 'creative') return CLIPS_WORKSPACE_ACCENTS.creative;
+  if (effective === 'fan' || effective === 'fan_only') return CLIPS_WORKSPACE_ACCENTS.fan;
+  return CLIPS_WORKSPACE_ACCENTS.industry_pro;
+}
 
 interface ClipsViewProps {
   userProfile?: any;
@@ -145,6 +213,45 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
   const [viewLayout, setViewLayout] = useState<'reel' | 'grid'>('reel');
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [activeAudioFilter, setActiveAudioFilter] = useState<string | null>(null);
+  const [showOverflowMenu, setShowOverflowMenu] = useState(false);
+  const overflowMenuRef = useRef<HTMLDivElement>(null);
+
+  const workspaceAccent = useMemo(
+    () => resolveClipsWorkspaceAccent(portalRole, userProfile?.active_workspace),
+    [portalRole, userProfile?.active_workspace]
+  );
+
+  // Notify Scene Radio player when Clips view mounts/unmounts so floating pill auto-hides
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent(CLIPS_VIEW_VISIBILITY_EVENT, { detail: { active: true } })
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent(CLIPS_VIEW_VISIBILITY_EVENT, { detail: { active: false } })
+      );
+    };
+  }, []);
+
+  // Close overflow menu on outside click or Escape
+  useEffect(() => {
+    if (!showOverflowMenu || typeof document === 'undefined') return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (overflowMenuRef.current && !overflowMenuRef.current.contains(e.target as Node)) {
+        setShowOverflowMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowOverflowMenu(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showOverflowMenu]);
 
   // Playback Controls — default muted for reliable mobile/Capacitor WebView autoplay
   const [activeClipIndex, setActiveClipIndex] = useState<number>(0);
@@ -830,246 +937,320 @@ export const ClipsView: React.FC<ClipsViewProps> = ({
     }
   };
 
+  const isReelStageActive = filteredClips.length > 0 && viewLayout === 'reel';
+
   return (
-    <div className="w-full bg-[#090a0f] flex flex-col items-center animate-in fade-in duration-300 pb-24">
-      {/* Top Bar Action & Discovery Controls */}
-      <div className="w-full max-w-[480px] flex flex-col gap-2 px-3 py-2.5 bg-[#0d0f17]/95 border border-[#00ffcc]/20 rounded-2xl mb-3 shadow-[0_0_24px_rgba(0,255,204,0.08)]">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (setActiveTab) setActiveTab('feed');
-            }}
-            className="flex items-center gap-1.5 px-3 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white rounded-xl transition-all font-bold text-xs uppercase tracking-wider cursor-pointer shrink-0"
-            title="Back to Feed"
-          >
-            <ArrowRight className="w-4 h-4 text-zinc-400 rotate-180" />
-            <span>Back</span>
-          </button>
-
-          {/* Feed Scope Switcher */}
-          <div className="flex items-center bg-zinc-900/90 border border-zinc-800 rounded-xl p-0.5">
-            {(
-              [
-                { id: 'all', label: 'For You' },
-                { id: 'following', label: 'Following' },
-                { id: 'saved', label: 'Saved' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setFeedScope(tab.id);
-                  setActiveClipIndex(0);
-                }}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                  feedScope === tab.id
-                    ? 'bg-[#00ffcc] text-black shadow-[0_0_12px_rgba(0,255,204,0.35)]'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setViewLayout((v) => (v === 'reel' ? 'grid' : 'reel'))}
-              className="w-9 h-9 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-              title={viewLayout === 'reel' ? 'Switch to Grid Browser' : 'Switch to Vertical Reels'}
-            >
-              {viewLayout === 'reel' ? (
-                <LayoutGrid className="w-4 h-4 text-[#00ffcc]" />
-              ) : (
-                <Film className="w-4 h-4 text-purple-400" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowUploadClipModal(true)}
-              className="flex items-center gap-1 px-2.5 py-2 bg-purple-600/25 hover:bg-purple-600/35 border border-purple-500/50 text-purple-200 rounded-xl transition-all font-black text-xs uppercase tracking-wider cursor-pointer shrink-0"
-              title="Upload New Clip"
-            >
-              <Plus className="w-4 h-4 text-[#00ffcc]" />
-              <span className="hidden sm:inline">Add</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowClipsAnalyticsModal(true)}
-              className="w-9 h-9 bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/35 text-[#00ffcc] rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0"
-              title="Creator Clips Dashboard"
-            >
-              <Activity className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Active Tag or Audio Filter Banner */}
-        {(activeTagFilter || activeAudioFilter) && (
-          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-rose-950/35 border border-rose-500/30 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <Sparkles className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-              <span className="text-zinc-200 truncate">
-                Filtering by{' '}
-                <strong className="text-rose-300 font-mono">
-                  {activeTagFilter ? `#${activeTagFilter}` : activeAudioFilter}
-                </strong>{' '}
-                ({filteredClips.length})
-              </span>
-            </div>
+    <div className="w-full bg-[#090a0f] flex flex-col items-center animate-in fade-in duration-300 pb-20">
+      <div className="w-full max-w-[480px] relative flex flex-col">
+        {/* Floating Gradient Top Bar (no outer border box, fits 360px+ without wrapping or clipping) */}
+        <header
+          data-testid="clips-top-bar"
+          className={`${
+            isReelStageActive ? 'absolute top-0 left-0 right-0 z-30' : 'relative w-full z-30 mb-2'
+          } flex flex-col gap-2 px-2.5 pt-2.5 pb-4 bg-gradient-to-b from-black/80 via-black/45 to-transparent pointer-events-none`}
+        >
+          <div className="flex items-center justify-between gap-1.5 min-w-0 pointer-events-auto">
+            {/* Left: Compact Back icon button */}
             <button
               type="button"
               onClick={() => {
+                if (setActiveTab) setActiveTab('feed');
+              }}
+              className="w-9 h-9 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-md text-zinc-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              title="Back to Feed"
+              aria-label="Back to Feed"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+
+            {/* Center: Single-line text tabs with thin workspace-accent underline */}
+            <nav
+              role="tablist"
+              aria-label="Clips feed scope"
+              className="flex items-center justify-center gap-1.5 sm:gap-3 min-w-0"
+            >
+              {(
+                [
+                  { id: 'all', label: 'For You' },
+                  { id: 'following', label: 'Following' },
+                  { id: 'saved', label: 'Saved' },
+                ] as const
+              ).map((tab) => {
+                const isActive = feedScope === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-active={isActive ? 'true' : 'false'}
+                    onClick={() => {
+                      setFeedScope(tab.id);
+                      setActiveClipIndex(0);
+                    }}
+                    className={`relative px-2 py-1.5 text-[13px] font-semibold tracking-tight whitespace-nowrap shrink-0 transition-colors cursor-pointer drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
+                      isActive ? 'text-white' : 'text-zinc-300/80 hover:text-white'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {isActive && (
+                      <span
+                        data-testid="clips-active-tab-underline"
+                        data-workspace={workspaceAccent.key}
+                        aria-hidden="true"
+                        className={`absolute left-2 right-2 bottom-0 h-[2px] rounded-full ${workspaceAccent.underline}`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Right: Upload (+) icon, Grid/Reel toggle icon, and Overflow (⋯) menu */}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowUploadClipModal(true)}
+                className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-md text-zinc-100 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                title="Upload New Clip"
+                aria-label="Upload New Clip"
+              >
+                <Plus className={`w-4 h-4 ${workspaceAccent.icon}`} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setViewLayout((v) => (v === 'reel' ? 'grid' : 'reel'))}
+                className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-md text-zinc-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                title={viewLayout === 'reel' ? 'Switch to Grid Browser' : 'Switch to Vertical Reels'}
+                aria-label={
+                  viewLayout === 'reel' ? 'Switch to Grid Browser' : 'Switch to Vertical Reels'
+                }
+              >
+                {viewLayout === 'reel' ? (
+                  <LayoutGrid className="w-4 h-4" />
+                ) : (
+                  <Film className={`w-4 h-4 ${workspaceAccent.icon}`} />
+                )}
+              </button>
+
+              <div className="relative" ref={overflowMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowOverflowMenu((prev) => !prev)}
+                  className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-md text-zinc-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  title="More Clips Options"
+                  aria-label="More Clips Options"
+                  aria-haspopup="menu"
+                  aria-expanded={showOverflowMenu}
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+
+                {showOverflowMenu && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-48 rounded-xl bg-[#12141a]/95 backdrop-blur-md border border-white/10 shadow-2xl p-1 z-50"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowOverflowMenu(false);
+                        setShowClipsAnalyticsModal(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                    >
+                      <Activity className={`w-3.5 h-3.5 shrink-0 ${workspaceAccent.icon}`} />
+                      <span className="whitespace-nowrap">Creator Dashboard</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowOverflowMenu(false);
+                        setIsMuted((prev) => !prev);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                    >
+                      {isMuted ? (
+                        <Volume2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                      )}
+                      <span className="whitespace-nowrap">
+                        {isMuted ? 'Unmute Clips' : 'Mute Clips'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Active Tag or Audio Filter Banner */}
+          {(activeTagFilter || activeAudioFilter) && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#12141a]/85 backdrop-blur-md border border-white/10 text-xs pointer-events-auto">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span className="text-zinc-200 truncate">
+                  Filtering by{' '}
+                  <strong className="text-rose-300 font-mono">
+                    {activeTagFilter ? `#${activeTagFilter}` : activeAudioFilter}
+                  </strong>{' '}
+                  ({filteredClips.length})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTagFilter(null);
+                  setActiveAudioFilter(null);
+                }}
+                className="text-[11px] font-bold text-rose-300 hover:text-white flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <span>Clear</span>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </header>
+
+        {/* Main Reels or Grid Container */}
+        {filteredClips.length === 0 ? (
+          <div className="w-full h-[460px] bg-zinc-950 border border-zinc-900 rounded-2xl flex flex-col items-center justify-center p-8 text-center gap-3 mb-8">
+            <PlaySquare className="w-10 h-10 text-zinc-600" />
+            <h4 className="text-sm font-bold text-white">No matching clips in this view</h4>
+            <p className="text-xs text-zinc-500 max-w-xs">
+              {feedScope === 'saved'
+                ? 'Tap the Save icon on any clip to bookmark breakdowns and live cuts for quick replay.'
+                : 'Try clearing your active filter or switch back to For You.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setFeedScope('all');
                 setActiveTagFilter(null);
                 setActiveAudioFilter(null);
               }}
-              className="text-[11px] font-bold text-rose-300 hover:text-white flex items-center gap-1 cursor-pointer shrink-0"
+              className="mt-1 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
             >
-              <span>Clear</span>
-              <X className="w-3.5 h-3.5" />
+              Show All Clips
             </button>
+          </div>
+        ) : viewLayout === 'grid' ? (
+          <div className="w-full px-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-8">
+            {filteredClips.map((clip, gIdx) => (
+              <button
+                key={clip.id ? `grid-${clip.id}-${gIdx}` : `grid-${gIdx}`}
+                type="button"
+                onClick={() => jumpToClipInReel(clip.id)}
+                className="relative aspect-[9/16] rounded-xl overflow-hidden bg-zinc-900 border border-zinc-800 hover:border-rose-500/60 group text-left cursor-pointer transition-all"
+              >
+                {(() => {
+                  const gridThumb =
+                    clip.thumbnailUrl || (clip as any).thumbnail_url || resolveClipAvatar(clip);
+                  return gridThumb ? (
+                    <img
+                      src={gridThumb}
+                      alt={clip.creator}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-zinc-900 via-zinc-950 to-black flex items-center justify-center">
+                      <PlayCircle className="w-10 h-10 text-rose-500/70 group-hover:scale-110 transition-transform" />
+                    </div>
+                  );
+                })()}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+                <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-white bg-black/60 backdrop-blur-sm px-2 py-0.5 rounded-md truncate">
+                    {clip.creator}
+                  </span>
+                  {typeof clip.breakdownDropSec === 'number' && (
+                    <span className="text-[9px] font-mono font-bold text-amber-300 bg-black/70 border border-amber-400/40 px-1.5 py-0.5 rounded shrink-0">
+                      ⚡ {formatSeconds(clip.breakdownDropSec)}
+                    </span>
+                  )}
+                </div>
+                <div className="absolute bottom-2.5 left-2.5 right-2.5 space-y-1">
+                  <p className="text-[11px] font-medium text-zinc-200 line-clamp-2 leading-tight">
+                    {clip.caption || clip.title}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-zinc-300 pt-0.5">
+                    <span className="flex items-center gap-1">
+                      <Eye className="w-3 h-3 text-cyan-400" />
+                      {(clip.views || 0).toLocaleString()}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Heart className="w-3 h-3 text-rose-400" />
+                      {(clip.likes || 0).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div
+            ref={containerRef}
+            data-testid="clips-reel-stage"
+            className="w-full h-[calc(100dvh-160px)] min-h-[460px] max-h-[820px] relative bg-[#090a0f] overflow-hidden flex flex-col snap-y snap-mandatory overflow-y-scroll no-scrollbar"
+          >
+            {filteredClips.map((clip, cIdx) => (
+              <SingleClipPlayerCard
+                key={clip.id ? `clip-${clip.id}-${cIdx}` : `clip-${cIdx}`}
+                clip={clip}
+                index={cIdx}
+                isActive={cIdx === activeClipIndex}
+                isAdjacent={Math.abs(cIdx - activeClipIndex) === 1}
+                isMuted={isMuted}
+                playbackRate={playbackRate}
+                isBookmarked={Boolean(bookmarkedClipIds[String(clip.id)])}
+                isRsvped={Boolean(rsvpedShowClipIds[String(clip.id)])}
+                isPinnedDismissed={Boolean(dismissedPinnedClipIds[String(clip.id)])}
+                onToggleDismissPinned={handleToggleDismissPinned}
+                resolvedAvatarUrl={resolveClipAvatar(clip)}
+                defaultClips={DEFAULT_CLIPS}
+                onToggleMute={() => setIsMuted((prev) => !prev)}
+                onForceMute={() => setIsMuted(true)}
+                onCyclePlaybackRate={cyclePlaybackRate}
+                onToggleBookmark={handleToggleBookmark}
+                onOpenPinnedAttachment={(c) => {
+                  setPinnedActionConfirmed(null);
+                  setActivePinnedClip(c);
+                }}
+                onSelectTagFilter={(tag) => {
+                  setActiveTagFilter((prev) => (prev === tag ? null : tag));
+                  setActiveClipIndex(0);
+                }}
+                onSelectAudioFilter={(audioName) => setInspectedAudioName(audioName)}
+                onTimeUpdateSec={cIdx === activeClipIndex ? setActiveClipPlaybackSec : undefined}
+                seekRequest={seekRequest}
+                userProfile={userProfile}
+                activeBand={activeBand}
+                portalRole={portalRole}
+                onSelectProfile={onSelectProfile}
+                handleLikeClip={handleLikeClip}
+                setActiveClipComments={setActiveClipComments}
+                setActiveClipShare={(cid) => {
+                  setSentToThreadIds({});
+                  setShareNoteText('');
+                  setShareRecipientSearch('');
+                  setActiveClipShare(cid);
+                }}
+                setActiveClipMetrics={setActiveClipMetrics}
+                deleteClip={deleteClip}
+                setClips={setClips}
+                onEditClipTags={handleOpenEditClip}
+              />
+            ))}
           </div>
         )}
       </div>
-
-      {/* Main Reels or Grid Container */}
-      {filteredClips.length === 0 ? (
-        <div className="w-full max-w-[480px] h-[460px] bg-zinc-950 border border-zinc-900 rounded-2xl flex flex-col items-center justify-center p-8 text-center gap-3 mb-8">
-          <PlaySquare className="w-10 h-10 text-zinc-600" />
-          <h4 className="text-sm font-bold text-white">No matching clips in this view</h4>
-          <p className="text-xs text-zinc-500 max-w-xs">
-            {feedScope === 'saved'
-              ? 'Tap the Save icon on any clip to bookmark breakdowns and live cuts for quick replay.'
-              : 'Try clearing your active filter or switch back to For You.'}
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setFeedScope('all');
-              setActiveTagFilter(null);
-              setActiveAudioFilter(null);
-            }}
-            className="mt-1 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
-          >
-            Show All Clips
-          </button>
-        </div>
-      ) : viewLayout === 'grid' ? (
-        <div className="w-full max-w-[480px] grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-8">
-          {filteredClips.map((clip, gIdx) => (
-            <button
-              key={clip.id ? `grid-${clip.id}-${gIdx}` : `grid-${gIdx}`}
-              type="button"
-              onClick={() => jumpToClipInReel(clip.id)}
-              className="relative aspect-[9/16] rounded-xl overflow-hidden bg-zinc-900 border border-zinc-800 hover:border-rose-500/60 group text-left cursor-pointer transition-all"
-            >
-              {(() => {
-                const gridThumb =
-                  clip.thumbnailUrl || (clip as any).thumbnail_url || resolveClipAvatar(clip);
-                return gridThumb ? (
-                  <img
-                    src={gridThumb}
-                    alt={clip.creator}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-zinc-900 via-zinc-950 to-black flex items-center justify-center">
-                    <PlayCircle className="w-10 h-10 text-rose-500/70 group-hover:scale-110 transition-transform" />
-                  </div>
-                );
-              })()}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
-              <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
-                <span className="text-[10px] font-bold text-white bg-black/60 backdrop-blur-sm px-2 py-0.5 rounded-md truncate">
-                  {clip.creator}
-                </span>
-                {typeof clip.breakdownDropSec === 'number' && (
-                  <span className="text-[9px] font-mono font-bold text-amber-300 bg-black/70 border border-amber-400/40 px-1.5 py-0.5 rounded shrink-0">
-                    ⚡ {formatSeconds(clip.breakdownDropSec)}
-                  </span>
-                )}
-              </div>
-              <div className="absolute bottom-2.5 left-2.5 right-2.5 space-y-1">
-                <p className="text-[11px] font-medium text-zinc-200 line-clamp-2 leading-tight">
-                  {clip.caption || clip.title}
-                </p>
-                <div className="flex items-center justify-between text-[10px] font-mono text-zinc-300 pt-0.5">
-                  <span className="flex items-center gap-1">
-                    <Eye className="w-3 h-3 text-cyan-400" />
-                    {(clip.views || 0).toLocaleString()}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Heart className="w-3 h-3 text-rose-400" />
-                    {(clip.likes || 0).toLocaleString()}
-                  </span>
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div
-          ref={containerRef}
-          className="w-full max-w-[480px] h-[calc(100dvh-250px)] min-h-[420px] max-h-[760px] relative bg-black rounded-2xl overflow-hidden shadow-2xl flex flex-col snap-y snap-mandatory overflow-y-scroll no-scrollbar mb-6 border border-zinc-800/80"
-        >
-          {filteredClips.map((clip, cIdx) => (
-            <SingleClipPlayerCard
-              key={clip.id ? `clip-${clip.id}-${cIdx}` : `clip-${cIdx}`}
-              clip={clip}
-              index={cIdx}
-              isActive={cIdx === activeClipIndex}
-              isAdjacent={Math.abs(cIdx - activeClipIndex) === 1}
-              isMuted={isMuted}
-              playbackRate={playbackRate}
-              isBookmarked={Boolean(bookmarkedClipIds[String(clip.id)])}
-              isRsvped={Boolean(rsvpedShowClipIds[String(clip.id)])}
-              isPinnedDismissed={Boolean(dismissedPinnedClipIds[String(clip.id)])}
-              onToggleDismissPinned={handleToggleDismissPinned}
-              resolvedAvatarUrl={resolveClipAvatar(clip)}
-              defaultClips={DEFAULT_CLIPS}
-              onToggleMute={() => setIsMuted((prev) => !prev)}
-              onForceMute={() => setIsMuted(true)}
-              onCyclePlaybackRate={cyclePlaybackRate}
-              onToggleBookmark={handleToggleBookmark}
-              onOpenPinnedAttachment={(c) => {
-                setPinnedActionConfirmed(null);
-                setActivePinnedClip(c);
-              }}
-              onSelectTagFilter={(tag) => {
-                setActiveTagFilter((prev) => (prev === tag ? null : tag));
-                setActiveClipIndex(0);
-              }}
-              onSelectAudioFilter={(audioName) => setInspectedAudioName(audioName)}
-              onTimeUpdateSec={cIdx === activeClipIndex ? setActiveClipPlaybackSec : undefined}
-              seekRequest={seekRequest}
-              userProfile={userProfile}
-              activeBand={activeBand}
-              portalRole={portalRole}
-              onSelectProfile={onSelectProfile}
-              handleLikeClip={handleLikeClip}
-              setActiveClipComments={setActiveClipComments}
-              setActiveClipShare={(cid) => {
-                setSentToThreadIds({});
-                setShareNoteText('');
-                setShareRecipientSearch('');
-                setActiveClipShare(cid);
-              }}
-              setActiveClipMetrics={setActiveClipMetrics}
-              deleteClip={deleteClip}
-              setClips={setClips}
-              onEditClipTags={handleOpenEditClip}
-            />
-          ))}
-        </div>
-      )}
 
       {/* UPLOAD CLIP MODAL */}
       <UploadClipModal

@@ -31,8 +31,32 @@ import {
   getSilentAudioCarrier,
 } from '../../../services/persistentAudioService';
 import { useSessionStore } from '../../../store/useSessionStore';
+import { communityBandManager, isDeletedOrZombieBand } from '../../../lib/communityBands';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
+import { SCENE_RADIO_KNOWN_BANDS } from '../../../data/sceneRadioKnownBands';
+import {
+  ALL_MIX_GENRE_KEY,
+  AUTO_SKIP_COUNTDOWN_SECONDS,
+  CLIPS_VIEW_VISIBILITY_EVENT,
+  buildSceneRadioQueue,
+  findLocalBandMatch,
+  fisherYatesShuffle,
+  formatYoutubeEmbedError,
+  getTrackMetrics,
+  pickNextRotatedTrackIndex,
+  readLastPlayedTrackId,
+  readTrackLikesMap,
+  readTrackMetricsMap,
+  recordTrackPlay,
+  shouldHideSceneRadioForClips,
+  toggleTrackLike,
+  writeLastPlayedTrackId,
+  type TrackLikesMap,
+  type TrackMetricsMap,
+} from './sceneRadioHelpers';
 
 export type RadioGenreKey = keyof typeof RADIO_PLAYLISTS;
+export type RadioGenreSelection = RadioGenreKey | typeof ALL_MIX_GENRE_KEY;
 
 export interface RadioTrack {
   videoId: string;
@@ -40,6 +64,8 @@ export interface RadioTrack {
   author?: string;
   thumbnailUrl?: string;
   audioUrl?: string;
+  genreKey?: RadioGenreKey;
+  playlistId?: string;
 }
 
 export interface MatchedBandProfile {
@@ -89,6 +115,7 @@ export interface RoleAccentTheme {
   dotBg: string;
   accentHex: string;
   accentSecondaryHex: string;
+  scrubberStartHex?: string;
   dotGlowHex: string;
   softBg: string;
   softBorder: string;
@@ -427,30 +454,31 @@ const WORKSPACE_RADIO_THEMES: Record<string, RoleAccentTheme> = {
   industry_pro: {
     name: 'industry-purple',
     primaryBg:
-      'bg-gradient-to-r from-purple-500 to-violet-500 hover:from-purple-400 hover:to-violet-400 text-white font-semibold shadow-md shadow-purple-950/50',
-    activeBadge: 'bg-purple-500/15 text-purple-200 border-purple-500/45',
-    subtleBg: 'bg-purple-500/12 border-purple-500/35 text-purple-200',
+      'bg-gradient-to-r from-purple-800 to-violet-800 hover:from-purple-700 hover:to-violet-700 text-white font-semibold shadow-md shadow-purple-950/70',
+    activeBadge: 'bg-purple-900/45 text-purple-200 border-purple-600/50',
+    subtleBg: 'bg-purple-900/35 border-purple-700/45 text-purple-200',
     text: 'text-purple-400',
     textBright: 'text-purple-300',
-    border: 'border-purple-500/30',
-    ring: 'ring-purple-500/50',
-    glow: 'shadow-[0_8px_32px_rgba(168,85,247,0.22)]',
-    progressFromTo: 'from-purple-500 via-violet-500 to-purple-400',
+    border: 'border-purple-700/40',
+    ring: 'ring-purple-700/60',
+    glow: 'shadow-[0_8px_32px_rgba(88,28,135,0.3)]',
+    progressFromTo: 'from-purple-800 via-violet-700 to-purple-600',
     playButton:
-      'bg-gradient-to-r from-purple-500 to-violet-500 hover:from-purple-400 hover:to-violet-400 text-white shadow-lg shadow-purple-950/60',
+      'bg-gradient-to-r from-purple-800 to-violet-800 hover:from-purple-700 hover:to-violet-700 text-white shadow-lg shadow-purple-950/80 border border-purple-500/30',
     playIcon: 'fill-white text-white',
-    dotBg: 'bg-purple-400',
+    dotBg: 'bg-purple-600',
     accentHex: '#a855f7',
-    accentSecondaryHex: '#7c3aed',
-    dotGlowHex: 'rgba(168,85,247,0.75)',
-    softBg: 'bg-purple-500/15 hover:bg-purple-500/25 text-purple-200',
-    softBorder: 'border-purple-500/40',
-    hoverBorder: 'group-hover:border-purple-500/45 hover:border-purple-500/45',
+    scrubberStartHex: '#6b21a8',
+    accentSecondaryHex: '#4c1d95',
+    dotGlowHex: 'rgba(107,33,168,0.8)',
+    softBg: 'bg-purple-900/40 hover:bg-purple-800/50 text-purple-200',
+    softBorder: 'border-purple-700/50',
+    hoverBorder: 'group-hover:border-purple-600/55 hover:border-purple-600/55',
     hoverText: 'group-hover:text-purple-300',
-    focusBorder: 'focus:border-purple-500/60',
-    solidButton: 'bg-purple-500 hover:bg-purple-400 text-white',
+    focusBorder: 'focus:border-purple-600/70',
+    solidButton: 'bg-purple-800 hover:bg-purple-700 text-white',
     sliderThumb:
-      'accent-purple-500 [&::-webkit-slider-thumb]:bg-purple-500 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(168,85,247,0.75)] [&::-moz-range-thumb]:bg-purple-500 [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(168,85,247,0.75)]',
+      'accent-purple-700 [&::-webkit-slider-thumb]:bg-purple-700 [&::-webkit-slider-thumb]:shadow-[0_0_10px_rgba(107,33,168,0.8)] [&::-moz-range-thumb]:bg-purple-700 [&::-moz-range-thumb]:shadow-[0_0_10px_rgba(107,33,168,0.8)]',
   },
 };
 
@@ -528,12 +556,6 @@ export const isNativeAndroidRuntime = (): boolean => {
   return Boolean((window as any).NexusNativeAudio?.requestBatteryExemption);
 };
 
-const getRandomRadioGenre = (): RadioGenreKey => {
-  const genreKeys = Object.keys(RADIO_PLAYLISTS) as RadioGenreKey[];
-  const randomIndex = Math.floor(Math.random() * genreKeys.length);
-  return genreKeys[randomIndex] || 'brutal';
-};
-
 const getRandomTrackIndex = (max: number, excludeIndex?: number): number => {
   if (max <= 1) return 0;
   let randIdx = Math.floor(Math.random() * max);
@@ -557,6 +579,21 @@ const resolveTrackArtworkUrl = (track?: RadioTrack | null): string => {
   return '/icon-512.png';
 };
 
+const getStationDescriptor = (
+  selection: RadioGenreSelection,
+  track?: RadioTrack | null
+) => {
+  if (selection === ALL_MIX_GENRE_KEY) {
+    const trackGenre = track?.genreKey && RADIO_PLAYLISTS[track.genreKey];
+    return {
+      name: trackGenre ? `All Mix · ${trackGenre.name}` : 'All Subgenres Mix',
+      playlistId: track?.playlistId || trackGenre?.playlistId || RADIO_PLAYLISTS.brutal.playlistId,
+      tagline: 'Shuffled across all Scene Radio subgenres',
+    };
+  }
+  return RADIO_PLAYLISTS[selection];
+};
+
 export function useSceneRadioPlayer({
   showSceneRadio: externalShowSceneRadio,
   setShowSceneRadio: externalSetShowSceneRadio,
@@ -570,6 +607,15 @@ export function useSceneRadioPlayer({
 }: SceneRadioPlayerProps) {
   const storeProfile = useSessionStore((s) => s.userProfile);
   const storeActiveWorkspace = useSessionStore((s) => s.activeWorkspace);
+  const effectiveUserId: string | null = storeProfile?.id || userProfile?.id || null;
+  const effectiveUserHandle: string | null =
+    (storeProfile as any)?.console_handle ||
+    (storeProfile as any)?.handle ||
+    (storeProfile as any)?.username ||
+    userProfile?.console_handle ||
+    userProfile?.handle ||
+    userProfile?.username ||
+    null;
   const effectivePortalRole = storeProfile ? storeActiveWorkspace : portalRole;
   const effectiveActiveWorkspace = storeProfile
     ? storeActiveWorkspace
@@ -596,12 +642,13 @@ export function useSceneRadioPlayer({
   const [syncedSubTab, setSyncedSubTab] = useState<string | null>(socialSubTab);
   const [syncedChatId, setSyncedChatId] = useState<string | null>(selectedChatId);
   const [syncedTraysHidden, setSyncedTraysHidden] = useState<boolean>(externalTraysHidden);
+  const [isClipsViewMounted, setIsClipsViewMounted] = useState<boolean>(false);
   const [userForceUntucked, setUserForceUntucked] = useState(false);
 
   const [sceneRadioPlaying, setSceneRadioPlaying] = useState(false);
   const [pauseToastMessage, setPauseToastMessage] = useState<string | null>(null);
   const [selectedRadioGenre, setSelectedRadioGenre] =
-    useState<RadioGenreKey>(getRandomRadioGenre);
+    useState<RadioGenreSelection>(ALL_MIX_GENRE_KEY);
   const [isRadioExpanded, setIsRadioExpanded] = useState(false);
 
   const [userSelectedTrack, setUserSelectedTrack] = useState<boolean>(false);
@@ -617,12 +664,20 @@ export function useSceneRadioPlayer({
   const [currentVideoIndex, setCurrentVideoIndex] = useState<number>(0);
   const [isLoadingPlaylist, setIsLoadingPlaylist] = useState(false);
   const [radioPlayerError, setRadioPlayerError] = useState<string | null>(null);
+  const [autoSkipCountdown, setAutoSkipCountdown] = useState<number | null>(null);
+  const autoSkipIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [showVideo, setShowVideo] = useState(false);
   const [searchPlaylistQuery, setSearchPlaylistQuery] = useState('');
 
   const [matchedBandProfile, setMatchedBandProfile] = useState<MatchedBandProfile | null>(null);
   const [isFollowingMatched, setIsFollowingMatched] = useState<boolean>(false);
   const lastQueriedArtistRef = useRef<string>('');
+
+  const [likedTracks, setLikedTracks] = useState<TrackLikesMap>(() =>
+    readTrackLikesMap(effectiveUserId)
+  );
+  const [trackMetrics, setTrackMetrics] = useState<TrackMetricsMap>(() => readTrackMetricsMap());
+  const lastCountedPlayVideoIdRef = useRef<string | null>(null);
 
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -636,7 +691,8 @@ export function useSceneRadioPlayer({
   const isYtPlayerReadyRef = useRef<boolean>(false);
   const ytInitRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showVideoRef = useRef<boolean>(showVideo);
-  const selectedRadioGenreRef = useRef<RadioGenreKey>(selectedRadioGenre);
+  const selectedRadioGenreRef = useRef<RadioGenreSelection>(selectedRadioGenre);
+  const effectiveUserIdRef = useRef<string | null>(effectiveUserId);
   const hasUserInteractedWithRadio = useRef(false);
   const userInitiatedPauseRef = useRef<boolean>(false);
   const currentNativeStreamUrlRef = useRef<string | null>(null);
@@ -687,11 +743,18 @@ export function useSceneRadioPlayer({
         setSyncedTraysHidden(e.detail.hidden);
       }
     };
+    const handleClipsVisibility = (e: any) => {
+      if (typeof e?.detail?.active === 'boolean') {
+        setIsClipsViewMounted(e.detail.active);
+      }
+    };
     window.addEventListener('nexus_social_subtab_changed', handleSubTabChange);
     window.addEventListener(SCENE_RADIO_TRAYS_EVENT, handleTraysToggle);
+    window.addEventListener(CLIPS_VIEW_VISIBILITY_EVENT, handleClipsVisibility);
     return () => {
       window.removeEventListener('nexus_social_subtab_changed', handleSubTabChange);
       window.removeEventListener(SCENE_RADIO_TRAYS_EVENT, handleTraysToggle);
+      window.removeEventListener(CLIPS_VIEW_VISIBILITY_EVENT, handleClipsVisibility);
     };
   }, []);
 
@@ -735,6 +798,10 @@ export function useSceneRadioPlayer({
     selectedRadioGenreRef.current = selectedRadioGenre;
   }, [selectedRadioGenre]);
 
+  useEffect(() => {
+    effectiveUserIdRef.current = effectiveUserId;
+  }, [effectiveUserId]);
+
   const showToast = useCallback((message: string) => {
     if (triggerNotificationRef.current) {
       triggerNotificationRef.current(message);
@@ -745,6 +812,39 @@ export function useSceneRadioPlayer({
   }, []);
 
   const currentTrack = playlistVideos[currentVideoIndex] || null;
+  useEffect(() => {
+    setLikedTracks(readTrackLikesMap(effectiveUserId));
+  }, [effectiveUserId]);
+
+  useEffect(() => {
+    if (currentTrack?.videoId) {
+      writeLastPlayedTrackId(currentTrack.videoId, effectiveUserId);
+    }
+  }, [currentTrack?.videoId, effectiveUserId]);
+
+  // Record a single play per active playback session (covers direct, random, shuffle, and All Mix plays)
+  useEffect(() => {
+    if (!sceneRadioPlaying || !currentTrack?.videoId) return;
+    if (lastCountedPlayVideoIdRef.current === currentTrack.videoId) return;
+    lastCountedPlayVideoIdRef.current = currentTrack.videoId;
+    const updated = recordTrackPlay(currentTrack);
+    setTrackMetrics(updated);
+  }, [sceneRadioPlaying, currentTrack?.videoId, currentTrack?.title, currentTrack?.author, currentTrack?.genreKey]);
+
+  const currentTrackStats = useMemo(
+    () => getTrackMetrics(currentTrack?.videoId, trackMetrics),
+    [currentTrack?.videoId, trackMetrics]
+  );
+  const isCurrentTrackLiked = Boolean(currentTrack?.videoId && likedTracks[currentTrack.videoId]);
+
+  const handleToggleLikeTrack = useCallback(() => {
+    const track = playlistVideosRef.current[currentVideoIndexRef.current];
+    if (!track?.videoId) return;
+    const res = toggleTrackLike(track, effectiveUserIdRef.current);
+    setLikedTracks({ ...res.likes });
+    setTrackMetrics({ ...res.metrics });
+  }, []);
+
   const parsedArtistName = useMemo(() => {
     const parsed = extractBandNameFromTrack(currentTrack);
     return parsed || null;
@@ -769,8 +869,94 @@ export function useSceneRadioPlayer({
     lastQueriedArtistRef.current = trackKey;
 
     const resolveMatchedProfile = async () => {
+      const toMatchedProfile = (lm: any): MatchedBandProfile => {
+        const displayName = lm.name || lm.band_name || searchArtistName;
+        const genreText =
+          Array.isArray(lm.micro_genres) && lm.micro_genres.length > 0
+            ? lm.micro_genres.join(' / ')
+            : Array.isArray(lm.subgenres) && lm.subgenres.length > 0
+            ? lm.subgenres.join(' / ')
+            : lm.genre || 'Death Metal';
+        const avatarUrl =
+          lm.logo_url ||
+          lm.avatar_url ||
+          lm.logo ||
+          lm.avatar ||
+          lm.profile?.avatar_url ||
+          lm.image_url ||
+          lm.image ||
+          '';
+        const bannerUrl =
+          lm.cover_url ||
+          lm.banner_url ||
+          lm.profile?.banner_url ||
+          lm.profile?.cover_url ||
+          '';
+        return {
+          id: `db-band-${lm.id}`,
+          raw_id: lm.provisional ? undefined : lm.id,
+          band_id: lm.provisional ? undefined : lm.id,
+          user_id: lm.creator_id || lm.owner_id || undefined,
+          name: displayName,
+          role: 'Band',
+          category: 'bands',
+          genre: genreText,
+          location: [lm.city, lm.state_province || lm.state, lm.country]
+            .filter(Boolean)
+            .join(', '),
+          desc: lm.bio || lm.description || `${displayName} on Nexus Network`,
+          avatar: avatarUrl,
+          image: avatarUrl,
+          banner: bannerUrl,
+          isBandProfile: true,
+          isRealBand: true,
+        };
+      };
+
+      let provisionalFallback: MatchedBandProfile | null = null;
+
+      // 1. Check local/cached Nexus bands first (communityBandManager + slim known-band index)
+      try {
+        const localBands = communityBandManager
+          .getAll()
+          .filter((b) => !isDeletedOrZombieBand(b.id) && !isDeletedOrZombieBand(b.name || b.band_name));
+        const localMatch =
+          findLocalBandMatch(searchArtistName, localBands) ||
+          findLocalBandMatch(searchArtistName, SCENE_RADIO_KNOWN_BANDS);
+        if (active && localMatch) {
+          const prof = toMatchedProfile(localMatch);
+          if ((localMatch as any).provisional) {
+            provisionalFallback = prof;
+          } else {
+            setMatchedBandProfile(prof);
+            setIsFollowingMatched(isProfileFollowedGlobally(prof));
+            return;
+          }
+        }
+      } catch {
+        // Non-fatal: fall through to Supabase lookup if available
+      }
+
+      const applyFallbackOrClear = () => {
+        if (!active) return;
+        if (provisionalFallback) {
+          setMatchedBandProfile(provisionalFallback);
+          setIsFollowingMatched(isProfileFollowedGlobally(provisionalFallback));
+        } else {
+          setMatchedBandProfile(null);
+          setIsFollowingMatched(false);
+        }
+      };
+
+      // 2. Skip live Supabase lookup when egress circuit breaker is active
+      if (isEgressCircuitBreakerActive()) {
+        applyFallbackOrClear();
+        return;
+      }
+
       const client = getSupabase();
       if (!client) {
+        applyFallbackOrClear();
         return;
       }
 
@@ -870,16 +1056,10 @@ export function useSceneRadioPlayer({
           return;
         }
 
-        // No exact Nexus profile exists — keep matchedBandProfile null so we never attach a wrong band
-        if (active) {
-          setMatchedBandProfile(null);
-          setIsFollowingMatched(false);
-        }
+        // Fall back to provisional entry if known to exist, else clear so we never attach a wrong band
+        applyFallbackOrClear();
       } catch {
-        if (active) {
-          setMatchedBandProfile(null);
-          setIsFollowingMatched(false);
-        }
+        applyFallbackOrClear();
       }
     };
 
@@ -967,12 +1147,13 @@ export function useSceneRadioPlayer({
   const handleShareTrackPost = useCallback(
     (track?: RadioTrack | null) => {
       if (!track || !track.videoId) return;
-      const genreName = RADIO_PLAYLISTS[selectedRadioGenre]?.name || 'Scene Radio';
+      const station = getStationDescriptor(selectedRadioGenre, track);
+      const genreName = station?.name || 'Scene Radio';
       const parsedArtist = extractBandNameFromTrack(track);
       const parsedSongTitle = extractTrackSongTitle(track) || track.title;
       const shareAuthor = parsedArtist || track.author || 'Scene Artist';
       const thumbnailUrl = resolveTrackArtworkUrl(track);
-      const playlistId = RADIO_PLAYLISTS[selectedRadioGenre]?.playlistId;
+      const playlistId = track.playlistId || station?.playlistId;
       const ytUrl = playlistId
         ? `https://www.youtube.com/watch?v=${track.videoId}&list=${playlistId}`
         : `https://www.youtube.com/watch?v=${track.videoId}`;
@@ -1123,8 +1304,10 @@ export function useSceneRadioPlayer({
 
   const enrichPlaylistBatch = async (playlistId: string, nativeIds: string[], priorityVideoId?: string) => {
     if (!playlistId || nativeIds.length === 0) return;
+    if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY) return;
 
     const isStillActivePlaylist = () =>
+      selectedRadioGenreRef.current !== ALL_MIX_GENRE_KEY &&
       RADIO_PLAYLISTS[selectedRadioGenreRef.current]?.playlistId === playlistId;
 
     const activeId =
@@ -1224,6 +1407,7 @@ export function useSceneRadioPlayer({
 
   const syncPlaylistData = (nativeIds: string[], currentIndex: number) => {
     if (nativeIds.length === 0) return;
+    if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY) return;
     const currentPlaylistId = RADIO_PLAYLISTS[selectedRadioGenreRef.current].playlistId;
 
     let videoData: any = null;
@@ -1334,6 +1518,7 @@ export function useSceneRadioPlayer({
       fetchDirectVideoOEmbed(targetId)
         .then((resolved) => {
           if (!resolved || isPlaceholderTrackTitle(resolved.title)) return;
+          if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY) return;
           if (RADIO_PLAYLISTS[selectedRadioGenreRef.current]?.playlistId !== currentPlaylistId) return;
           persistSingleTrackMeta(currentPlaylistId, resolved);
           setPlaylistVideos((prev) =>
@@ -1355,7 +1540,7 @@ export function useSceneRadioPlayer({
     }
   };
 
-  const initYoutubePlayer = (playlistId: string, startIndex?: number) => {
+  const initYoutubePlayer = (playlistId: string, startIndex?: number, startVideoId?: string) => {
     if (ytInitRetryTimerRef.current) {
       clearTimeout(ytInitRetryTimerRef.current);
       ytInitRetryTimerRef.current = null;
@@ -1366,7 +1551,7 @@ export function useSceneRadioPlayer({
     if (!win.YT || !win.YT.Player || !hostEl) {
       ytInitRetryTimerRef.current = setTimeout(() => {
         ytInitRetryTimerRef.current = null;
-        initYoutubePlayer(playlistId, startIndex);
+        initYoutubePlayer(playlistId, startIndex, startVideoId);
       }, 450);
       return;
     }
@@ -1414,6 +1599,23 @@ export function useSceneRadioPlayer({
               } catch {
                 // ignore
               }
+            }
+            if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY) {
+              const curTrack =
+                playlistVideosRef.current[currentVideoIndexRef.current] || null;
+              const targetVideoId = startVideoId || curTrack?.videoId;
+              if (targetVideoId && ytPlayerRef.current) {
+                try {
+                  if (sceneRadioPlayingRef.current && typeof ytPlayerRef.current.loadVideoById === 'function') {
+                    ytPlayerRef.current.loadVideoById(targetVideoId);
+                  } else if (typeof ytPlayerRef.current.cueVideoById === 'function') {
+                    ytPlayerRef.current.cueVideoById(targetVideoId);
+                  }
+                } catch (err) {
+                  console.error('[RADIO PLAYER] Error loading mix opening track:', err);
+                }
+              }
+              return;
             }
             if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlaylist === 'function') {
               if (typeof ytPlayerRef.current.setShuffle === 'function') {
@@ -1475,6 +1677,11 @@ export function useSceneRadioPlayer({
               setRadioPlayerError(null);
               wasPlayingWhenHiddenRef.current = false;
               persistentAudioService.restoreCarrierMode();
+              const activeTrack = playlistVideosRef.current[currentVideoIndexRef.current];
+              if (activeTrack?.videoId && lastCountedPlayVideoIdRef.current !== activeTrack.videoId) {
+                lastCountedPlayVideoIdRef.current = activeTrack.videoId;
+                setTrackMetrics(recordTrackPlay(activeTrack));
+              }
             } else if (event.data === 2) {
               if (!userInitiatedPauseRef.current && sceneRadioPlayingRef.current && !showVideoRef.current) {
                 wasPlayingWhenHiddenRef.current = true;
@@ -1522,6 +1729,25 @@ export function useSceneRadioPlayer({
               sceneRadioPlayingRef.current = false;
               setSceneRadioPlaying(false);
             } else if (event.data === 0) {
+              lastCountedPlayVideoIdRef.current = null;
+              if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY) {
+                const list = playlistVideosRef.current;
+                if (list.length > 1) {
+                  const curIdx = currentVideoIndexRef.current;
+                  trackHistoryRef.current.push(curIdx);
+                  if (trackHistoryRef.current.length > 25) trackHistoryRef.current.shift();
+                  const nextIdx = (curIdx + 1) % list.length;
+                  const nextTrack = list[nextIdx];
+                  setCurrentVideoIndex(nextIdx);
+                  currentVideoIndexRef.current = nextIdx;
+                  if (nextTrack?.videoId) {
+                    setTimeout(() => {
+                      ytPlayerRef.current?.loadVideoById?.(nextTrack.videoId);
+                    }, 200);
+                  }
+                }
+                return;
+              }
               if (!userSelectedTrackRef.current) {
                 if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlaylist === 'function') {
                   const ids = ytPlayerRef.current.getPlaylist() || [];
@@ -1541,7 +1767,11 @@ export function useSceneRadioPlayer({
               }
             }
 
-            if (ytPlayerRef.current && typeof ytPlayerRef.current.getPlaylist === 'function') {
+            if (
+              selectedRadioGenreRef.current !== ALL_MIX_GENRE_KEY &&
+              ytPlayerRef.current &&
+              typeof ytPlayerRef.current.getPlaylist === 'function'
+            ) {
               const nativeIds = ytPlayerRef.current.getPlaylist() || [];
               const nativeIndex = ytPlayerRef.current.getPlaylistIndex();
               if (nativeIds.length > 0) {
@@ -1550,17 +1780,33 @@ export function useSceneRadioPlayer({
             }
           },
           onError: (event: any) => {
-            let errorMsg = 'Skipping restricted track...';
-            if (event.data === 101 || event.data === 150) {
-              errorMsg = 'Embedding restricted by video owner. Skipping to next track...';
-            } else if (event.data === 100) {
-              errorMsg = 'Track unavailable. Skipping...';
-            } else if (event.data === 2 || event.data === 5) {
-              errorMsg = 'Player error. Skipping...';
-            }
+            const errorMsg = formatYoutubeEmbedError(event?.data);
             setRadioPlayerError(errorMsg);
+            clearAutoSkipTimer();
+            let remaining = AUTO_SKIP_COUNTDOWN_SECONDS;
+            setAutoSkipCountdown(remaining);
 
-            setTimeout(() => {
+            autoSkipIntervalRef.current = setInterval(() => {
+              remaining -= 1;
+              if (remaining > 0) {
+                setAutoSkipCountdown(remaining);
+                return;
+              }
+              clearAutoSkipTimer();
+              if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY) {
+                const list = playlistVideosRef.current;
+                if (list.length > 1) {
+                  const nextIdx = pickNextRotatedTrackIndex(list, currentVideoIndexRef.current);
+                  const nextTrack = list[nextIdx];
+                  setCurrentVideoIndex(nextIdx);
+                  currentVideoIndexRef.current = nextIdx;
+                  if (nextTrack?.videoId) {
+                    ytPlayerRef.current?.loadVideoById?.(nextTrack.videoId);
+                  }
+                }
+                setTimeout(() => setRadioPlayerError(null), 600);
+                return;
+              }
               if (
                 !userSelectedTrackRef.current &&
                 ytPlayerRef.current &&
@@ -1578,8 +1824,8 @@ export function useSceneRadioPlayer({
               } else if (ytPlayerRef.current && typeof ytPlayerRef.current.nextVideo === 'function') {
                 ytPlayerRef.current.nextVideo();
               }
-              setTimeout(() => setRadioPlayerError(null), 1200);
-            }, 400);
+              setTimeout(() => setRadioPlayerError(null), 600);
+            }, 1000);
           },
         },
       });
@@ -1588,25 +1834,62 @@ export function useSceneRadioPlayer({
     }
   };
 
+  const clearAutoSkipTimer = useCallback(() => {
+    if (autoSkipIntervalRef.current) {
+      clearInterval(autoSkipIntervalRef.current);
+      autoSkipIntervalRef.current = null;
+    }
+    setAutoSkipCountdown(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (autoSkipIntervalRef.current) {
+        clearInterval(autoSkipIntervalRef.current);
+        autoSkipIntervalRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleOpenRestrictedOnYoutube = useCallback(() => {
+    clearAutoSkipTimer();
+    userInitiatedPauseRef.current = true;
+    sceneRadioPlayingRef.current = false;
+    setSceneRadioPlaying(false);
+    try {
+      ytPlayerRef.current?.pauseVideo?.();
+    } catch {
+      // ignore
+    }
+    persistentAudioService.pause();
+  }, [clearAutoSkipTimer]);
+
+  const pauseVideoVault = useCallback(() => {
+    clearAutoSkipTimer();
+    if (!sceneRadioPlayingRef.current) return;
+    userInitiatedPauseRef.current = true;
+    sceneRadioPlayingRef.current = false;
+    setSceneRadioPlaying(false);
+    try {
+      ytPlayerRef.current?.pauseVideo?.();
+    } catch (err) {
+      console.error('[RADIO PLAYER] Error pausing YT player:', err);
+    }
+    persistentAudioService.pause();
+    try {
+      (window as any).NexusNativeAudio?.pauseForegroundAudio?.();
+    } catch {
+      // ignore
+    }
+  }, [clearAutoSkipTimer]);
+
   const togglePlayPause = useCallback(() => {
+    clearAutoSkipTimer();
     hasUserInteractedWithRadio.current = true;
     const wasPlaying = sceneRadioPlayingRef.current;
 
     if (wasPlaying) {
-      userInitiatedPauseRef.current = true;
-      sceneRadioPlayingRef.current = false;
-      setSceneRadioPlaying(false);
-      try {
-        ytPlayerRef.current?.pauseVideo?.();
-      } catch (err) {
-        console.error('[RADIO PLAYER] Error pausing YT player:', err);
-      }
-      persistentAudioService.pause();
-      try {
-        (window as any).NexusNativeAudio?.pauseForegroundAudio?.();
-      } catch {
-        // ignore
-      }
+      pauseVideoVault();
       return;
     }
 
@@ -1617,9 +1900,10 @@ export function useSceneRadioPlayer({
     setSceneRadioPlaying(true);
 
     if (!ytPlayerRef.current || typeof ytPlayerRef.current.playVideo !== 'function') {
-      const playlistId = RADIO_PLAYLISTS[selectedRadioGenreRef.current].playlistId;
+      const curTrack = playlistVideosRef.current[currentVideoIndexRef.current];
+      const playlistId = getStationDescriptor(selectedRadioGenreRef.current, curTrack).playlistId;
       showToast('Connecting Scene Radio stream...');
-      initYoutubePlayer(playlistId, currentVideoIndexRef.current);
+      initYoutubePlayer(playlistId, currentVideoIndexRef.current, curTrack?.videoId);
       return;
     }
 
@@ -1652,19 +1936,51 @@ export function useSceneRadioPlayer({
         showToast('Switched to backup audio stream');
       } else {
         showToast('Player not ready — reconnecting Scene Radio...');
-        const playlistId = RADIO_PLAYLISTS[selectedRadioGenreRef.current].playlistId;
-        initYoutubePlayer(playlistId, currentVideoIndexRef.current);
+        const playlistId = getStationDescriptor(selectedRadioGenreRef.current, curTrack).playlistId;
+        initYoutubePlayer(playlistId, currentVideoIndexRef.current, curTrack?.videoId);
       }
     }
   }, [showToast]);
 
   const handleNextSong = useCallback(() => {
+    clearAutoSkipTimer();
+    setRadioPlayerError(null);
     hasUserInteractedWithRadio.current = true;
     userInitiatedPauseRef.current = false;
     sceneRadioPlayingRef.current = true;
     setSceneRadioPlaying(true);
     markSceneRadioUserActive(3000);
     const list = playlistVideosRef.current;
+
+    if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY && list.length > 0) {
+      const curIdx = currentVideoIndexRef.current;
+      trackHistoryRef.current.push(curIdx);
+      if (trackHistoryRef.current.length > 25) trackHistoryRef.current.shift();
+
+      let nextIdx = (curIdx + 1) % list.length;
+      if (isShuffleRef.current && nextIdx === 0 && list.length > 1) {
+        const lastVideoId = list[curIdx]?.videoId;
+        const reshuffled = buildSceneRadioQueue<RadioTrack>(
+          ALL_MIX_GENRE_KEY,
+          RADIO_PLAYLISTS,
+          FRONTEND_FALLBACK_PLAYLISTS as Record<string, RadioTrack[]>,
+          { lastPlayedVideoId: lastVideoId }
+        );
+        if (reshuffled.length > 0) {
+          setPlaylistVideos(reshuffled);
+          playlistVideosRef.current = reshuffled;
+          nextIdx = 0;
+        }
+      }
+
+      const nextTrack = playlistVideosRef.current[nextIdx];
+      setCurrentVideoIndex(nextIdx);
+      currentVideoIndexRef.current = nextIdx;
+      if (nextTrack?.videoId && typeof ytPlayerRef.current?.loadVideoById === 'function') {
+        ytPlayerRef.current.loadVideoById(nextTrack.videoId);
+      }
+      return;
+    }
 
     if (!userSelectedTrackRef.current && list.length > 1) {
       trackHistoryRef.current.push(currentVideoIndexRef.current);
@@ -1698,12 +2014,28 @@ export function useSceneRadioPlayer({
   }, []);
 
   const handlePrevSong = useCallback(() => {
+    clearAutoSkipTimer();
+    setRadioPlayerError(null);
     hasUserInteractedWithRadio.current = true;
     userInitiatedPauseRef.current = false;
     sceneRadioPlayingRef.current = true;
     setSceneRadioPlaying(true);
     markSceneRadioUserActive(3000);
     const list = playlistVideosRef.current;
+
+    if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY && list.length > 0) {
+      const prevIdx =
+        trackHistoryRef.current.length > 0
+          ? Math.min(trackHistoryRef.current.pop()!, list.length - 1)
+          : (currentVideoIndexRef.current - 1 + list.length) % list.length;
+      const prevTrack = list[prevIdx];
+      setCurrentVideoIndex(prevIdx);
+      currentVideoIndexRef.current = prevIdx;
+      if (prevTrack?.videoId && typeof ytPlayerRef.current?.loadVideoById === 'function') {
+        ytPlayerRef.current.loadVideoById(prevTrack.videoId);
+      }
+      return;
+    }
 
     if (!userSelectedTrackRef.current && list.length > 1) {
       const prevIdx =
@@ -1780,7 +2112,7 @@ export function useSceneRadioPlayer({
   // Synchronize playback state with persistentAudioService & window.NexusNativeAudio
   useEffect(() => {
     const curTrack = playlistVideos[currentVideoIndex];
-    const genreName = RADIO_PLAYLISTS[selectedRadioGenre]?.name || 'Scene Radio';
+    const genreName = getStationDescriptor(selectedRadioGenre, curTrack)?.name || 'Scene Radio';
     const title = curTrack?.title || `${genreName} Radio Track`;
     const artist = curTrack?.author || `Nexus Radio (${genreName})`;
     const artwork = resolveTrackArtworkUrl(curTrack);
@@ -2029,6 +2361,8 @@ export function useSceneRadioPlayer({
 
   // Select a specific track from queue
   const handleSelectSpecificTrack = useCallback((video: RadioTrack & { originalIndex: number }) => {
+    clearAutoSkipTimer();
+    setRadioPlayerError(null);
     hasUserInteractedWithRadio.current = true;
     userInitiatedPauseRef.current = false;
     sceneRadioPlayingRef.current = true;
@@ -2042,6 +2376,12 @@ export function useSceneRadioPlayer({
     currentVideoIndexRef.current = video.originalIndex;
 
     if (ytPlayerRef.current) {
+      if (selectedRadioGenreRef.current === ALL_MIX_GENRE_KEY) {
+        if (video.videoId && typeof ytPlayerRef.current.loadVideoById === 'function') {
+          ytPlayerRef.current.loadVideoById(video.videoId);
+        }
+        return;
+      }
       if (typeof ytPlayerRef.current.getPlaylist === 'function') {
         const playlistIds = ytPlayerRef.current.getPlaylist() || [];
         const targetIndex = playlistIds.indexOf(video.videoId);
@@ -2072,8 +2412,10 @@ export function useSceneRadioPlayer({
   }, []);
 
   const handleSelectGenre = useCallback(
-    (genreKey: RadioGenreKey) => {
+    (genreKey: RadioGenreSelection) => {
       if (selectedRadioGenre !== genreKey) {
+        clearAutoSkipTimer();
+        setRadioPlayerError(null);
         hasUserInteractedWithRadio.current = true;
         markSceneRadioUserActive(3000);
         trackHistoryRef.current = [];
@@ -2084,7 +2426,7 @@ export function useSceneRadioPlayer({
         setSelectedRadioGenre(genreKey);
       }
     },
-    [selectedRadioGenre]
+    [selectedRadioGenre, clearAutoSkipTimer]
   );
 
   const handleTuckToMiniPill = useCallback(() => {
@@ -2126,31 +2468,57 @@ export function useSceneRadioPlayer({
     }
   }, [activeTab]);
 
-  // Load playlist seed + resilient catalog on genre change
+  // Load Fisher-Yates shuffled seed (cross-playlist mix when 'all', locked when single subgenre)
   useEffect(() => {
     let active = true;
-    const playlistId = RADIO_PLAYLISTS[selectedRadioGenre].playlistId;
+    const lastPlayedVideoId = readLastPlayedTrackId(effectiveUserIdRef.current);
 
     setPlaylistVideos([]);
 
-    const seedVideos: RadioTrack[] = FRONTEND_FALLBACK_PLAYLISTS[playlistId] || [
-      {
-        videoId: 'JCN8qkWVu1w',
-        title: 'Scene Radio Stream',
-        author: 'Scene Artist',
-        thumbnailUrl: 'https://img.youtube.com/vi/JCN8qkWVu1w/hqdefault.jpg',
-      },
-    ];
-    const initialRandomIdx =
-      !userSelectedTrackRef.current && seedVideos.length > 1
-        ? getRandomTrackIndex(seedVideos.length)
-        : 0;
+    const seedVideos = buildSceneRadioQueue<RadioTrack>(
+      selectedRadioGenre,
+      RADIO_PLAYLISTS,
+      FRONTEND_FALLBACK_PLAYLISTS as Record<string, RadioTrack[]>,
+      { lastPlayedVideoId }
+    );
+    const safeSeed: RadioTrack[] =
+      seedVideos.length > 0
+        ? seedVideos
+        : [
+            {
+              videoId: 'JCN8qkWVu1w',
+              title: 'Scene Radio Stream',
+              author: 'Scene Artist',
+              thumbnailUrl: 'https://img.youtube.com/vi/JCN8qkWVu1w/hqdefault.jpg',
+              playlistId: RADIO_PLAYLISTS.brutal.playlistId,
+            },
+          ];
 
-    setCurrentVideoIndex(initialRandomIdx);
-    currentVideoIndexRef.current = initialRandomIdx;
-    setPlaylistVideos(seedVideos);
+    const openingTrack = safeSeed[0];
+    const playlistId =
+      selectedRadioGenre === ALL_MIX_GENRE_KEY
+        ? openingTrack.playlistId || RADIO_PLAYLISTS.brutal.playlistId
+        : RADIO_PLAYLISTS[selectedRadioGenre].playlistId;
 
-    initYoutubePlayer(playlistId, initialRandomIdx);
+    setCurrentVideoIndex(0);
+    currentVideoIndexRef.current = 0;
+    setPlaylistVideos(safeSeed);
+    playlistVideosRef.current = safeSeed;
+
+    initYoutubePlayer(playlistId, 0, openingTrack?.videoId);
+
+    if (selectedRadioGenre === ALL_MIX_GENRE_KEY) {
+      // Cross-playlist Mix starts immediately from the shuffled local multi-playlist pool
+      setIsLoadingPlaylist(false);
+      setRadioPlayerError(null);
+      return () => {
+        active = false;
+        if (ytInitRetryTimerRef.current) {
+          clearTimeout(ytInitRetryTimerRef.current);
+          ytInitRetryTimerRef.current = null;
+        }
+      };
+    }
 
     const fetchPlaylist = async () => {
       setIsLoadingPlaylist(true);
@@ -2197,6 +2565,8 @@ export function useSceneRadioPlayer({
                   ...(fetchedT || {}),
                   ...(prevT || {}),
                   videoId: id,
+                  genreKey: selectedRadioGenre,
+                  playlistId,
                   title,
                   author,
                   thumbnailUrl: isMatchingYoutubeThumb(rawThumb, id)
@@ -2206,11 +2576,14 @@ export function useSceneRadioPlayer({
               });
             });
           } else {
-            setPlaylistVideos(tracks);
+            const shuffledTracks = fisherYatesShuffle(
+              tracks.map((t) => ({ ...t, genreKey: selectedRadioGenre, playlistId }))
+            );
+            setPlaylistVideos(shuffledTracks);
+            playlistVideosRef.current = shuffledTracks;
             if (!userSelectedTrackRef.current) {
-              const randIdx = getRandomTrackIndex(tracks.length, currentVideoIndexRef.current);
-              setCurrentVideoIndex(randIdx);
-              currentVideoIndexRef.current = randIdx;
+              setCurrentVideoIndex(0);
+              currentVideoIndexRef.current = 0;
             }
           }
         }
@@ -2235,6 +2608,19 @@ export function useSceneRadioPlayer({
   const effectiveSubTab = syncedSubTab || socialSubTab;
   const effectiveSelectedChatId = syncedChatId || selectedChatId;
 
+  const isHiddenForClips = shouldHideSceneRadioForClips({
+    activeTab,
+    socialSubTab: effectiveSubTab,
+    isClipsActive: isClipsViewMounted,
+  });
+
+  useEffect(() => {
+    if (isHiddenForClips) {
+      setShowVideo(false);
+      setIsRadioExpanded(false);
+    }
+  }, [isHiddenForClips]);
+
   // Auto-tuck on non-Social portals (so playback persists across portals without colliding with AppNavigationBar)
   // as well as Reels/Clips and Messages inside Social.
   const isContextAutoTucked =
@@ -2245,17 +2631,20 @@ export function useSceneRadioPlayer({
     Boolean(effectiveSelectedChatId);
 
   const isAutoTucked = isTucked || (isContextAutoTucked && !userForceUntucked);
-  const activeStation = RADIO_PLAYLISTS[selectedRadioGenre];
+  const activeStation = getStationDescriptor(selectedRadioGenre, currentTrack);
   const youtubeWatchUrl = currentTrack?.videoId
     ? `https://www.youtube.com/watch?v=${currentTrack.videoId}&list=${activeStation?.playlistId || ''}`
     : null;
 
   return {
     theme,
+    effectiveUserId,
+    effectiveUserHandle,
     showSceneRadio,
     setShowSceneRadio,
     isSocialPortal,
     isAutoTucked,
+    isHiddenForClips,
     isRadioExpanded,
     setIsRadioExpanded,
     traysHiddenOnMobile: syncedTraysHidden && isSocialPortal,
@@ -2270,12 +2659,17 @@ export function useSceneRadioPlayer({
     youtubeWatchUrl,
     isLoadingPlaylist,
     radioPlayerError,
+    autoSkipCountdown,
     showVideo,
     setShowVideo,
     searchPlaylistQuery,
     setSearchPlaylistQuery,
     matchedBandProfile,
     isFollowingMatched,
+    isCurrentTrackLiked,
+    currentTrackLikeCount: currentTrackStats.likes,
+    currentTrackPlayCount: currentTrackStats.plays,
+    trackMetrics,
     currentTime,
     duration,
     isScrubbing,
@@ -2284,6 +2678,7 @@ export function useSceneRadioPlayer({
     isShuffle: !userSelectedTrack && isShuffle,
     isNativeAndroid,
     togglePlayPause,
+    pauseVideoVault,
     handleNextSong,
     handlePrevSong,
     handleSeek,
@@ -2293,8 +2688,10 @@ export function useSceneRadioPlayer({
     toggleShuffleMode,
     handleSelectGenre,
     handleShareTrackPost,
+    handleToggleLikeTrack,
     handleToggleFollowMatched,
     handleOpenMatchedProfile,
+    handleOpenRestrictedOnYoutube,
     handleTuckToMiniPill,
     handleHideRadio,
     handleRestoreFromPill,

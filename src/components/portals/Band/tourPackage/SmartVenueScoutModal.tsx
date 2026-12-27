@@ -3,9 +3,94 @@ import {
   Search, MapPin, Building2, BookOpen, Star, Sparkles, X, Check, 
   Phone, Mail, ArrowRightLeft, Plus, Users, Zap, Truck, Filter
 } from 'lucide-react';
-import { getAllBlackBookVenues, searchBlackBookVenues, VenueResult, saveVenueToBlackBook, BUILT_IN_BLACK_BOOK_VENUES } from '../../../../services/venueSearchService';
+import { getAllBlackBookVenues, VenueResult, BUILT_IN_BLACK_BOOK_VENUES } from '../../../../services/venueSearchService';
+import { venuesStore } from '../../../../utils/indexedDB';
+import { isEgressCircuitBreakerActive } from '../../../../lib/egressCircuitBreaker';
 import { TourPackageStop } from '../../../../lib/tourPackageManager';
 import { formatTimeTo12Hour } from '../../../../lib/timeUtils';
+
+const SCOUT_LIVE_PAGE_SIZE = 100;
+
+function mapCachedRowToVenueResult(row: any, index: number): VenueResult {
+  const name = String(row?.name || '').trim();
+  const state = String(row?.state || row?.state_province || '').trim();
+  const streetAddress = row?.streetAddress || row?.street_address || row?.address || '';
+  const fullAddress =
+    row?.fullAddress ||
+    row?.full_address ||
+    [streetAddress, row?.city, state].filter(Boolean).join(', ');
+  return {
+    id:
+      row?.id && String(row.id).trim().length > 0
+        ? String(row.id)
+        : `cache_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${index}`,
+    name,
+    city: row?.city || '',
+    state,
+    state_province: state,
+    country: row?.country || 'USA',
+    streetAddress,
+    address: streetAddress,
+    fullAddress,
+    capacity: row?.capacity,
+    payoutRating: row?.payoutRating ?? row?.payout_rating,
+    loadInRating: row?.loadInRating ?? row?.load_in_rating,
+    genreFit: row?.genreFit ?? row?.genre_fit,
+    source: row?.source || 'blackbook',
+    displayText:
+      row?.displayText ||
+      `${name}${row?.city ? ` • ${row.city}${state ? `, ${state}` : ''}` : ''}`,
+    contactName: row?.contactName || row?.talent_buyer || row?.buyers || undefined,
+    contactEmail: row?.contactEmail || row?.booking_email || row?.email || undefined,
+    contactPhone: row?.contactPhone || row?.phone || undefined,
+    parkingNotes: row?.parkingNotes || row?.load_in_notes || undefined,
+    tags: Array.isArray(row?.tags) ? row.tags : undefined,
+    deleted_at: row?.deleted_at ?? null,
+    operational_status: row?.operational_status ?? null,
+    age_policy: row?.age_policy ?? null,
+    booking_form_url: row?.booking_form_url ?? null,
+    social_links: row?.social_links ?? null,
+    contact_verified_at: row?.contact_verified_at ?? null,
+    last_show_at: row?.last_show_at ?? null,
+    claim_status: row?.claim_status ?? null,
+  };
+}
+
+function mergeVenuesUnique(primary: VenueResult[], secondary: VenueResult[]): VenueResult[] {
+  const merged: VenueResult[] = [];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+
+  for (const list of [primary, secondary]) {
+    for (const v of list) {
+      if (!v?.name || v?.deleted_at) continue;
+      const idKey = String(v.id || '').toLowerCase().trim();
+      const nameKey = `${v.name.toLowerCase().trim()}|${String(v.city || '').toLowerCase().trim()}`;
+      if ((idKey && seenIds.has(idKey)) || seenKeys.has(nameKey)) continue;
+      if (idKey) seenIds.add(idKey);
+      seenKeys.add(nameKey);
+      merged.push(v);
+    }
+  }
+  return merged;
+}
+
+export async function loadAllCachedScoutVenues(): Promise<VenueResult[]> {
+  try {
+    const stored = await venuesStore.getItem<any>('nexus_master_venues');
+    const parsed: any[] = stored
+      ? typeof stored === 'string'
+        ? JSON.parse(stored)
+        : stored
+      : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v) => v && v.name && !v.deleted_at)
+      .map((v, idx) => mapCachedRowToVenueResult(v, idx));
+  } catch {
+    return [];
+  }
+}
 
 interface SmartVenueScoutModalProps {
   isOpen: boolean;
@@ -52,6 +137,10 @@ export const SmartVenueScoutModal: React.FC<SmartVenueScoutModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [capacityFilter, setCapacityFilter] = useState<'all' | 'club' | 'mid' | 'large'>('all');
   const [allVenues, setAllVenues] = useState<VenueResult[]>(() => BUILT_IN_BLACK_BOOK_VENUES);
+  const [cachedVenueCount, setCachedVenueCount] = useState<number>(0);
+  const [isSearchingLive, setIsSearchingLive] = useState<boolean>(false);
+  const [searchSource, setSearchSource] = useState<'cache_offline' | 'live_and_cache' | 'live'>('cache_offline');
+  const cachedVenuesRef = React.useRef<VenueResult[]>([]);
   const [selectedStopDate, setSelectedStopDate] = useState<string>(() => {
     if (targetStop?.date) return targetStop.date;
     if (allStops.length > 0) {
@@ -81,15 +170,78 @@ export const SmartVenueScoutModal: React.FC<SmartVenueScoutModalProps> = ({
     }
   }, [isOpen, targetCity, targetStop]);
 
-  // Load all available venues from Black Book & Built-in Database
+  // Load full local cache immediately on open (never truncated to pageSize=20)
   React.useEffect(() => {
     if (!isOpen) return;
-    getAllBlackBookVenues().then(venues => {
-      if (venues && venues.length > 0) {
-        setAllVenues(venues);
+    let cancelled = false;
+
+    const hydrateCache = async () => {
+      const cached = await loadAllCachedScoutVenues();
+      if (cancelled) return;
+      cachedVenuesRef.current = cached;
+      setCachedVenueCount(cached.length);
+      const isOfflineMode =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        isEgressCircuitBreakerActive();
+      if (cached.length > 0) {
+        setAllVenues(mergeVenuesUnique(cached, BUILT_IN_BLACK_BOOK_VENUES));
       }
-    });
+      if (isOfflineMode) {
+        setSearchSource('cache_offline');
+      }
+    };
+
+    hydrateCache();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
+
+  // When online & circuit breaker inactive, run debounced filtered live search (pageSize=100)
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const isOfflineMode =
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      isEgressCircuitBreakerActive();
+
+    if (isOfflineMode) {
+      setSearchSource('cache_offline');
+      setIsSearchingLive(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsSearchingLive(true);
+      try {
+        const liveResults = await getAllBlackBookVenues({
+          query: searchQuery.trim(),
+          page: 0,
+          pageSize: SCOUT_LIVE_PAGE_SIZE,
+        });
+        if (cancelled) return;
+        const merged = mergeVenuesUnique(
+          liveResults || [],
+          mergeVenuesUnique(cachedVenuesRef.current, BUILT_IN_BLACK_BOOK_VENUES)
+        );
+        setAllVenues(merged);
+        setSearchSource(cachedVenuesRef.current.length > 0 ? 'live_and_cache' : 'live');
+      } catch {
+        if (cancelled) return;
+        if (cachedVenuesRef.current.length > 0) {
+          setAllVenues(mergeVenuesUnique(cachedVenuesRef.current, BUILT_IN_BLACK_BOOK_VENUES));
+        }
+        setSearchSource('cache_offline');
+      } finally {
+        if (!cancelled) setIsSearchingLive(false);
+      }
+    }, searchQuery.trim() ? 220 : 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, searchQuery]);
 
   // Robust, normalized multi-strategy search filter
   const filteredVenues = useMemo(() => {
@@ -327,8 +479,21 @@ export const SmartVenueScoutModal: React.FC<SmartVenueScoutModalProps> = ({
                 );
               })}
             </div>
-            <div className="text-zinc-500 shrink-0 hidden sm:block">
-              <span className="text-amber-400 font-bold">{filteredVenues.length}</span> / {allVenues.length} venues
+            <div className="text-zinc-500 shrink-0 hidden sm:flex items-center gap-1.5">
+              <span>
+                <span className="text-amber-400 font-bold tabular-nums">{filteredVenues.length}</span> /{' '}
+                <span className="tabular-nums">{allVenues.length}</span> searched
+              </span>
+              <span className="text-zinc-700">·</span>
+              <span className={searchSource === 'cache_offline' ? 'text-amber-300' : 'text-[#39ff14]'}>
+                {isSearchingLive
+                  ? 'Searching live…'
+                  : searchSource === 'cache_offline'
+                    ? `Offline cache (${cachedVenueCount})`
+                    : searchSource === 'live_and_cache'
+                      ? 'Live + cache'
+                      : 'Live directory'}
+              </span>
             </div>
           </div>
         </div>
@@ -343,7 +508,9 @@ export const SmartVenueScoutModal: React.FC<SmartVenueScoutModalProps> = ({
                   No venues found matching "{searchQuery}"
                 </p>
                 <p className="text-xs text-zinc-500 font-mono max-w-md mx-auto">
-                  Try searching for another city, clearing capacity filters, or explore our top tour hubs below.
+                  {searchSource === 'cache_offline'
+                    ? `Searched ${allVenues.length} cached venues (offline mode). Try another city or clear capacity filters.`
+                    : `Searched ${allVenues.length} venues across the live directory${cachedVenueCount > 0 ? ' and local cache' : ''}. Try another city or clear capacity filters.`}
                 </p>
               </div>
 
@@ -494,7 +661,15 @@ export const SmartVenueScoutModal: React.FC<SmartVenueScoutModalProps> = ({
         <div className="p-3 bg-[#0a0d12] border-t border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 shrink-0">
           <div className="flex items-center gap-2">
             <BookOpen className="w-3.5 h-3.5 text-amber-400" />
-            <span>Showing <strong className="text-white">{filteredVenues.length}</strong> venues in Black Book Rolodex</span>
+            <span>
+              Showing <strong className="text-white tabular-nums">{filteredVenues.length}</strong> of{' '}
+              <strong className="text-zinc-200 tabular-nums">{allVenues.length}</strong> searched ·{' '}
+              {searchSource === 'cache_offline'
+                ? 'Offline cache'
+                : searchSource === 'live_and_cache'
+                  ? 'Live directory + local cache'
+                  : 'Live directory'}
+            </span>
           </div>
           <button
             type="button"

@@ -108,13 +108,13 @@ export const InviteCollaboratorModal: React.FC<InviteCollaboratorModalProps> = (
       }}
     >
       <div
-        className="w-full max-w-lg bg-[#090a0f] border border-zinc-800 rounded-xl shadow-2xl relative overflow-hidden text-zinc-100 max-h-[92vh] overflow-y-auto"
+        className="w-full max-w-lg bg-[#090a0f] border border-white/10 rounded-2xl shadow-2xl relative overflow-hidden text-zinc-100 max-h-[92vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="h-0.5 bg-gradient-to-r from-emerald-500 via-violet-500 to-cyan-500" />
+        <div className="h-px bg-white/10" />
 
         <div className="p-5 sm:p-6">
-          <div className="flex items-center justify-between pb-4 border-b border-zinc-800/80 mb-5">
+          <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-5">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-lg bg-[#0d1017] border border-violet-500/30 flex items-center justify-center text-violet-400 shrink-0">
                 <UserPlus className="w-5 h-5" />
@@ -233,7 +233,7 @@ export const InviteCollaboratorModal: React.FC<InviteCollaboratorModalProps> = (
               <button
                 type="submit"
                 disabled={submitting || !handleOrEmail.trim()}
-                className="px-5 h-10 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-mono font-black uppercase tracking-wider transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                className="px-5 h-10 rounded-lg bg-purple-700 hover:bg-purple-600 text-white text-[11px] font-mono font-black uppercase tracking-wider transition-colors flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {submitting ? (
                   <>

@@ -828,7 +828,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       const targetName = base.band_name || base.name || base.bandName || selectedUserProfile?.name;
 
       // A) Fetch shows from Supabase table 'shows' to compute real Live Routing Status
-      if (supabase && isBand) {
+      if (supabase && isBand && !isEgressCircuitBreakerActive()) {
         try {
           let showsList: any[] = [];
           const validUUID = targetId && extractUUID(targetId);

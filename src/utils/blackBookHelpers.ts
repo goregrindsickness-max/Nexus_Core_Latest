@@ -483,3 +483,207 @@ export function buildVenueContactAction(
   }
   return null;
 }
+
+export interface VenueOperationalStatusResult {
+  key: 'active' | 'temp_closed' | 'closed' | 'unverified';
+  label: 'Active' | 'Temp Closed' | 'Closed' | 'Unverified';
+}
+
+export interface VenueContactFreshnessResult {
+  status: 'fresh' | 'stale' | 'unverified';
+  label: 'Verified' | 'Stale >6mo' | 'Unverified contact';
+  daysSinceVerified: number | null;
+}
+
+export interface VenueSocialLinkItem {
+  platform: 'instagram' | 'linktree' | 'facebook' | 'bandcamp' | 'x' | 'tiktok' | 'youtube' | 'website' | 'social';
+  label: string;
+  url: string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const CONTACT_FRESHNESS_MAX_DAYS = 180;
+export const RECENT_SHOW_PROOF_MAX_DAYS = 730;
+
+export function getVenueOperationalStatus(
+  venue: any,
+  nowMs: number = Date.now()
+): VenueOperationalStatusResult {
+  const raw = String(venue?.operational_status ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+
+  if (raw === 'closed' || raw === 'permanently_closed' || raw === 'permanent_closed') {
+    return { key: 'closed', label: 'Closed' };
+  }
+  if (raw === 'temp_closed' || raw === 'temporarily_closed' || raw === 'temporary_closed') {
+    return { key: 'temp_closed', label: 'Temp Closed' };
+  }
+  if (raw === 'open' || raw === 'active') {
+    return { key: 'active', label: 'Active' };
+  }
+
+  const lastShowRaw = venue?.last_show_at;
+  if (typeof lastShowRaw === 'string' && lastShowRaw.trim().length > 0) {
+    const parsed = Date.parse(lastShowRaw);
+    if (Number.isFinite(parsed)) {
+      const diffDays = (nowMs - parsed) / DAY_MS;
+      if (diffDays <= RECENT_SHOW_PROOF_MAX_DAYS && diffDays >= -365) {
+        return { key: 'active', label: 'Active' };
+      }
+    }
+  }
+
+  return { key: 'unverified', label: 'Unverified' };
+}
+
+export function formatVenueAgePolicy(agePolicy: unknown): string | null {
+  if (typeof agePolicy !== 'string') return null;
+  const trimmed = agePolicy.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
+  if (normalized === 'allages' || normalized === 'aa') return 'All Ages';
+  if (normalized === '18+' || normalized === '18plus' || normalized === '18') return '18+';
+  if (normalized === '21+' || normalized === '21plus' || normalized === '21') return '21+';
+  return trimmed.length <= 16 ? trimmed : null;
+}
+
+export function getVenueContactFreshness(
+  venue: any,
+  nowMs: number = Date.now(),
+  hasResolvedContact: boolean = false
+): VenueContactFreshnessResult | null {
+  const hasContactField = Boolean(
+    hasResolvedContact ||
+      String(venue?.booking_email ?? '').trim() ||
+      String(venue?.email ?? '').trim() ||
+      String(venue?.contactEmail ?? '').trim() ||
+      String(venue?.phone ?? '').trim() ||
+      String(venue?.contactPhone ?? '').trim() ||
+      String(venue?.booking_form_url ?? '').trim() ||
+      String(venue?.talent_buyer ?? '').trim() ||
+      String(venue?.buyers ?? '').trim() ||
+      String(venue?.contactName ?? '').trim()
+  );
+
+  if (!hasContactField) return null;
+
+  const verifiedRaw = venue?.contact_verified_at;
+  if (typeof verifiedRaw !== 'string' || !verifiedRaw.trim()) {
+    return { status: 'unverified', label: 'Unverified contact', daysSinceVerified: null };
+  }
+
+  const parsed = Date.parse(verifiedRaw);
+  if (!Number.isFinite(parsed)) {
+    return { status: 'unverified', label: 'Unverified contact', daysSinceVerified: null };
+  }
+
+  const daysSince = Math.max(0, Math.floor((nowMs - parsed) / DAY_MS));
+  if (daysSince <= CONTACT_FRESHNESS_MAX_DAYS) {
+    return { status: 'fresh', label: 'Verified', daysSinceVerified: daysSince };
+  }
+  return { status: 'stale', label: 'Stale >6mo', daysSinceVerified: daysSince };
+}
+
+export function normalizeSafeExternalUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  let candidate = trimmed;
+
+  if (hasScheme) {
+    if (!/^https?:\/\//i.test(trimmed)) return null;
+  } else {
+    if (!trimmed.includes('.') || /\s/.test(trimmed)) return null;
+    candidate = `https://${trimmed}`;
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function classifySocialPlatform(
+  url: string,
+  hintKey?: string
+): Pick<VenueSocialLinkItem, 'platform' | 'label'> {
+  const hay = `${hintKey || ''} ${url}`.toLowerCase();
+  if (hay.includes('instagram.com') || hintKey?.toLowerCase() === 'instagram' || hintKey?.toLowerCase() === 'ig') {
+    return { platform: 'instagram', label: 'IG' };
+  }
+  if (hay.includes('linktr.ee') || hintKey?.toLowerCase() === 'linktree') {
+    return { platform: 'linktree', label: 'Linktree' };
+  }
+  if (hay.includes('facebook.com') || hay.includes('fb.com') || hintKey?.toLowerCase() === 'facebook' || hintKey?.toLowerCase() === 'fb') {
+    return { platform: 'facebook', label: 'FB' };
+  }
+  if (hay.includes('bandcamp.com') || hintKey?.toLowerCase() === 'bandcamp') {
+    return { platform: 'bandcamp', label: 'Bandcamp' };
+  }
+  if (hay.includes('twitter.com') || hay.includes('x.com') || hintKey?.toLowerCase() === 'twitter' || hintKey?.toLowerCase() === 'x') {
+    return { platform: 'x', label: 'X' };
+  }
+  if (hay.includes('tiktok.com') || hintKey?.toLowerCase() === 'tiktok') {
+    return { platform: 'tiktok', label: 'TikTok' };
+  }
+  if (hay.includes('youtube.com') || hay.includes('youtu.be') || hintKey?.toLowerCase() === 'youtube') {
+    return { platform: 'youtube', label: 'YouTube' };
+  }
+  if (hintKey?.toLowerCase() === 'website') {
+    return { platform: 'website', label: 'Web' };
+  }
+  return { platform: 'social', label: hintKey ? hintKey.slice(0, 12) : 'Social' };
+}
+
+export function extractVenueSocialLinks(socialLinks: unknown): VenueSocialLinkItem[] {
+  if (!socialLinks) return [];
+
+  let parsed: unknown = socialLinks;
+  if (typeof socialLinks === 'string') {
+    const trimmed = socialLinks.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        const single = normalizeSafeExternalUrl(trimmed);
+        return single ? [{ ...classifySocialPlatform(single), url: single }] : [];
+      }
+    } else {
+      const single = normalizeSafeExternalUrl(trimmed);
+      return single ? [{ ...classifySocialPlatform(single), url: single }] : [];
+    }
+  }
+
+  const results: VenueSocialLinkItem[] = [];
+  const seenUrls = new Set<string>();
+
+  if (Array.isArray(parsed)) {
+    for (const entry of parsed) {
+      const safe = normalizeSafeExternalUrl(entry);
+      if (!safe || seenUrls.has(safe)) continue;
+      seenUrls.add(safe);
+      results.push({ ...classifySocialPlatform(safe), url: safe });
+    }
+    return results;
+  }
+
+  if (parsed && typeof parsed === 'object') {
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const safe = normalizeSafeExternalUrl(value);
+      if (!safe || seenUrls.has(safe)) continue;
+      seenUrls.add(safe);
+      results.push({ ...classifySocialPlatform(safe, key), url: safe });
+    }
+  }
+
+  return results;
+}
+

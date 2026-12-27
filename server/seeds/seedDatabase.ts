@@ -51,7 +51,7 @@ export async function seedDatabaseCatalogs() {
         id: v.id,
         name: v.name,
         city: v.city || null,
-        state: v.state || null,
+        state_province: v.state || null,
         country: v.country || 'USA',
         address: v.fullAddress || v.streetAddress || null,
         capacity: typeof v.capacity === 'number' ? v.capacity : Number(v.capacity) || 350,

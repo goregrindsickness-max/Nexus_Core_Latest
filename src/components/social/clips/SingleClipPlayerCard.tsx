@@ -380,50 +380,183 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
     resolvedAvatarUrl ||
     '';
 
+  const ownerStudioControls = isOwner ? (
+    <div
+      className={`${
+        ytId ? 'absolute top-2.5 left-2.5 z-30' : 'absolute top-14 left-3 z-30'
+      } flex items-center gap-1.5`}
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (onEditClipTags) onEditClipTags(clip);
+        }}
+        className="px-2.5 py-1 rounded-full bg-black/50 hover:bg-black/75 backdrop-blur-md border border-white/10 hover:border-white/25 text-zinc-200 hover:text-white transition-all flex items-center gap-1 cursor-pointer"
+        title="Edit clip details, breakdown & pinned item"
+      >
+        <Sparkles className="w-3 h-3 text-rose-400" />
+        <span className="text-[10px] font-semibold">Edit</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={async (e) => {
+          e.stopPropagation();
+          if (!confirmDelete) {
+            setConfirmDelete(true);
+            setTimeout(() => setConfirmDelete(false), 4000);
+            return;
+          }
+          setConfirmDelete(false);
+          markClipDeleted(clip.id);
+          if (deleteClip) {
+            await deleteClip(clip.id);
+          } else {
+            setClips((prev) => {
+              const updated = prev.filter(
+                (c) =>
+                  String(c.id).toLowerCase() !== String(clip.id).toLowerCase() &&
+                  !isGhostOrDeletedClip(c)
+              );
+              try {
+                localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
+              } catch (_) {}
+              return updated;
+            });
+          }
+        }}
+        className={`px-2 py-1 rounded-full backdrop-blur-md border transition-all flex items-center gap-1 cursor-pointer ${
+          confirmDelete
+            ? 'bg-rose-600/90 border-rose-400 text-white'
+            : 'bg-black/50 hover:bg-rose-950/80 border-white/10 hover:border-rose-500/45 text-zinc-300 hover:text-rose-300'
+        }`}
+        title={confirmDelete ? 'Click again to confirm deletion' : 'Delete clip'}
+      >
+        <Trash2 className="w-3 h-3" />
+        {confirmDelete && <span className="text-[10px] font-semibold">Confirm?</span>}
+      </button>
+    </div>
+  ) : null;
+
+  const hudStatusPills = (
+    <div
+      data-testid="clip-hud-pills"
+      className={`${
+        ytId ? 'absolute top-2.5 right-2.5 z-30' : 'absolute top-14 right-3 z-30'
+      } flex items-center gap-1.5`}
+    >
+      {typeof resolvedBreakdownSec === 'number' && (
+        <button
+          type="button"
+          onClick={handleJumpToBreakdown}
+          className="px-2 py-1 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-amber-200 hover:text-white transition-all flex items-center gap-1 cursor-pointer"
+          title={`Jump to Breakdown Drop (${formatSeconds(resolvedBreakdownSec)})`}
+        >
+          <Zap className="w-3 h-3 text-amber-400 fill-amber-400" />
+          <span className="text-[10px] font-mono font-semibold tabular-nums">
+            {formatSeconds(resolvedBreakdownSec)}
+          </span>
+        </button>
+      )}
+
+      {!ytId && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onCyclePlaybackRate();
+          }}
+          className="px-2 py-1 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-zinc-100 hover:text-white transition-all flex items-center gap-1 cursor-pointer"
+          title="Playback Speed"
+        >
+          <Gauge className="w-3 h-3 text-cyan-300" />
+          <span className="text-[10px] font-mono font-semibold tabular-nums">{playbackRate}x</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleMute();
+        }}
+        className="px-2 py-1 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-md border border-white/10 text-white transition-all flex items-center gap-1 cursor-pointer"
+        title={isMuted ? 'Unmute Sound' : 'Mute Sound'}
+      >
+        {isMuted ? (
+          <>
+            <VolumeX className="w-3 h-3 text-rose-400" />
+            <span className="text-[10px] font-mono font-semibold text-zinc-100">Muted</span>
+          </>
+        ) : (
+          <>
+            <Volume2 className="w-3 h-3 text-emerald-400" />
+            <span className="text-[10px] font-mono font-semibold text-zinc-100">Sound</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+
   return (
     <div
-      className="h-full w-full shrink-0 snap-start snap-always relative flex items-center justify-center bg-[#090a0f] border-b border-zinc-900 group select-none overflow-hidden"
+      className="h-full w-full shrink-0 snap-start snap-always relative flex items-center justify-center bg-[#090a0f] group select-none overflow-hidden"
       data-clip-index={index}
     >
       {/* Video Content Container */}
       <div
-        className="absolute inset-0 flex items-center justify-center bg-black overflow-hidden cursor-pointer"
+        className="absolute inset-0 flex items-center justify-center bg-[#090a0f] overflow-hidden cursor-pointer"
         onClick={handleSurfaceTap}
       >
         {ambientBackdropUrl && (
           <div
-            className="absolute inset-0 bg-cover bg-center scale-125 blur-2xl opacity-35 pointer-events-none"
+            data-testid="clip-ambient-backdrop"
+            aria-hidden="true"
+            className="absolute inset-0 bg-cover bg-center opacity-30 blur-3xl scale-125 pointer-events-none"
             style={{ backgroundImage: `url('${ambientBackdropUrl}')` }}
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/95 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/90 pointer-events-none" />
 
         {ytId ? (
-          <div className="relative w-full h-full flex items-center justify-center pb-14 overflow-hidden pointer-events-auto">
-            {isActive ? (
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&mute=${
-                  isMuted ? 1 : 0
-                }&loop=1&playlist=${ytId}&controls=1&modestbranding=1&rel=0&playsinline=1&enablejsapi=1`}
-                className="w-full aspect-video max-h-[62%] object-cover rounded-lg shadow-[0_0_40px_rgba(0,0,0,0.85)] border border-[#00ffcc]/20"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                title={clip.title || clip.caption || 'Clip'}
-              />
-            ) : (
-              <div className="relative w-full aspect-video max-h-[62%] rounded-lg overflow-hidden border border-white/10 bg-zinc-950 flex items-center justify-center">
-                <img
-                  src={clip.thumbnailUrl || (clip as any).thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`}
-                  alt={clip.title || clip.caption || 'Clip poster'}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover opacity-80"
+          <div className="relative w-full h-full flex items-center justify-center pb-20 pt-10 overflow-hidden pointer-events-auto">
+            <div
+              data-testid="clip-video-frame"
+              className="relative w-full aspect-video max-h-[62%] bg-black overflow-hidden shadow-[0_18px_48px_rgba(0,0,0,0.75)]"
+            >
+              {isActive ? (
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&mute=${
+                    isMuted ? 1 : 0
+                  }&loop=1&playlist=${ytId}&controls=1&modestbranding=1&rel=0&playsinline=1&enablejsapi=1`}
+                  className="w-full h-full object-cover border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  title={clip.title || clip.caption || 'Clip'}
                 />
-                <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                  <PlayCircle className="w-12 h-12 text-[#00ffcc] drop-shadow-[0_0_16px_rgba(0,255,204,0.6)]" />
+              ) : (
+                <div className="relative w-full h-full bg-zinc-950 flex items-center justify-center">
+                  <img
+                    src={
+                      clip.thumbnailUrl ||
+                      (clip as any).thumbnail_url ||
+                      `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
+                    }
+                    alt={clip.title || clip.caption || 'Clip poster'}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover opacity-85"
+                  />
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                    <PlayCircle className="w-12 h-12 text-white/90 drop-shadow-[0_4px_16px_rgba(0,0,0,0.7)]" />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+
+              {ownerStudioControls}
+              {hudStatusPills}
+            </div>
           </div>
         ) : currentSrc && !currentSrc.match(/\.(jpg|jpeg|png|webp|gif|svg)$/i) ? (
           <>
@@ -470,6 +603,8 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
               }}
               onError={handleVideoError}
             />
+            {ownerStudioControls}
+            {hudStatusPills}
           </>
         ) : (
           <div className="relative w-full h-full flex items-center justify-center bg-gradient-to-br from-[#090a0f] via-zinc-950 to-black">
@@ -481,7 +616,9 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
                 }')`,
               }}
             />
-            <PlayCircle className="w-16 h-16 text-[#00ffcc]/80 drop-shadow-[0_0_20px_rgba(0,255,204,0.5)]" />
+            <PlayCircle className="w-16 h-16 text-white/80 drop-shadow-[0_4px_20px_rgba(0,0,0,0.65)]" />
+            {ownerStudioControls}
+            {hudStatusPills}
           </div>
         )}
 
@@ -553,124 +690,15 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
             </button>
           </div>
         )}
-
-        {/* Top-Left Owner Studio Controls */}
-        {isOwner && (
-          <div className="absolute top-3 left-3 z-40 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onEditClipTags) onEditClipTags(clip);
-              }}
-              className="px-2.5 py-1.5 rounded-full bg-black/65 hover:bg-zinc-900 backdrop-blur-md border border-white/15 hover:border-rose-500/50 text-zinc-200 hover:text-white transition-all flex items-center gap-1 cursor-pointer shadow"
-              title="Edit clip details, breakdown & pinned item"
-            >
-              <Sparkles className="w-3 h-3 text-rose-400" />
-              <span className="text-[10px] font-bold">Edit</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={async (e) => {
-                e.stopPropagation();
-                if (!confirmDelete) {
-                  setConfirmDelete(true);
-                  setTimeout(() => setConfirmDelete(false), 4000);
-                  return;
-                }
-                setConfirmDelete(false);
-                markClipDeleted(clip.id);
-                if (deleteClip) {
-                  await deleteClip(clip.id);
-                } else {
-                  setClips((prev) => {
-                    const updated = prev.filter(
-                      (c) =>
-                        String(c.id).toLowerCase() !== String(clip.id).toLowerCase() &&
-                        !isGhostOrDeletedClip(c)
-                    );
-                    try {
-                      localStorage.setItem('nexus_saved_clips', JSON.stringify(updated));
-                    } catch (_) {}
-                    return updated;
-                  });
-                }
-              }}
-              className={`px-2.5 py-1.5 rounded-full backdrop-blur-md border transition-all flex items-center gap-1 cursor-pointer shadow ${
-                confirmDelete
-                  ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
-                  : 'bg-black/65 hover:bg-rose-950/80 border-white/15 hover:border-rose-500/50 text-zinc-300 hover:text-rose-300'
-              }`}
-              title={confirmDelete ? 'Click again to confirm deletion' : 'Delete clip'}
-            >
-              <Trash2 className="w-3 h-3" />
-              {confirmDelete && <span className="text-[10px] font-bold">Confirm?</span>}
-            </button>
-          </div>
-        )}
-
-        {/* Top-Right HUD Controls: Breakdown Jump + Playback Speed + Sound Toggle */}
-        <div className="absolute top-3 right-3 z-40 flex items-center gap-1.5">
-          {typeof resolvedBreakdownSec === 'number' && (
-            <button
-              type="button"
-              onClick={handleJumpToBreakdown}
-              className="px-2.5 py-1.5 rounded-full bg-amber-500/20 hover:bg-amber-500/35 backdrop-blur-md border border-amber-400/45 text-amber-200 hover:text-white transition-all shadow flex items-center gap-1 cursor-pointer"
-              title={`Jump to Breakdown Drop (${formatSeconds(resolvedBreakdownSec)})`}
-            >
-              <Zap className="w-3 h-3 text-amber-400 fill-amber-400" />
-              <span className="text-[10px] font-mono font-bold tabular-nums">
-                {formatSeconds(resolvedBreakdownSec)}
-              </span>
-            </button>
-          )}
-
-          {!ytId && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onCyclePlaybackRate();
-              }}
-              className="px-2 py-1.5 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/15 text-zinc-200 hover:text-white transition-all shadow flex items-center gap-1 cursor-pointer"
-              title="Playback Speed"
-            >
-              <Gauge className="w-3 h-3 text-cyan-400" />
-              <span className="text-[10px] font-mono font-bold tabular-nums">{playbackRate}x</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleMute();
-            }}
-            className="px-2.5 py-1.5 rounded-full bg-black/65 hover:bg-black/85 backdrop-blur-md border border-white/15 text-white transition-all shadow flex items-center gap-1 cursor-pointer"
-            title={isMuted ? 'Unmute Sound' : 'Mute Sound'}
-          >
-            {isMuted ? (
-              <>
-                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
-                <span className="text-[10px] font-mono font-bold text-rose-300">Muted</span>
-              </>
-            ) : (
-              <>
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="text-[10px] font-mono font-bold text-emerald-300">Sound</span>
-              </>
-            )}
-          </button>
-        </div>
       </div>
 
       {/* Bottom Content Overlay */}
-      <div className="absolute bottom-0 left-0 right-0 px-3.5 pb-5 pt-14 bg-gradient-to-t from-black/95 via-black/70 to-transparent flex items-end justify-between pointer-events-none z-20">
-        <div className="flex-1 max-w-[78%] pr-2.5 pointer-events-auto">
+      <div className="absolute bottom-0 left-0 right-0 px-3.5 pb-4 pt-12 bg-gradient-to-t from-black/95 via-black/70 to-transparent flex items-end justify-between pointer-events-none z-20">
+        <div className="flex-1 max-w-[80%] pr-2.5 pointer-events-auto">
           <AnimatePresence initial={false}>
             {resolvedPinned && !isPinnedDismissed && (
               <motion.div
+                data-testid="clip-rsvp-ticker"
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 6, scale: 0.96 }}
@@ -679,13 +707,13 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
                   e.stopPropagation();
                   onOpenPinnedAttachment({ ...clip, pinnedAttachment: resolvedPinned });
                 }}
-                className="mb-2 py-1.5 pl-2 pr-1.5 rounded-xl bg-black/80 hover:bg-black/95 backdrop-blur-md border border-white/15 hover:border-rose-500/45 inline-flex items-center gap-2 max-w-full cursor-pointer transition-all shadow-lg group/pin"
+                className="mb-2.5 py-1.5 pl-2 pr-1.5 rounded-xl bg-[#12141a]/85 hover:bg-[#161922]/90 backdrop-blur-md border border-white/10 hover:border-white/20 inline-flex items-center gap-2 max-w-full cursor-pointer transition-all shadow-lg group/pin"
               >
                 <div
                   className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border ${
                     resolvedPinned.type === 'show'
-                      ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
-                      : 'bg-cyan-500/20 border-cyan-500/40 text-cyan-400'
+                      ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                      : 'bg-cyan-500/15 border-cyan-400/35 text-cyan-300'
                   }`}
                 >
                   {resolvedPinned.type === 'show' ? (
@@ -696,21 +724,21 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
                 </div>
 
                 <div className="min-w-0 flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-white truncate max-w-[135px] sm:max-w-[175px]">
+                  <span className="text-[11px] font-semibold text-zinc-100 truncate max-w-[140px] sm:max-w-[180px]">
                     {resolvedPinned.title}
                   </span>
                   {resolvedPinned.price && (
-                    <span className="text-[10px] font-mono font-bold tabular-nums text-emerald-400 shrink-0">
+                    <span className="text-[10px] font-mono font-semibold tabular-nums text-emerald-300 shrink-0">
                       {resolvedPinned.price}
                     </span>
                   )}
                 </div>
 
                 <span
-                  className={`px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider shrink-0 transition-colors ${
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-tight shrink-0 transition-colors ${
                     resolvedPinned.type === 'show' && isRsvped
-                      ? 'bg-emerald-500/25 border border-emerald-500/40 text-emerald-300'
-                      : 'bg-rose-600 group-hover/pin:bg-rose-500 text-white'
+                      ? 'bg-emerald-500/20 border border-emerald-400/35 text-emerald-300'
+                      : 'bg-rose-600/90 group-hover/pin:bg-rose-500 text-white'
                   }`}
                 >
                   {resolvedPinned.type === 'show' && isRsvped
@@ -736,7 +764,7 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
             )}
           </AnimatePresence>
 
-          {/* Creator Profile Row */}
+          {/* Creator Profile Row (lighter role label & follow pill so band name gets more room) */}
           <div
             className="flex items-center gap-2 mb-1.5 cursor-pointer group/prof"
             onClick={() => {
@@ -763,7 +791,7 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
               }
             }}
           >
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-rose-950 via-zinc-900 to-zinc-950 border-2 border-rose-500 overflow-hidden flex items-center justify-center shadow-[0_0_10px_rgba(244,63,94,0.45)] shrink-0 group-hover/prof:scale-105 transition-transform">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 border border-white/25 overflow-hidden flex items-center justify-center shrink-0 group-hover/prof:scale-105 transition-transform">
               {resolvedAvatarUrl && !avatarLoadError ? (
                 <img
                   src={resolvedAvatarUrl}
@@ -774,17 +802,17 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
                   onError={() => setAvatarLoadError(true)}
                 />
               ) : (
-                <span className="text-[11px] font-black tracking-tight text-rose-200 select-none">
+                <span className="text-[11px] font-bold tracking-tight text-zinc-200 select-none">
                   {getCreatorInitials(clip.creator)}
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
               <span className="font-bold text-sm text-white drop-shadow-md group-hover/prof:underline truncate">
                 {clip.creator}
               </span>
-              <span className="text-[10px] font-bold uppercase text-rose-400 tracking-wide shrink-0">
+              <span className="text-[11px] font-medium text-zinc-300/80 shrink-0">
                 · {(clip?.role || 'Band').replace(/^💀\s*/, '')}
               </span>
             </div>
@@ -799,10 +827,10 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
               return (
                 <button
                   type="button"
-                  className={`text-[10px] border px-2.5 py-0.5 rounded-full font-bold uppercase transition-all shrink-0 cursor-pointer ${
+                  className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium transition-all shrink-0 cursor-pointer ${
                     isFollowed
-                      ? 'bg-white text-black border-white'
-                      : 'border-white/40 hover:bg-white hover:text-black text-white'
+                      ? 'bg-white/95 text-black border border-white/90'
+                      : 'bg-white/10 hover:bg-white/20 border border-white/20 text-zinc-100'
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -815,7 +843,7 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
                     }
                   }}
                 >
-                  {isFollowed ? 'Followed' : 'Follow'}
+                  {isFollowed ? 'Following' : 'Follow'}
                 </button>
               );
             })()}
@@ -828,7 +856,7 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
                   onToggleDismissPinned(clip.id);
                   onOpenPinnedAttachment({ ...clip, pinnedAttachment: resolvedPinned });
                 }}
-                className="px-2 py-0.5 rounded-full bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-300 text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-zinc-200 text-[10px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
                 title={`View pinned ${resolvedPinned.type}: ${resolvedPinned.title}`}
               >
                 {resolvedPinned.type === 'show' ? (
@@ -858,7 +886,7 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
                         e.stopPropagation();
                         onSelectTagFilter(clean.toUpperCase());
                       }}
-                      className="text-[11px] font-mono font-bold text-rose-400 hover:text-rose-300 hover:underline cursor-pointer"
+                      className="text-[11px] font-mono font-semibold text-rose-300/95 hover:text-rose-200 hover:underline cursor-pointer"
                       title={`Filter clips by #${clean}`}
                     >
                       #{clean}
@@ -907,29 +935,33 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
           </div>
         </div>
 
-        {/* Right Action Rail */}
-        <div className="flex flex-col items-center gap-2.5 pb-0.5 pointer-events-auto">
+        {/* Right Action Rail (sleek translucent dark circles without heavy outlines) */}
+        <div
+          data-testid="clip-action-rail"
+          className="flex flex-col items-center gap-2.5 pb-0.5 pointer-events-auto"
+        >
           <button
             type="button"
             onClick={() => handleLikeClip(clip.id)}
             className="flex flex-col items-center gap-0.5 group/btn cursor-pointer"
+            aria-label="Like clip"
           >
             <div
               className={`w-9 h-9 rounded-full flex items-center justify-center border backdrop-blur-md group-hover/btn:scale-105 transition-all ${
                 clip.hasLiked
-                  ? 'bg-rose-500/25 border-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.4)]'
-                  : 'bg-black/60 border-zinc-700/80 hover:border-zinc-500'
+                  ? 'bg-rose-500/25 border-rose-400/50 shadow-[0_0_14px_rgba(244,63,94,0.35)]'
+                  : 'bg-black/45 hover:bg-black/65 border-white/10 shadow-[0_4px_14px_rgba(0,0,0,0.45)]'
               }`}
             >
               <Heart
                 className={`w-4 h-4 transition-colors ${
                   clip.hasLiked
-                    ? 'text-rose-500 fill-rose-500'
-                    : 'text-white group-hover/btn:text-rose-500'
+                    ? 'text-rose-400 fill-rose-500'
+                    : 'text-white group-hover/btn:text-rose-400'
                 }`}
               />
             </div>
-            <span className="text-[10px] font-bold text-white drop-shadow-md tabular-nums">
+            <span className="text-[10px] font-semibold text-white/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] tabular-nums">
               {(clip.likes || (clip as any).likes_count || 0).toLocaleString()}
             </span>
           </button>
@@ -938,11 +970,12 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
             type="button"
             onClick={() => setActiveClipComments(clip.id)}
             className="flex flex-col items-center gap-0.5 group/btn cursor-pointer"
+            aria-label="Comments"
           >
-            <div className="w-9 h-9 rounded-full bg-black/60 flex items-center justify-center border border-zinc-700/80 backdrop-blur-md group-hover/btn:border-cyan-400 group-hover/btn:bg-zinc-800 transition-all group-hover/btn:scale-105">
-              <MessageSquare className="w-4 h-4 text-white group-hover/btn:text-cyan-400 transition-colors" />
+            <div className="w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 flex items-center justify-center border border-white/10 backdrop-blur-md shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-all group-hover/btn:scale-105">
+              <MessageSquare className="w-4 h-4 text-white group-hover/btn:text-cyan-300 transition-colors" />
             </div>
-            <span className="text-[10px] font-bold text-white drop-shadow-md tabular-nums">
+            <span className="text-[10px] font-semibold text-white/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] tabular-nums">
               {(clip.comments || (clip as any).comments_count || 0).toLocaleString()}
             </span>
           </button>
@@ -952,17 +985,18 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
             onClick={() => onToggleBookmark(clip.id)}
             className="flex flex-col items-center gap-0.5 group/btn cursor-pointer"
             title={isBookmarked ? 'Saved to Bookmarks' : 'Save Clip'}
+            aria-label={isBookmarked ? 'Unsave clip' : 'Save clip'}
           >
             <div
               className={`w-9 h-9 rounded-full flex items-center justify-center border backdrop-blur-md group-hover/btn:scale-105 transition-all ${
                 isBookmarked
-                  ? 'bg-amber-500/25 border-amber-400 text-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
-                  : 'bg-black/60 border-zinc-700/80 hover:border-amber-400/60 text-white'
+                  ? 'bg-amber-500/25 border-amber-400/50 text-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.3)]'
+                  : 'bg-black/45 hover:bg-black/65 border-white/10 text-white shadow-[0_4px_14px_rgba(0,0,0,0.45)]'
               }`}
             >
-              <Bookmark className={`w-4 h-4 ${isBookmarked ? 'fill-amber-400 text-amber-400' : ''}`} />
+              <Bookmark className={`w-4 h-4 ${isBookmarked ? 'fill-amber-400 text-amber-300' : ''}`} />
             </div>
-            <span className="text-[10px] font-bold text-white drop-shadow-md">
+            <span className="text-[10px] font-semibold text-white/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
               {isBookmarked ? 'Saved' : 'Save'}
             </span>
           </button>
@@ -971,11 +1005,12 @@ export const SingleClipPlayerCard: React.FC<SingleClipPlayerCardProps> = ({
             type="button"
             onClick={() => setActiveClipShare(clip.id)}
             className="flex flex-col items-center gap-0.5 group/btn cursor-pointer"
+            aria-label="Share clip"
           >
-            <div className="w-9 h-9 rounded-full bg-black/60 flex items-center justify-center border border-zinc-700/80 backdrop-blur-md group-hover/btn:border-cyan-400 group-hover/btn:bg-zinc-800 transition-all group-hover/btn:scale-105">
-              <Share2 className="w-4 h-4 text-white group-hover/btn:text-cyan-400 transition-colors" />
+            <div className="w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 flex items-center justify-center border border-white/10 backdrop-blur-md shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-all group-hover/btn:scale-105">
+              <Share2 className="w-4 h-4 text-white group-hover/btn:text-cyan-300 transition-colors" />
             </div>
-            <span className="text-[10px] font-bold text-white drop-shadow-md tabular-nums">
+            <span className="text-[10px] font-semibold text-white/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] tabular-nums">
               {(clip.shares || (clip as any).shares_count || 0).toLocaleString()}
             </span>
           </button>

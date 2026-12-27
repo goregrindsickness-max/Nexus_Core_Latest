@@ -68,6 +68,7 @@ import { useLocalePreferences, formatCurrency, normalizeCurrencyCode, getCurrenc
 import { invalidateSupabaseQueryCache } from '../../lib/supabaseQueryCache';
 import { isBandCatalogComingSoon, isBandVerified } from '../../utils/bandClaimUtils';
 import { communityBandManager } from '../../lib/communityBands';
+import { resolveObsidianWorkspaceTheme } from '../../utils/obsidianWorkspaceTheme';
 
 import {
   ActiveShopLane,
@@ -136,6 +137,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   } = props;
 
   const { preferences: localePrefs } = useLocalePreferences({ userProfile });
+  const obsidianTheme = resolveObsidianWorkspaceTheme(portalRole, userProfile?.active_workspace);
   const currentUserId = userProfile?.id ? String(userProfile.id) : null;
 
   // One Roof, Two Lanes switcher (Default: Official Drops)
@@ -1235,87 +1237,92 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
   return (
     <>
       <div className="max-w-6xl mx-auto px-4 py-6 pb-[calc(8rem+env(safe-area-inset-bottom))]">
-        {/* Centered Cyberpunk Obsidian Storefront Header */}
-        <div className="relative overflow-hidden rounded-2xl bg-[#09090b] border border-zinc-800/90 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_32px_rgba(168,85,247,0.12)]">
-          {/* Cyberpunk Grid & Dual-Neon Aura */}
+        {/* Neo-Cyberpunk Obsidian 2.0 Storefront Header */}
+        <div className="relative overflow-hidden rounded-2xl bg-[#090a0f] border border-purple-500/30 px-4 py-6 sm:px-8 sm:py-7 mb-5 text-center shadow-[0_0_38px_rgba(147,51,234,0.18),inset_0_1px_0_rgba(255,255,255,0.06)]">
+          {/* Dual-Tone Cyber Prism Aura & Architectural Micro-Grid */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(168,85,247,0.16),transparent_62%),radial-gradient(ellipse_at_bottom,rgba(0,255,204,0.09),transparent_65%)]"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(147,51,234,0.22),transparent_60%),radial-gradient(ellipse_at_bottom_right,rgba(34,211,238,0.14),transparent_58%),radial-gradient(ellipse_at_bottom_left,rgba(217,70,239,0.11),transparent_58%)]"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(0,255,204,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(168,85,247,0.035)_1px,transparent_1px)] bg-[size:24px_24px]"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(34,211,238,0.045)_1px,transparent_1px),linear-gradient(to_bottom,rgba(168,85,247,0.045)_1px,transparent_1px)] bg-[size:26px_26px]"
+          />
+          {/* Top Edge Laser Highlight */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/75 to-transparent"
           />
 
-          {/* HUD Corner Reticle Brackets */}
-          <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#00ffcc]/75" />
-          <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#A855F7]/75" />
-          <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#A855F7]/75" />
-          <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#00ffcc]/75" />
+          {/* HUD Viewfinder Corner Reticles */}
+          <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-cyan-400/80 rounded-tl-[2px]" />
+          <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-fuchsia-400/80 rounded-tr-[2px]" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-purple-400/80 rounded-bl-[2px]" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-cyan-400/80 rounded-br-[2px]" />
 
           <div className="relative z-10 flex flex-col items-center">
-            <div className="h-px w-24 mb-3 bg-gradient-to-r from-transparent via-[#00ffcc]/80 to-transparent" />
+            <div className="h-px w-24 mb-3 bg-gradient-to-r from-transparent via-cyan-400/85 to-transparent" />
 
-            <h1 className="text-2xl sm:text-3xl font-black uppercase tracking-[0.06em] text-white inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 drop-shadow-[0_0_14px_rgba(168,85,247,0.35)]">
-              <ShoppingBag className="w-6 h-6 text-[#00ffcc] shrink-0 drop-shadow-[0_0_8px_rgba(0,255,204,0.55)]" />
+            <h1 className="text-2xl sm:text-3xl font-black uppercase tracking-[0.06em] text-white inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 drop-shadow-[0_0_16px_rgba(168,85,247,0.4)]">
+              <ShoppingBag className="w-6 h-6 shrink-0 text-cyan-300 drop-shadow-[0_0_10px_rgba(34,211,238,0.65)]" />
               <span>NEXUS SHOP</span>
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#00ffcc] via-purple-400 to-[#A855F7]">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-fuchsia-400 to-purple-400">
                 &amp; SCENE EXCHANGE
               </span>
             </h1>
 
-            <p className="text-xs text-zinc-400 mt-2 max-w-lg mx-auto leading-relaxed">
+            <p className="text-xs text-zinc-300/85 mt-2 max-w-lg mx-auto leading-relaxed">
               Official physical media, merch drops, and peer-to-peer touring gear under one roof.
             </p>
 
-            <div className="h-px w-48 sm:w-64 my-4 bg-gradient-to-r from-transparent via-zinc-700/80 to-transparent" />
+            <div className="h-px w-48 sm:w-64 my-4 bg-gradient-to-r from-transparent via-purple-400/35 to-transparent" />
 
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => setIsCartOpen(true)}
-                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer font-mono tabular-nums whitespace-nowrap shrink-0 backdrop-blur-sm ${
                   cartItemCount > 0
-                    ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc] shadow-[0_0_14px_rgba(0,255,204,0.18)]'
-                    : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#00ffcc]/50 hover:text-white'
+                    ? 'bg-cyan-500/15 border-cyan-400/65 text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.22)]'
+                    : 'bg-[#0d0f17]/90 border-white/15 text-zinc-200 hover:border-cyan-400/55 hover:text-white'
                 }`}
               >
-                <ShoppingCart className="w-3.5 h-3.5 text-[#00ffcc]" />
+                <ShoppingCart className="w-3.5 h-3.5 text-cyan-300" />
                 <span>Bag ({cartItemCount})</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowOrdersPanel((prev) => !prev)}
-                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono whitespace-nowrap shrink-0 ${
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer font-mono whitespace-nowrap shrink-0 backdrop-blur-sm ${
                   showOrdersPanel
-                    ? 'bg-[#00ffcc]/15 border-[#00ffcc]/60 text-[#00ffcc] shadow-[0_0_14px_rgba(0,255,204,0.18)]'
-                    : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#00ffcc]/50 hover:text-white'
+                    ? 'bg-cyan-500/15 border-cyan-400/65 text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.22)]'
+                    : 'bg-[#0d0f17]/90 border-white/15 text-zinc-200 hover:border-cyan-400/55 hover:text-white'
                 }`}
               >
-                <ClipboardCheck className="w-3.5 h-3.5 text-[#00ffcc]" />
+                <ClipboardCheck className="w-3.5 h-3.5 text-cyan-300" />
                 <span>My Orders</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowWishlistOnly((prev) => !prev)}
-                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer font-mono tabular-nums whitespace-nowrap shrink-0 backdrop-blur-sm ${
                   showWishlistOnly
-                    ? 'bg-[#E11D48]/20 border-[#E11D48]/60 text-rose-300 shadow-[0_0_14px_rgba(225,29,72,0.2)]'
-                    : 'bg-[#121216]/90 border-zinc-800 text-zinc-300 hover:border-[#A855F7]/50 hover:text-white'
+                    ? 'bg-rose-500/20 border-rose-500/65 text-rose-200 shadow-[0_0_16px_rgba(244,63,94,0.24)]'
+                    : 'bg-[#0d0f17]/90 border-white/15 text-zinc-200 hover:border-fuchsia-400/55 hover:text-white'
                 }`}
               >
-                <Heart className={`w-3.5 h-3.5 ${showWishlistOnly ? 'fill-[#E11D48] text-[#E11D48]' : 'text-[#A855F7]'}`} />
+                <Heart className={`w-3.5 h-3.5 ${showWishlistOnly ? 'fill-rose-500 text-rose-400' : 'text-fuchsia-400'}`} />
                 <span>Saved ({wishlistIds.length})</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsClosetModalOpen(true)}
-                className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border border-[#00ffcc]/40 shadow-[0_0_18px_rgba(168,85,247,0.35)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-800 via-purple-700 to-fuchsia-700 hover:from-purple-700 hover:via-purple-600 hover:to-fuchsia-600 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border border-cyan-400/45 shadow-[0_0_20px_rgba(147,51,234,0.38)] transition-all cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Plus className="w-3.5 h-3.5 text-[#00ffcc]" />
+                <Plus className="w-3.5 h-3.5 text-cyan-300" />
                 <span>List in Closet</span>
               </button>
             </div>
@@ -1377,7 +1384,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       className={`absolute top-3 left-3 px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-wider border ${
                         heroIsComingSoon
                           ? 'bg-amber-950/90 border-amber-500/50 text-amber-300'
-                          : 'bg-[#09090b]/90 border-[#00ffcc]/50 text-[#00ffcc]'
+                          : `bg-[#090a0f]/90 ${obsidianTheme.borderStrong} ${obsidianTheme.text}`
                       }`}
                     >
                       {heroIsComingSoon ? 'Coming Soon' : 'Featured Drop'}
@@ -1415,7 +1422,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                         <span className="inline-flex items-center gap-1.5 text-zinc-300">
                           <span className="text-[#A855F7] font-bold">{heroSeller}</span>
-                          {heroVerified && !heroIsComingSoon && <ShieldCheck className="w-3.5 h-3.5 text-[#00ffcc]" />}
+                          {heroVerified && !heroIsComingSoon && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />}
                           <span className="text-zinc-600">·</span>
                           <span className="text-zinc-400">{resolveCanonicalSubcategory(activeHeroItem)}</span>
                         </span>
@@ -1438,7 +1445,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
 
                       <h2
                         onClick={() => openProductModal(activeHeroItem)}
-                        className="text-xl sm:text-2xl font-black text-white leading-tight cursor-pointer hover:text-[#00ffcc] transition-colors"
+                        className={`text-xl sm:text-2xl font-black text-white leading-tight cursor-pointer ${obsidianTheme.hoverText} transition-colors`}
                       >
                         {activeHeroItem.name}
                       </h2>
@@ -1474,7 +1481,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         </div>
                       ) : (
                         <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
-                          <span className="text-2xl font-black text-[#00ffcc]">
+                          <span className="text-2xl font-black text-emerald-400">
                             {formatCurrency(heroPrice, heroCurrency)}
                           </span>
                           {isPhysicalMediaItem(activeHeroItem) && (
@@ -1507,7 +1514,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             <button
                               type="button"
                               onClick={() => openProductModal(activeHeroItem)}
-                              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider border border-purple-400/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                              className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-600 text-white text-xs font-black uppercase tracking-wider border border-purple-500/40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                             >
                               Shop Drop
                             </button>
@@ -1518,9 +1525,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                   const payload = buildCheckoutPayload(activeHeroItem, heroDefaultVariant, 1);
                                   addToCart(payload, heroDefaultVariant, 1);
                                 }}
-                                className="px-3.5 py-2 rounded-xl bg-[#18181b] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                className="px-3.5 py-2 rounded-xl bg-[#0d0f17] hover:bg-zinc-800 border border-white/10 text-zinc-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                               >
-                                <ShoppingCart className="w-3.5 h-3.5 text-[#00ffcc]" />
+                                <ShoppingCart className={`w-3.5 h-3.5 ${obsidianTheme.text}`} />
                                 <span>Quick Add</span>
                               </button>
                             )}
@@ -1538,7 +1545,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             onClick={() => setHeroSlideIdx(idx)}
                             aria-label={`View featured drop ${idx + 1}`}
                             className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                              idx === heroSlideIdx ? 'w-6 bg-[#00ffcc]' : 'w-2 bg-zinc-700 hover:bg-zinc-500'
+                              idx === heroSlideIdx ? `w-6 ${obsidianTheme.dot}` : 'w-2 bg-zinc-700 hover:bg-zinc-500'
                             }`}
                           />
                         ))}
@@ -1702,7 +1709,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
                             : isCloset
                               ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
-                              : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
+                              : `bg-[#090a0f]/90 ${obsidianTheme.badge}`
                         }`}
                       >
                         {isComingSoon ? 'COMING SOON' : isCloset ? 'CLOSET / P2P' : 'OFFICIAL'}
@@ -1741,11 +1748,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           <span className="truncate inline-flex items-center gap-1">
                             {sellerLabel}
                             {sellerVerified && !isComingSoon && (
-                              <ShieldCheck className="w-3 h-3 text-[#00ffcc] shrink-0" />
+                              <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                             )}
                           </span>
                         </div>
-                        <h3 className="text-sm font-bold text-white mt-1 leading-snug line-clamp-2 group-hover:text-[#00ffcc] transition-colors">
+                        <h3 className="text-sm font-bold text-zinc-100 mt-1 leading-snug line-clamp-2 group-hover:text-white transition-colors">
                           {item.name}
                         </h3>
 
@@ -1769,7 +1776,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                   }}
                                   className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase transition-colors cursor-pointer disabled:opacity-35 disabled:line-through ${
                                     isSelectedPill
-                                      ? 'bg-[#00ffcc]/15 border-[#00ffcc] text-[#00ffcc]'
+                                      ? `${obsidianTheme.bgTint} ${obsidianTheme.borderStrong} ${obsidianTheme.text}`
                                       : 'bg-[#09090b] border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-white'
                                   }`}
                                 >
@@ -1810,7 +1817,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         ) : (
                           <>
                             <div className="min-w-0">
-                              <div className="text-sm font-black text-[#00ffcc]">
+                              <div className="text-sm font-black text-emerald-400">
                                 {cardPriceDisplay}
                               </div>
                               <div className="text-[10px] truncate text-zinc-400">
@@ -1846,9 +1853,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                   const payload = buildCheckoutPayload(item, chosen, 1);
                                   addToCart(payload, chosen, 1);
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#09090b] hover:bg-purple-600 border border-zinc-700 hover:border-[#A855F7] text-zinc-200 hover:text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#090a0f] hover:bg-purple-700 border border-white/10 hover:border-purple-500/50 text-zinc-200 hover:text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                               >
-                                <ShoppingCart className="w-3 h-3 text-[#00ffcc]" />
+                                <ShoppingCart className={`w-3 h-3 ${obsidianTheme.text}`} />
                                 <span>Add</span>
                               </button>
                             )}
@@ -1938,7 +1945,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
                           : modalIsExchange
                             ? 'bg-purple-950/90 text-purple-200 border-[#A855F7]/60'
-                            : 'bg-[#09090b]/90 text-[#00ffcc] border-[#00ffcc]/50'
+                            : `bg-[#090a0f]/90 ${obsidianTheme.badge}`
                       }`}
                     >
                       {modalIsComingSoon ? 'COMING SOON' : modalIsExchange ? 'CLOSET / P2P' : 'OFFICIAL'}
@@ -2032,7 +2039,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                         </div>
                       ) : (
                         <div className="flex items-center gap-3 mt-2 font-mono tabular-nums">
-                          <span className="text-2xl font-black text-[#00ffcc]">
+                          <span className="text-2xl font-black text-emerald-400">
                             {formatCurrency(modalResolvedPrice, modalCurrency)}
                           </span>
                           {modalIsCloset && (
@@ -2048,7 +2055,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                       )}
 
                       {modalUpcomingShows.length > 0 && (
-                        <div className="mt-2.5 p-2.5 rounded-xl bg-[#00ffcc]/10 border border-[#00ffcc]/30 text-xs text-[#00ffcc] flex items-start gap-2">
+                        <div className="mt-2.5 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-start gap-2">
                           <MapPin className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>
                             {formatCurrency(0, normalizeCurrencyCode(selectedShopItem.currency || localePrefs.currency))} Merch Booth Pickup available at {modalUpcomingShows[0].venue} ({modalUpcomingShows[0].date})
@@ -2066,7 +2073,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                           <span className="font-bold text-white flex items-center gap-1.5">
                             <Music className="w-3.5 h-3.5 text-[#A855F7]" /> Track Previews (30s)
                           </span>
-                          <span className="text-[10px] font-mono text-[#00ffcc]">+ Digital Master</span>
+                          <span className="text-[10px] font-mono text-emerald-400">+ Digital Master</span>
                         </div>
                         <div className="space-y-1.5 max-h-32 overflow-y-auto">
                           {modalTracks.slice(0, 5).map((trk) => {
@@ -2083,7 +2090,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                                 }`}
                               >
                                 <span className="flex items-center gap-2 truncate">
-                                  {isPlaying ? <Pause className="w-3 h-3 text-[#00ffcc]" /> : <Play className="w-3 h-3 text-zinc-400" />}
+                                  {isPlaying ? <Pause className={`w-3 h-3 ${obsidianTheme.text}`} /> : <Play className="w-3 h-3 text-zinc-400" />}
                                   <span className="truncate">{trk.num}. {trk.title}</span>
                                 </span>
                                 <span className="font-mono text-[10px] text-zinc-400">
@@ -2104,7 +2111,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             Size / Variant
                           </span>
                           {modalStockInfo.isUnlimited ? (
-                            <span className="text-[11px] font-mono text-[#00ffcc]">Unlimited Digital</span>
+                            <span className="text-[11px] font-mono text-emerald-400">Unlimited Digital</span>
                           ) : modalStockInfo.variantStock !== null ? (
                             <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
                               {modalStockInfo.variantStock} left
@@ -2196,7 +2203,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             <span className="text-zinc-200 font-medium inline-flex items-center gap-1">
                               {selectedShopItem.seller_name || selectedShopItem.seller || 'Scene Member'}
                               {isSellerVerified(selectedShopItem.seller_name || selectedShopItem.seller, selectedShopItem.seller_id) && (
-                                <ShieldCheck className="w-3.5 h-3.5 text-[#00ffcc]" />
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                               )}
                             </span>
                           </div>
@@ -2357,9 +2364,9 @@ export const StorefrontView: React.FC<StorefrontViewProps> = (props) => {
                             setSelectedShopItem(null);
                             openCheckout('merch', payload);
                           }}
-                          className="w-full py-3 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 border border-purple-400/30 cursor-pointer"
+                          className="w-full py-3 bg-purple-700 hover:bg-purple-600 disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 border border-purple-500/40 cursor-pointer"
                         >
-                          <Zap className="w-4 h-4 text-[#00ffcc]" />
+                          <Zap className="w-4 h-4 text-purple-200" />
                           {modalListingStatus === 'sold' || modalStockInfo.isVariantSoldOut
                             ? 'Sold Out'
                             : isModalOwner

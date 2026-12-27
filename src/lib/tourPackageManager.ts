@@ -3,6 +3,7 @@ import { supabase } from './supabaseClient';
 import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import { isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
 import { fetchCachedShowsList, invalidateSupabaseQueryCache } from './supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from './egressCircuitBreaker';
 import { ensureShowFlyerUploaded } from '../services/schemaResilienceService';
 import { TourRouteConfig } from '../types';
 import {
@@ -813,7 +814,9 @@ class TourPackageManagerService {
 
     // 3. Query Supabase shows table directly (via shared 60s cache + 200-row cap)
     try {
-      const showsData = await fetchCachedShowsList(supabase, { limit: 200, ascending: true });
+      const showsData = isEgressCircuitBreakerActive()
+        ? []
+        : await fetchCachedShowsList(supabase, { limit: 200, ascending: true });
 
       if (showsData && Array.isArray(showsData) && showsData.length > 0) {
         this.incorporateShowsFromDb(showsData, cloudTours.length > 0 ? cloudTours : this.memoryTours);

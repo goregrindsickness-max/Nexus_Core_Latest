@@ -6,6 +6,7 @@ import { publishStoryAuthoritative, StoryItem } from '../utils/storiesPersistenc
 import { StickerPlayer } from '../../stories/StickerPlayer';
 import { resolveBandcampMetadata } from '../../../utils/socialFeedUtils';
 import { BandcampSearchHelper } from '../embeds/BandcampSearchHelper';
+import ObsidianToggleSwitch from '../../ui/ObsidianToggleSwitch';
 import {
   Sparkles,
   X,
@@ -344,24 +345,26 @@ export const UploadStoryModal: React.FC<UploadStoryModalProps> = ({
           initial={{ scale: 0.95, opacity: 0, y: 15 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.95, opacity: 0, y: 15 }}
-          className="bg-[#0e0e11] border border-zinc-800 rounded-2xl w-full max-w-4xl max-h-[88vh] sm:max-h-[90vh] shadow-[0_0_60px_rgba(244,63,94,0.18)] flex flex-col overflow-hidden my-auto"
+          className="bg-[#090a0f] border border-white/10 rounded-2xl w-full max-w-4xl max-h-[88vh] sm:max-h-[90vh] shadow-2xl flex flex-col overflow-hidden my-auto"
         >
           {/* Top Title Bar (Fixed header, never scrolls away) */}
-          <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-zinc-900 bg-zinc-950 flex-shrink-0 z-20">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-rose-500/10 flex items-center justify-center border border-rose-500/20 flex-shrink-0">
+          <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0d0f17] flex-shrink-0 z-20">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-rose-500/10 flex items-center justify-center border border-rose-500/25 flex-shrink-0">
                 <Sparkles className="w-4 h-4 text-rose-400" />
               </div>
-              <div>
-                <h3 className="text-xs font-black uppercase text-white tracking-widest font-display">
-                  ENHANCED STORY OVERLAY STUDIO
+              <div className="min-w-0">
+                <h3 className="text-xs font-black uppercase text-white tracking-wider font-display truncate">
+                  POST STORY
                 </h3>
-                <p className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider">
-                  Interactive Positioning • Custom Audio & Aura Preset Effects
+                <p className="text-[10px] text-zinc-400 font-mono truncate">
+                  Overlays, audio, stickers & filters
                 </p>
               </div>
             </div>
             <button
+              type="button"
+              aria-label="Close story studio"
               onClick={() => {
                 setShowUploadStoryModal(false);
                 setNewStoryImage('');
@@ -376,7 +379,7 @@ export const UploadStoryModal: React.FC<UploadStoryModalProps> = ({
                 setExternalLink('');
                 setStoryFilter('normal');
               }}
-              className="w-8 h-8 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer flex-shrink-0"
+              className="w-8 h-8 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer flex-shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -870,21 +873,14 @@ export const UploadStoryModal: React.FC<UploadStoryModalProps> = ({
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-700 focus:outline-none focus:border-cyan-500"
                         />
                       </div>
-                      <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-xl p-2.5 flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-[9px] font-mono uppercase font-bold text-zinc-400">
-                          <Clock className="w-3 h-3 text-rose-400" /> Timestamp Badge
-                        </div>
-                        <button
-                          onClick={() => setShowTimestampBadge(!showTimestampBadge)}
-                          className={`px-3 py-1 rounded-lg text-[9px] font-mono font-bold transition-all ${
-                            showTimestampBadge
-                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                              : 'bg-zinc-950 text-zinc-500 border border-zinc-800'
-                          }`}
-                        >
-                          {showTimestampBadge ? 'VISIBLE' : 'HIDDEN'}
-                        </button>
-                      </div>
+                      <ObsidianToggleSwitch
+                        checked={showTimestampBadge}
+                        onChange={setShowTimestampBadge}
+                        label="Timestamp Badge"
+                        badge={showTimestampBadge ? 'Visible' : 'Hidden'}
+                        trackOnClassName="bg-rose-600"
+                        className="py-2.5 px-3"
+                      />
                     </div>
                   </div>
                 )}
@@ -1180,9 +1176,9 @@ export const UploadStoryModal: React.FC<UploadStoryModalProps> = ({
                         <button
                           type="button"
                           onClick={handleAddBandcampSticker}
-                          className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-black font-black font-mono text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-[0_0_15px_rgba(6,182,212,0.4)]"
+                          className="w-full py-2.5 px-3 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 font-black font-mono text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
                         >
-                          <Disc className="w-4 h-4 text-black" />
+                          <Disc className="w-4 h-4 text-cyan-300" />
                           <span>ATTACH BANDCAMP BADGE TO CANVAS</span>
                         </button>
                       </div>

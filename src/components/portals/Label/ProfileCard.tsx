@@ -18,6 +18,7 @@ import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert } from '../../../supabase';
 import { BAND_DETAIL_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
 import { isBandUnclaimedSeeded, isBandClaimPending, isBandVerified } from '../../../utils/bandClaimUtils';
@@ -414,7 +415,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
         // Load real upcoming shows for signed roster artists
         let matchingRosterShows: any[] = [];
-        if (supabase && resolvedRoster.length > 0) {
+        if (supabase && resolvedRoster.length > 0 && !isEgressCircuitBreakerActive()) {
           try {
             const allShows = await fetchCachedShowsList(supabase, { limit: 150, ascending: true });
             if (Array.isArray(allShows)) {
@@ -466,7 +467,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       const targetName = base.band_name || base.name || base.bandName || selectedUserProfile?.name;
 
       // A) Fetch shows from Supabase table 'shows' to compute real Live Routing Status
-      if (supabase && isBand) {
+      if (supabase && isBand && !isEgressCircuitBreakerActive()) {
         try {
           let showsList: any[] = [];
           const validUUID = targetId && extractUUID(targetId);

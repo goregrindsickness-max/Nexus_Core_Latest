@@ -1979,185 +1979,258 @@ showsRouter.delete(
 // ============================================================
 // MUSICBRAINZ VENUE SEEDING, FLYER PARSING & VENUE GROUNDING
 // ============================================================
+export interface NormalizedSeedRequest {
+  targets: Array<{ query: string; city: string; country: string }>;
+  limit: number;
+}
+
+export function normalizeSeedMusicBrainzRequest(body: any): NormalizedSeedRequest {
+  const { query = '', city = '', country = 'US', limit = 40, cities } = body || {};
+  const safeLimit = Math.min(Math.max(Number(limit) || 35, 10), 100);
+  const cleanCountry = typeof country === 'string' && country.trim() ? country.trim() : 'US';
+
+  if (Array.isArray(cities) && cities.length > 0) {
+    const uniqueCities = Array.from(
+      new Set(
+        cities
+          .map((c) => (typeof c === 'string' ? c.trim() : ''))
+          .filter(Boolean)
+      )
+    );
+    if (uniqueCities.length > 0) {
+      return {
+        targets: uniqueCities.map((c) => ({
+          query: typeof query === 'string' ? query.trim() : '',
+          city: c,
+          country: cleanCountry,
+        })),
+        limit: safeLimit,
+      };
+    }
+  }
+
+  return {
+    targets: [
+      {
+        query: typeof query === 'string' ? query.trim() : '',
+        city: typeof city === 'string' ? city.trim() : '',
+        country: cleanCountry,
+      },
+    ],
+    limit: safeLimit,
+  };
+}
+
+export function buildSeedMusicBrainzResponse(params: {
+  importedVenues: any[];
+  totalVenues: number;
+  citiesProcessed: string[];
+}) {
+  return {
+    success: true,
+    importedCount: params.importedVenues.length,
+    importedVenues: params.importedVenues,
+    totalVenues: params.totalVenues,
+    citiesProcessed: params.citiesProcessed,
+  };
+}
+
+const US_STATE_MAP: Record<string, string> = {
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA',
+  colorado: 'CO', connecticut: 'CT', delaware: 'DE', florida: 'FL', georgia: 'GA',
+  hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA',
+  kansas: 'KS', kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD',
+  massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS', missouri: 'MO',
+  montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ',
+  'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH',
+  oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC',
+  'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT',
+  virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY',
+  'district of columbia': 'DC',
+};
+
+export function mapMusicBrainzPlaceToSeededVenue(
+  p: any,
+  fallbackCity: string,
+  fallbackCountry = 'US'
+) {
+  const addr = (p.address || '').trim();
+  const areaName = (p.area?.name || '').trim();
+  let resolvedCity = fallbackCity || areaName || 'Unknown City';
+  let resolvedState = fallbackCountry || 'US';
+
+  const stateZipMatch = addr.match(/,\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?(?:,\s*USA?)?$/i);
+  if (stateZipMatch) {
+    resolvedState = stateZipMatch[1].toUpperCase();
+  } else {
+    const parts = addr
+      .split(',')
+      .map((part: string) => part.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      const cleanPart = part.replace(/\d+/g, '').trim().toLowerCase();
+      if (US_STATE_MAP[cleanPart]) {
+        resolvedState = US_STATE_MAP[cleanPart];
+        break;
+      }
+      if (/^[A-Z]{2}$/.test(part)) {
+        resolvedState = part;
+        break;
+      }
+    }
+    if (parts.length >= 2 && (!resolvedCity || resolvedCity === 'Unknown City')) {
+      resolvedCity = parts[parts.length - 2] || areaName;
+    }
+  }
+
+  if (
+    US_STATE_MAP[areaName.toLowerCase()] &&
+    fallbackCity &&
+    fallbackCity.toLowerCase() !== areaName.toLowerCase()
+  ) {
+    resolvedState = US_STATE_MAP[areaName.toLowerCase()];
+    resolvedCity = fallbackCity;
+  }
+
+  const pType = p.type || 'Live Music Venue';
+  const coords = p.coordinates
+    ? `${p.coordinates.latitude}, ${p.coordinates.longitude}`
+    : '';
+
+  let estimatedCap: number | null = null;
+  const lowerType = pType.toLowerCase();
+  const lowerName = String(p.name || '').toLowerCase();
+  if (lowerType.includes('stadium')) estimatedCap = 35000;
+  else if (lowerType.includes('arena')) estimatedCap = 12000;
+  else if (lowerType.includes('amphitheatre')) estimatedCap = 6500;
+  else if (
+    lowerType.includes('hall') ||
+    lowerName.includes('theater') ||
+    lowerName.includes('theatre') ||
+    lowerName.includes('ballroom')
+  )
+    estimatedCap = 1200;
+  else if (
+    lowerType.includes('club') ||
+    lowerName.includes('bar') ||
+    lowerName.includes('lounge') ||
+    lowerName.includes('pub') ||
+    lowerName.includes('tavern')
+  )
+    estimatedCap = 300;
+
+  const tagsList = Array.isArray(p.tags)
+    ? p.tags
+        .map((t: any) => t.name)
+        .slice(0, 5)
+        .join(', ')
+    : '';
+
+  return {
+    id: `mb-${p.id}`,
+    mbid: p.id,
+    name: p.name.trim(),
+    city: resolvedCity,
+    state: resolvedState,
+    address: p.address || `${resolvedCity}, ${resolvedState}`,
+    capacity: estimatedCap,
+    contact: null as string | null,
+    soundSystem: `In-House ${pType} PA System`,
+    stageDimensions:
+      estimatedCap && estimatedCap >= 1000
+        ? '40ft x 28ft x 4ft'
+        : estimatedCap && estimatedCap >= 500
+          ? '28ft x 18ft x 3.5ft'
+          : null,
+    greenRoom:
+      estimatedCap && estimatedCap >= 500
+        ? 'Private backstage dressing suite & production office'
+        : null,
+    loadIn: p.address
+      ? `Direct load-in at ${p.address}${coords ? ` (${coords})` : ''}`
+      : null,
+    genres: tagsList || null,
+    notes: `MusicBrainz ${pType}${p.disambiguation ? ` — ${p.disambiguation}` : ''}.${p['life-span']?.begin ? ` Est. ${p['life-span'].begin.slice(0, 4)}.` : ''}`,
+    status: 'Unverified',
+  };
+}
+
 showsRouter.post(
   '/api/venues/seed-musicbrainz',
   requireAuth,
   scrapeLimiter,
   async (req: express.Request, res: express.Response) => {
     try {
-      const { query = '', city = '', country = 'US', limit = 40 } = req.body || {};
+      const { targets, limit: safeLimit } = normalizeSeedMusicBrainzRequest(req.body);
+      const mappedVenues: ReturnType<typeof mapMusicBrainzPlaceToSeededVenue>[] = [];
+      const citiesProcessed: string[] = [];
 
-      let searchParts: string[] = [];
-      if (query && query.trim()) {
-        searchParts.push(`place:"${query.trim()}" OR "${query.trim()}"`);
-      } else {
-        searchParts.push(
-          `(type:Venue OR type:Club OR type:Hall OR type:Stadium OR type:" indoor arena")`
-        );
-      }
+      for (let i = 0; i < targets.length; i++) {
+        const { query, city, country } = targets[i];
+        const cityOnly = city.includes(',') ? city.split(',')[0].trim() : city;
 
-      if (city && city.trim()) {
-        searchParts.push(`(area:"${city.trim()}" OR address:"${city.trim()}")`);
-      }
-
-      if (country && country.trim() && !city.trim() && !query.trim()) {
-        searchParts.push(`area:"${country.trim()}"`);
-      }
-
-      const luceneQuery = searchParts.join(' AND ');
-      const safeLimit = Math.min(Math.max(Number(limit) || 35, 10), 100);
-      const mbUrl = `https://musicbrainz.org/ws/2/place/?query=${encodeURIComponent(luceneQuery)}&fmt=json&limit=${safeLimit}`;
-
-      console.log(`[MUSICBRAINZ VENUES] Fetching real venues for query: ${luceneQuery}`);
-
-      const mbResponse = await fetch(mbUrl, {
-        headers: {
-          'User-Agent': 'NexusCoreTouringOS/1.0 (contact@thenexuscoreapp.com)',
-          Accept: 'application/json',
-        },
-      });
-
-      if (!mbResponse.ok) {
-        throw new Error(`MusicBrainz API returned status ${mbResponse.status}`);
-      }
-
-      const data: any = await mbResponse.json();
-      const rawPlaces: any[] = Array.isArray(data?.places) ? data.places : [];
-
-      const usStateMap: Record<string, string> = {
-        alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA',
-        colorado: 'CO', connecticut: 'CT', delaware: 'DE', florida: 'FL', georgia: 'GA',
-        hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA',
-        kansas: 'KS', kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD',
-        massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS', missouri: 'MO',
-        montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ',
-        'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH',
-        oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC',
-        'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT',
-        virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY',
-        'district of columbia': 'DC',
-      };
-
-      const extractStateAndCity = (place: any, fallbackCity: string) => {
-        const addr = (place.address || '').trim();
-        const areaName = (place.area?.name || '').trim();
-
-        let resolvedCity = fallbackCity || areaName || 'Unknown City';
-        let resolvedState = country || 'US';
-
-        const stateZipMatch = addr.match(/,\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?(?:,\s*USA?)?$/i);
-        if (stateZipMatch) {
-          resolvedState = stateZipMatch[1].toUpperCase();
+        const searchParts: string[] = [];
+        if (query) {
+          searchParts.push(`place:"${query}" OR "${query}"`);
         } else {
-          const parts = addr
-            .split(',')
-            .map((p: string) => p.trim())
-            .filter(Boolean);
-          for (const part of parts) {
-            const cleanPart = part.replace(/\d+/g, '').trim().toLowerCase();
-            if (usStateMap[cleanPart]) {
-              resolvedState = usStateMap[cleanPart];
-              break;
-            }
-            if (/^[A-Z]{2}$/.test(part)) {
-              resolvedState = part;
-              break;
-            }
-          }
-          if (parts.length >= 2 && (!resolvedCity || resolvedCity === 'Unknown City')) {
-            resolvedCity = parts[parts.length - 2] || areaName;
-          }
+          searchParts.push(
+            `(type:Venue OR type:Club OR type:Hall OR type:Stadium OR type:" indoor arena")`
+          );
         }
 
-        if (
-          usStateMap[areaName.toLowerCase()] &&
-          fallbackCity &&
-          fallbackCity.toLowerCase() !== areaName.toLowerCase()
-        ) {
-          resolvedState = usStateMap[areaName.toLowerCase()];
-          resolvedCity = fallbackCity;
+        if (cityOnly) {
+          searchParts.push(`(area:"${cityOnly}" OR address:"${cityOnly}")`);
         }
 
-        return { city: resolvedCity, state: resolvedState };
-      };
+        if (country && !cityOnly && !query) {
+          searchParts.push(`area:"${country}"`);
+        }
 
-      const mappedVenues = rawPlaces
-        .filter((p) => {
-          if (!p || !p.name) return false;
-          if (p['life-span']?.ended === true) return false;
-          const pType = (p.type || '').toLowerCase();
-          if (
-            pType.includes('studio') ||
-            pType.includes('pressing') ||
-            pType.includes('religious')
-          )
-            return false;
-          return true;
-        })
-        .map((p) => {
-          const { city: parsedCity, state: parsedState } = extractStateAndCity(p, city.trim());
-          const pType = p.type || 'Live Music Venue';
-          const coords = p.coordinates
-            ? `${p.coordinates.latitude}, ${p.coordinates.longitude}`
-            : '';
+        const luceneQuery = searchParts.join(' AND ');
+        const mbUrl = `https://musicbrainz.org/ws/2/place/?query=${encodeURIComponent(luceneQuery)}&fmt=json&limit=${safeLimit}`;
 
-          let estimatedCap = 350;
-          const lowerType = pType.toLowerCase();
-          const lowerName = p.name.toLowerCase();
-          if (lowerType.includes('stadium')) estimatedCap = 35000;
-          else if (lowerType.includes('arena')) estimatedCap = 12000;
-          else if (lowerType.includes('amphitheatre')) estimatedCap = 6500;
-          else if (
-            lowerType.includes('hall') ||
-            lowerName.includes('theater') ||
-            lowerName.includes('theatre') ||
-            lowerName.includes('ballroom')
-          )
-            estimatedCap = 1200;
-          else if (
-            lowerType.includes('club') ||
-            lowerName.includes('bar') ||
-            lowerName.includes('lounge') ||
-            lowerName.includes('pub') ||
-            lowerName.includes('tavern')
-          )
-            estimatedCap = 300;
+        console.log(`[MUSICBRAINZ VENUES] Fetching real venues for query: ${luceneQuery}`);
 
-          const tagsList = Array.isArray(p.tags)
-            ? p.tags
-                .map((t: any) => t.name)
-                .slice(0, 5)
-                .join(', ')
-            : '';
-
-          return {
-            id: `mb-${p.id}`,
-            mbid: p.id,
-            name: p.name.trim(),
-            city: parsedCity,
-            state: parsedState,
-            address: p.address || `${parsedCity}, ${parsedState}`,
-            capacity: estimatedCap,
-            contact: 'Booking Desk (MusicBrainz Verified)',
-            soundSystem: `In-House ${pType} PA System`,
-            stageDimensions:
-              estimatedCap >= 1000
-                ? '40ft x 28ft x 4ft'
-                : estimatedCap >= 500
-                  ? '28ft x 18ft x 3.5ft'
-                  : '18ft x 12ft x 2ft',
-            greenRoom:
-              estimatedCap >= 500
-                ? 'Private backstage dressing suite & production office'
-                : 'Artist green room / backstage hospitality area',
-            loadIn: p.address
-              ? `Direct load-in at ${p.address}${coords ? ` (${coords})` : ''}`
-              : 'Street / alley load-in access',
-            genres: tagsList || 'Live Music, Rock, Metal, Touring Acts',
-            notes: `MusicBrainz Verified ${pType}${p.disambiguation ? ` — ${p.disambiguation}` : ''}.${p['life-span']?.begin ? ` Est. ${p['life-span'].begin.slice(0, 4)}.` : ''}`,
-            status: 'Verified',
-          };
+        const mbResponse = await fetch(mbUrl, {
+          headers: {
+            'User-Agent': 'NexusCoreTouringOS/1.0 (contact@thenexuscoreapp.com)',
+            Accept: 'application/json',
+          },
         });
+
+        if (!mbResponse.ok) {
+          if (targets.length === 1) {
+            throw new Error(`MusicBrainz API returned status ${mbResponse.status}`);
+          }
+          console.warn(`[MUSICBRAINZ VENUES] Skipping "${city}": HTTP ${mbResponse.status}`);
+          continue;
+        }
+
+        const data: any = await mbResponse.json();
+        const rawPlaces: any[] = Array.isArray(data?.places) ? data.places : [];
+        if (city) citiesProcessed.push(city);
+
+        const cityVenues = rawPlaces
+          .filter((p) => {
+            if (!p || !p.name) return false;
+            if (p['life-span']?.ended === true) return false;
+            const pType = (p.type || '').toLowerCase();
+            if (
+              pType.includes('studio') ||
+              pType.includes('pressing') ||
+              pType.includes('religious')
+            )
+              return false;
+            return true;
+          })
+          .map((p) => mapMusicBrainzPlaceToSeededVenue(p, cityOnly, country));
+
+        mappedVenues.push(...cityVenues);
+
+        if (i < targets.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1100));
+        }
+      }
 
       const seen = new Set<string>();
       const uniqueNewVenues = mappedVenues.filter((v) => {
@@ -2267,13 +2340,13 @@ Return a JSON array where each object corresponds to the venue by exact "name" a
 
       const allCached = await loadCachedVenues();
 
-      res.json({
-        success: true,
-        importedCount: uniqueNewVenues.length,
-        importedVenues: uniqueNewVenues,
-        totalVenues: allCached.length,
-        venues: allCached,
-      });
+      res.json(
+        buildSeedMusicBrainzResponse({
+          importedVenues: uniqueNewVenues,
+          totalVenues: allCached.length,
+          citiesProcessed,
+        })
+      );
     } catch (error: any) {
       console.error('[MUSICBRAINZ VENUES ERROR]:', error);
       res

@@ -453,6 +453,20 @@ export async function saveLabelProfileSettingsToSupabase(
     labelId = generateUUID();
   }
 
+  const hasExplicitBio =
+    typeof (userProfile as any).label_bio === 'string' ||
+    typeof (userProfile as any)?.label_metadata?.bio === 'string';
+  const resolvedBio =
+    typeof (userProfile as any).label_bio === 'string'
+      ? (userProfile as any).label_bio
+      : typeof (userProfile as any)?.label_metadata?.bio === 'string'
+        ? (userProfile as any).label_metadata.bio
+        : '';
+  const resolvedLinks =
+    (userProfile as any).label_links ??
+    (userProfile as any).links ??
+    (userProfile as any)?.label_metadata?.links;
+
   const labelMetadataBlob: Record<string, any> = {
     ...((userProfile as any)?.label_metadata || {}),
     ...(labelId ? { id: labelId, label_id: labelId } : {}),
@@ -476,6 +490,8 @@ export async function saveLabelProfileSettingsToSupabase(
     genres: userProfile.label_genres || [],
     logo_url: userProfile.label_avatar || '',
     banner_url: userProfile.label_banner || '',
+    bio: resolvedBio,
+    ...(resolvedLinks !== undefined ? { links: resolvedLinks } : {}),
     stripe_account_id: userProfile.stripe_account_id || '',
     paypal_email: userProfile.paypal_email || '',
     setup_payment_later: Boolean(userProfile.label_setup_payment_later),
@@ -510,6 +526,8 @@ export async function saveLabelProfileSettingsToSupabase(
           logo_url: userProfile.label_avatar || '',
           avatar_url: userProfile.label_avatar || '',
           banner_url: userProfile.label_banner || '',
+          bio: resolvedBio,
+          ...(resolvedLinks !== undefined ? { links: resolvedLinks } : {}),
           metadata: labelMetadataBlob,
           updated_at: new Date().toISOString(),
         }
@@ -544,6 +562,8 @@ export async function saveLabelProfileSettingsToSupabase(
       label_genres: userProfile.label_genres || [],
       label_avatar: userProfile.label_avatar || '',
       label_banner: userProfile.label_banner || '',
+      ...(hasExplicitBio ? { label_bio: resolvedBio } : {}),
+      ...(resolvedLinks !== undefined ? { label_links: resolvedLinks } : {}),
       stripe_account_id: userProfile.stripe_account_id || null,
       paypal_email: userProfile.paypal_email || null,
       label_setup_payment_later: Boolean(userProfile.label_setup_payment_later),

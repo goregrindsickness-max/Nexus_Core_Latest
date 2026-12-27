@@ -29,6 +29,10 @@ import {
   KeyRound,
   Navigation,
   ShieldCheck,
+  Clock,
+  Flag,
+  BadgeCheck,
+  FileText,
 } from 'lucide-react';
 import { Band, UserReview } from '../../../types';
 import TalentBuyerRow, { ResolvedBuyerRecord } from './TalentBuyerRow';
@@ -36,8 +40,20 @@ import {
   buildVenueContactAction,
   buildVenueGoogleMapsUrl,
   computeVenueGenreFit,
+  extractVenueSocialLinks,
+  formatVenueAgePolicy,
+  getVenueContactFreshness,
   getVenueDistanceMiles,
+  getVenueOperationalStatus,
+  normalizeSafeExternalUrl,
 } from '../../../utils/blackBookHelpers';
+import {
+  normalizeScopeId,
+  readScopedStorageItem,
+  removeScopedStorageItem,
+  resolveActiveAuthScopeId,
+  writeScopedStorageItem,
+} from '../../../utils/scopedStorage';
 
 interface VenueReputationCardProps {
   key?: any;
@@ -66,8 +82,13 @@ interface VenueReputationCardProps {
   onCrewRoster?: (venue: any) => void;
   onToggleStandby?: (venue: any, nextOpen: boolean) => void;
   onToggleBlacklist?: (venue: any, nextBlacklisted: boolean, reason?: string) => void;
+  onReportClosed?: (venue: any) => void;
+  onClaimVenue?: (venue: any) => void;
+  closureReportPending?: boolean;
+  claimPending?: boolean;
   defaultExpanded?: boolean;
   isExpandedOverride?: boolean;
+  userId?: string | null;
 }
 
 export default function VenueReputationCard({
@@ -96,8 +117,13 @@ export default function VenueReputationCard({
   onCrewRoster,
   onToggleStandby,
   onToggleBlacklist,
+  onReportClosed,
+  onClaimVenue,
+  closureReportPending = false,
+  claimPending = false,
   defaultExpanded = false,
   isExpandedOverride,
+  userId = null,
 }: VenueReputationCardProps) {
   const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
   const [showBlacklistForm, setShowBlacklistForm] = useState(false);
@@ -109,24 +135,55 @@ export default function VenueReputationCard({
     }
   }, [isExpandedOverride]);
 
+  const pitchScopeId =
+    userId !== undefined ? normalizeScopeId(userId) : resolveActiveAuthScopeId();
+
   const [pitchStatus, setPitchStatus] = useState<'none' | 'pending' | 'offered' | 'declined'>(() => {
-    const saved = localStorage.getItem(`nexus_pitch_status_${venue.id}`);
+    const saved = pitchScopeId
+      ? readScopedStorageItem(`nexus_pitch_status_${venue.id}`, pitchScopeId)
+      : null;
     if (saved) return saved as any;
     return 'none';
   });
 
   const [pitchDate, setPitchDate] = useState<string>(() => {
-    const saved = localStorage.getItem(`nexus_pitch_date_${venue.id}`);
-    if (saved) return saved;
-    return new Date().toLocaleDateString(undefined, { month: '2-digit', day: '2-digit' });
+    const saved = pitchScopeId
+      ? readScopedStorageItem(`nexus_pitch_date_${venue.id}`, pitchScopeId)
+      : null;
+    return saved || '';
   });
+
+  useEffect(() => {
+    if (!pitchScopeId) {
+      setPitchStatus('none');
+      setPitchDate('');
+      return;
+    }
+    const savedStatus = readScopedStorageItem(`nexus_pitch_status_${venue.id}`, pitchScopeId);
+    const savedDate = readScopedStorageItem(`nexus_pitch_date_${venue.id}`, pitchScopeId);
+    setPitchStatus((savedStatus as 'none' | 'pending' | 'offered' | 'declined') || 'none');
+    setPitchDate(savedDate || '');
+  }, [pitchScopeId, venue.id]);
 
   const updatePitchStatus = (status: 'none' | 'pending' | 'offered' | 'declined') => {
     setPitchStatus(status);
-    localStorage.setItem(`nexus_pitch_status_${venue.id}`, status);
+    const activeScope =
+      userId !== undefined ? normalizeScopeId(userId) : resolveActiveAuthScopeId();
+    if (activeScope) {
+      writeScopedStorageItem(`nexus_pitch_status_${venue.id}`, activeScope, status);
+    }
+    if (status === 'none') {
+      setPitchDate('');
+      if (activeScope) {
+        removeScopedStorageItem(`nexus_pitch_date_${venue.id}`, activeScope);
+      }
+      return;
+    }
     const today = new Date().toLocaleDateString(undefined, { month: '2-digit', day: '2-digit' });
     setPitchDate(today);
-    localStorage.setItem(`nexus_pitch_date_${venue.id}`, today);
+    if (activeScope) {
+      writeScopedStorageItem(`nexus_pitch_date_${venue.id}`, activeScope, today);
+    }
   };
 
   // Aggregate reported infractions live from userReviews
@@ -181,13 +238,42 @@ export default function VenueReputationCard({
       ? Math.max(0, Math.min(activeIntelIndex[venue.id], entries.length - 1))
       : 0;
 
-  const displayBuyerName =
-    venue.talent_buyer ||
-    venue.buyers ||
-    (venue.place_type === 'studio' ? 'Studio Manager' : 'Booking Dept.');
+  const displayBuyerName = venue.talent_buyer || venue.buyers || '';
   const displayEmail = venue.booking_email || venue.email || resolvedBuyer?.email || '';
   const displayState = venue.state || venue.state_province || '';
   const displayAddress = venue.address || venue.fullAddress || venue.full_address || '';
+
+  const operationalStatus = useMemo(
+    () => getVenueOperationalStatus(venue),
+    [venue.operational_status, venue.last_show_at]
+  );
+
+  const agePolicyLabel = useMemo(
+    () => formatVenueAgePolicy(venue.age_policy),
+    [venue.age_policy]
+  );
+
+  const contactFreshness = useMemo(
+    () => getVenueContactFreshness(venue, Date.now(), Boolean(resolvedBuyer?.email)),
+    [venue, resolvedBuyer?.email]
+  );
+
+  const bookingFormUrl = useMemo(
+    () => normalizeSafeExternalUrl(venue.booking_form_url),
+    [venue.booking_form_url]
+  );
+
+  const socialLinks = useMemo(
+    () => extractVenueSocialLinks(venue.social_links).slice(0, 4),
+    [venue.social_links]
+  );
+
+  const normalizedClaimStatus = String(venue.claim_status ?? '').trim().toLowerCase();
+  const isClaimPending = claimPending || normalizedClaimStatus === 'pending';
+  const isClaimVerified =
+    normalizedClaimStatus === 'claimed' || normalizedClaimStatus === 'verified';
+  const showUpkeepBar =
+    isCommunityStub || normalizedClaimStatus === 'unclaimed' || closureReportPending || isClaimPending;
 
   const genreFitResult = useMemo(
     () => computeVenueGenreFit(venue, activeBand),
@@ -239,14 +325,14 @@ export default function VenueReputationCard({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.16 }}
-      className={`relative max-w-[760px] mx-auto bg-[#0b0d14] rounded-xl overflow-hidden border transition-colors ${
-        isBlacklisted || isCriticalReputation
+      className={`relative max-w-[760px] mx-auto bg-[#090a0f] rounded-xl overflow-hidden border transition-colors ${
+        isBlacklisted || isCriticalReputation || operationalStatus.key === 'closed'
           ? 'border-rose-500/60 shadow-[0_0_20px_rgba(244,63,94,0.14)]'
           : isStandbyOpen
-            ? 'border-emerald-400/50 shadow-[0_0_18px_rgba(16,185,129,0.12)]'
+            ? 'border-[#39ff14]/45 shadow-[0_0_18px_rgba(57,255,20,0.1)]'
             : isExpanded
               ? 'border-purple-500/60 shadow-[0_0_20px_rgba(168,85,247,0.2)]'
-              : 'border-zinc-800/90 hover:border-purple-500/45'
+              : 'border-zinc-800/90 hover:border-[#39ff14]/40'
       }`}
     >
       {/* 3px Category-Colored Neon Left Rail */}
@@ -341,8 +427,83 @@ export default function VenueReputationCard({
           </div>
         </div>
 
-        {/* Row 2: Category + Dynamic Genre Fit Badge + Stub + Standby + Rating */}
+        {/* Row 2: Operational Trust, Age Policy, Freshness, Pitch Status, Category & Rating */}
         <div className="flex flex-wrap items-center gap-1.5 text-left">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wider shrink-0 ${
+              operationalStatus.key === 'active'
+                ? 'bg-[#39ff14]/10 border-[#39ff14]/45 text-[#39ff14]'
+                : operationalStatus.key === 'temp_closed'
+                  ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                  : operationalStatus.key === 'closed'
+                    ? 'bg-rose-950/55 border-rose-500/50 text-rose-300'
+                    : 'bg-zinc-900/90 border-zinc-700/80 text-zinc-400'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                operationalStatus.key === 'active'
+                  ? 'bg-[#39ff14]'
+                  : operationalStatus.key === 'temp_closed'
+                    ? 'bg-amber-400'
+                    : operationalStatus.key === 'closed'
+                      ? 'bg-rose-400'
+                      : 'bg-zinc-500'
+              }`}
+            />
+            <span>{operationalStatus.label}</span>
+          </span>
+
+          {agePolicyLabel && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded border border-zinc-700/80 bg-zinc-900/90 text-zinc-200 text-[10px] font-mono font-bold uppercase tracking-wider shrink-0">
+              {agePolicyLabel}
+            </span>
+          )}
+
+          {contactFreshness && (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono font-semibold uppercase tracking-wider shrink-0 ${
+                contactFreshness.status === 'fresh'
+                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                  : contactFreshness.status === 'stale'
+                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                    : 'bg-zinc-900/90 border-zinc-700/80 text-zinc-400'
+              }`}
+            >
+              {contactFreshness.status === 'fresh' ? (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+              ) : contactFreshness.status === 'stale' ? (
+                <Clock className="w-3 h-3 text-amber-300 shrink-0" />
+              ) : null}
+              <span>
+                {contactFreshness.status === 'fresh' ? 'Verified Contact' : contactFreshness.label}
+              </span>
+            </span>
+          )}
+
+          {pitchStatus !== 'none' && (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wider tabular-nums shrink-0 ${
+                pitchStatus === 'offered'
+                  ? 'bg-[#39ff14]/12 border-[#39ff14]/45 text-[#39ff14]'
+                  : pitchStatus === 'declined'
+                    ? 'bg-rose-950/45 border-rose-500/40 text-rose-300'
+                    : 'bg-zinc-900 border-zinc-600/80 text-zinc-200'
+              }`}
+            >
+              {pitchStatus === 'pending' && `Pitched${pitchDate ? ` · ${pitchDate}` : ''}`}
+              {pitchStatus === 'offered' && `Offered${pitchDate ? ` · ${pitchDate}` : ''}`}
+              {pitchStatus === 'declined' && `Passed${pitchDate ? ` · ${pitchDate}` : ''}`}
+            </span>
+          )}
+
+          {isClaimVerified && (
+            <span className="inline-flex items-center gap-1 bg-[#39ff14]/10 border border-[#39ff14]/40 text-[#39ff14] px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider shrink-0">
+              <BadgeCheck className="w-3 h-3 shrink-0" />
+              Verified Owner
+            </span>
+          )}
+
           {(!isCommunityStub || genreFitResult.hasMetadata) && (
             <span
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono font-bold uppercase tracking-wider shrink-0 ${genreBadgeClasses}`}
@@ -356,7 +517,7 @@ export default function VenueReputationCard({
 
           {isCommunityStub && (
             <span className="inline-flex items-center gap-1 bg-amber-500/15 border border-amber-400/50 text-amber-300 px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider shrink-0">
-              Community Stub · Needs Details
+              Unclaimed · Needs Details
             </span>
           )}
 
@@ -428,7 +589,7 @@ export default function VenueReputationCard({
           )}
         </div>
 
-        {/* Row 4: 1-Tap Field Action Chips (Map, Contact, Stage Hold / Inquire) */}
+        {/* Row 4: 1-Tap Field Action Chips (Map, Contact, Booking Form, Socials, Stage Hold) */}
         <div
           className="flex flex-wrap items-center gap-2 pt-1"
           onClick={(e) => e.stopPropagation()}
@@ -460,6 +621,33 @@ export default function VenueReputationCard({
             </a>
           )}
 
+          {bookingFormUrl && (
+            <a
+              href={bookingFormUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1.5 rounded-lg bg-[#090b11] hover:bg-[#39ff14]/10 border border-[#39ff14]/40 text-[#39ff14] font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-3 h-3 shrink-0" />
+              <span>Booking Form</span>
+              <ExternalLink className="w-2.5 h-2.5 opacity-80 shrink-0" />
+            </a>
+          )}
+
+          {socialLinks.map((social) => (
+            <a
+              key={`${social.platform}-${social.url}`}
+              href={social.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={social.url}
+              className="px-2 py-1.5 rounded-lg bg-[#090b11] hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-600 text-zinc-300 hover:text-white font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Globe className="w-3 h-3 text-zinc-400 shrink-0" />
+              <span>{social.label}</span>
+            </a>
+          ))}
+
           <button
             type="button"
             onClick={() => {
@@ -470,12 +658,70 @@ export default function VenueReputationCard({
               }
               if (pitchStatus === 'none') updatePitchStatus('pending');
             }}
-            className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-purple-500/20 to-emerald-500/15 hover:from-purple-500/30 hover:to-emerald-500/25 border border-purple-400/50 hover:border-emerald-400/60 text-purple-100 font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-[#39ff14]/12 hover:bg-[#39ff14]/20 border border-[#39ff14]/45 text-[#39ff14] font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Send className="w-3 h-3 text-emerald-300 shrink-0" />
+            <Send className="w-3 h-3 shrink-0" />
             <span>Stage Hold / Inquire</span>
           </button>
         </div>
+
+        {/* Compact Community Upkeep Row on Unclaimed / Community Stub / Pending Flags */}
+        {showUpkeepBar && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+              {closureReportPending
+                ? 'Closure report queued for review'
+                : isClaimPending
+                  ? 'Ownership claim under review'
+                  : 'Unclaimed · Community Upkeep'}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleOpenSuggestion(venue)}
+                className="px-2 py-1 rounded-md bg-[#111420] hover:bg-zinc-800 border border-zinc-700 hover:border-amber-400/50 text-zinc-200 hover:text-amber-300 font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Edit2 className="w-2.5 h-2.5 shrink-0" />
+                <span>Fix Contact</span>
+              </button>
+
+              {closureReportPending ? (
+                <span className="px-2 py-1 rounded-md bg-rose-950/45 border border-rose-500/40 text-rose-300 font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 whitespace-nowrap">
+                  <Flag className="w-2.5 h-2.5 shrink-0" />
+                  <span>Closure Pending</span>
+                </span>
+              ) : onReportClosed ? (
+                <button
+                  type="button"
+                  onClick={() => onReportClosed(venue)}
+                  className="px-2 py-1 rounded-md bg-[#111420] hover:bg-rose-950/45 border border-zinc-700 hover:border-rose-500/50 text-zinc-300 hover:text-rose-300 font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Flag className="w-2.5 h-2.5 shrink-0" />
+                  <span>Report Closed</span>
+                </button>
+              ) : null}
+
+              {isClaimPending ? (
+                <span className="px-2 py-1 rounded-md bg-amber-500/15 border border-amber-400/45 text-amber-300 font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 whitespace-nowrap">
+                  <BadgeCheck className="w-2.5 h-2.5 shrink-0" />
+                  <span>Claim Pending</span>
+                </span>
+              ) : !isClaimVerified && onClaimVenue ? (
+                <button
+                  type="button"
+                  onClick={() => onClaimVenue(venue)}
+                  className="px-2 py-1 rounded-md bg-[#111420] hover:bg-[#39ff14]/15 border border-zinc-700 hover:border-[#39ff14]/50 text-zinc-200 hover:text-[#39ff14] font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <BadgeCheck className="w-2.5 h-2.5 shrink-0" />
+                  <span>Claim Venue</span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Accordion Expandable Details Drawer */}
@@ -563,14 +809,18 @@ export default function VenueReputationCard({
                 <div className="text-zinc-500 text-[10px] uppercase tracking-wider flex items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span>{venue.place_type === 'studio' ? 'Studio Contact:' : 'Talent Buyer:'}</span>
-                    <TalentBuyerRow
-                      buyerName={displayBuyerName}
-                      venueEmail={displayEmail}
-                      venueName={venue.name}
-                      verifiedBuyer={resolvedBuyer}
-                      onBuyerClick={onBuyerClick}
-                      triggerNotification={triggerNotification}
-                    />
+                    {displayBuyerName || displayEmail || resolvedBuyer ? (
+                      <TalentBuyerRow
+                        buyerName={displayBuyerName}
+                        venueEmail={displayEmail}
+                        venueName={venue.name}
+                        verifiedBuyer={resolvedBuyer}
+                        onBuyerClick={onBuyerClick}
+                        triggerNotification={triggerNotification}
+                      />
+                    ) : (
+                      <span className="text-zinc-500 italic normal-case">No contact listed</span>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -657,22 +907,36 @@ export default function VenueReputationCard({
                 <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
                   <div className="hidden sm:flex items-center gap-1">
                     <span className="text-zinc-500">Payout:</span>
-                    <span className={venue.payoutRating >= 4.5 ? 'text-emerald-300' : 'text-amber-300'}>
-                      {venue.payoutRating > 0 ? Number(venue.payoutRating).toFixed(1) : 'N/A'}
+                    <span
+                      className={
+                        typeof venue.payoutRating === 'number' && venue.payoutRating >= 4.5
+                          ? 'text-emerald-300'
+                          : typeof venue.payoutRating === 'number' && venue.payoutRating > 0
+                            ? 'text-amber-300'
+                            : 'text-zinc-500'
+                      }
+                    >
+                      {typeof venue.payoutRating === 'number' && venue.payoutRating > 0
+                        ? Number(venue.payoutRating).toFixed(1)
+                        : 'N/A'}
                     </span>
                   </div>
                   <div className="hidden sm:flex items-center gap-1">
                     <span className="text-zinc-500">Load-in:</span>
                     <span
                       className={
-                        venue.loadInRating >= 4.0
+                        typeof venue.loadInRating === 'number' && venue.loadInRating >= 4.0
                           ? 'text-emerald-300'
-                          : venue.loadInRating <= 3.0
+                          : typeof venue.loadInRating === 'number' && venue.loadInRating > 0 && venue.loadInRating <= 3.0
                             ? 'text-rose-400'
-                            : 'text-amber-300'
+                            : typeof venue.loadInRating === 'number' && venue.loadInRating > 0
+                              ? 'text-amber-300'
+                              : 'text-zinc-500'
                       }
                     >
-                      {venue.loadInRating > 0 ? Number(venue.loadInRating).toFixed(1) : 'N/A'}
+                      {typeof venue.loadInRating === 'number' && venue.loadInRating > 0
+                        ? Number(venue.loadInRating).toFixed(1)
+                        : 'N/A'}
                     </span>
                   </div>
                   <button

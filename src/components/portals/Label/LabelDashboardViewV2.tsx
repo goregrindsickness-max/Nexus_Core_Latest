@@ -17,7 +17,6 @@ import CashDrawerView from '../Band/CashDrawerView';
 import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { InboxTerminal } from '../../messaging/InboxTerminal';
 import {
-  LabelSettingsDrawer,
   LabelBundleModal,
   LabelOnboardBandModal,
   LabelPingBandModal,

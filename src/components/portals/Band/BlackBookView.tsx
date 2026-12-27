@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, MapPin, Users, Mail, Phone, Star, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Calendar, Plus, X, Radio, CheckCircle, XCircle, Clock, Edit2, Sparkles, Database, RefreshCw, Globe, Check, Trash2, Mic2, Music, Building2, SlidersHorizontal, Filter, AlertTriangle, Save, ChevronsUpDown, AlertOctagon, ShieldAlert, CheckSquare, Square, RotateCcw, Ban, Wrench, KeyRound, Briefcase, ArrowUpDown } from 'lucide-react';
+import { Search, MapPin, Users, Mail, Phone, Star, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Calendar, Plus, X, Radio, CheckCircle, XCircle, Clock, Edit2, Sparkles, Database, RefreshCw, Globe, Check, Trash2, Mic2, Music, Building2, SlidersHorizontal, Filter, AlertTriangle, Save, ChevronsUpDown, AlertOctagon, ShieldAlert, CheckSquare, Square, RotateCcw, Ban, Wrench, KeyRound, Briefcase, ArrowUpDown, Flag, BadgeCheck } from 'lucide-react';
 import { Band, Offer, UserReview, Venue, VenueCrewMember } from '../../../types';
 import { RoutingBeacon } from '../Promoter/promoterTypes';
 import { getSupabase, executeWithSchemaResilience, ensureUUID } from '../../../supabase';
@@ -8,7 +8,7 @@ import { handleSendMessage as sendDbMessage } from '../../../store/useChatStore'
 import VenueReputationCard from './VenueReputationCard';
 import { batchResolveVenueBuyers, lookupResolvedBuyerForVenue, ResolvedVenueBuyersMap } from './TalentBuyerRow';
 import { queryPaginatedVenues, queryDeletedVenues } from '../../../hooks/useVenues';
-import { seedVenuesForCities, classifyPlace, isIrrelevantPlace } from '../../../services/musicBrainzSeederService';
+import { seedVenuesForCities, classifyPlace, isIrrelevantPlace, upsertVenuesInChunks, VENUE_UPSERT_CHUNK_SIZE } from '../../../services/musicBrainzSeederService';
 import { searchPhotonVenues, geocodePlacePhoton, filterVenuesByRadius, VenueResult } from '../../../services/venueSearchService';
 import { fetchCachedPromotersDirectory } from '../../../lib/supabaseQueryCache';
 import {
@@ -20,6 +20,12 @@ import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker'
 import { resolveLocationCoordinates } from '../../../lib/geoResolution';
 import { createMonogramPlaceholderSvg } from '../../../utils/imageFallbacks';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
+import {
+  readScopedStorageItem,
+  writeScopedStorageItem,
+  removeScopedStorageItem,
+  resolveActiveAuthScopeId,
+} from '../../../utils/scopedStorage';
 import {
   BLACK_BOOK_VENUES_UPDATED_EVENT,
   mergeVenueIntoIndexedDbCache,
@@ -150,12 +156,20 @@ export default function BlackBookView({
   const [activeTab, setActiveTab] = useState<'directory' | 'beacons'>(initialTab);
   const [beacons, setBeacons] = useState<BandRoutingBeacon[]>([]);
 
+  const initialStorageScopeId = userProfile?.id || resolveActiveAuthScopeId() || '';
+  const getStorageScopeId = useCallback(
+    () => userProfile?.id || resolveActiveAuthScopeId() || '',
+    [userProfile?.id]
+  );
+
   // Promoter Messaging Drawer states
   const [selectedPromoter, setSelectedPromoter] = useState<any>(null);
   const [typedMessage, setTypedMessage] = useState('');
   const [chatMessages, setChatMessages] = useState<Record<string, Array<{ sender: 'user' | 'promoter'; text: string; time: string }>>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_promoter_chats_v1');
+      const saved = initialStorageScopeId
+        ? readScopedStorageItem('nexus_promoter_chats_v1', initialStorageScopeId)
+        : null;
       return saved ? JSON.parse(saved) : {};
     } catch (_) {
       return {};
@@ -163,7 +177,8 @@ export default function BlackBookView({
   });
 
   const routingGaps = React.useMemo(() => {
-    const localShowsStr = localStorage.getItem('nexus_core_shows_offline');
+    const scopeId = getStorageScopeId();
+    const localShowsStr = scopeId ? readScopedStorageItem('nexus_core_shows_offline', scopeId) : null;
     let showsList = [];
     if (localShowsStr) {
       try {
@@ -217,7 +232,10 @@ export default function BlackBookView({
     };
 
     setChatMessages(updated);
-    localStorage.setItem('nexus_promoter_chats_v1', JSON.stringify(updated));
+    const chatScopeId = getStorageScopeId();
+    if (chatScopeId) {
+      writeScopedStorageItem('nexus_promoter_chats_v1', chatScopeId, JSON.stringify(updated));
+    }
     setTypedMessage('');
     triggerNotification(`✉️ Message routed directly to ${selectedPromoter.name}!`);
 
@@ -266,7 +284,7 @@ export default function BlackBookView({
     };
 
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       try {
         // Update user profile metadata cleanly
         const { error: updateError } = await supabase
@@ -320,7 +338,10 @@ export default function BlackBookView({
     const loadBandBeacons = async () => {
       let localMatched: BandRoutingBeacon[] = [];
       try {
-        const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
+        const beaconScopeId = getStorageScopeId();
+        const localStr = beaconScopeId
+          ? readScopedStorageItem('nexus_core_routing_beacons_v1', beaconScopeId)
+          : null;
         if (localStr) {
           const parsed = JSON.parse(localStr);
           if (Array.isArray(parsed)) {
@@ -386,7 +407,7 @@ export default function BlackBookView({
     return () => {
       cancelled = true;
     };
-  }, [resolvedBandId, activeBandName]);
+  }, [resolvedBandId, activeBandName, getStorageScopeId]);
 
   // MusicBrainz Hub Seeding State
   const [isSeederModalOpen, setIsSeederModalOpen] = useState(false);
@@ -395,7 +416,9 @@ export default function BlackBookView({
   const [seedingProgress, setSeedingProgress] = useState(0);
   const [seededHubs, setSeededHubs] = useState<string[]>(() => {
     try {
-      const saved = localStorage.getItem('nexus_seeded_hubs');
+      const saved = initialStorageScopeId
+        ? readScopedStorageItem('nexus_seeded_hubs', initialStorageScopeId)
+        : null;
       return saved ? JSON.parse(saved) : [];
     } catch (e) {
       return [];
@@ -490,13 +513,15 @@ export default function BlackBookView({
   // Deleted venues registry (IDs and Name+City keys to prevent re-hydration from external caches)
   const [deletedVenueIds, setDeletedVenueIds] = useState<Set<string>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_deleted_venue_ids');
+      const saved = initialStorageScopeId
+        ? readScopedStorageItem('nexus_deleted_venue_ids', initialStorageScopeId)
+        : null;
       if (!saved) return new Set();
       const parsed = JSON.parse(saved);
       if (!Array.isArray(parsed)) return new Set();
       const sanitized = parsed.filter((id: any) => typeof id === 'string' && id.trim().length > 0 && id !== 'undefined' && id !== 'null');
-      if (sanitized.length !== parsed.length) {
-        try { localStorage.setItem('nexus_deleted_venue_ids', JSON.stringify(sanitized)); } catch {}
+      if (sanitized.length !== parsed.length && initialStorageScopeId) {
+        try { writeScopedStorageItem('nexus_deleted_venue_ids', initialStorageScopeId, JSON.stringify(sanitized)); } catch {}
       }
       return new Set(sanitized);
     } catch {
@@ -506,13 +531,15 @@ export default function BlackBookView({
 
   const [deletedVenueKeys, setDeletedVenueKeys] = useState<Set<string>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_deleted_venue_keys');
+      const saved = initialStorageScopeId
+        ? readScopedStorageItem('nexus_deleted_venue_keys', initialStorageScopeId)
+        : null;
       if (!saved) return new Set();
       const parsed = JSON.parse(saved);
       if (!Array.isArray(parsed)) return new Set();
       const sanitized = parsed.filter((k: any) => typeof k === 'string' && k.trim().length > 0 && k !== 'undefined_undefined');
-      if (sanitized.length !== parsed.length) {
-        try { localStorage.setItem('nexus_deleted_venue_keys', JSON.stringify(sanitized)); } catch {}
+      if (sanitized.length !== parsed.length && initialStorageScopeId) {
+        try { writeScopedStorageItem('nexus_deleted_venue_keys', initialStorageScopeId, JSON.stringify(sanitized)); } catch {}
       }
       return new Set(sanitized);
     } catch {
@@ -523,7 +550,9 @@ export default function BlackBookView({
   // Archive of deleted venues allowing instant 1-click restore without reseeding
   const [deletedVenuesArchive, setDeletedVenuesArchive] = useState<Array<any>>(() => {
     try {
-      const saved = localStorage.getItem('nexus_deleted_venues_archive');
+      const saved = initialStorageScopeId
+        ? readScopedStorageItem('nexus_deleted_venues_archive', initialStorageScopeId)
+        : null;
       if (!saved) return [];
       const parsed = JSON.parse(saved);
       return Array.isArray(parsed) ? parsed : [];
@@ -532,6 +561,7 @@ export default function BlackBookView({
     }
   });
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
+  const hasLoadedCloudTrashRef = useRef(false);
 
   // Category filter state: venue | studio | rehearsal | promoter | saved (Live Stages by default)
   const [categoryFilter, setCategoryFilter] = useState<'venue' | 'studio' | 'rehearsal' | 'promoter' | 'saved'>('venue');
@@ -676,13 +706,9 @@ export default function BlackBookView({
       website: v.website || '',
       genreFit: v.genre_fit ?? v.genreFit ?? null,
       genre_fit_verified: Boolean(v.genre_fit_verified),
-      payoutRating: v.payout_rating ?? v.payoutRating ?? (isStubRow ? 0 : 4.5),
-      loadInRating: v.load_in_rating ?? v.loadInRating ?? (isStubRow ? 0 : 4.0),
-      buyers:
-        v.buyers ||
-        v.talent_buyer ||
-        v.contactName ||
-        (isStubRow ? '' : defaultPlaceType === 'studio' ? 'Studio Manager' : 'Local Booking Coordinator'),
+      payoutRating: v.payout_rating ?? v.payoutRating ?? null,
+      loadInRating: v.load_in_rating ?? v.loadInRating ?? null,
+      buyers: v.buyers || v.talent_buyer || v.contactName || '',
       talent_buyer: v.talent_buyer || v.buyers || '',
       sound_specs: v.sound_specs || '',
       load_in_notes: v.load_in_notes || '',
@@ -691,10 +717,17 @@ export default function BlackBookView({
       standby_notes: v.standby_notes || '',
       is_blacklisted: Boolean(v.is_blacklisted),
       blacklist_reason: v.blacklist_reason || '',
-      created_by: v.created_by || 'SYSTEM',
-      updated_by: v.updated_by || 'SYSTEM',
+      created_by: v.created_by || null,
+      updated_by: v.updated_by || null,
       updated_at: v.updated_at || '',
       deleted_at: v.deleted_at ?? null,
+      operational_status: v.operational_status ?? null,
+      age_policy: v.age_policy ?? null,
+      booking_form_url: v.booking_form_url ?? null,
+      social_links: v.social_links ?? null,
+      contact_verified_at: v.contact_verified_at ?? null,
+      last_show_at: v.last_show_at ?? null,
+      claim_status: v.claim_status ?? null,
       intelEntries: Array.isArray(v.intel_entries)
         ? v.intel_entries
         : Array.isArray(v.intelEntries)
@@ -723,7 +756,10 @@ export default function BlackBookView({
       setIsLoadingVenues(true);
       let customOverrides: Record<string, any> = {};
       try {
-        const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+        const scopeId = getStorageScopeId();
+        const overridesStr = scopeId
+          ? readScopedStorageItem('nexus_venue_custom_overrides', scopeId)
+          : null;
         if (overridesStr) customOverrides = JSON.parse(overridesStr);
       } catch {}
 
@@ -765,27 +801,9 @@ export default function BlackBookView({
         if (active) setIsLoadingVenues(false);
       }
 
-      // Load soft-deleted venues from Supabase Trash
-      try {
-        const cloudDeleted = await queryDeletedVenues(50);
-        if (active && cloudDeleted.length > 0) {
-          setDeletedVenuesArchive((prev) => {
-            const seen = new Set(prev.map((p) => p.id));
-            const merged = [...prev];
-            cloudDeleted.forEach((dv) => {
-              if (!seen.has(dv.id)) {
-                seen.add(dv.id);
-                merged.push(normalizeDbVenueRow(dv));
-              }
-            });
-            return merged;
-          });
-        }
-      } catch (_) {}
-
-      // Hydrate promoters directory via cached explicit-column query
+      // Hydrate promoters directory via cached explicit-column query (skip when egress breaker is active)
       const supabase = getSupabase();
-      if (supabase) {
+      if (supabase && !isEgressCircuitBreakerActive()) {
         try {
           setLoadingPromoters(true);
           const rows = await fetchCachedPromotersDirectory(supabase, { limit: 60 });
@@ -805,12 +823,45 @@ export default function BlackBookView({
     };
   }, [normalizeDbVenueRow]);
 
+  // Defer soft-deleted Trash query until the Restore Trash modal is actually opened
+  useEffect(() => {
+    if (!isRestoreModalOpen || hasLoadedCloudTrashRef.current || isEgressCircuitBreakerActive()) {
+      return;
+    }
+    let active = true;
+    hasLoadedCloudTrashRef.current = true;
+    (async () => {
+      try {
+        const cloudDeleted = await queryDeletedVenues(50);
+        if (active && cloudDeleted.length > 0) {
+          setDeletedVenuesArchive((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const merged = [...prev];
+            cloudDeleted.forEach((dv) => {
+              if (!seen.has(dv.id)) {
+                seen.add(dv.id);
+                merged.push(normalizeDbVenueRow(dv));
+              }
+            });
+            return merged;
+          });
+        }
+      } catch (_) {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isRestoreModalOpen, normalizeDbVenueRow]);
+
   const handleLoadMoreVenues = useCallback(async () => {
     if (isLoadingMoreVenues || !hasMoreVenues) return;
     setIsLoadingMoreVenues(true);
     let customOverrides: Record<string, any> = {};
     try {
-      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+      const scopeId = getStorageScopeId();
+      const overridesStr = scopeId
+        ? readScopedStorageItem('nexus_venue_custom_overrides', scopeId)
+        : null;
       if (overridesStr) customOverrides = JSON.parse(overridesStr);
     } catch {}
 
@@ -911,7 +962,7 @@ export default function BlackBookView({
   }, [normalizeDbVenueRow]);
 
   const syncVenuesBatchToSupabase = async (venuesList: any[]) => {
-    if (!venuesList || venuesList.length === 0) return;
+    if (!venuesList || venuesList.length === 0 || isEgressCircuitBreakerActive()) return;
 
     // 1. Post batch to server-side persistent endpoint (works across all devices & APK)
     try {
@@ -924,35 +975,32 @@ export default function BlackBookView({
       }
     } catch (_) {}
 
-    // 2. Direct Supabase venues upsert attempt
+    // 2. Direct Supabase chunked batch upsert (50 rows per chunk)
     const supabase = getSupabase();
     if (supabase) {
-      for (const v of venuesList) {
-        try {
-          const venueId = v.id || `mb_${v.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${v.city.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
-          const payload: any = {
-            id: venueId,
-            name: v.name,
-            address: v.address || null,
-            city: v.city,
-            state_province: v.state_province || v.state || null,
-            country: v.country || null,
-            lat: v.lat || null,
-            lng: v.lng || null,
-            place_type: v.place_type || 'venue',
-            capacity: v.capacity || null,
-            email: v.email || null,
-            buyers: v.buyers || 'Local Booking Coordinator',
-            genre_fit: v.genre_fit || v.genreFit || 85,
-            payout_rating: v.payout_rating || v.payoutRating || 4.5,
-            load_in_rating: v.load_in_rating || v.loadInRating || 4.0,
-            source: 'MusicBrainz',
-            intel_entries: Array.isArray(v.intel_entries || v.intelEntries) ? (v.intel_entries || v.intelEntries) : []
-          };
-          
-          await supabase.from('venues').upsert(payload, { onConflict: 'id' });
-        } catch (_) {}
-      }
+      const records = venuesList.map((v) => {
+        const venueId = v.id || `mb_${String(v.name || '').toLowerCase().replace(/[^a-z0-9]/g, '_')}_${String(v.city || '').toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+        return {
+          id: venueId,
+          name: v.name,
+          address: v.address || null,
+          city: v.city,
+          state_province: v.state_province || v.state || null,
+          country: v.country || null,
+          lat: v.lat ?? null,
+          lng: v.lng ?? null,
+          place_type: v.place_type || 'venue',
+          capacity: v.capacity ?? null,
+          email: v.email || null,
+          buyers: v.buyers || null,
+          genre_fit: v.genre_fit ?? v.genreFit ?? null,
+          payout_rating: v.payout_rating ?? v.payoutRating ?? null,
+          load_in_rating: v.load_in_rating ?? v.loadInRating ?? null,
+          source: 'MusicBrainz',
+          intel_entries: Array.isArray(v.intel_entries || v.intelEntries) ? (v.intel_entries || v.intelEntries) : []
+        };
+      });
+      await upsertVenuesInChunks(supabase, records, { chunkSize: VENUE_UPSERT_CHUNK_SIZE });
     }
   };
 
@@ -969,96 +1017,106 @@ export default function BlackBookView({
     try {
       let apiSuccess = false;
 
-      // 1. Try server-side API endpoint
-      try {
-        setSeedingLogs(prev => [...prev, `[SERVER] Calling /api/venues/seed-musicbrainz...`]);
-        if (await getSupabaseAccessToken()) {
-          const res = await authFetch('/api/venues/seed-musicbrainz', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ cities: selectedHubs })
-          });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && data.venues && data.venues.length > 0) {
-            apiSuccess = true;
-            setSeedingProgress(100);
-            setSeedingLogs(prev => [
-              ...prev,
-              `[SUCCESS] Server seeded ${data.totalVenues} places across ${selectedHubs.join(', ')}.`,
-              `[DATABASE] Categorized live venues, recording studios, and rehearsal spaces with realistic capacity.`
-            ]);
-
-            const mapped = data.venues.map((v: any) => {
-              const cls = classifyPlace(v.name, v.place_type);
-              return {
-                id: v.id,
-                name: v.name,
-                address: v.address || '',
-                city: v.city,
-                state: v.state_province || '',
-                country: v.country || '',
-                lat: v.lat,
-                lng: v.lng,
-                place_type: v.place_type || cls.place_type,
-                capacity: v.capacity !== undefined ? v.capacity : cls.estimated_capacity,
-                email: v.email || '',
-                genreFit: v.genre_fit || 85,
-                payoutRating: v.payout_rating || 4.5,
-                loadInRating: v.load_in_rating || 4.0,
-                buyers: v.buyers || (v.place_type === 'studio' ? 'Studio Manager' : 'Local Booking Coordinator'),
-                intelEntries: v.intel_entries || [
-                  v.lat && v.lng ? `GPS: [${v.lat}, ${v.lng}] calibrated for tour routing.` : 'Verified place.'
-                ],
-                source: 'MusicBrainz'
-              };
+      // 1. Try server-side API endpoint (skip when egress circuit breaker is active)
+      if (!isEgressCircuitBreakerActive()) {
+        try {
+          setSeedingLogs(prev => [...prev, `[SERVER] Calling /api/venues/seed-musicbrainz...`]);
+          if (await getSupabaseAccessToken()) {
+            const res = await authFetch('/api/venues/seed-musicbrainz', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ cities: selectedHubs })
             });
 
-            setLocalVenues(prev => {
-              const existingKeys = new Set(prev.map(p => `${p.name.toLowerCase()}_${p.city.toLowerCase()}`));
-              const newlyAdded = mapped.filter((m: any) => !existingKeys.has(`${m.name.toLowerCase()}_${m.city.toLowerCase()}`));
-              return [...prev, ...newlyAdded];
-            });
+            if (res.ok) {
+              const data = await res.json();
+              const importedList: any[] = Array.isArray(data?.importedVenues)
+                ? data.importedVenues
+                : [];
+              if (data?.success && importedList.length > 0) {
+                apiSuccess = true;
+                setSeedingProgress(100);
+                setSeedingLogs(prev => [
+                  ...prev,
+                  `[SUCCESS] Server imported ${importedList.length} places across ${selectedHubs.join(', ')}.`,
+                  `[DATABASE] Categorized live venues, recording studios, and rehearsal spaces.`
+                ]);
 
-            if (setVenues) {
-              setVenues(prev => {
-                const existingNames = new Set(prev.map(p => p.name.toLowerCase()));
-                const added = data.venues.filter((v: any) => !existingNames.has(v.name.toLowerCase()));
-                return [...prev, ...added];
-              });
+                const mapped = importedList.map((v: any) => {
+                  const cls = classifyPlace(v.name, v.place_type);
+                  return {
+                    id: v.id,
+                    name: v.name,
+                    address: v.address || '',
+                    city: v.city,
+                    state: v.state_province || v.state || '',
+                    country: v.country || '',
+                    lat: v.lat,
+                    lng: v.lng,
+                    place_type: v.place_type || cls.place_type,
+                    capacity: v.capacity !== undefined ? v.capacity : cls.estimated_capacity,
+                    email: v.email || null,
+                    genreFit: v.genre_fit ?? null,
+                    payoutRating: v.payout_rating ?? null,
+                    loadInRating: v.load_in_rating ?? null,
+                    buyers: v.buyers || null,
+                    intelEntries: v.intel_entries || [
+                      v.lat && v.lng ? `GPS: [${v.lat}, ${v.lng}] calibrated for tour routing.` : 'Imported via MusicBrainz.'
+                    ],
+                    source: 'MusicBrainz'
+                  };
+                });
+
+                setLocalVenues(prev => {
+                  const existingKeys = new Set(prev.map(p => `${p.name.toLowerCase()}_${p.city.toLowerCase()}`));
+                  const newlyAdded = mapped.filter((m: any) => !existingKeys.has(`${m.name.toLowerCase()}_${m.city.toLowerCase()}`));
+                  return [...prev, ...newlyAdded];
+                });
+
+                if (setVenues) {
+                  setVenues(prev => {
+                    const existingNames = new Set(prev.map(p => p.name.toLowerCase()));
+                    const added = importedList.filter((v: any) => !existingNames.has(v.name.toLowerCase()));
+                    return [...prev, ...added];
+                  });
+                }
+
+                triggerNotification(`⚡ Imported ${importedList.length} categorized places for tour routing!`);
+
+                // Register these hubs as seeded and remove from active target list
+                const newlySeeded = Array.from(new Set([...seededHubs, ...selectedHubs]));
+                setSeededHubs(newlySeeded);
+                try {
+                  const scopeId = getStorageScopeId();
+                  if (scopeId) {
+                    writeScopedStorageItem('nexus_seeded_hubs', scopeId, JSON.stringify(newlySeeded));
+                  }
+                } catch (e) {}
+                setSelectedHubs([]);
+
+                // Sync only the newly imported venues (not the full server cache)
+                syncVenuesBatchToSupabase(importedList);
+              }
             }
-
-            triggerNotification(`⚡ Pre-seeded ${data.totalVenues} categorized places for tour routing!`);
-
-            // Register these hubs as seeded and remove from active target list
-            const newlySeeded = Array.from(new Set([...seededHubs, ...selectedHubs]));
-            setSeededHubs(newlySeeded);
-            try {
-              localStorage.setItem('nexus_seeded_hubs', JSON.stringify(newlySeeded));
-            } catch (e) {}
-            setSelectedHubs([]);
-
-            // Guarantee direct sync to Supabase venues table from client
-            if (data.venues && data.venues.length > 0) {
-              syncVenuesBatchToSupabase(data.venues);
-            }
+          } else {
+            setSeedingLogs(prev => [...prev, `[INFO] No active session token; falling back to client-side seeder.`]);
           }
+        } catch (apiErr) {
+          console.warn("Backend API seeder fallback to direct service:", apiErr);
         }
-        } else {
-          setSeedingLogs(prev => [...prev, `[INFO] No active session token; falling back to client-side seeder.`]);
-        }
-      } catch (apiErr) {
-        console.warn("Backend API seeder fallback to direct service:", apiErr);
       }
 
       // 2. Client-side fallback if server-side is bypassed
       if (!apiSuccess) {
         setSeedingLogs(prev => [...prev, `[CLIENT] Running direct MusicBrainz seeder service...`]);
-        const result = await seedVenuesForCities(selectedHubs, (msg, _city, pct) => {
-          if (pct) setSeedingProgress(pct);
-          setSeedingLogs(prev => [...prev, `[STATUS] ${msg}`]);
-        });
+        const result = await seedVenuesForCities(
+          selectedHubs,
+          (msg, _city, pct) => {
+            if (pct) setSeedingProgress(pct);
+            setSeedingLogs(prev => [...prev, `[STATUS] ${msg}`]);
+          },
+          isEgressCircuitBreakerActive() ? null : undefined
+        );
 
         if (result.venues.length > 0) {
           const mapped = result.venues.map(v => ({
@@ -1071,12 +1129,12 @@ export default function BlackBookView({
             lat: v.lat,
             lng: v.lng,
             place_type: v.place_type || 'venue',
-            capacity: v.capacity !== undefined ? v.capacity : 350,
-            email: v.email || '',
-            genreFit: v.genre_fit || 85,
-            payoutRating: v.payout_rating || 4.5,
-            loadInRating: v.load_in_rating || 4.0,
-            buyers: v.buyers || 'Local Booking Coordinator',
+            capacity: v.capacity !== undefined ? v.capacity : null,
+            email: v.email || null,
+            genreFit: v.genre_fit ?? null,
+            payoutRating: v.payout_rating ?? null,
+            loadInRating: v.load_in_rating ?? null,
+            buyers: v.buyers || null,
             intelEntries: v.intel_entries || [],
             source: 'MusicBrainz'
           }));
@@ -1101,12 +1159,15 @@ export default function BlackBookView({
           const newlySeeded = Array.from(new Set([...seededHubs, ...selectedHubs]));
           setSeededHubs(newlySeeded);
           try {
-            localStorage.setItem('nexus_seeded_hubs', JSON.stringify(newlySeeded));
+            const scopeId = getStorageScopeId();
+            if (scopeId) {
+              writeScopedStorageItem('nexus_seeded_hubs', scopeId, JSON.stringify(newlySeeded));
+            }
           } catch (e) {}
           setSelectedHubs([]);
 
           // Guarantee sync to Supabase venues table from client
-          if (result.venues && result.venues.length > 0) {
+          if (result.venues && result.venues.length > 0 && !isEgressCircuitBreakerActive()) {
             syncVenuesBatchToSupabase(result.venues);
           }
         }
@@ -1216,7 +1277,7 @@ export default function BlackBookView({
   const handleSubmitSuggestion = async () => {
     if (!suggestionModalVenue) return;
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
         try {
             await supabase.from('contact_suggestions').insert([{
                 venue_id: suggestionModalVenue.id,
@@ -1232,6 +1293,133 @@ export default function BlackBookView({
         triggerNotification('Correction submitted to verification queue (offline auth).');
     }
     setSuggestionModalVenue(null);
+  };
+
+  // Community Upkeep Modals: Report Closed & Claim Venue (local pending queue via scopedStorage)
+  const VENUE_CLOSURE_REPORTS_KEY = 'nexus_venue_closure_reports_v1';
+  const VENUE_CLAIMS_KEY = 'nexus_venue_claims_v1';
+
+  const readQueuedVenueIds = (storageKey: string): string[] => {
+    const scopeId = userProfile?.id || resolveActiveAuthScopeId();
+    if (!scopeId) return [];
+    try {
+      const raw = readScopedStorageItem(storageKey, scopeId);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .map((entry: any) => (typeof entry === 'string' ? entry : entry?.venue_id))
+        .filter((id: any): id is string => typeof id === 'string' && id.length > 0);
+    } catch {
+      return [];
+    }
+  };
+
+  const [reportClosedVenue, setReportClosedVenue] = useState<any>(null);
+  const [reportClosedReason, setReportClosedReason] = useState<string>('permanently_closed');
+  const [reportClosedNote, setReportClosedNote] = useState<string>('');
+  const [reportedClosedVenueIds, setReportedClosedVenueIds] = useState<string[]>(() =>
+    readQueuedVenueIds(VENUE_CLOSURE_REPORTS_KEY)
+  );
+
+  const [claimVenueTarget, setClaimVenueTarget] = useState<any>(null);
+  const [claimVenueForm, setClaimVenueForm] = useState({
+    role: 'Venue Owner / Manager',
+    contact_email: '',
+    proof_url: '',
+    notes: '',
+  });
+  const [pendingClaimVenueIds, setPendingClaimVenueIds] = useState<string[]>(() =>
+    readQueuedVenueIds(VENUE_CLAIMS_KEY)
+  );
+
+  useEffect(() => {
+    setReportedClosedVenueIds(readQueuedVenueIds(VENUE_CLOSURE_REPORTS_KEY));
+    setPendingClaimVenueIds(readQueuedVenueIds(VENUE_CLAIMS_KEY));
+  }, [userProfile?.id]);
+
+  const handleOpenReportClosed = (venue: any) => {
+    setReportClosedVenue(venue);
+    setReportClosedReason('permanently_closed');
+    setReportClosedNote('');
+  };
+
+  const handleSubmitReportClosed = () => {
+    if (!reportClosedVenue?.id) return;
+    const scopeId = userProfile?.id || resolveActiveAuthScopeId();
+    const record = {
+      venue_id: reportClosedVenue.id,
+      venue_name: reportClosedVenue.name,
+      reason: reportClosedReason,
+      note: reportClosedNote.trim(),
+      status: 'pending_local',
+      created_at: new Date().toISOString(),
+    };
+    if (scopeId) {
+      try {
+        const raw = readScopedStorageItem(VENUE_CLOSURE_REPORTS_KEY, scopeId);
+        const existing = raw ? JSON.parse(raw) : [];
+        const nextList = Array.isArray(existing)
+          ? [...existing.filter((x: any) => x?.venue_id !== reportClosedVenue.id), record]
+          : [record];
+        writeScopedStorageItem(VENUE_CLOSURE_REPORTS_KEY, scopeId, JSON.stringify(nextList));
+      } catch {
+        // Ignore storage quota failures cleanly
+      }
+    }
+    setReportedClosedVenueIds((prev) =>
+      prev.includes(reportClosedVenue.id) ? prev : [...prev, reportClosedVenue.id]
+    );
+    triggerNotification('Queued locally for review — will sync once venue flags are enabled.');
+    setReportClosedVenue(null);
+  };
+
+  const handleOpenClaimVenue = (venue: any) => {
+    setClaimVenueTarget(venue);
+    setClaimVenueForm({
+      role: 'Venue Owner / Manager',
+      contact_email: userProfile?.email || '',
+      proof_url: '',
+      notes: '',
+    });
+  };
+
+  const handleSubmitClaimVenue = () => {
+    if (!claimVenueTarget?.id) return;
+    if (!claimVenueForm.contact_email.trim()) {
+      triggerNotification('Please enter a contact email for verification.');
+      return;
+    }
+    const scopeId = userProfile?.id || resolveActiveAuthScopeId();
+    const record = {
+      venue_id: claimVenueTarget.id,
+      venue_name: claimVenueTarget.name,
+      role: claimVenueForm.role,
+      contact_email: claimVenueForm.contact_email.trim(),
+      proof_url: claimVenueForm.proof_url.trim(),
+      notes: claimVenueForm.notes.trim(),
+      status: 'pending_review',
+      created_at: new Date().toISOString(),
+    };
+    if (scopeId) {
+      try {
+        const raw = readScopedStorageItem(VENUE_CLAIMS_KEY, scopeId);
+        const existing = raw ? JSON.parse(raw) : [];
+        const nextList = Array.isArray(existing)
+          ? [...existing.filter((x: any) => x?.venue_id !== claimVenueTarget.id), record]
+          : [record];
+        writeScopedStorageItem(VENUE_CLAIMS_KEY, scopeId, JSON.stringify(nextList));
+      } catch {
+        // Ignore storage quota failures cleanly
+      }
+    }
+    setPendingClaimVenueIds((prev) =>
+      prev.includes(claimVenueTarget.id) ? prev : [...prev, claimVenueTarget.id]
+    );
+    triggerNotification(
+      'Ownership verification claim queued locally for review — ready to sync once venue claims are enabled.'
+    );
+    setClaimVenueTarget(null);
   };
 
   const handleBroadcastBeacon = async () => {
@@ -1261,7 +1449,7 @@ export default function BlackBookView({
     };
 
     try {
-      if (supabase) {
+      if (supabase && !isEgressCircuitBreakerActive()) {
         await executeWithSchemaResilience(
           async (clean) => await supabase.from('routing_beacons_v1').insert([clean]),
           payload
@@ -1271,10 +1459,13 @@ export default function BlackBookView({
       setBeacons((prev) => {
         const next = [payload, ...prev];
         try {
-          const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
-          const parsed = localStr ? JSON.parse(localStr) : [];
-          const allBeacons = Array.isArray(parsed) ? [payload, ...parsed.filter((b: any) => b?.id !== payload.id)] : [payload];
-          localStorage.setItem('nexus_core_routing_beacons_v1', JSON.stringify(allBeacons));
+          const scopeId = getStorageScopeId();
+          if (scopeId) {
+            const localStr = readScopedStorageItem('nexus_core_routing_beacons_v1', scopeId);
+            const parsed = localStr ? JSON.parse(localStr) : [];
+            const allBeacons = Array.isArray(parsed) ? [payload, ...parsed.filter((b: any) => b?.id !== payload.id)] : [payload];
+            writeScopedStorageItem('nexus_core_routing_beacons_v1', scopeId, JSON.stringify(allBeacons));
+          }
         } catch (_) {}
         return next;
       });
@@ -1295,18 +1486,19 @@ export default function BlackBookView({
     );
 
     try {
-      const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
-      if (localStr) {
+      const scopeId = getStorageScopeId();
+      const localStr = scopeId ? readScopedStorageItem('nexus_core_routing_beacons_v1', scopeId) : null;
+      if (localStr && scopeId) {
         const parsed = JSON.parse(localStr);
         if (Array.isArray(parsed)) {
           const updatedAll = parsed.map((b: any) => (b?.id === beaconId ? { ...b, is_active: nextActive } : b));
-          localStorage.setItem('nexus_core_routing_beacons_v1', JSON.stringify(updatedAll));
+          writeScopedStorageItem('nexus_core_routing_beacons_v1', scopeId, JSON.stringify(updatedAll));
         }
       }
     } catch (_) {}
 
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       try {
         await executeWithSchemaResilience(
           async (clean) => await supabase.from('routing_beacons_v1').update(clean).eq('id', beaconId),
@@ -1325,18 +1517,19 @@ export default function BlackBookView({
     setBeacons((prev) => prev.filter((b) => b.id !== beaconId));
 
     try {
-      const localStr = localStorage.getItem('nexus_core_routing_beacons_v1');
-      if (localStr) {
+      const scopeId = getStorageScopeId();
+      const localStr = scopeId ? readScopedStorageItem('nexus_core_routing_beacons_v1', scopeId) : null;
+      if (localStr && scopeId) {
         const parsed = JSON.parse(localStr);
         if (Array.isArray(parsed)) {
           const updatedAll = parsed.filter((b: any) => b?.id !== beaconId);
-          localStorage.setItem('nexus_core_routing_beacons_v1', JSON.stringify(updatedAll));
+          writeScopedStorageItem('nexus_core_routing_beacons_v1', scopeId, JSON.stringify(updatedAll));
         }
       }
     } catch (_) {}
 
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       try {
         await supabase.from('routing_beacons_v1').delete().eq('id', beaconId);
       } catch (err) {
@@ -1414,7 +1607,10 @@ export default function BlackBookView({
     const timer = setTimeout(async () => {
       let customOverrides: Record<string, any> = {};
       try {
-        const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+        const scopeId = getStorageScopeId();
+        const overridesStr = scopeId
+          ? readScopedStorageItem('nexus_venue_custom_overrides', scopeId)
+          : null;
         if (overridesStr) customOverrides = JSON.parse(overridesStr);
       } catch {}
 
@@ -1458,7 +1654,13 @@ export default function BlackBookView({
   // Debounced Photon OpenStreetMap live venue discovery
   useEffect(() => {
     const cleanQ = searchTerm.trim();
-    if (activeTab !== 'directory' || categoryFilter === 'promoter' || categoryFilter === 'saved' || cleanQ.length < 2) {
+    if (
+      activeTab !== 'directory' ||
+      categoryFilter === 'promoter' ||
+      categoryFilter === 'saved' ||
+      cleanQ.length < 2 ||
+      isEgressCircuitBreakerActive()
+    ) {
       setOsmDiscoveryResults([]);
       setLoadingOsm(false);
       return;
@@ -1724,7 +1926,10 @@ export default function BlackBookView({
 
     let parsedLat = editVenueForm.lat ? parseFloat(editVenueForm.lat) : null;
     let parsedLng = editVenueForm.lng ? parseFloat(editVenueForm.lng) : null;
-    if ((parsedLat === null || isNaN(parsedLat)) || (parsedLng === null || isNaN(parsedLng))) {
+    if (
+      !isEgressCircuitBreakerActive() &&
+      ((parsedLat === null || isNaN(parsedLat)) || (parsedLng === null || isNaN(parsedLng)))
+    ) {
       const geoQuery = [editVenueForm.address, editVenueForm.city, editVenueForm.state, editVenueForm.country].filter(Boolean).join(', ');
       const geocoded = await geocodePlacePhoton(geoQuery);
       if (geocoded) {
@@ -1806,17 +2011,20 @@ export default function BlackBookView({
     // Keep IndexedDB nexus_master_venues synchronized
     mergeVenueIntoIndexedDbCache({ id: editVenueForm.id, ...updatedData }).catch(() => {});
 
-    // Save to LocalStorage overrides
+    // Save to scopedStorage overrides
     try {
-      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
-      const overrides = overridesStr ? JSON.parse(overridesStr) : {};
-      overrides[editVenueForm.id] = updatedData;
-      localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
+      const scopeId = getStorageScopeId();
+      if (scopeId) {
+        const overridesStr = readScopedStorageItem('nexus_venue_custom_overrides', scopeId);
+        const overrides = overridesStr ? JSON.parse(overridesStr) : {};
+        overrides[editVenueForm.id] = updatedData;
+        writeScopedStorageItem('nexus_venue_custom_overrides', scopeId, JSON.stringify(overrides));
+      }
     } catch {}
 
     // Persist to Supabase with schema resilience (promote to upsert if offline-created stub wasn't in DB yet)
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       try {
         const dbPayload = {
           name: updatedData.name,
@@ -1886,7 +2094,7 @@ export default function BlackBookView({
 
   const softDeleteVenuesInSupabase = useCallback(async (ids: string[]) => {
     const supabase = getSupabase();
-    if (!supabase || ids.length === 0) return;
+    if (!supabase || ids.length === 0 || isEgressCircuitBreakerActive()) return;
     const deletedAt = new Date().toISOString();
     const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
     try {
@@ -1919,21 +2127,26 @@ export default function BlackBookView({
     }
 
     // Update offline deleted registry
+    const scopeId = getStorageScopeId();
     setDeletedVenueIds(prev => {
       const next = new Set(prev);
       if (id) next.add(id);
-      try {
-        localStorage.setItem('nexus_deleted_venue_ids', JSON.stringify(Array.from(next)));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venue_ids', scopeId, JSON.stringify(Array.from(next)));
+        } catch {}
+      }
       return next;
     });
 
     setDeletedVenueKeys(prev => {
       const next = new Set(prev);
       if (key && key !== '_') next.add(key);
-      try {
-        localStorage.setItem('nexus_deleted_venue_keys', JSON.stringify(Array.from(next)));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venue_keys', scopeId, JSON.stringify(Array.from(next)));
+        } catch {}
+      }
       return next;
     });
 
@@ -1941,21 +2154,25 @@ export default function BlackBookView({
     setDeletedVenuesArchive(prev => {
       const existingIds = new Set(prev.map(p => p.id).filter(Boolean));
       const next = existingIds.has(id) ? prev : [archivedVenue, ...prev];
-      try {
-        localStorage.setItem('nexus_deleted_venues_archive', JSON.stringify(next));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venues_archive', scopeId, JSON.stringify(next));
+        } catch {}
+      }
       return next;
     });
 
     // Sync deletion to server cache
-    try {
-      if (await getSupabaseAccessToken()) {
-        await authFetch(`/api/venues/${encodeURIComponent(id || 'none')}?name=${encodeURIComponent(name || '')}&city=${encodeURIComponent(venueObj.city || '')}`, {
-          method: 'DELETE'
-        });
+    if (!isEgressCircuitBreakerActive()) {
+      try {
+        if (await getSupabaseAccessToken()) {
+          await authFetch(`/api/venues/${encodeURIComponent(id || 'none')}?name=${encodeURIComponent(name || '')}&city=${encodeURIComponent(venueObj.city || '')}`, {
+            method: 'DELETE'
+          });
+        }
+      } catch (e) {
+        console.warn("Could not sync delete to server cache:", e);
       }
-    } catch (e) {
-      console.warn("Could not sync delete to server cache:", e);
     }
 
     // Soft delete in Supabase (`deleted_at = now()`)
@@ -1975,36 +2192,43 @@ export default function BlackBookView({
     const restoredVenue = { ...venue, deleted_at: null };
 
     // Remove from deleted trackers
+    const scopeId = getStorageScopeId();
     setDeletedVenueIds(prev => {
       const next = new Set(prev);
       if (vId) next.delete(vId);
-      try {
-        localStorage.setItem('nexus_deleted_venue_ids', JSON.stringify(Array.from(next)));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venue_ids', scopeId, JSON.stringify(Array.from(next)));
+        } catch {}
+      }
       return next;
     });
 
     setDeletedVenueKeys(prev => {
       const next = new Set(prev);
       if (vKey) next.delete(vKey);
-      try {
-        localStorage.setItem('nexus_deleted_venue_keys', JSON.stringify(Array.from(next)));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venue_keys', scopeId, JSON.stringify(Array.from(next)));
+        } catch {}
+      }
       return next;
     });
 
     // Remove from archive
     setDeletedVenuesArchive(prev => {
       const next = prev.filter(item => item.id !== vId && `${(item.name || '').toLowerCase().trim()}_${(item.city || '').toLowerCase().trim()}` !== vKey);
-      try {
-        localStorage.setItem('nexus_deleted_venues_archive', JSON.stringify(next));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venues_archive', scopeId, JSON.stringify(next));
+        } catch {}
+      }
       return next;
     });
 
     // Persist restore in Supabase (`deleted_at = null`)
     const supabase = getSupabase();
-    if (supabase && vId) {
+    if (supabase && vId && !isEgressCircuitBreakerActive()) {
       try {
         const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
         const { error } = await supabase
@@ -2092,12 +2316,15 @@ export default function BlackBookView({
     const targetCity = hubToDelete.city.trim();
     const targetCityLower = targetCity.toLowerCase();
 
-    // 1. Remove from seededHubs state and localStorage
+    // 1. Remove from seededHubs state and scopedStorage
+    const scopeId = getStorageScopeId();
     setSeededHubs(prev => {
       const next = prev.filter(h => h.toLowerCase() !== targetCityLower);
-      try {
-        localStorage.setItem('nexus_seeded_hubs', JSON.stringify(next));
-      } catch (e) {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_seeded_hubs', scopeId, JSON.stringify(next));
+        } catch (e) {}
+      }
       return next;
     });
 
@@ -2129,18 +2356,22 @@ export default function BlackBookView({
       setDeletedVenueIds(prev => {
         const next = new Set(prev);
         placeIdsToDelete.forEach(id => next.add(id));
-        try {
-          localStorage.setItem('nexus_deleted_venue_ids', JSON.stringify(Array.from(next)));
-        } catch (e) {}
+        if (scopeId) {
+          try {
+            writeScopedStorageItem('nexus_deleted_venue_ids', scopeId, JSON.stringify(Array.from(next)));
+          } catch (e) {}
+        }
         return next;
       });
 
       setDeletedVenueKeys(prev => {
         const next = new Set(prev);
         placeKeysToDelete.forEach(key => next.add(key));
-        try {
-          localStorage.setItem('nexus_deleted_venue_keys', JSON.stringify(Array.from(next)));
-        } catch (e) {}
+        if (scopeId) {
+          try {
+            writeScopedStorageItem('nexus_deleted_venue_keys', scopeId, JSON.stringify(Array.from(next)));
+          } catch (e) {}
+        }
         return next;
       });
 
@@ -2149,21 +2380,25 @@ export default function BlackBookView({
         const existingIds = new Set(prev.map(p => p.id).filter(Boolean));
         const newItemsToArchive = cityPlaces.filter(p => !existingIds.has(p.id));
         const next = [...newItemsToArchive, ...prev];
-        try {
-          localStorage.setItem('nexus_deleted_venues_archive', JSON.stringify(next));
-        } catch (e) {}
+        if (scopeId) {
+          try {
+            writeScopedStorageItem('nexus_deleted_venues_archive', scopeId, JSON.stringify(next));
+          } catch (e) {}
+        }
         return next;
       });
 
       // Sync deletion to server cache for all deleted places in this city
-      const hasToken = await getSupabaseAccessToken();
-      if (hasToken) {
-        for (const place of cityPlaces) {
-          try {
-            authFetch(`/api/venues/${encodeURIComponent(place.id || 'none')}?name=${encodeURIComponent(place.name || '')}&city=${encodeURIComponent(place.city || '')}`, {
-              method: 'DELETE'
-            }).catch(() => {});
-          } catch (e) {}
+      if (!isEgressCircuitBreakerActive()) {
+        const hasToken = await getSupabaseAccessToken();
+        if (hasToken) {
+          for (const place of cityPlaces) {
+            try {
+              authFetch(`/api/venues/${encodeURIComponent(place.id || 'none')}?name=${encodeURIComponent(place.name || '')}&city=${encodeURIComponent(place.city || '')}`, {
+                method: 'DELETE'
+              }).catch(() => {});
+            } catch (e) {}
+          }
         }
       }
 
@@ -2184,14 +2419,17 @@ export default function BlackBookView({
   const handleClearTrashArchive = async () => {
     const supabase = getSupabase();
     const idsToPurge = deletedVenuesArchive.map((v) => v.id).filter(Boolean);
-    if (supabase && idsToPurge.length > 0) {
+    if (supabase && idsToPurge.length > 0 && !isEgressCircuitBreakerActive()) {
       try {
         await supabase.from('venues').delete().in('id', idsToPurge);
       } catch (_) {}
     }
     setDeletedVenuesArchive([]);
     try {
-      localStorage.removeItem('nexus_deleted_venues_archive');
+      const scopeId = getStorageScopeId();
+      if (scopeId) {
+        removeScopedStorageItem('nexus_deleted_venues_archive', scopeId);
+      }
     } catch {}
     triggerNotification("Trash archive cleared permanently.");
   };
@@ -2289,22 +2527,27 @@ export default function BlackBookView({
       setVenues(prev => prev.filter(v => !idSet.has(v.id) && !keySet.has(`${(v.name || '').toLowerCase().trim()}_${(v.city || '').toLowerCase().trim()}`)));
     }
 
-    // 2. Mark in deleted IDs and Keys set & localStorage
+    // 2. Mark in deleted IDs and Keys set & scopedStorage
+    const scopeId = getStorageScopeId();
     setDeletedVenueIds(prev => {
       const next = new Set(prev);
       idsToPurge.forEach(id => next.add(id));
-      try {
-        localStorage.setItem('nexus_deleted_venue_ids', JSON.stringify(Array.from(next)));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venue_ids', scopeId, JSON.stringify(Array.from(next)));
+        } catch {}
+      }
       return next;
     });
 
     setDeletedVenueKeys(prev => {
       const next = new Set(prev);
       keysToPurge.forEach(k => { if (k && k !== '_') next.add(k); });
-      try {
-        localStorage.setItem('nexus_deleted_venue_keys', JSON.stringify(Array.from(next)));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venue_keys', scopeId, JSON.stringify(Array.from(next)));
+        } catch {}
+      }
       return next;
     });
 
@@ -2313,23 +2556,27 @@ export default function BlackBookView({
       const existingIds = new Set(prev.map(p => p.id).filter(Boolean));
       const newlyArchived = purgedItems.filter(p => !existingIds.has(p.id));
       const next = [...newlyArchived, ...prev];
-      try {
-        localStorage.setItem('nexus_deleted_venues_archive', JSON.stringify(next));
-      } catch {}
+      if (scopeId) {
+        try {
+          writeScopedStorageItem('nexus_deleted_venues_archive', scopeId, JSON.stringify(next));
+        } catch {}
+      }
       return next;
     });
 
     // 4. Batch delete on server cache
-    try {
-      if (await getSupabaseAccessToken()) {
-        await authFetch('/api/venues/batch-delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: idsToPurge, keys: keysToPurge })
-        });
+    if (!isEgressCircuitBreakerActive()) {
+      try {
+        if (await getSupabaseAccessToken()) {
+          await authFetch('/api/venues/batch-delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: idsToPurge, keys: keysToPurge })
+          });
+        }
+      } catch (e) {
+        console.warn("Could not sync batch delete to server cache:", e);
       }
-    } catch (e) {
-      console.warn("Could not sync batch delete to server cache:", e);
     }
 
     // 5. Soft delete in Supabase (`deleted_at = now()`)
@@ -2449,7 +2696,10 @@ export default function BlackBookView({
           ],
         };
         try {
-          localStorage.setItem('nexus_promoter_chats_v1', JSON.stringify(next));
+          const scopeId = getStorageScopeId();
+          if (scopeId) {
+            writeScopedStorageItem('nexus_promoter_chats_v1', scopeId, JSON.stringify(next));
+          }
         } catch (_) {}
         return next;
       });
@@ -2475,7 +2725,8 @@ export default function BlackBookView({
 
     let localRoster: VenueCrewMember[] = [];
     try {
-      const saved = localStorage.getItem('nexus_venue_crew_roster_v1');
+      const scopeId = getStorageScopeId();
+      const saved = scopeId ? readScopedStorageItem('nexus_venue_crew_roster_v1', scopeId) : null;
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -2485,7 +2736,7 @@ export default function BlackBookView({
     } catch (_) {}
 
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       try {
         const { data, error } = await supabase
           .from('venue_crew_roster')
@@ -2532,13 +2783,16 @@ export default function BlackBookView({
       setCrewRosterMembers((prev) => [newMember, ...prev]);
 
       try {
-        const saved = localStorage.getItem('nexus_venue_crew_roster_v1');
-        const all = saved ? JSON.parse(saved) : [];
-        localStorage.setItem('nexus_venue_crew_roster_v1', JSON.stringify([newMember, ...(Array.isArray(all) ? all : [])]));
+        const scopeId = getStorageScopeId();
+        if (scopeId) {
+          const saved = readScopedStorageItem('nexus_venue_crew_roster_v1', scopeId);
+          const all = saved ? JSON.parse(saved) : [];
+          writeScopedStorageItem('nexus_venue_crew_roster_v1', scopeId, JSON.stringify([newMember, ...(Array.isArray(all) ? all : [])]));
+        }
       } catch (_) {}
 
       const supabase = getSupabase();
-      if (supabase) {
+      if (supabase && !isEgressCircuitBreakerActive()) {
         await executeWithSchemaResilience(
           async (clean) => await supabase.from('venue_crew_roster').insert([clean]),
           newMember
@@ -2569,14 +2823,17 @@ export default function BlackBookView({
       );
     }
     try {
-      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
-      const overrides = overridesStr ? JSON.parse(overridesStr) : {};
-      overrides[venue.id] = { ...(overrides[venue.id] || {}), is_standby_open: nextOpen, updated_by: actor, updated_at: updatedAt };
-      localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
+      const scopeId = getStorageScopeId();
+      if (scopeId) {
+        const overridesStr = readScopedStorageItem('nexus_venue_custom_overrides', scopeId);
+        const overrides = overridesStr ? JSON.parse(overridesStr) : {};
+        overrides[venue.id] = { ...(overrides[venue.id] || {}), is_standby_open: nextOpen, updated_by: actor, updated_at: updatedAt };
+        writeScopedStorageItem('nexus_venue_custom_overrides', scopeId, JSON.stringify(overrides));
+      }
     } catch {}
 
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       await executeWithSchemaResilience(
         async (clean) => await supabase.from('venues').update(clean).eq('id', venue.id),
         { is_standby_open: nextOpen, updated_by: actor, updated_at: updatedAt }
@@ -2624,20 +2881,23 @@ export default function BlackBookView({
       );
     }
     try {
-      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
-      const overrides = overridesStr ? JSON.parse(overridesStr) : {};
-      overrides[venue.id] = {
-        ...(overrides[venue.id] || {}),
-        is_blacklisted: nextBlacklisted,
-        blacklist_reason: cleanReason || null,
-        updated_by: actor,
-        updated_at: updatedAt,
-      };
-      localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
+      const scopeId = getStorageScopeId();
+      if (scopeId) {
+        const overridesStr = readScopedStorageItem('nexus_venue_custom_overrides', scopeId);
+        const overrides = overridesStr ? JSON.parse(overridesStr) : {};
+        overrides[venue.id] = {
+          ...(overrides[venue.id] || {}),
+          is_blacklisted: nextBlacklisted,
+          blacklist_reason: cleanReason || null,
+          updated_by: actor,
+          updated_at: updatedAt,
+        };
+        writeScopedStorageItem('nexus_venue_custom_overrides', scopeId, JSON.stringify(overrides));
+      }
     } catch {}
 
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       await executeWithSchemaResilience(
         async (clean) => await supabase.from('venues').update(clean).eq('id', venue.id),
         {
@@ -2660,6 +2920,7 @@ export default function BlackBookView({
     setSavingOsmId(osm.id);
     try {
       const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+      const creatorUserId = userProfile?.id || null;
       const nowIso = new Date().toISOString();
       const placeType = osm.place_type || (categoryFilter === 'studio' ? 'studio' : categoryFilter === 'rehearsal' ? 'rehearsal' : 'venue');
       const venueId = `v_osm_${Date.now()}`;
@@ -2676,17 +2937,17 @@ export default function BlackBookView({
         lat: osm.lat ?? null,
         lng: osm.lng ?? null,
         capacity: placeType === 'venue' ? 250 : 0,
-        genre_fit: 85,
-        genreFit: 85,
-        payout_rating: 0,
-        payoutRating: 0,
-        load_in_rating: 0,
-        loadInRating: 0,
-        buyers: placeType === 'studio' ? 'Studio Manager' : 'Booking Dept.',
+        genre_fit: null,
+        genreFit: null,
+        payout_rating: null,
+        payoutRating: null,
+        load_in_rating: null,
+        loadInRating: null,
+        buyers: null,
         intel_entries: [`Discovered via OpenStreetMap${osm.lat && osm.lng ? ` (${osm.lat.toFixed(4)}, ${osm.lng.toFixed(4)})` : ''}.`],
         intelEntries: [`Discovered via OpenStreetMap${osm.lat && osm.lng ? ` (${osm.lat.toFixed(4)}, ${osm.lng.toFixed(4)})` : ''}.`],
         source: 'OpenStreetMap',
-        created_by: actor,
+        created_by: creatorUserId,
         updated_by: actor,
         updated_at: nowIso,
       };
@@ -2697,7 +2958,7 @@ export default function BlackBookView({
       }
 
       const supabase = getSupabase();
-      if (supabase) {
+      if (supabase && !isEgressCircuitBreakerActive()) {
         await executeWithSchemaResilience(
           async (clean) => await supabase.from('venues').upsert(clean, { onConflict: 'id' }),
           {
@@ -2718,7 +2979,7 @@ export default function BlackBookView({
             buyers: newPlace.buyers,
             intel_entries: newPlace.intel_entries,
             source: 'OpenStreetMap',
-            created_by: actor,
+            created_by: creatorUserId,
             updated_by: actor,
             updated_at: nowIso,
           }
@@ -2760,10 +3021,11 @@ Representing ${activeBandName}`;
     }
     const venueId = `v_${Date.now()}`;
     const actor = userProfile?.name || userProfile?.full_name || 'MEMBER';
+    const creatorUserId = userProfile?.id || null;
     const nowIso = new Date().toISOString();
     const fullAddress = [newVenueForm.address?.trim(), newVenueForm.city?.trim(), newVenueForm.state?.trim()].filter(Boolean).join(', ');
     const geocodeTarget = [newVenueForm.name.trim(), newVenueForm.address.trim(), newVenueForm.city.trim(), newVenueForm.state.trim(), newVenueForm.country.trim()].filter(Boolean).join(', ');
-    const coords = await geocodePlacePhoton(geocodeTarget);
+    const coords = isEgressCircuitBreakerActive() ? null : await geocodePlacePhoton(geocodeTarget);
 
     const venue = {
       id: venueId,
@@ -2780,20 +3042,20 @@ Representing ${activeBandName}`;
       lat: coords?.lat ?? null,
       lng: coords?.lng ?? null,
       capacity: parseInt(newVenueForm.capacity, 10) || 0,
-      email: newVenueForm.email.trim() || '',
-      booking_email: newVenueForm.email.trim() || '',
-      buyers: newVenueForm.buyers.trim() || (newVenueForm.place_type === 'studio' ? 'Studio Coordinator' : 'Booking Dept.'),
-      talent_buyer: newVenueForm.buyers.trim() || (newVenueForm.place_type === 'studio' ? 'Studio Coordinator' : 'Booking Dept.'),
-      genre_fit: 85,
-      genreFit: 85,
-      payout_rating: 0,
-      payoutRating: 0,
-      load_in_rating: 0,
-      loadInRating: 0,
+      email: newVenueForm.email.trim() || null,
+      booking_email: newVenueForm.email.trim() || null,
+      buyers: newVenueForm.buyers.trim() || null,
+      talent_buyer: newVenueForm.buyers.trim() || null,
+      genre_fit: null,
+      genreFit: null,
+      payout_rating: null,
+      payoutRating: null,
+      load_in_rating: null,
+      loadInRating: null,
       intel_entries: ['Community submitted place. Be the first to contribute intel notes!'],
       intelEntries: ['Community submitted place. Be the first to contribute intel notes!'],
       source: 'UserSubmission',
-      created_by: actor,
+      created_by: creatorUserId,
       updated_by: actor,
       updated_at: nowIso,
     };
@@ -2805,14 +3067,17 @@ Representing ${activeBandName}`;
     }
 
     try {
-      const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
-      const overrides = overridesStr ? JSON.parse(overridesStr) : {};
-      overrides[venueId] = venue;
-      localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
+      const scopeId = getStorageScopeId();
+      if (scopeId) {
+        const overridesStr = readScopedStorageItem('nexus_venue_custom_overrides', scopeId);
+        const overrides = overridesStr ? JSON.parse(overridesStr) : {};
+        overrides[venueId] = venue;
+        writeScopedStorageItem('nexus_venue_custom_overrides', scopeId, JSON.stringify(overrides));
+      }
     } catch {}
 
     const supabase = getSupabase();
-    if (supabase) {
+    if (supabase && !isEgressCircuitBreakerActive()) {
       try {
         await executeWithSchemaResilience(
           async (clean) => await supabase.from('venues').insert([clean]),
@@ -2838,7 +3103,7 @@ Representing ${activeBandName}`;
             talent_buyer: venue.talent_buyer,
             intel_entries: venue.intel_entries,
             source: venue.source,
-            created_by: actor,
+            created_by: creatorUserId,
             updated_by: actor,
             updated_at: nowIso,
           }
@@ -2929,16 +3194,17 @@ Representing ${activeBandName}`;
     }));
 
     try {
-      if (updatedVenueRecord) {
-        const overridesStr = localStorage.getItem('nexus_venue_custom_overrides');
+      const scopeId = getStorageScopeId();
+      if (updatedVenueRecord && scopeId) {
+        const overridesStr = readScopedStorageItem('nexus_venue_custom_overrides', scopeId);
         const overrides = overridesStr ? JSON.parse(overridesStr) : {};
         overrides[intelVenueId] = updatedVenueRecord;
-        localStorage.setItem('nexus_venue_custom_overrides', JSON.stringify(overrides));
+        writeScopedStorageItem('nexus_venue_custom_overrides', scopeId, JSON.stringify(overrides));
       }
     } catch {}
 
     const supabase = getSupabase();
-    if (supabase && updatedVenueRecord) {
+    if (supabase && updatedVenueRecord && !isEgressCircuitBreakerActive()) {
       try {
         await executeWithSchemaResilience(
           async (clean) => await supabase.from('venues').update(clean).eq('id', intelVenueId),
@@ -3685,7 +3951,7 @@ Representing ${activeBandName}`;
               <>
                 {paginatedVenues.visibleItems.map((venue, idx) => (
                   <VenueReputationCard
-                    key={`bb-venue-${venue.id || 'v'}-${idx}`}
+                    key={`bb-venue-${userProfile?.id || 'no-user'}-${venue.id || 'v'}-${idx}`}
                     venue={venue}
                     userReviews={userReviews}
                     savedVenueIds={savedVenueIds}
@@ -3711,8 +3977,13 @@ Representing ${activeBandName}`;
                     onCrewRoster={handleOpenCrewRoster}
                     onToggleStandby={handleToggleStandby}
                     onToggleBlacklist={handleToggleBlacklist}
+                    onReportClosed={handleOpenReportClosed}
+                    onClaimVenue={handleOpenClaimVenue}
+                    closureReportPending={reportedClosedVenueIds.includes(venue.id)}
+                    claimPending={pendingClaimVenueIds.includes(venue.id)}
                     defaultExpanded={false}
                     isExpandedOverride={globalExpandState}
+                    userId={userProfile?.id || null}
                   />
                 ))}
 
@@ -4196,6 +4467,180 @@ Representing ${activeBandName}`;
               </div>
               <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c]">
                 <button onClick={handleSubmitSuggestion} className="w-full bg-orange-500 text-black hover:bg-orange-400 py-3 rounded-lg font-bold tracking-wider uppercase text-sm transition-colors cursor-pointer shadow-[0_0_15px_rgba(249,115,22,0.3)]">Submit Correction</button>
+              </div>
+            </motion.div>
+          </>
+        )}
+
+        {/* Report Closed / Flag Venue Modal */}
+        {reportClosedVenue && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setReportClosedVenue(null)}
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 40, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.96 }}
+              className="fixed left-4 right-4 top-[15%] bg-[#090a0f] border border-rose-500/45 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
+            >
+              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#06070b]">
+                <h3 className="font-display font-bold text-white flex items-center gap-2 text-sm sm:text-base">
+                  <Flag className="w-4 h-4 text-rose-400" /> Report Venue Closure / Flag
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setReportClosedVenue(null)}
+                  className="text-zinc-500 hover:text-white cursor-pointer"
+                  aria-label="Close Report Modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#090a0f] text-left">
+                <div className="text-[11px] text-zinc-300 font-mono bg-rose-950/30 border border-rose-500/35 p-3 rounded-lg leading-relaxed">
+                  Flagging <strong className="text-white">{reportClosedVenue.name}</strong>. Reports are saved locally as pending review and will sync automatically once community venue flags are enabled.
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Status Reason</label>
+                  <select
+                    value={reportClosedReason}
+                    onChange={(e) => setReportClosedReason(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm font-mono text-white focus:outline-none focus:border-rose-400/60"
+                  >
+                    <option value="permanently_closed">Permanently Closed</option>
+                    <option value="temporarily_closed">Temporarily Closed / Renovating</option>
+                    <option value="wrong_address">Moved / Wrong Address</option>
+                    <option value="not_live_venue">Not a Live Music Venue</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Optional Note or Source Link</label>
+                  <textarea
+                    value={reportClosedNote}
+                    onChange={(e) => setReportClosedNote(e.target.value)}
+                    rows={3}
+                    placeholder="e.g., Announcement post, shuttered date, or replacement room..."
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-rose-400/60 resize-none"
+                  />
+                </div>
+              </div>
+              <div className="p-4 border-t border-zinc-800 bg-[#06070b] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReportClosedVenue(null)}
+                  className="px-4 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSubmitReportClosed}
+                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Queue Closure Report
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+
+        {/* Claim Venue Ownership Modal */}
+        {claimVenueTarget && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setClaimVenueTarget(null)}
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 40, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.96 }}
+              className="fixed left-4 right-4 top-[12%] bg-[#090a0f] border border-[#39ff14]/45 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
+            >
+              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#06070b]">
+                <h3 className="font-display font-bold text-white flex items-center gap-2 text-sm sm:text-base">
+                  <BadgeCheck className="w-4 h-4 text-[#39ff14]" /> Ownership Verification Claim
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setClaimVenueTarget(null)}
+                  className="text-zinc-500 hover:text-white cursor-pointer"
+                  aria-label="Close Claim Modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#090a0f] text-left">
+                <div className="text-[11px] text-zinc-300 font-mono bg-[#39ff14]/10 border border-[#39ff14]/35 p-3 rounded-lg leading-relaxed">
+                  Submitting an ownership verification claim for <strong className="text-white">{claimVenueTarget.name}</strong>. While under review, public claiming is marked pending. Saved locally for review until venue claims sync is enabled.
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Your Role</label>
+                  <select
+                    value={claimVenueForm.role}
+                    onChange={(e) => setClaimVenueForm((p) => ({ ...p, role: e.target.value }))}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm font-mono text-white focus:outline-none focus:border-[#39ff14]/50"
+                  >
+                    <option value="Venue Owner / Manager">Venue Owner / Manager</option>
+                    <option value="Talent Buyer / Booker">Talent Buyer / Booker</option>
+                    <option value="Production Manager">Production Manager</option>
+                    <option value="Promoter / Resident">Promoter / Resident</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Verification Email</label>
+                  <input
+                    type="email"
+                    value={claimVenueForm.contact_email}
+                    onChange={(e) => setClaimVenueForm((p) => ({ ...p, contact_email: e.target.value }))}
+                    placeholder="booking@venue.com"
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Proof Link (Website, IG Bio, or Domain)</label>
+                  <input
+                    type="url"
+                    value={claimVenueForm.proof_url}
+                    onChange={(e) => setClaimVenueForm((p) => ({ ...p, proof_url: e.target.value }))}
+                    placeholder="https://instagram.com/yourvenue"
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Notes</label>
+                  <textarea
+                    value={claimVenueForm.notes}
+                    onChange={(e) => setClaimVenueForm((p) => ({ ...p, notes: e.target.value }))}
+                    rows={2}
+                    placeholder="Optional details to verify booking authority..."
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50 resize-none"
+                  />
+                </div>
+              </div>
+              <div className="p-4 border-t border-zinc-800 bg-[#06070b] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setClaimVenueTarget(null)}
+                  className="px-4 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSubmitClaimVenue}
+                  className="px-4 py-2 rounded-lg bg-[#39ff14] hover:bg-[#32e612] text-black font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Submit Verification Claim
+                </button>
               </div>
             </motion.div>
           </>
