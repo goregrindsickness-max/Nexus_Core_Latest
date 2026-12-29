@@ -89,7 +89,9 @@ import {
   normalizeCurrencyCode,
   fromStripeMinorUnits,
 } from '../../../utils/localePreferences';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
+const CREATIVE_OBSIDIAN_THEME = resolveObsidianWorkspaceTheme('creative');
 const BAND_SCOPED_CONTRACT_PREFIX = 'nexus_core_creative_contracts_v1_';
 
 function readAllBandScopedContracts(): any[] {
@@ -2915,8 +2917,8 @@ export default function CreativeDashboardViewV2({
                     }}
                     className={`text-[10px] font-mono font-black uppercase tracking-wider px-4 py-2 rounded-lg transition-all cursor-pointer ${
                       hasApplied 
-                        ? 'bg-zinc-900/70 border border-zinc-800 text-zinc-500 cursor-not-allowed flex items-center gap-1.5' 
-                        : 'bg-fuchsia-600 hover:bg-fuchsia-500 border border-fuchsia-400/50 text-white active:scale-95 flex items-center gap-1.5 shadow-[0_0_16px_rgba(217,70,239,0.3)]'
+                        ? 'bg-zinc-900/70 border border-white/[0.08] text-zinc-500 cursor-not-allowed flex items-center gap-1.5' 
+                        : 'bg-pink-600 hover:bg-pink-500 border border-pink-400/50 text-white active:scale-95 flex items-center gap-1.5'
                     }`}
                   >
                     {hasApplied ? (
@@ -2956,11 +2958,14 @@ export default function CreativeDashboardViewV2({
   const creativeBannerSrc = userProfile.creative_banner || '';
 
   return (
-    <div className="min-h-screen bg-black font-sans text-zinc-100 flex flex-col items-center selection:bg-fuchsia-500/30 selection:text-fuchsia-400">
+    <div
+      data-workspace-theme={CREATIVE_OBSIDIAN_THEME.key}
+      className="min-h-screen bg-[#070709] font-sans text-zinc-100 flex flex-col items-center selection:bg-pink-500/30 selection:text-pink-300"
+    >
       {/* STICKY TOP HEADER ROW */}
-      <div className="sticky top-0 z-20 bg-[#0c0e12]/95 backdrop-blur-md border-b border-zinc-900 w-full shadow-[0_10px_30px_rgba(0,0,0,0.9)] flex flex-col pt-[env(safe-area-inset-top)]">
+      <div className="sticky top-0 z-20 bg-[#0a0a0d]/95 backdrop-blur-md border-b border-white/[0.08] w-full flex flex-col pt-[env(safe-area-inset-top)]">
         {/* Row 1: BRAND NAVIGATION HEADER */}
-        <div className="px-4 sm:px-5 py-2.5 flex items-center justify-between border-b border-[#1b1e25] bg-black">
+        <div className="px-4 sm:px-5 py-2.5 flex items-center justify-between border-b border-white/[0.06] bg-[#070709]">
           <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => {
@@ -2985,19 +2990,19 @@ export default function CreativeDashboardViewV2({
                 setActiveTab('SETTINGS');
                 setSubTab('team_subscription');
               }}
-              className="rounded-full px-2.5 py-1 flex items-center gap-1.5 transition text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer active:scale-95 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-fuchsia-400 border border-fuchsia-500/30 shadow-[0_0_8px_rgba(217,70,239,0.12)]"
+              className="rounded-full px-2.5 py-1 flex items-center gap-1.5 transition text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer active:scale-95 bg-pink-500/10 hover:bg-pink-500/20 text-pink-300 border border-pink-500/30"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500 shadow-[0_0_4px_rgba(217,70,239,0.8)] shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-pink-400 shrink-0" />
               <span className="hidden sm:inline">Owner</span>
               <span className="sm:hidden font-mono">OWNER</span>
-              <span className="text-fuchsia-500/40 text-[7.5px]">•</span>
-              <span className="text-fuchsia-400">LEVEL 5 CLEARANCE</span>
+              <span className="text-pink-500/40 text-[7.5px]">•</span>
+              <span className="text-pink-300">LEVEL 5 CLEARANCE</span>
             </button>
           </div>
         </div>
 
         {/* Row 2: V2 Header Row */}
-        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-zinc-900/60">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-white/[0.06]">
           {/* Active stats pill — toggles Creative Settings */}
           <button
             type="button"
@@ -3006,15 +3011,15 @@ export default function CreativeDashboardViewV2({
               setSubTab('');
             }}
             title={activeTab === 'SETTINGS' ? 'Return to Creative Jobs' : 'Open Creative Settings'}
-            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-[8.5px] font-bold uppercase tracking-wider font-mono min-w-0 transition-all cursor-pointer shadow-md ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-[8.5px] font-bold uppercase tracking-wider font-mono min-w-0 transition-all cursor-pointer ${
               activeTab === 'SETTINGS'
-                ? 'bg-fuchsia-950/50 border-fuchsia-500/60 text-fuchsia-200 shadow-[0_0_12px_rgba(217,70,239,0.25)]'
-                : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 hover:border-fuchsia-500/40 text-zinc-300'
+                ? 'bg-pink-500/15 border-pink-500/50 text-pink-200'
+                : 'bg-[#111116] hover:bg-zinc-800 border-white/[0.08] hover:border-pink-500/40 text-zinc-300'
             }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500 shadow-[0_0_8px_#d946ef] shrink-0" />
+            <span className="w-1.5 h-1.5 rounded-full bg-pink-400 shrink-0" />
             <span className="hidden sm:inline text-[8px] font-mono text-zinc-500 uppercase tracking-widest leading-none mr-0.5 shrink-0">CREATIVE HQ:</span>
-            <span className="truncate max-w-[120px] sm:max-w-[160px] text-fuchsia-400 font-black uppercase">
+            <span className="truncate max-w-[120px] sm:max-w-[160px] text-pink-300 font-black uppercase">
               {activeTab === 'SETTINGS' ? 'SETTINGS' : 'CREATIVE STUDIO'}
             </span>
           </button>
@@ -3025,12 +3030,12 @@ export default function CreativeDashboardViewV2({
               <button
                 type="button"
                 onClick={onOpenNotifications}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-all text-[8.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#111116] hover:bg-zinc-800 border border-white/[0.08] rounded-lg text-zinc-400 hover:text-white transition-all text-[8.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
               >
                 <div className="relative">
                   <Bell className="w-3.5 h-3.5" />
                   {notifications && (notifications || []).some(n => !n.is_read) && (
-                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-fuchsia-500 rounded-full shadow-[0_0_8px_#d946ef]" />
+                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-pink-400 rounded-full" />
                   )}
                 </div>
                 <span className="hidden xs:inline sm:inline">NOTICES</span>
@@ -3048,8 +3053,8 @@ export default function CreativeDashboardViewV2({
               title={activeTab === 'SETTINGS' ? 'Close Creative Settings' : 'Open Creative Settings'}
               className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border transition-all text-[8.5px] font-mono font-bold uppercase tracking-wider cursor-pointer ${
                 activeTab === 'SETTINGS'
-                  ? 'bg-fuchsia-600 border-fuchsia-400 text-white shadow-[0_0_14px_rgba(217,70,239,0.45)]'
-                  : 'bg-zinc-900/80 hover:bg-zinc-800 border-zinc-800 hover:border-fuchsia-500/40 text-zinc-400 hover:text-white'
+                  ? 'bg-pink-600 border-pink-400 text-white'
+                  : 'bg-[#111116] hover:bg-zinc-800 border-white/[0.08] hover:border-pink-500/40 text-zinc-400 hover:text-white'
               }`}
             >
               <Settings className="w-3.5 h-3.5" />
@@ -3061,32 +3066,32 @@ export default function CreativeDashboardViewV2({
               <button 
                 type="button"
                 onClick={() => setV2RoleMenuOpen(!v2RoleMenuOpen)}
-                className="w-8 h-8 rounded-full bg-fuchsia-950/40 border border-fuchsia-500/50 flex items-center justify-center font-black text-fuchsia-500 focus:outline-none focus:ring-2 focus:ring-fuchsia-500 transition-all active:scale-95 overflow-hidden shadow-md cursor-pointer hover:border-fuchsia-400"
+                className="w-8 h-8 rounded-full bg-[#111116] border border-pink-500/50 flex items-center justify-center font-black text-pink-400 focus:outline-none focus:ring-2 focus:ring-pink-500 transition-all active:scale-95 overflow-hidden cursor-pointer hover:border-pink-400"
               >
                 {creativeAvatarSrc ? (
                   <img src={creativeAvatarSrc} loading="lazy" decoding="async" className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                 ) : (
-                  <Globe className="w-4 h-4 text-fuchsia-500" />
+                  <Globe className="w-4 h-4 text-pink-400" />
                 )}
               </button>
 
               <AnimatePresence>
                 {v2RoleMenuOpen && (
                   <>
-                    <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]" onClick={() => setV2RoleMenuOpen(false)} />
-                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 max-w-[calc(100vw-2rem)] max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-50 text-left animate-in fade-in slide-in-from-top-3 duration-200">
-                      <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-zinc-300 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
+                    <div className="fixed inset-0 z-40 bg-black/75" onClick={() => setV2RoleMenuOpen(false)} />
+                    <div className="fixed top-[92px] right-4 sm:right-6 w-80 max-w-[calc(100vw-2rem)] max-h-[82dvh] overflow-y-auto bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 shadow-2xl z-50 text-left animate-in fade-in slide-in-from-top-3 duration-200">
+                      <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-[#111116] hover:bg-zinc-800 border border-white/[0.08] text-zinc-500 hover:text-zinc-200 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
                       
-                      <div className="flex items-center gap-3 pb-3 border-b border-zinc-800/80">
+                      <div className="flex items-center gap-3 pb-3 border-b border-white/[0.06]">
                         <label className="relative shrink-0 cursor-pointer group">
-                          <div className="w-10 h-10 rounded-full border border-zinc-800 bg-zinc-900/90 overflow-hidden flex items-center justify-center font-bold text-fuchsia-500 text-sm font-mono uppercase relative">
+                          <div className="w-10 h-10 rounded-full border border-white/[0.08] bg-[#111116] overflow-hidden flex items-center justify-center font-bold text-pink-400 text-sm font-mono uppercase relative">
                             {creativeAvatarSrc ? (
                               <img src={creativeAvatarSrc} loading="lazy" decoding="async" className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                             ) : (
-                              <Globe className="w-4 h-4 text-fuchsia-500" />
+                              <Globe className="w-4 h-4 text-pink-400" />
                             )}
                             <input type="file" accept="image/*" className="sr-only" onChange={(e) => { handleImageUpload(e); setV2RoleMenuOpen(false); }} />
-                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-[7px] uppercase font-bold text-fuchsia-400">
+                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-[7px] uppercase font-bold text-pink-300">
                               Edit
                             </div>
                           </div>
@@ -3099,12 +3104,12 @@ export default function CreativeDashboardViewV2({
                             slug: {resolvedStudioHandle}
                           </p>
                         </div>
-                        <span className="bg-fuchsia-500/10 border border-fuchsia-500/20 text-fuchsia-400 text-[8px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider shrink-0">
+                        <span className="bg-pink-500/10 border border-pink-500/25 text-pink-300 text-[8px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider shrink-0">
                           SECURE NODE
                         </span>
                       </div>
 
-                      <div className="pt-3 pb-3 border-b border-zinc-800/80">
+                      <div className="pt-3 pb-3 border-b border-white/[0.06]">
                         <span className="block text-[8px] font-mono font-black text-zinc-500 tracking-wider uppercase mb-1.5">PUBLIC IDENTITY</span>
                         <div className="grid grid-cols-1 gap-2">
                           <button
@@ -3113,14 +3118,15 @@ export default function CreativeDashboardViewV2({
                               setV2RoleMenuOpen(false);
                               handleOpenMyCreativeProfile();
                             }}
-                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-black font-mono tracking-wider text-[10px] uppercase cursor-pointer shadow-[0_0_14px_rgba(217,70,239,0.4)] hover:shadow-[0_0_20px_rgba(217,70,239,0.55)] transition-all active:scale-95"
+                            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-pink-600 hover:bg-pink-500 text-white font-black font-mono tracking-wider text-[10px] uppercase cursor-pointer transition-all active:scale-95"
                           >
-                            🌐 VIEW MY PROFILE
+                            <Globe className="w-3.5 h-3.5" />
+                            VIEW MY PROFILE
                           </button>
                         </div>
                       </div>
 
-                      <div className="pt-3 pb-3 border-b border-zinc-800/80">
+                      <div className="pt-3 pb-3 border-b border-white/[0.06]">
                         <UnifiedPortalSwitcher
                           userProfile={userProfile}
                           setUserProfile={setUserProfile}
@@ -3148,8 +3154,8 @@ export default function CreativeDashboardViewV2({
           </div>
         </div>
 
-        {/* Glowing Icon Navigation Bar (6 top-level tabs including Packages) */}
-        <div className="flex items-center justify-around px-1 sm:px-2 py-1 relative w-full bg-[#0c0e12]">
+        {/* Obsidian 2.0 Navigation Bar (6 top-level tabs including Packages) */}
+        <div role="tablist" aria-label="Creative studio sections" className="flex items-center justify-around px-1 sm:px-2 py-1 relative w-full bg-[#0a0a0d]">
           {[
             { id: 'JOBS', label: 'Jobs', icon: Briefcase },
             { id: 'BOOKINGS', label: 'Bookings', icon: Calendar },
@@ -3164,6 +3170,8 @@ export default function CreativeDashboardViewV2({
               <button
                 key={`${item.id}-${idx}`}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => {
                   if (item.id === 'SOCIAL') {
                     if (setPortalActiveTab) {
@@ -3178,21 +3186,18 @@ export default function CreativeDashboardViewV2({
                 }}
                 className="flex flex-col items-center justify-center w-full py-2 px-1 group relative transition-colors cursor-pointer min-w-0"
               >
-                {isActive && (
-                  <div className="absolute inset-0 bg-fuchsia-500/12 blur-xl rounded-full w-10 h-10 mx-auto -z-10" />
-                )}
-                <IconComponent className={`w-4 h-4 sm:w-5 sm:h-5 mb-1 transition-all ${
+                <IconComponent className={`w-4 h-4 sm:w-5 sm:h-5 mb-1 transition-colors ${
                   isActive
-                    ? 'text-fuchsia-500 drop-shadow-[0_0_8px_rgba(217,70,239,0.85)] scale-105'
+                    ? 'text-pink-400'
                     : 'text-zinc-500 group-hover:text-zinc-300'
                 }`} />
                 <span className={`text-[8px] sm:text-[8.5px] font-bold tracking-wider uppercase transition-colors truncate max-w-full ${
-                  isActive ? 'text-fuchsia-400 font-black' : 'text-zinc-500 group-hover:text-zinc-300'
+                  isActive ? 'text-pink-300 font-black' : 'text-zinc-500 group-hover:text-zinc-300'
                 }`}>
                   {item.label}
                 </span>
                 {isActive && (
-                  <div className="w-7 sm:w-8 h-[3px] bg-fuchsia-500 shadow-[0_0_12px_rgba(217,70,239,0.85)] rounded-t-full absolute bottom-0" />
+                  <div className="w-7 sm:w-8 h-[2px] bg-pink-400 rounded-t-full absolute bottom-0" />
                 )}
               </button>
             );
@@ -3204,23 +3209,23 @@ export default function CreativeDashboardViewV2({
       <div 
         className="w-full max-w-[1480px] mx-auto px-4 sm:px-6 py-2"
       >
-        <div className="flex items-center justify-between gap-2.5 w-full min-w-0 border-b border-zinc-900/60 pb-2">
+        <div className="flex items-center justify-between gap-2.5 w-full min-w-0 border-b border-white/[0.06] pb-2">
           <div className="min-w-0 flex-1 overflow-hidden">
             <MarqueeText 
               text={resolvedStudioName}
-              className="font-display font-black tracking-wider text-fuchsia-500 drop-shadow-[0_0_10px_rgba(217,70,239,0.65)] uppercase font-sans text-[18px]"
+              className="font-display font-black tracking-wider text-pink-400 uppercase font-sans text-[18px]"
             />
           </div>
           
           <div className="flex items-center gap-2 shrink-0">
             {/* Simple View vs Full Command Toggle */}
-            <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 font-mono text-[8.5px] font-black uppercase tracking-wider">
+            <div className="flex items-center bg-[#0d0d11] border border-white/[0.08] rounded-lg p-0.5 font-mono text-[8.5px] font-black uppercase tracking-wider">
               <button
                 type="button"
                 onClick={() => handleToggleCreativeViewMode('simple')}
                 className={`px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
                   creativeViewMode === 'simple'
-                    ? 'bg-fuchsia-600 text-white shadow-[0_0_10px_rgba(217,70,239,0.45)]'
+                    ? 'bg-pink-600 text-white'
                     : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
@@ -3231,7 +3236,7 @@ export default function CreativeDashboardViewV2({
                 onClick={() => handleToggleCreativeViewMode('full')}
                 className={`px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
                   creativeViewMode === 'full'
-                    ? 'bg-fuchsia-600 text-white shadow-[0_0_10px_rgba(217,70,239,0.45)]'
+                    ? 'bg-pink-600 text-white'
                     : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
@@ -3260,7 +3265,7 @@ export default function CreativeDashboardViewV2({
               {/* UNIFIED RESPONSIVE OBSIDIAN HERO CARD */}
               <div
                 id="creative-profile-card-v2"
-                className="w-full rounded-2xl bg-[#090a0f] border border-fuchsia-500/30 shadow-[0_8px_32px_rgba(217,70,239,0.08)] relative overflow-hidden"
+                className="w-full rounded-2xl bg-[#0d0d11] border border-pink-500/30 relative overflow-hidden"
               >
                 {/* Optional Cover Image with high-legibility obsidian scrim */}
                 {creativeBannerSrc && (
@@ -3273,8 +3278,8 @@ export default function CreativeDashboardViewV2({
                       className="w-full h-full object-cover opacity-25"
                       referrerPolicy="no-referrer"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-b from-[#090a0f]/75 via-[#090a0f]/82 to-[#090a0f]" />
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#090a0f]/80 via-[#090a0f]/35 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-b from-[#0d0d11]/75 via-[#0d0d11]/82 to-[#0d0d11]" />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#0d0d11]/80 via-[#0d0d11]/35 to-transparent" />
                   </div>
                 )}
 
@@ -3287,7 +3292,7 @@ export default function CreativeDashboardViewV2({
                         className="relative group shrink-0 cursor-pointer"
                         title="Click to upload or change creative studio logo"
                       >
-                        <div className="w-16 h-16 sm:w-20 sm:h-20 lg:w-24 lg:h-24 rounded-2xl bg-zinc-950 overflow-hidden border border-fuchsia-500/40 flex items-center justify-center shadow-[0_0_18px_rgba(217,70,239,0.18)] group-hover:border-fuchsia-400 transition-colors">
+                        <div className="w-16 h-16 sm:w-20 sm:h-20 lg:w-24 lg:h-24 rounded-2xl bg-[#111116] overflow-hidden border border-pink-500/40 flex items-center justify-center group-hover:border-pink-400 transition-colors">
                           {creativeAvatarSrc ? (
                             <img
                               src={creativeAvatarSrc}
@@ -3298,7 +3303,7 @@ export default function CreativeDashboardViewV2({
                               referrerPolicy="no-referrer"
                             />
                           ) : (
-                            <Globe className="w-8 h-8 sm:w-10 sm:h-10 text-fuchsia-500" />
+                            <Globe className="w-8 h-8 sm:w-10 sm:h-10 text-pink-400" />
                           )}
                           <input type="file" accept="image/*" className="sr-only" onChange={handleImageUpload} />
                           <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -3424,16 +3429,16 @@ export default function CreativeDashboardViewV2({
                         setIsInboxOpen(true);
                         setInboxSubTab('conversations');
                       }}
-                      className="w-full md:w-auto py-2.5 px-4 rounded-xl border border-fuchsia-500/35 hover:border-fuchsia-400 bg-fuchsia-950/25 hover:bg-fuchsia-950/45 flex items-center justify-between md:justify-center gap-3 text-left font-mono text-xs text-zinc-200 active:scale-95 transition-all select-none group cursor-pointer focus:outline-none shadow-[0_0_16px_rgba(217,70,239,0.12)]"
+                      className="w-full md:w-auto py-2.5 px-4 rounded-xl border border-pink-500/35 hover:border-pink-400 bg-pink-500/10 hover:bg-pink-500/20 flex items-center justify-between md:justify-center gap-3 text-left font-mono text-xs text-zinc-200 active:scale-95 transition-all select-none group cursor-pointer focus:outline-none"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <MessageSquare className="w-4 h-4 text-fuchsia-400 shrink-0" />
+                        <MessageSquare className="w-4 h-4 text-pink-400 shrink-0" />
                         <div className="min-w-0">
                           <span className="block font-black text-white text-[10px] tracking-wider uppercase">Creative / Client Inbox</span>
                           <span className="text-[8.5px] text-zinc-400 block font-sans truncate">Direct client discussions &amp; enquiries</span>
                         </div>
                       </div>
-                      <span className="px-2.5 py-1 rounded-lg text-[9.5px] uppercase font-black tracking-wider bg-fuchsia-600 text-white whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(217,70,239,0.35)]">
+                      <span className="px-2.5 py-1 rounded-lg text-[9.5px] uppercase font-black tracking-wider bg-pink-600 text-white whitespace-nowrap shrink-0">
                         Open Inbox
                       </span>
                     </button>
@@ -3448,13 +3453,12 @@ export default function CreativeDashboardViewV2({
                 <div className="lg:col-span-4 space-y-6">
                   
                   {/* AUTHENTICATED STUDIO STATUS CARD */}
-                  <div className="bg-zinc-950/70 p-5 rounded-2xl border border-zinc-900/80 shadow-md space-y-4 relative overflow-hidden">
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-fuchsia-600/[0.02] rounded-full blur-2xl pointer-events-none" />
+                  <div className="bg-[#0d0d11] p-5 rounded-2xl border border-white/[0.08] space-y-4 relative overflow-hidden">
                     <div className="flex flex-col gap-3">
                       <div className="space-y-0.5">
                         <span className="text-[9px] text-zinc-500 uppercase tracking-widest font-mono font-bold">Creative Status</span>
                         <h2 className="text-sm font-black font-mono text-white tracking-tight flex items-center gap-1.5 truncate">
-                          <span className="text-fuchsia-400 shrink-0">👋</span> <span className="text-zinc-300">Hello,</span> <span className="text-fuchsia-400 truncate block font-extrabold">{userProfile?.name || resolvedStudioName}</span>
+                          <span className="text-zinc-300">Hello,</span> <span className="text-pink-400 truncate block font-extrabold">{userProfile?.name || resolvedStudioName}</span>
                         </h2>
                       </div>
 
@@ -3805,7 +3809,7 @@ export default function CreativeDashboardViewV2({
                       <button
                         type="button"
                         onClick={() => setIsCustomJobModalOpen(true)}
-                        className="self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 shadow-[0_0_16px_rgba(236,72,153,0.32)] active:scale-95 transition-all"
+                        className="self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 active:scale-95 transition-all"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         + Custom Job
@@ -3813,13 +3817,13 @@ export default function CreativeDashboardViewV2({
                     </div>
 
                     {/* Shallow 3-Way Sub-View Toggle (Open Leads | Sent Pitches | Active Work) */}
-                    <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-950 border border-zinc-900 font-mono">
+                    <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#0a0a0d] border border-white/[0.08] font-mono">
                       <button
                         type="button"
                         onClick={() => setJobsSubView('open')}
                         className={`px-2.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                           jobsSubView === 'open'
-                            ? 'bg-gradient-to-r from-pink-600/90 to-fuchsia-600/90 text-white shadow-[0_0_12px_rgba(236,72,153,0.3)]'
+                            ? 'bg-pink-600 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
@@ -3832,7 +3836,7 @@ export default function CreativeDashboardViewV2({
                         onClick={() => setJobsSubView('pitches')}
                         className={`px-2.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                           jobsSubView === 'pitches'
-                            ? 'bg-gradient-to-r from-pink-600/90 to-fuchsia-600/90 text-white shadow-[0_0_12px_rgba(236,72,153,0.3)]'
+                            ? 'bg-pink-600 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
@@ -3845,7 +3849,7 @@ export default function CreativeDashboardViewV2({
                         onClick={() => setJobsSubView('active')}
                         className={`px-2.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                           jobsSubView === 'active'
-                            ? 'bg-gradient-to-r from-pink-600/90 to-fuchsia-600/90 text-white shadow-[0_0_12px_rgba(236,72,153,0.3)]'
+                            ? 'bg-pink-600 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
@@ -4065,11 +4069,11 @@ export default function CreativeDashboardViewV2({
                           onClick={() => setLeadsSubFilter('primary')}
                           className={`px-3 py-2 rounded-lg text-[10px] font-mono uppercase tracking-wider font-bold border transition-all flex items-center gap-1.5 cursor-pointer ${
                             leadsSubFilter === 'primary'
-                              ? 'bg-fuchsia-900/30 text-white border-fuchsia-500 shadow-[0_0_15px_rgba(217,70,239,0.3)]'
-                              : 'bg-zinc-950 text-zinc-400 border-zinc-900 hover:text-white'
+                              ? 'bg-pink-500/15 text-white border-pink-500/60'
+                              : 'bg-[#0d0d11] text-zinc-400 border-white/[0.08] hover:text-white'
                           }`}
                         >
-                          📋 Primary Leads ({matchingGigs.length})
+                          Primary Leads ({matchingGigs.length})
                         </button>
 
                         {secondaryCategory && (
@@ -4078,14 +4082,14 @@ export default function CreativeDashboardViewV2({
                             onClick={() => setLeadsSubFilter('secondary')}
                             className={`px-3 py-2 rounded-lg text-[10px] font-mono uppercase tracking-wider font-bold border transition-all flex items-center gap-1.5 cursor-pointer relative ${
                               leadsSubFilter === 'secondary'
-                                ? 'bg-fuchsia-900/30 text-white border-fuchsia-500 shadow-[0_0_14px_rgba(217,70,239,0.28)]'
-                                : 'bg-zinc-950 text-zinc-400 border-zinc-900 hover:text-white'
+                                ? 'bg-pink-500/15 text-white border-pink-500/60'
+                                : 'bg-[#0d0d11] text-zinc-400 border-white/[0.08] hover:text-white'
                             }`}
                           >
-                            🎨 Secondary Leads ({secondaryGigsCount})
+                            Secondary Leads ({secondaryGigsCount})
                             {leadsSubFilter === 'primary' && hasSecondaryAlerts && (
                               <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5 z-20">
-                                <span className="inline-flex rounded-full h-2.5 w-2.5 bg-fuchsia-500 shadow-[0_0_8px_#d946ef]" />
+                                <span className="inline-flex rounded-full h-2.5 w-2.5 bg-pink-400" />
                               </span>
                             )}
                           </button>
@@ -4283,7 +4287,7 @@ export default function CreativeDashboardViewV2({
                                   orderId: prop.id,
                                 })
                               }
-                              className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer shrink-0 shadow-[0_0_12px_rgba(217,70,239,0.3)]"
+                              className="px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer shrink-0"
                             >
                               Publish to Portfolio
                             </button>
@@ -4318,7 +4322,7 @@ export default function CreativeDashboardViewV2({
                       <button
                         type="button"
                         onClick={() => setIsPublishAssetOpen((prev) => !prev)}
-                        className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[9.5px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap shadow-[0_0_12px_rgba(217,70,239,0.3)] transition-all"
+                        className="px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-[9.5px] font-mono font-black uppercase tracking-wider cursor-pointer whitespace-nowrap transition-all"
                       >
                         {isPublishAssetOpen ? 'Close Uploader' : '+ Publish Asset'}
                       </button>
@@ -4595,7 +4599,7 @@ export default function CreativeDashboardViewV2({
                             <button
                               type="submit"
                               disabled={isSavingSlideEdit}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 disabled:opacity-50 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer shadow-[0_0_12px_rgba(236,72,153,0.35)]"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 disabled:opacity-50 text-white text-[9.5px] font-black uppercase tracking-wider cursor-pointer"
                             >
                               <Check className="w-3 h-3" />
                               {isSavingSlideEdit ? 'Saving...' : 'Save Details'}
@@ -4619,10 +4623,10 @@ export default function CreativeDashboardViewV2({
                               key={`${item.id}-${idx}`} 
                               className={`group h-20 rounded-xl cursor-pointer overflow-hidden transition-all relative border-2 ${
                                 isLookbookSelected 
-                                  ? 'border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.45)] ring-1 ring-amber-400/30' 
+                                  ? 'border-amber-400 ring-1 ring-amber-400/30' 
                                   : idx === activeSlideIndex 
-                                    ? 'border-fuchsia-500 ring-1 ring-fuchsia-500/40 shadow-[0_0_14px_rgba(217,70,239,0.25)]' 
-                                    : 'border-zinc-800 hover:border-zinc-700'
+                                    ? 'border-pink-500 ring-1 ring-pink-500/40' 
+                                    : 'border-white/[0.08] hover:border-zinc-700'
                               }`}
                               onClick={() => setActiveSlideIndex(idx)}
                             >
@@ -4743,7 +4747,7 @@ export default function CreativeDashboardViewV2({
                       <button
                         type="button"
                         onClick={() => setShowPhotoPitImportModal(true)}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/45 text-pink-300 hover:text-pink-200 text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer transition-all shadow-[0_0_16px_rgba(236,72,153,0.18)]"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/45 text-pink-300 hover:text-pink-200 text-[10px] font-mono font-black uppercase tracking-wider cursor-pointer transition-all"
                       >
                         <Folder className="w-3.5 h-3.5" />
                         Import from Photo Pit
@@ -4754,21 +4758,21 @@ export default function CreativeDashboardViewV2({
 
                 {/* New Slide Creator block (Expanded when empty, collapsible once slides exist) */}
                 {(galleryItems.length === 0 || isPublishAssetOpen) && (
-                  <form onSubmit={handleAddGalleryItem} className="bg-[#090a0f] border border-fuchsia-500/25 p-4 sm:p-5 rounded-2xl space-y-4 font-mono relative overflow-hidden">
+                  <form onSubmit={handleAddGalleryItem} className="bg-[#0d0d11] border border-pink-500/25 p-4 sm:p-5 rounded-2xl space-y-4 font-mono relative overflow-hidden">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative z-10">
-                      <span className="text-[10px] font-black text-fuchsia-400 uppercase tracking-widest flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
+                      <span className="text-[10px] font-black text-pink-400 uppercase tracking-widest flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-pink-400" />
                         Publish Showcase Asset
                       </span>
                       
                       {/* Stream and File Selector Tabs */}
-                      <div className="flex gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-xl self-start sm:self-auto">
+                      <div className="flex gap-1.5 bg-[#0a0a0d] border border-white/[0.08] p-1 rounded-xl self-start sm:self-auto">
                         <button
                           type="button"
                           onClick={() => setGalUploadMethod('file')}
                           className={`px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-wider rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                             galUploadMethod === 'file'
-                              ? 'bg-fuchsia-600 text-white shadow-[0_0_12px_rgba(217,70,239,0.4)]'
+                              ? 'bg-pink-600 text-white'
                               : 'text-zinc-400 hover:text-white'
                           }`}
                         >
@@ -4779,7 +4783,7 @@ export default function CreativeDashboardViewV2({
                           onClick={() => setGalUploadMethod('external')}
                           className={`px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-wider rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                             galUploadMethod === 'external'
-                              ? 'bg-fuchsia-600 text-white shadow-[0_0_12px_rgba(217,70,239,0.4)]'
+                              ? 'bg-pink-600 text-white'
                               : 'text-zinc-400 hover:text-white'
                           }`}
                         >
@@ -4894,7 +4898,7 @@ export default function CreativeDashboardViewV2({
                         <button 
                           type="submit"
                           disabled={isUploadingGallery}
-                          className="w-full bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-[10px] px-5 py-2.5 rounded-xl uppercase border border-fuchsia-400/40 shadow-[0_0_16px_rgba(217,70,239,0.35)] cursor-pointer transition-all duration-150 active:scale-95 whitespace-nowrap h-[38px] flex items-center justify-center"
+                          className="w-full bg-pink-600 hover:bg-pink-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black text-[10px] px-5 py-2.5 rounded-xl uppercase border border-pink-400/40 cursor-pointer transition-all duration-150 active:scale-95 whitespace-nowrap h-[38px] flex items-center justify-center"
                         >
                           {isUploadingGallery ? 'Publishing...' : (galUploadMethod === 'external' ? 'Link Showreel' : 'Publish Asset')}
                         </button>
@@ -4981,7 +4985,7 @@ export default function CreativeDashboardViewV2({
                       <div className="sm:col-span-3">
                         <button 
                           type="submit" 
-                          className="w-full bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-black text-[10px] py-2.5 px-4 rounded-xl uppercase border border-fuchsia-400/40 shadow-[0_0_14px_rgba(217,70,239,0.3)] cursor-pointer transition-all duration-150 active:scale-95 h-[38px]"
+                          className="w-full bg-pink-600 hover:bg-pink-500 text-white font-black text-[10px] py-2.5 px-4 rounded-xl uppercase border border-pink-400/40 cursor-pointer transition-all duration-150 active:scale-95 h-[38px]"
                         >
                           Publish Link
                         </button>
@@ -5093,8 +5097,8 @@ export default function CreativeDashboardViewV2({
                         }}
                         className={`px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all cursor-pointer whitespace-nowrap ${
                           availabilityStatus === opt.value
-                            ? 'bg-pink-950/50 border-pink-500 text-white shadow-[0_0_12px_rgba(236,72,153,0.28)]'
-                            : 'bg-black border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
+                            ? 'bg-pink-500/20 border-pink-500 text-white'
+                            : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-white hover:border-zinc-700'
                         }`}
                       >
                         {opt.label}
@@ -5575,8 +5579,8 @@ export default function CreativeDashboardViewV2({
                                           onClick={() => setNewBlockoutLabel(preset)}
                                           className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider border transition-all cursor-pointer active:scale-95 ${
                                             isSelectedPreset
-                                              ? 'bg-pink-950/60 border-pink-500/70 text-pink-200 shadow-[0_0_10px_rgba(236,72,153,0.2)]'
-                                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white hover:border-pink-500/40'
+                                              ? 'bg-pink-500/20 border-pink-500/70 text-pink-200'
+                                              : 'bg-[#0d0d11] border-white/[0.08] text-zinc-400 hover:text-white hover:border-pink-500/40'
                                           }`}
                                         >
                                           {preset}
@@ -5668,8 +5672,8 @@ export default function CreativeDashboardViewV2({
                                       }}
                                       className={`w-full py-2.5 rounded-xl text-[10.5px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
                                         newBlockoutLabel.trim()
-                                          ? 'bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 border border-pink-400/40 text-white cursor-pointer shadow-[0_0_16px_rgba(236,72,153,0.28)] active:scale-[0.99]'
-                                          : 'bg-zinc-950 text-zinc-600 border border-zinc-900 cursor-not-allowed'
+                                          ? 'bg-pink-600 hover:bg-pink-500 border border-pink-400/40 text-white cursor-pointer active:scale-[0.99]'
+                                          : 'bg-[#0d0d11] text-zinc-600 border border-white/[0.06] cursor-not-allowed'
                                       }`}
                                     >
                                       <Lock className="w-3.5 h-3.5" />
@@ -5813,7 +5817,7 @@ export default function CreativeDashboardViewV2({
                                           e.stopPropagation();
                                           handleProposalStatus(prop.id, 'accepted');
                                         }}
-                                        className="bg-emerald-900/20 hover:bg-[#00ffcc] text-emerald-400 hover:text-black border border-emerald-500/30 hover:border-emerald-400 text-[10px] font-mono font-black uppercase tracking-wider px-3.5 py-1.5 rounded-lg cursor-pointer transition-all flex items-center gap-1 active:scale-95 shadow animate-fade-in"
+                                        className="bg-emerald-500/15 hover:bg-emerald-400 text-emerald-300 hover:text-black border border-emerald-500/35 hover:border-emerald-400 text-[10px] font-mono font-black uppercase tracking-wider px-3.5 py-1.5 rounded-lg cursor-pointer transition-all flex items-center gap-1 active:scale-95 animate-fade-in"
                                       >
                                         <Check className="w-3.5 h-3.5" />
                                         Accept Securely
@@ -5823,7 +5827,7 @@ export default function CreativeDashboardViewV2({
                                           e.stopPropagation();
                                           handleProposalStatus(prop.id, 'declined');
                                         }}
-                                        className="bg-zinc-950 border border-zinc-800 text-zinc-500 hover:text-red-400 hover:border-red-500/20 text-[10px] font-mono font-black uppercase tracking-wider px-3.5 py-1.5 rounded-lg cursor-pointer transition-colors flex items-center gap-1"
+                                        className="bg-[#0d0d11] border border-white/[0.08] text-zinc-500 hover:text-red-400 hover:border-red-500/20 text-[10px] font-mono font-black uppercase tracking-wider px-3.5 py-1.5 rounded-lg cursor-pointer transition-colors flex items-center gap-1"
                                       >
                                         <X className="w-3.5 h-3.5" />
                                         decline
@@ -5846,11 +5850,11 @@ export default function CreativeDashboardViewV2({
 
                                 {/* FREELANCER ACTIVE WORKSTATION VERIFICATION WRAPPER */}
                                 {prop.status === 'accepted' && (
-                                  <div className="mt-4 border-t border-zinc-900/85 pt-4 space-y-4 relative z-10 w-full">
+                                  <div className="mt-4 border-t border-white/[0.06] pt-4 space-y-4 relative z-10 w-full">
                                     {releasedEscrowProjIds.includes(prop.id) ? (
-                                      <div className="p-4 border border-[#00ffcc]/30 bg-[#00ffcc]/5 text-center font-mono rounded-xl space-y-3">
+                                      <div className="p-4 border border-emerald-500/30 bg-emerald-500/10 text-center font-mono rounded-xl space-y-3">
                                         <div>
-                                          <span className="text-[#00ffcc] font-black text-xs uppercase tracking-widest block">
+                                          <span className="text-emerald-400 font-black text-xs uppercase tracking-widest block">
                                             [ STATUS: PAYOUT AUTHORIZED &amp; RELEASED SUCCESSFULLY ]
                                           </span>
                                           <span className="text-[10px] text-zinc-400 mt-1.5 block">
@@ -6018,7 +6022,7 @@ export default function CreativeDashboardViewV2({
                         <button
                           type="button"
                           onClick={handleCopyBookingLink}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:from-pink-500 hover:to-fuchsia-500 text-white text-[10px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_14px_rgba(236,72,153,0.32)] active:scale-95"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-[10px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95"
                         >
                           <Copy className="w-3.5 h-3.5" />
                           Copy Booking Link

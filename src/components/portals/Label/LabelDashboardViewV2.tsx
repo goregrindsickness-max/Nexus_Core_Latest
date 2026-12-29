@@ -16,6 +16,7 @@ import { FOLLOW_EVENT_NAME } from '../../../utils/followSyncService';
 import CashDrawerView from '../Band/CashDrawerView';
 import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { InboxTerminal } from '../../messaging/InboxTerminal';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 import {
   LabelBundleModal,
   LabelOnboardBandModal,
@@ -2327,12 +2328,14 @@ export default function LabelDashboardViewV2({
       return sum + list.reduce((aAcc, item: any) => aAcc + Math.max(0, Number(item?.warehouse_qty || 0)), 0);
     }, 0);
 
+  const labelTheme = resolveObsidianWorkspaceTheme('label');
+
   return (
-    <div className="min-h-screen bg-black font-sans text-zinc-100 flex flex-col items-center selection:bg-orange-500/30 selection:text-orange-400">
+    <div className="min-h-screen bg-[#070709] font-sans text-zinc-100 flex flex-col items-center selection:bg-orange-500/30 selection:text-orange-400">
       {/* STICKY TOP HEADER ROW */}
-      <div className="sticky top-0 z-20 bg-[#0c0e12]/95 backdrop-blur-md border-b border-zinc-900 w-full shadow-[0_10px_30px_rgba(0,0,0,0.9)] flex flex-col pt-[env(safe-area-inset-top)]">
+      <div className="sticky top-0 z-20 bg-[#0a0a0d]/95 backdrop-blur-md border-b border-white/[0.08] w-full shadow-2xl shadow-black/70 flex flex-col pt-[env(safe-area-inset-top)]">
         {/* Row 1: BRAND NAVIGATION HEADER */}
-        <div className="px-4 sm:px-5 py-2 flex items-center justify-between border-b border-[#1b1e25] bg-black">
+        <div className="px-4 sm:px-5 py-2 flex items-center justify-between border-b border-white/[0.06] bg-[#070709]">
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
@@ -2358,19 +2361,19 @@ export default function LabelDashboardViewV2({
                 setActiveTab('SETTINGS');
                 setSubTab('team_subscription');
               }}
-              className="rounded-full px-2.5 py-1 flex items-center gap-1.5 transition text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer shadow-sm active:scale-95 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/35 shadow-[0_0_8px_rgba(249,115,22,0.15)]"
+              className={`rounded-full px-2.5 py-1 flex items-center gap-1.5 transition-colors text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer active:scale-95 ${labelTheme.badge} hover:bg-orange-500/20`}
             >
-              <span className="w-1.5 h-1.5 rounded-full animate-pulse bg-orange-500 shadow-[0_0_5px_rgba(249,115,22,0.85)] shrink-0" />
+              <span className={`w-1.5 h-1.5 rounded-full ${labelTheme.dot} shrink-0`} />
               <span className="hidden sm:inline">{activeClearanceLevel === 5 ? 'Owner' : `Level ${activeClearanceLevel}`}</span>
               <span className="sm:hidden font-mono">{activeClearanceLevel === 5 ? 'OWNER' : `L${activeClearanceLevel}`}</span>
               <span className="text-orange-500/40">•</span>
-              <span className="text-orange-400">LVL {activeClearanceLevel}</span>
+              <span className="text-orange-400 tabular-nums">LVL {activeClearanceLevel}</span>
             </button>
           </div>
         </div>
 
         {/* Row 2: V2 Header Row */}
-        <div className="flex items-center justify-between px-4 py-1.5 border-b border-zinc-900/60">
+        <div className="flex items-center justify-between px-4 py-1.5 border-b border-white/[0.06]">
           {/* Active stats pill */}
           <button
             type="button"
@@ -2378,9 +2381,9 @@ export default function LabelDashboardViewV2({
               setActiveTab('ROSTER');
               setSubTab('roster');
             }}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-full border border-zinc-800 text-[9.5px] font-bold uppercase tracking-wider font-mono shrink-0 transition-all cursor-pointer bg-zinc-900 hover:bg-zinc-850 hover:border-orange-500/40 text-zinc-300 shadow-md"
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/[0.1] text-[9.5px] font-bold uppercase tracking-wider font-mono shrink-0 transition-colors cursor-pointer bg-[#111116] hover:bg-white/[0.06] hover:border-orange-500/40 text-zinc-300"
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse shadow-[0_0_8px_#f97316]" />
+            <span className={`w-1.5 h-1.5 rounded-full ${labelTheme.dot}`} />
             <span className="text-[9.5px] font-mono text-zinc-500 uppercase tracking-widest leading-none mr-0.5">HQ:</span>
             <span className="truncate max-w-[150px] text-orange-400 font-black uppercase tabular-nums">
               {labelRosterData.length} BANDS
@@ -2393,12 +2396,12 @@ export default function LabelDashboardViewV2({
               <button
                 type="button"
                 onClick={onOpenNotifications}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-all text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] rounded-lg text-zinc-400 hover:text-white transition-colors text-[9.5px] font-mono font-bold uppercase tracking-wider cursor-pointer"
               >
                 <div className="relative">
                   <Bell className="w-3.5 h-3.5" />
                   {notifications && (notifications || []).some(n => !n.is_read) && (
-                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-orange-500 rounded-full animate-pulse shadow-[0_0_8px_#f97316]" />
+                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-orange-500 rounded-full" />
                   )}
                 </div>
                 <span>NOTICES</span>
@@ -2410,7 +2413,7 @@ export default function LabelDashboardViewV2({
               <button 
                 type="button"
                 onClick={() => setV2RoleMenuOpen(!v2RoleMenuOpen)}
-                className="w-8 h-8 rounded-full bg-orange-950/40 border border-orange-500/50 flex items-center justify-center font-black text-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500 transition-all active:scale-95 overflow-hidden shadow-md cursor-pointer hover:border-orange-400"
+                className="w-8 h-8 rounded-full bg-orange-950/40 border border-orange-500/50 flex items-center justify-center font-black text-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500 transition-colors active:scale-95 overflow-hidden cursor-pointer hover:border-orange-400"
               >
                 {userProfile.label_avatar ? (
                   <img src={userProfile.label_avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
@@ -2422,13 +2425,13 @@ export default function LabelDashboardViewV2({
               <AnimatePresence>
                 {v2RoleMenuOpen && (
                   <>
-                    <div className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]" onClick={() => setV2RoleMenuOpen(false)} />
-                    <div className="fixed top-[calc(5.5rem+env(safe-area-inset-top))] right-4 sm:right-6 w-80 max-w-[calc(100vw-24px)] max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
-                      <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-zinc-300 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
+                    <div className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-sm" onClick={() => setV2RoleMenuOpen(false)} />
+                    <div className="fixed top-[calc(5.5rem+env(safe-area-inset-top))] right-4 sm:right-6 w-80 max-w-[calc(100vw-24px)] max-h-[82dvh] overflow-y-auto bg-[#0d0d11] border border-white/[0.1] rounded-2xl p-4 shadow-2xl shadow-black/90 z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
+                      <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-[#111116] hover:bg-white/[0.08] border border-white/[0.1] text-zinc-400 hover:text-white rounded-full transition-colors cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
                       
-                      <div className="flex items-center gap-3 pb-3 pr-8 border-b border-zinc-800/80">
+                      <div className="flex items-center gap-3 pb-3 pr-8 border-b border-white/[0.08]">
                         <label className="relative shrink-0 cursor-pointer group">
-                          <div className="w-10 h-10 rounded-full border border-zinc-800 bg-zinc-900/90 overflow-hidden flex items-center justify-center font-bold text-orange-500 text-sm font-mono uppercase relative">
+                          <div className="w-10 h-10 rounded-full border border-white/[0.1] bg-[#111116] overflow-hidden flex items-center justify-center font-bold text-orange-500 text-sm font-mono uppercase relative">
                             {userProfile.label_avatar ? (
                               <img src={userProfile.label_avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                             ) : (
@@ -2448,12 +2451,12 @@ export default function LabelDashboardViewV2({
                             slug: {userProfile.label_url_slug || 'label'}
                           </p>
                         </div>
-                        <span className="bg-orange-500/10 border border-orange-500/20 text-orange-400 text-[8px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider shrink-0">
-                          SECURE NODE
+                        <span className="bg-orange-500/10 border border-orange-500/25 text-orange-400 text-[8px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider shrink-0">
+                          LABEL HQ
                         </span>
                       </div>
 
-                      <div className="pt-3 pb-3 border-b border-zinc-800/80">
+                      <div className="pt-3 pb-3 border-b border-white/[0.08]">
                         <UnifiedPortalSwitcher
                           userProfile={userProfile}
                           setUserProfile={setUserProfile}
@@ -2467,7 +2470,7 @@ export default function LabelDashboardViewV2({
                       <div className="pt-3">
                         <button
                           onClick={onLogout}
-                          className="w-full py-2.5 rounded-xl border border-rose-500/20 bg-rose-950/10 hover:bg-rose-950/20 text-rose-400 font-bold hover:text-white text-center transition-all cursor-pointer active:scale-98"
+                          className="w-full py-2.5 rounded-xl border border-rose-500/25 bg-rose-950/15 hover:bg-rose-950/30 text-rose-400 font-bold hover:text-white text-center transition-colors cursor-pointer active:scale-98"
                         >
                           LOGOUT CORE SESSION
                         </button>
@@ -2480,8 +2483,8 @@ export default function LabelDashboardViewV2({
           </div>
         </div>
 
-        {/* Glowing Icon Navigation Bar (5 core tabs; Settings via Hero Gear & Clearance Pill) */}
-        <div className="flex items-center justify-around px-2 py-1 relative w-full bg-[#0c0e12]">
+        {/* Icon Navigation Bar (5 core tabs; Settings via Hero Gear & Clearance Pill) */}
+        <div role="tablist" aria-label="Label dashboard sections" className="flex items-center justify-around px-2 py-1 relative w-full bg-[#0a0a0d]">
           {[
             { id: 'ROSTER', label: 'Roster', icon: Users },
             { id: 'CATALOG', label: 'Catalog', icon: Database },
@@ -2495,6 +2498,8 @@ export default function LabelDashboardViewV2({
               <button
                 key={`${item.id}-${idx}`}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => {
                   if (item.id === 'SOCIAL') {
                     if (setPortalActiveTab) {
@@ -2507,21 +2512,18 @@ export default function LabelDashboardViewV2({
                 }}
                 className="flex flex-col items-center justify-center w-full py-2 group relative transition-colors cursor-pointer"
               >
-                {isActive && (
-                  <div className="absolute inset-0 bg-orange-500/10 blur-xl rounded-full w-10 h-10 mx-auto -z-10 animate-pulse" />
-                )}
-                <IconComponent className={`w-5 h-5 mb-1 transition-all ${
+                <IconComponent className={`w-5 h-5 mb-1 transition-colors ${
                   isActive
-                    ? 'text-orange-500 drop-shadow-[0_0_8px_rgba(249,115,22,0.8)] scale-110'
+                    ? 'text-orange-400 scale-105'
                     : 'text-zinc-500 group-hover:text-zinc-300'
                 }`} />
                 <span className={`text-[8.5px] font-bold tracking-wider uppercase transition-colors ${
-                  isActive ? 'text-orange-500 font-black' : 'text-zinc-500 group-hover:text-zinc-300'
+                  isActive ? 'text-orange-400 font-black' : 'text-zinc-500 group-hover:text-zinc-300'
                 }`}>
                   {item.label}
                 </span>
                 {isActive && (
-                  <div className="w-8 h-[3px] bg-orange-500 shadow-[0_0_12px_rgba(249,115,22,0.8)] rounded-t-full absolute bottom-0" />
+                  <div className="w-8 h-[2.5px] bg-orange-500 rounded-t-full absolute bottom-0" />
                 )}
               </button>
             );
@@ -2533,11 +2535,11 @@ export default function LabelDashboardViewV2({
       <div 
         className="w-full max-w-[1480px] mx-auto px-4 sm:px-6 py-2"
       >
-        <div className="flex items-center justify-between gap-2.5 w-full min-w-0 border-b border-zinc-900/60 pb-2">
+        <div className="flex items-center justify-between gap-2.5 w-full min-w-0 border-b border-white/[0.06] pb-2">
           <div className="min-w-0 flex-1 overflow-hidden">
             <MarqueeText 
               text={labelDisplayName}
-              className="font-display font-black tracking-wider text-orange-500 drop-shadow-[0_0_10px_rgba(249,115,22,0.65)] uppercase font-sans text-[18px]"
+              className="font-display font-black tracking-wider text-orange-400 uppercase font-sans text-[18px]"
             />
           </div>
           
@@ -2546,14 +2548,14 @@ export default function LabelDashboardViewV2({
             <div
               role="group"
               aria-label="Label View Mode"
-              className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-[8.5px] font-black uppercase tracking-wider"
+              className="inline-flex items-center p-0.5 rounded-lg bg-[#0d0d11] border border-white/[0.08] font-mono text-[8.5px] font-black uppercase tracking-wider"
             >
               <button
                 type="button"
                 onClick={() => handleToggleViewMode('simple')}
-                className={`px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   viewMode === 'simple'
-                    ? 'bg-orange-500 text-black shadow-[0_0_10px_rgba(249,115,22,0.35)]'
+                    ? 'bg-orange-500 text-black'
                     : 'text-zinc-500 hover:text-zinc-200'
                 }`}
               >
@@ -2562,9 +2564,9 @@ export default function LabelDashboardViewV2({
               <button
                 type="button"
                 onClick={() => handleToggleViewMode('full')}
-                className={`px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   viewMode === 'full'
-                    ? 'bg-orange-500 text-black shadow-[0_0_10px_rgba(249,115,22,0.35)]'
+                    ? 'bg-orange-500 text-black'
                     : 'text-zinc-500 hover:text-zinc-200'
                 }`}
               >
@@ -2652,19 +2654,16 @@ export default function LabelDashboardViewV2({
                       <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#090b0e]/50 to-[#090b0e]" />
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-[radial-gradient(#f9731607_1.5px,transparent_1.5px)] [background-size:12px_12px] opacity-75 pointer-events-none" id="label-tonal-mobile" />
-                  <div className="absolute top-0 right-1/4 w-[200px] h-[200px] rounded-full bg-[#f97316]/5 blur-[70px] pointer-events-none" />
-
                   {/* Upper Action Buttons - Administration Tools */}
                   <div className="absolute top-4 right-4 flex items-center gap-1.5 z-20">
-                    <label className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#f97316] text-[#f97316]/90 hover:text-white p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black">
+                    <label className="bg-[#0d0d11]/85 hover:bg-[#111116] border border-white/[0.1] hover:border-[#f97316] text-[#f97316]/90 hover:text-white p-2 rounded-xl transition-colors cursor-pointer flex items-center justify-center">
                       <Upload className="w-4 h-4" />
                       <input type="file" accept="image/*" className="sr-only" onChange={handleCoverImageUpload} />
                     </label>
                     <button
                       type="button"
                       onClick={openSpecsDrawer}
-                      className="bg-zinc-950/60 hover:bg-zinc-850 border border-zinc-800 hover:border-[#f97316] text-zinc-450 hover:text-white p-2 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-md shadow-black group"
+                      className="bg-[#0d0d11]/85 hover:bg-[#111116] border border-white/[0.1] hover:border-[#f97316] text-zinc-400 hover:text-white p-2 rounded-xl transition-colors cursor-pointer flex items-center justify-center group"
                       title="REDEFINE LABEL SPECS"
                     >
                       <Settings className="w-4 h-4 text-zinc-400 group-hover:rotate-90 transition-transform duration-300" />
@@ -2837,9 +2836,6 @@ export default function LabelDashboardViewV2({
                       <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#090b0e]/50 to-[#090b0e]" />
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-[radial-gradient(#f9731607_1.5px,transparent_1.5px)] [background-size:12px_12px] opacity-75 pointer-events-none" id="label-tonal-desktop" />
-                  <div className="absolute top-0 right-1/4 w-[300px] h-[300px] rounded-full bg-[#f97316]/5 blur-[90px] pointer-events-none" />
-
                   {/* Action buttons - Administration Tools */}
                   <div className="absolute top-4 right-4 flex items-center gap-2.5 z-20">
                     <label className="bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-[#f97316] text-[#f97316]/90 hover:text-white p-2.5 rounded-xl transition-all cursor-pointer shadow-md shadow-black flex items-center gap-1.5 text-[10px] font-mono font-bold tracking-wider uppercase">
@@ -3220,7 +3216,7 @@ export default function LabelDashboardViewV2({
                     onClick={() => setImprintFilter('ALL')}
                     className={`px-3 py-1.5 rounded-lg border text-[9.5px] font-mono font-black uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-all ${
                       activeImprintSelection === 'ALL'
-                        ? 'bg-[#FF9900] text-black border-[#FF9900] shadow-[0_0_12px_rgba(255,153,0,0.25)]'
+                        ? 'bg-[#FF9900] text-black border-[#FF9900]'
                         : 'bg-[#090b0e] text-zinc-400 border-zinc-800 hover:border-[#FF9900]/40 hover:text-zinc-200'
                     }`}
                   >
@@ -3334,7 +3330,7 @@ export default function LabelDashboardViewV2({
                       : 0;
 
                     return (
-                      <div key={`${band.id}-${index}`} className="relative bg-[#000000] border border-[#FF9900]/40 hover:border-[#FF9900] shadow-[0_0_14px_rgba(255,153,0,0.06)] transition-all rounded-xl flex flex-col overflow-hidden">
+                      <div key={`${band.id}-${index}`} className="relative bg-[#0d0d11] border border-orange-500/35 hover:border-orange-500/70 transition-colors rounded-xl flex flex-col overflow-hidden">
                         {/* Subtle atmospheric artwork tint backdrop */}
                         {band.avatar_url && (
                           <div className="absolute top-0 inset-x-0 h-24 overflow-hidden pointer-events-none z-0">
@@ -3502,7 +3498,7 @@ export default function LabelDashboardViewV2({
                                       <div
                                         className={`h-2 w-full rounded-sm transition-all border ${
                                           isCurrent
-                                            ? 'bg-[#FF9900] border-[#FF9900] shadow-[0_0_8px_rgba(255,153,0,0.45)]'
+                                            ? 'bg-[#FF9900] border-[#FF9900]'
                                             : isReached
                                             ? 'bg-amber-500/60 border-amber-500/40'
                                             : 'bg-zinc-900 border-zinc-800 group-hover/stage:border-zinc-600'
@@ -3709,7 +3705,7 @@ export default function LabelDashboardViewV2({
                                   setShipRoadStockQty(50);
                                   setShipRoadStockType('vinyl');
                                 }}
-                                className="px-3 py-3 text-[10px] font-mono font-black tracking-wider text-[#00ffcc] hover:text-white hover:bg-zinc-900 transition-colors uppercase border-b sm:border-b-0 sm:border-r border-[#1A1A1A] cursor-pointer whitespace-nowrap"
+                                className="px-3 py-3 text-[10px] font-mono font-black tracking-wider text-orange-400 hover:text-white hover:bg-[#111116] transition-colors uppercase border-b sm:border-b-0 sm:border-r border-white/[0.08] cursor-pointer whitespace-nowrap"
                               >
                                 SHIP STOCK
                               </button>
@@ -4044,7 +4040,7 @@ export default function LabelDashboardViewV2({
                                   setPendingSyncEvents(prev => prev.filter(p => p.id !== event.id));
                                   showLocalToast(`SYNCHRONIZED "${event.title}"`);
                                 }}
-                                className="px-3 py-1.5 bg-[#000000] text-[#00ffcc] hover:bg-[#00ffcc]/10 border border-[#1A1A1A] hover:border-[#00ffcc]/50 rounded-lg text-[9px] font-mono font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95"
+                                className="px-3 py-1.5 bg-[#0d0d11] text-orange-400 hover:bg-orange-500/10 border border-white/[0.08] hover:border-orange-500/50 rounded-lg text-[9px] font-mono font-black uppercase tracking-wider transition-colors cursor-pointer active:scale-95"
                               >
                                 SYNC EVENT
                               </button>
@@ -4126,17 +4122,17 @@ export default function LabelDashboardViewV2({
                   
                   {/* Visual Legend */}
                   <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6 text-[10px] font-mono tracking-wider font-bold text-zinc-400">
-                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-[#FF9900] rounded-sm shadow-[0_0_8px_rgba(255,153,0,0.5)]" /><span>STREET DATES</span></div>
-                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-emerald-500 rounded-sm shadow-[0_0_8px_rgba(16,185,129,0.5)]" /><span>LIVE/TOURING</span></div>
-                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-purple-500 rounded-sm shadow-[0_0_8px_rgba(168,85,247,0.5)]" /><span>STUDIO BLOCK</span></div>
-                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-blue-500 rounded-sm shadow-[0_0_8px_rgba(59,130,246,0.5)]" /><span>PRODUCTION</span></div>
-                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-sky-500 rounded-sm shadow-[0_0_8px_rgba(14,165,233,0.5)]" /><span>GENERAL LABEL</span></div>
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-[#FF9900] rounded-sm" /><span>STREET DATES</span></div>
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-emerald-500 rounded-sm" /><span>LIVE/TOURING</span></div>
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-purple-500 rounded-sm" /><span>STUDIO BLOCK</span></div>
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-blue-500 rounded-sm" /><span>PRODUCTION</span></div>
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 bg-sky-500 rounded-sm" /><span>GENERAL LABEL</span></div>
                   </div>
                 </div>
               </div>
 
-              {/* Dynamic Grid Layout - Full Width Responsive Style with 2px Orange Border and Outer Ambient Glow */}
-              <div className="bg-[#000000] border-2 border-[#FF9900] rounded-xl overflow-hidden flex flex-col w-full shadow-[0_0_25px_rgba(255,153,0,0.18)]">
+              {/* Dynamic Grid Layout */}
+              <div className="bg-[#0a0a0d] border border-orange-500/50 rounded-xl overflow-hidden flex flex-col w-full">
                 {/* Calendar Header */}
                 <div className="grid grid-cols-7 border-b border-[#1A1A1A] bg-zinc-950">
                   {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((day, idx) => (
@@ -4203,7 +4199,7 @@ export default function LabelDashboardViewV2({
                               <div key={`${event.id}-${idx}`} className="w-full">
                                 {/* Desktop indicator: Text labels */}
                                 <div 
-                                  className={`hidden sm:block text-[7.5px] md:text-[8px] font-extrabold font-mono tracking-wider px-1.5 py-0.5 rounded truncate border leading-tight ${event.immediateAction ? 'animate-pulse border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]' : ''}`}
+                                  className={`hidden sm:block text-[7.5px] md:text-[8px] font-extrabold font-mono tracking-wider px-1.5 py-0.5 rounded truncate border leading-tight ${event.immediateAction ? 'border-red-500' : ''}`}
                                   style={{ 
                                     backgroundColor: event.bgColor, 
                                     color: event.immediateAction ? '#ef4444' : event.textColor, 
@@ -4231,13 +4227,13 @@ export default function LabelDashboardViewV2({
                 </div>
               </div>
 
-              {/* FULL WIDTH GLOWING BUTTON: ADD NEW EVENT */}
+              {/* FULL WIDTH ACTION BUTTON: ADD NEW EVENT */}
               <button
                 onClick={handleOpenAddEventModal}
-                className="group relative w-full py-3.5 bg-gradient-to-r from-[#FF9900] via-amber-400 to-[#FF9900] hover:brightness-110 active:scale-[0.99] text-black font-mono font-black text-xs sm:text-sm tracking-widest rounded-xl transition-all duration-300 uppercase shadow-[0_4px_25px_rgba(255,153,0,0.35)] cursor-pointer flex items-center justify-center gap-2 select-none border border-amber-300/30 overflow-hidden"
+                className="w-full py-3.5 bg-orange-500 hover:bg-orange-400 active:scale-[0.99] text-black font-mono font-black text-xs sm:text-sm tracking-widest rounded-xl transition-colors uppercase cursor-pointer flex items-center justify-center gap-2 select-none"
               >
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent -translate-x-full group-hover:translate-x-[200%] transition-transform duration-1000 ease-in-out" />
-                <span className="relative z-10">⚡ ADD NEW EVENT TO CALENDAR</span>
+                <Plus className="w-4 h-4" />
+                <span>ADD NEW EVENT TO CALENDAR</span>
               </button>
 
               {/* SECONDARY VIEW: ACCORDION CARD STYLE SYSTEM FOR COMPILING MASTER EVENTS DETAILS */}
@@ -4263,7 +4259,7 @@ export default function LabelDashboardViewV2({
                   if (filteredList.length === 0) {
                     return (
                       <div className="border border-zinc-900 border-dashed rounded-xl p-6 text-center bg-[#000000]/30">
-                        <p className="text-[10px] font-mono text-zinc-650 tracking-wider uppercase">NO MILESTONES REGISTERED FOR THIS TIMATIONAL FRAME</p>
+                        <p className="text-[10px] font-mono text-zinc-500 tracking-wider uppercase">NO MILESTONES REGISTERED FOR THIS TIMATIONAL FRAME</p>
                         <p className="text-[8px] font-mono text-zinc-700 mt-1 uppercase">Switch months using the navigation controls above to review schedule parameters.</p>
                       </div>
                     );
@@ -4288,13 +4284,13 @@ export default function LabelDashboardViewV2({
                               setOpenEventId(event.id);
                             }}
                             className={`bg-[#000000]/90 border transition-all duration-300 rounded-xl p-4 flex gap-4 relative overflow-hidden group select-none cursor-pointer ${
-                              isExpanded 
-                                ? event.immediateAction 
-                                  ? 'border-red-500 bg-red-950/20 shadow-[0_2px_15px_rgba(239,68,68,0.2)] scale-[1.005] animate-pulse'
-                                  : 'border-[#FF9900]/80 bg-zinc-950/20 shadow-[0_2px_15px_rgba(255,153,0,0.06)] scale-[1.005]' 
-                                : event.immediateAction
-                                  ? 'border-red-600/60 hover:border-red-500 hover:bg-red-950/20 shadow-[0_0_10px_rgba(239,68,68,0.1)]'
-                                  : 'border-zinc-900 hover:border-zinc-800 hover:bg-zinc-950/40'
+                                isExpanded 
+                                  ? event.immediateAction 
+                                    ? 'border-red-500 bg-red-950/20'
+                                    : 'border-orange-500/70 bg-[#111116]' 
+                                  : event.immediateAction
+                                    ? 'border-red-500/60 hover:border-red-500 hover:bg-red-950/20'
+                                    : 'border-white/[0.08] hover:border-white/[0.16] hover:bg-[#111116]'
                             }`}
                           >
                             {/* Colorful Left Accent Side strip */}
@@ -4340,7 +4336,7 @@ export default function LabelDashboardViewV2({
                                     e.stopPropagation();
                                     handleStartEditEvent(event);
                                   }}
-                                  className="p-1 px-2.5 rounded bg-zinc-900 hover:bg-[#FF9900] hover:text-black text-zinc-400 text-[8px] font-mono font-black tracking-widest uppercase transition-all flex items-center gap-1 active:scale-95 cursor-pointer border border-zinc-850 hover:border-amber-400"
+                                  className="p-1 px-2.5 rounded bg-[#111116] hover:bg-orange-500 hover:text-black text-zinc-400 text-[8px] font-mono font-black tracking-widest uppercase transition-colors flex items-center gap-1 active:scale-95 cursor-pointer border border-white/[0.08] hover:border-orange-400"
                                   title="Edit Event Parameters"
                                 >
                                   <Edit className="w-2.5 h-2.5" />
@@ -4376,7 +4372,7 @@ export default function LabelDashboardViewV2({
                                             setHighlightItemId(highlightId);
                                           }
                                         }}
-                                        className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white font-mono font-black text-[9px] uppercase tracking-widest rounded transition-colors w-auto inline-flex items-center gap-2 shadow-[0_0_10px_rgba(239,68,68,0.4)]"
+                                        className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-mono font-black text-[9px] uppercase tracking-widest rounded transition-colors w-auto inline-flex items-center gap-2"
                                       >
                                         <Truck className="w-3 h-3" />
                                         RESOLVE DISPATCH ACTION
@@ -4386,7 +4382,7 @@ export default function LabelDashboardViewV2({
 
                                   <div className="flex flex-wrap items-center gap-4 text-[8px] font-mono tracking-widest text-zinc-600 font-bold uppercase">
                                     <div className="flex items-center gap-1">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                                       <span>REALTIME INDEXEDDB LIVE SYNC APPROVED</span>
                                     </div>
                                     <span>REF_ID: {event.id}</span>
@@ -4417,15 +4413,15 @@ export default function LabelDashboardViewV2({
                   }}
                 >
                   <div 
-                    className="w-full max-w-lg bg-[#000000] border-2 border-[#FF9900] rounded-xl overflow-hidden shadow-[0_0_30px_rgba(255,153,0,0.3)] animate-in fade-in zoom-in-95 duration-200 relative"
+                    className="w-full max-w-lg bg-[#0d0d11] border border-orange-500/60 rounded-xl overflow-hidden shadow-2xl shadow-black/90 animate-in fade-in zoom-in-95 duration-200 relative"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="absolute inset-x-0 top-0 h-1 bg-[#FF9900]" />
+                    <div className="absolute inset-x-0 top-0 h-1 bg-orange-500" />
                     
                     {/* Modal Header */}
-                    <div className="flex items-center justify-between px-4 py-3.5 border-b border-zinc-900 bg-zinc-950/80">
+                    <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.08] bg-[#0a0a0d]">
                       <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#FF9900] animate-pulse" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-orange-500" />
                         <h3 className="font-mono font-black text-xs tracking-widest uppercase text-white">
                           {editingEvent ? 'EDIT CALENDAR EVENT' : 'ADD NEW CALENDAR EVENT'}
                         </h3>
@@ -4436,7 +4432,7 @@ export default function LabelDashboardViewV2({
                           setIsAddEventModalOpen(false);
                           setEditingEvent(null);
                         }}
-                        className="p-1 text-zinc-400 hover:text-[#FF9900] rounded hover:bg-zinc-900 transition-all cursor-pointer"
+                        className="p-1 text-zinc-400 hover:text-orange-400 rounded hover:bg-[#111116] transition-colors cursor-pointer"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -4450,7 +4446,7 @@ export default function LabelDashboardViewV2({
                         <label className="text-[10px] uppercase font-mono tracking-widest text-zinc-400 block font-bold">Event Title / Milestone Description</label>
                         <input
                           type="text"
-                          className="w-full bg-[#0c0e12] border border-zinc-850 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-[#FF9900] font-mono text-xs uppercase"
+                          className="w-full bg-[#111116] border border-white/[0.08] text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-orange-500 font-mono text-xs uppercase"
                           value={formTitle}
                           onChange={(e) => setFormTitle(e.target.value)}
                           placeholder="e.g. EU TOUR - HEAVYWEIGHT SHOWCASE"
@@ -4464,7 +4460,7 @@ export default function LabelDashboardViewV2({
                           <label className="text-[10px] uppercase font-mono tracking-widest text-zinc-400 block font-bold">Execution Date</label>
                           <input
                             type="date"
-                            className="w-full bg-[#0c0e12] border border-zinc-850 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-[#FF9900] font-mono text-xs text-white"
+                            className="w-full bg-[#111116] border border-white/[0.08] text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-orange-500 font-mono text-xs text-white"
                             value={formDate}
                             onChange={(e) => setFormDate(e.target.value)}
                             required
@@ -4475,7 +4471,7 @@ export default function LabelDashboardViewV2({
                         <div className="space-y-1.5">
                           <label className="text-[10px] uppercase font-mono tracking-widest text-zinc-400 block font-bold">Band Scope Allocation</label>
                           <select
-                            className="w-full bg-[#0c0e12] border border-zinc-850 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-[#FF9900] font-mono text-xs uppercase"
+                            className="w-full bg-[#111116] border border-white/[0.08] text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-orange-500 font-mono text-xs uppercase"
                             value={formBandId}
                             onChange={(e) => setFormBandId(e.target.value)}
                           >
@@ -4489,11 +4485,11 @@ export default function LabelDashboardViewV2({
 
                       {/* Category select with visual representation / descriptions */}
                       <div className="space-y-2">
-                        <label className="text-[10px] uppercase font-mono tracking-widest text-[#FF9900] block font-black">Entry Category Tagging</label>
+                        <label className="text-[10px] uppercase font-mono tracking-widest text-orange-400 block font-black">Entry Category Tagging</label>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                           {[
                             { type: 'LIVE', label: 'LIVE SHOW', border: 'border-emerald-500/25 text-emerald-400 bg-emerald-500/5', activeBorder: 'border-emerald-500 text-emerald-400 bg-emerald-500/10' },
-                            { type: 'STREET_DATE', label: 'STREET DATE', border: 'border-amber-500/25 text-amber-400 bg-[#FF9900]/5', activeBorder: 'border-[#FF9900] text-[#FF9900] bg-[#FF9900]/10' },
+                            { type: 'STREET_DATE', label: 'STREET DATE', border: 'border-amber-500/25 text-amber-400 bg-orange-500/5', activeBorder: 'border-orange-500 text-orange-400 bg-orange-500/10' },
                             { type: 'STUDIO', label: 'STUDIO BLOCK', border: 'border-purple-500/25 text-purple-400 bg-purple-500/5', activeBorder: 'border-purple-500 text-purple-400 bg-purple-500/10' },
                             { type: 'PRODUCTION', label: 'PRODUCTION', border: 'border-blue-500/25 text-blue-400 bg-blue-500/5', activeBorder: 'border-blue-500 text-blue-400 bg-blue-500/10' },
                             { type: 'GENERAL', label: 'GENERAL LP', border: 'border-sky-500/25 text-sky-400 bg-sky-500/5', activeBorder: 'border-sky-500 text-sky-400 bg-sky-500/10' }
@@ -4502,7 +4498,7 @@ export default function LabelDashboardViewV2({
                               key={`${cat.type}-${idx}`}
                               type="button"
                               onClick={() => setFormType(cat.type)}
-                              className={`p-2 rounded-lg border text-center font-mono text-[9px] font-black uppercase transition-all flex items-center justify-center cursor-pointer select-none ${
+                              className={`p-2 rounded-lg border text-center font-mono text-[9px] font-black uppercase transition-colors flex items-center justify-center cursor-pointer select-none ${
                                 formType === cat.type ? cat.activeBorder : cat.border
                               }`}
                             >
@@ -4519,10 +4515,10 @@ export default function LabelDashboardViewV2({
                           id="immediateActionFlag"
                           checked={formImmediateAction}
                           onChange={(e) => setFormImmediateAction(e.target.checked)}
-                          className="w-4 h-4 bg-[#0c0e12] border-zinc-850 rounded text-[#FF9900] focus:ring-[#FF9900]"
+                          className="w-4 h-4 bg-[#111116] border-white/[0.15] rounded text-orange-500 focus:ring-orange-500"
                         />
-                        <label htmlFor="immediateActionFlag" className="text-[10px] uppercase font-mono tracking-widest text-red-500 block font-black">
-                          FLAG FOR IMMEDIATE LOGISTICS ACTION (RED FLASHING ALERT)
+                        <label htmlFor="immediateActionFlag" className="text-[10px] uppercase font-mono tracking-widest text-red-400 block font-black">
+                          FLAG FOR IMMEDIATE LOGISTICS ACTION
                         </label>
                       </div>
 
@@ -4531,7 +4527,7 @@ export default function LabelDashboardViewV2({
                         <label className="text-[10px] uppercase font-mono tracking-widest text-zinc-400 block font-bold">Operational Logistics / Details</label>
                         <textarea
                           rows={3}
-                          className="w-full bg-[#0c0e12] border border-zinc-850 text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-[#FF9900] font-mono text-xs uppercase"
+                          className="w-full bg-[#111116] border border-white/[0.08] text-zinc-200 px-3 py-2 rounded-lg focus:outline-none focus:border-orange-500 font-mono text-xs uppercase"
                           value={formDetails}
                           onChange={(e) => setFormDetails(e.target.value)}
                           placeholder="e.g. logistics details, flight schedules, security protocols"
@@ -4539,20 +4535,20 @@ export default function LabelDashboardViewV2({
                       </div>
 
                       {/* Action Buttons */}
-                      <div className="flex items-center justify-end gap-3 pt-2 border-t border-zinc-900">
+                      <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/[0.08]">
                         <button
                           type="button"
                           onClick={() => {
                             setIsAddEventModalOpen(false);
                             setEditingEvent(null);
                           }}
-                          className="px-4 py-2 bg-zinc-950 border border-zinc-850 text-zinc-400 hover:text-white rounded-lg transition-all text-xs font-mono font-bold uppercase select-none cursor-pointer"
+                          className="px-4 py-2 bg-[#111116] border border-white/[0.08] text-zinc-400 hover:text-white rounded-lg transition-colors text-xs font-mono font-bold uppercase select-none cursor-pointer"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
-                          className="px-5 py-2 bg-[#FF9900] text-black hover:bg-amber-400 hover:shadow-[0_0_12px_rgba(255,153,0,0.5)] rounded-lg transition-all text-xs font-mono font-black uppercase select-none cursor-pointer"
+                          className="px-5 py-2 bg-orange-500 text-black hover:bg-orange-400 rounded-lg transition-colors text-xs font-mono font-black uppercase select-none cursor-pointer"
                         >
                           {editingEvent ? 'SAVE CHANGES' : 'COMMIT EVENT'}
                         </button>
@@ -5287,23 +5283,23 @@ export default function LabelDashboardViewV2({
             <div className="space-y-6">
               {/* Toast banner inside viewport context */}
               {localToast && (
-                <div className="bg-[#FF9900]/10 border border-[#FF9900]/40 text-[#FF9900] font-mono p-3 rounded-lg text-[10px] tracking-wider uppercase flex items-center justify-between animate-pulse">
+                <div className="bg-orange-500/10 border border-orange-500/35 text-orange-400 font-mono p-3 rounded-lg text-[10px] tracking-wider uppercase flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Radio className="w-3.5 h-3.5 animate-spin" />
+                    <Radio className="w-3.5 h-3.5" />
                     <span>ANALYTICS NOTIFY: {localToast}</span>
                   </div>
-                  <button onClick={() => setLocalToast(null)} className="text-[#FF9900] hover:text-white text-xs font-bold font-mono">⨉</button>
+                  <button onClick={() => setLocalToast(null)} className="text-orange-400 hover:text-white text-xs font-bold font-mono">⨉</button>
                 </div>
               )}
 
               {/* MODULE 3: GLOBAL TELEMETRY & PREDICTIVE APPAREL RUNWAY */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-[#1A1A1A] pb-4 gap-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-white/[0.08] pb-4 gap-4">
                 <div>
-                  <h2 className="text-sm font-black tracking-widest text-[#FF9900] uppercase font-mono">Global Telemetry Dashboard</h2>
+                  <h2 className="text-sm font-black tracking-widest text-orange-400 uppercase font-mono">Global Telemetry Dashboard</h2>
                   <p className="text-[10px] font-mono text-zinc-500 tracking-wider uppercase mt-1">Real Sales Velocity • Roster Merch Runway Analysis</p>
                 </div>
-                <div className="px-3.5 py-1 rounded bg-[#000] border border-zinc-900 text-[10px] font-mono text-emerald-400 font-bold flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                <div className="px-3.5 py-1 rounded bg-[#0d0d11] border border-white/[0.08] text-[10px] font-mono text-emerald-400 font-bold flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   <span>LIVE TELEMETRY: CONNECTED</span>
                 </div>
               </div>
@@ -5315,7 +5311,7 @@ export default function LabelDashboardViewV2({
                     <AlertTriangle className="w-4 h-4 text-[#FF9900]" />
                     <h3 className="text-xs font-black tracking-widest text-[#FF9900] uppercase font-mono">Predictive Apparel Runway Warnings</h3>
                   </div>
-                  <span className="text-[8px] font-mono text-zinc-650 uppercase tracking-widest bg-zinc-900 px-2 py-0.5 rounded font-bold">
+                  <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-widest bg-zinc-900 px-2 py-0.5 rounded font-bold">
                     REAL-TIME TOUR STOCK MONITOR
                   </span>
                 </div>
@@ -5476,7 +5472,7 @@ export default function LabelDashboardViewV2({
                         <span className="text-xs font-mono font-black text-[#FF9900] tracking-widest uppercase">
                           REVENUE BREAKDOWN BY ROSTER ENTITY
                         </span>
-                        <span className="text-[8.5px] font-mono text-zinc-650 uppercase bg-zinc-900 px-2 py-0.5 rounded font-bold">
+                        <span className="text-[8.5px] font-mono text-zinc-500 uppercase bg-zinc-900 px-2 py-0.5 rounded font-bold">
                           {bandBreakdown.length} ACTIVE ENTITIES
                         </span>
                       </div>
@@ -5486,7 +5482,7 @@ export default function LabelDashboardViewV2({
                         </div>
                       ) : (
                         bandBreakdown.map((entry, idx) => (
-                          <div key={`rev-ent-${idx}`} className="bg-zinc-950/40 border border-zinc-850 rounded-2xl p-4 flex items-center justify-between gap-4">
+                          <div key={`rev-ent-${idx}`} className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 flex items-center justify-between gap-4">
                             <div>
                               <span className="text-zinc-200 font-bold block uppercase text-xs font-mono">{entry.label}</span>
                               <span className="text-[9px] text-zinc-500 font-mono uppercase">{entry.count} TRANSACTION(S)</span>
@@ -5967,7 +5963,7 @@ export default function LabelDashboardViewV2({
                   </div>
 
                   {/* BATCH FULFILLMENT UTILITY BAR */}
-                  <div className="bg-[#050505] border border-zinc-850 rounded-xl p-3 flex flex-col gap-3">
+                  <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 flex flex-col gap-3">
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
                       <button
                         type="button"
@@ -7197,14 +7193,14 @@ export default function LabelDashboardViewV2({
       </main>
 
       {isSpecsDrawerOpen && (
-        <div className="fixed inset-0 z-50 bg-[#000000] flex flex-col text-zinc-100 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-[#070709] flex flex-col text-zinc-100 animate-in fade-in duration-200">
           <div className="w-full h-full flex flex-col relative">
             <div className="absolute inset-x-0 top-0 h-1 bg-[#f97316]" />
             
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1A1A1A] bg-zinc-900/40">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-[#0a0a0d]">
               <div className="flex items-center gap-2">
-                <Settings className="w-4 h-4 text-[#f97316] animate-spin" style={{ animationDuration: '6s' }} />
+                <Settings className="w-4 h-4 text-[#f97316]" />
                 <h3 className="font-mono font-bold text-xs tracking-widest uppercase text-white">
                   RECORD LABEL CONSOLE: REGISTRATION & MERCHANT SETTINGS
                 </h3>
@@ -7224,17 +7220,17 @@ export default function LabelDashboardViewV2({
             {/* Custom Content */}
             <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-thin">
               {/* SECTION A: MEDIA ASSETS */}
-              <div className="space-y-4 bg-zinc-950/40 p-4 rounded-xl border border-[#1A1A1A]">
+              <div className="space-y-4 bg-[#0d0d11] p-4 rounded-xl border border-white/[0.08]">
                 <h4 className="text-[10px] uppercase font-mono tracking-widest text-[#f97316] font-bold flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 bg-[#f97316] rounded-full animate-ping" />
+                  <span className="w-1.5 h-1.5 bg-[#f97316] rounded-full shrink-0" />
                   [ Section A: Corporate Media Assets / Picture Uploaders ]
                 </h4>
                 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Avatar / Logo */}
-                  <div className="space-y-3 flex flex-col items-center justify-center p-4 bg-black border border-zinc-900 rounded-lg">
+                  <div className="space-y-3 flex flex-col items-center justify-center p-4 bg-[#070709] border border-white/[0.06] rounded-lg">
                     <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start">Corporate Emblem / Avatar Logo</span>
-                    <div className="relative group w-24 h-24 rounded-xl overflow-hidden border border-zinc-800 bg-zinc-900 flex items-center justify-center shadow-md">
+                    <div className="relative group w-24 h-24 rounded-xl overflow-hidden border border-white/[0.08] bg-[#111116] flex items-center justify-center shadow-md">
                       {specsDraft.label_avatar ? (
                         <>
                           <img 
@@ -7257,7 +7253,7 @@ export default function LabelDashboardViewV2({
                           </button>
                         </>
                       ) : (
-                        <Globe className="w-10 h-10 text-zinc-650" />
+                        <Globe className="w-10 h-10 text-zinc-600" />
                       )}
                     </div>
                     <button
@@ -7266,7 +7262,7 @@ export default function LabelDashboardViewV2({
                         const input = document.getElementById('label-avatar-uploader') as HTMLInputElement;
                         input?.click();
                       }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-zinc-900 hover:bg-zinc-850 border border-zinc-805 rounded text-[10px] font-mono text-[#f97316] uppercase hover:brightness-110 transition-all cursor-pointer"
+                      className="w-full flex items-center justify-center gap-2 py-2 bg-[#111116] hover:bg-zinc-800 border border-white/[0.08] hover:border-orange-500/40 rounded text-[10px] font-mono text-[#f97316] uppercase transition-colors cursor-pointer"
                     >
                       <Upload className="w-3 h-3" />
                       Upload Logo (PNG/JPG)
@@ -7281,9 +7277,9 @@ export default function LabelDashboardViewV2({
                   </div>
 
                   {/* Cover Picture / Banner */}
-                  <div className="space-y-3 flex flex-col items-center justify-center p-4 bg-black border border-zinc-900 rounded-lg">
+                  <div className="space-y-3 flex flex-col items-center justify-center p-4 bg-[#070709] border border-white/[0.06] rounded-lg">
                     <span className="text-[9px] font-mono text-zinc-400 uppercase tracking-wider block self-start">Cover Banner / Billboard Artwork</span>
-                    <div className="relative group w-full h-24 rounded-xl overflow-hidden border border-zinc-800 bg-zinc-900 flex items-center justify-center shadow-md">
+                    <div className="relative group w-full h-24 rounded-xl overflow-hidden border border-white/[0.08] bg-[#111116] flex items-center justify-center shadow-md">
                       {specsDraft.label_banner ? (
                         <>
                           <img 
@@ -7307,7 +7303,7 @@ export default function LabelDashboardViewV2({
                         </>
                       ) : (
                         <div className="flex flex-col items-center text-zinc-600 gap-1">
-                          <Disc className="w-8 h-8 opacity-40 animate-spin" style={{ animationDuration: '10s' }} />
+                          <Disc className="w-8 h-8 opacity-40" />
                           <span className="text-[8px] font-mono">[ NO BANNER LOADED ]</span>
                         </div>
                       )}
@@ -7318,7 +7314,7 @@ export default function LabelDashboardViewV2({
                         const input = document.getElementById('label-cover-uploader') as HTMLInputElement;
                         input?.click();
                       }}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-zinc-900 hover:bg-zinc-850 border border-zinc-805 rounded text-[10px] font-mono text-[#f97316] uppercase hover:brightness-110 transition-all cursor-pointer"
+                      className="w-full flex items-center justify-center gap-2 py-2 bg-[#111116] hover:bg-zinc-800 border border-white/[0.08] hover:border-orange-500/40 rounded text-[10px] font-mono text-[#f97316] uppercase transition-colors cursor-pointer"
                     >
                       <Upload className="w-3 h-3" />
                       Upload Banner (Aspect 16:9)
@@ -7540,7 +7536,7 @@ export default function LabelDashboardViewV2({
                   <div className="flex justify-between items-center bg-[#07090d] p-3 border border-zinc-900 rounded-lg">
                     <label className="text-[9.5px] uppercase font-mono tracking-widest text-[#f97316] font-bold">Default Contract Split Percentage</label>
                     <div className="text-xs font-mono font-black text-zinc-200 bg-zinc-900 px-2.5 py-1 rounded border border-zinc-800">
-                      LABEL: <span className="text-[#f97316]">{specsDraft.label_default_contract_split ?? 50}%</span> / ARTIST: <span className="text-[#00ffcc]">{100 - (specsDraft.label_default_contract_split ?? 50)}%</span>
+                      LABEL: <span className="text-[#f97316] tabular-nums">{specsDraft.label_default_contract_split ?? 50}%</span> / ARTIST: <span className="text-emerald-400 tabular-nums">{100 - (specsDraft.label_default_contract_split ?? 50)}%</span>
                     </div>
                   </div>
                   
@@ -7681,24 +7677,24 @@ export default function LabelDashboardViewV2({
                   <div className="p-4 bg-black border border-zinc-900 rounded-xl space-y-3">
                     <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
                       <div className="flex items-center gap-1.5">
-                        <CreditCard className="w-4 h-4 text-[#00ffcc]" />
+                        <CreditCard className="w-4 h-4 text-orange-400" />
                         <span className="text-[10px] font-mono text-white font-bold uppercase">Stripe Connect Payout Node</span>
                       </div>
                       <span className={`px-2 py-0.5 rounded font-mono text-[8.5px] font-bold ${
                         specsDraft.stripe_account_id
                           ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30' 
-                          : 'bg-zinc-900 text-zinc-500 border border-zinc-800'
+                          : 'bg-[#111116] text-zinc-500 border border-white/[0.08]'
                       }`}>
-                        {specsDraft.stripe_account_id ? '● LIVE SYNCED' : '○ DISCONNECTED'}
+                        {specsDraft.stripe_account_id ? 'LIVE SYNCED' : 'DISCONNECTED'}
                       </span>
                     </div>
 
                     {specsDraft.stripe_account_id ? (
                       <div className="space-y-2.5 pt-1">
-                        <div className="flex items-center justify-between bg-[#0c0e12] border border-zinc-900 p-3 rounded-lg text-left">
+                        <div className="flex items-center justify-between bg-[#111116] border border-white/[0.08] p-3 rounded-lg text-left">
                           <div className="min-w-0">
                             <span className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-wider block">Connected Stripe Connect Account</span>
-                            <span className="text-xs font-mono text-[#00ffcc] font-bold truncate block">{specsDraft.stripe_account_id}</span>
+                            <span className="text-xs font-mono text-emerald-400 font-bold truncate block">{specsDraft.stripe_account_id}</span>
                           </div>
                           <button
                             type="button"
@@ -7747,7 +7743,7 @@ export default function LabelDashboardViewV2({
                               showLocalToast(`⚠️ ${err.message}`);
                             }
                           }}
-                          className="w-full py-2.5 bg-[#00ffcc] hover:bg-[#0fd9ae] text-black font-mono font-bold uppercase text-[9.5px] tracking-widest rounded-lg flex items-center justify-center gap-1.5 transition duration-150 cursor-pointer disabled:bg-zinc-800 disabled:text-zinc-500 disabled:cursor-not-allowed"
+                          className="w-full py-2.5 bg-orange-500 hover:bg-orange-400 text-black font-mono font-bold uppercase text-[9.5px] tracking-widest rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:bg-zinc-800 disabled:text-zinc-500 disabled:cursor-not-allowed"
                         >
                           <CreditCard className="w-3.5 h-3.5" />
                           Onboard Stripe Express
@@ -7850,7 +7846,7 @@ export default function LabelDashboardViewV2({
                   setSpecsDraft(userProfile);
                   setIsSpecsDrawerOpen(false);
                 }}
-                className="px-5 py-2.5 bg-zinc-900 text-zinc-400 font-mono text-xs rounded border border-zinc-850 hover:bg-zinc-800 hover:text-white font-bold transition-all cursor-pointer"
+                className="px-5 py-2.5 bg-[#111116] text-zinc-400 font-mono text-xs rounded border border-white/[0.08] hover:bg-white/[0.06] hover:text-white font-bold transition-colors cursor-pointer"
               >
                 DISCARD EDITS
               </button>
@@ -8109,7 +8105,7 @@ export default function LabelDashboardViewV2({
           {isQuickOpsOpen && (
             <>
               <div
-                className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px]"
+                className="fixed inset-0 z-30 bg-black/50 backdrop-blur-xs"
                 onClick={() => setIsQuickOpsOpen(false)}
               />
               <motion.div
@@ -8117,9 +8113,9 @@ export default function LabelDashboardViewV2({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 10, scale: 0.95 }}
                 transition={{ duration: 0.16 }}
-                className="relative z-40 w-60 bg-[#090b0e]/95 border border-[#f97316]/60 rounded-2xl p-2 shadow-[0_0_32px_rgba(249,115,22,0.28)] space-y-1 font-mono"
+                className="relative z-40 w-60 bg-[#0d0d11]/95 border border-orange-500/50 rounded-2xl p-2 shadow-2xl shadow-black/90 space-y-1 font-mono"
               >
-                <div className="px-2.5 py-1.5 border-b border-zinc-900 flex items-center justify-between">
+                <div className="px-2.5 py-1.5 border-b border-white/[0.08] flex items-center justify-between">
                   <span className="text-[9.5px] font-black text-[#f97316] uppercase tracking-widest flex items-center gap-1.5">
                     <Zap className="w-3 h-3" /> Quick Command Ops
                   </span>
@@ -8183,7 +8179,7 @@ export default function LabelDashboardViewV2({
                         setIsQuickOpsOpen(false);
                         op.action();
                       }}
-                      className="w-full px-3 py-2 rounded-xl bg-black/70 hover:bg-[#f97316]/15 border border-zinc-900 hover:border-[#f97316]/50 text-zinc-200 hover:text-white text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-2.5 transition-all cursor-pointer text-left"
+                      className="w-full px-3 py-2 rounded-xl bg-[#0a0a0d] hover:bg-[#f97316]/15 border border-white/[0.08] hover:border-[#f97316]/50 text-zinc-200 hover:text-white text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-2.5 transition-colors cursor-pointer text-left"
                     >
                       <OpIcon className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
                       <span>{op.label}</span>
@@ -8199,10 +8195,10 @@ export default function LabelDashboardViewV2({
           type="button"
           onClick={() => setIsQuickOpsOpen((prev) => !prev)}
           aria-label="Toggle Quick Command Operations"
-          className={`relative z-40 h-12 px-4 rounded-full border font-mono text-[10.5px] font-black uppercase tracking-widest inline-flex items-center gap-2 transition-all cursor-pointer active:scale-95 ${
+          className={`relative z-40 h-12 px-4 rounded-full border font-mono text-[10.5px] font-black uppercase tracking-widest inline-flex items-center gap-2 transition-colors cursor-pointer active:scale-95 shadow-xl shadow-black/70 ${
             isQuickOpsOpen
-              ? 'bg-zinc-950 text-[#f97316] border-[#f97316] shadow-[0_0_24px_rgba(249,115,22,0.5)]'
-              : 'bg-[#f97316] hover:bg-orange-400 text-black border-amber-300/80 shadow-[0_0_24px_rgba(249,115,22,0.55)]'
+              ? 'bg-[#0d0d11] text-[#f97316] border-[#f97316]'
+              : 'bg-[#f97316] hover:bg-orange-400 text-black border-orange-400/80'
           }`}
         >
           <Plus className={`w-4 h-4 transition-transform duration-200 ${isQuickOpsOpen ? 'rotate-45' : ''}`} />

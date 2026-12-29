@@ -20,7 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CommunityBandRecord, LineupMember, communityBandManager } from '../../../lib/communityBands';
-import { resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
+import { resolveBandStatus, getBandStatusLabel } from '../../../utils/bandProfileUtils';
 import {
   generateBandClaimToken,
   isBandClaimPending,
@@ -28,6 +28,7 @@ import {
   isLineupMemberClaimed,
 } from '../../../utils/bandClaimUtils';
 import { authFetch } from '../../../utils/apiConfig';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
 interface BandClaimHandoverModalProps {
   isOpen: boolean;
@@ -43,6 +44,7 @@ interface BandClaimHandoverModalProps {
   isBandOwner?: boolean;
   pendingLineupClaims?: any[];
   onLineupClaimsUpdated?: () => void;
+  portalRole?: string;
 }
 
 interface RosterSlotOption {
@@ -77,7 +79,13 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
   isBandOwner = false,
   pendingLineupClaims = [],
   onLineupClaimsUpdated,
+  portalRole,
 }) => {
+  const workspaceTheme = resolveObsidianWorkspaceTheme(
+    portalRole || userProfile?.active_workspace || userProfile?.role || userProfile?.account_type,
+    userProfile?.active_workspace
+  );
+  const [logoFailed, setLogoFailed] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [selectionMode, setSelectionMode] = useState<'slot' | 'not_listed'>('not_listed');
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(null);
@@ -168,6 +176,7 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setLogoFailed(false);
     setStep(1);
     setErrorMsg(null);
     setSubmittedRecord(null);
@@ -535,28 +544,41 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
 
   const showPendingOwnershipLock = !alreadyVerified && alreadyPending && !submittedRecord;
   const showSubmittedConfirmation = Boolean(submittedRecord);
+  const bandLogoUrl = bandRecord.avatar_url || bandRecord.logo_url || '';
+  const bandInitials =
+    (bandRecord.name || bandRecord.band_name || 'BD')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0] || '')
+      .join('')
+      .toUpperCase() || 'BD';
+  const bandStatus = resolveBandStatus(bandRecord);
+  const bandStatusLabel = getBandStatusLabel(bandStatus);
 
   return (
-    <div className="fixed inset-0 z-[1000005] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="w-full max-w-2xl bg-[#090a0f] border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-zinc-800/80 bg-[#0d1017] flex items-center justify-between gap-3">
+    <div className="fixed inset-0 z-[1000005] bg-black/85 backdrop-blur-md flex items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">
+      <div className="w-full max-w-2xl bg-[#070709] border border-zinc-800/90 rounded-none sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[100dvh] sm:max-h-[92dvh]">
+        {/* Header — Obsidian 2.0 */}
+        <div className="px-4 sm:px-6 py-4 border-b border-zinc-800/80 bg-[#0a0a0d] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-              {alreadyVerified ? <UserCheck className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
+            <div
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`}
+            >
+              {alreadyVerified ? <UserCheck className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-sm sm:text-base font-black text-white uppercase tracking-wide truncate">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <h3 className="text-sm sm:text-base font-semibold text-zinc-100 tracking-tight truncate">
                   {alreadyVerified ? 'Claim Roster Slot' : 'Claim Band Page'}
                 </h3>
                 {!showPendingOwnershipLock && !showSubmittedConfirmation && resolvedUserId && (
-                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  <span className="text-xs font-mono tabular-nums text-zinc-500">
                     Step {step} of 2
                   </span>
                 )}
               </div>
-              <p className="text-xs text-zinc-400 truncate">
+              <p className="text-xs text-zinc-400 truncate mt-0.5">
                 {alreadyVerified
                   ? `Link your account to an existing roster slot in ${bandRecord.name}`
                   : `Ownership & lineup handover for ${bandRecord.name}`}
@@ -567,34 +589,44 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer border border-zinc-800 shrink-0"
+            className="p-2 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer border border-zinc-800/90 shrink-0"
             aria-label="Close claim modal"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto bg-[#070709]">
           {/* Band Foundation Summary */}
-          <div className="p-3.5 rounded-xl border border-zinc-800 bg-[#0d1017] flex items-center justify-between gap-4">
+          <div className="p-4 rounded-xl border border-zinc-800/80 bg-[#0d0d11] flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={
-                  bandRecord.avatar_url ||
-                  bandRecord.logo_url ||
-                  'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=200'
-                }
-                alt={bandRecord.name}
-                className="w-12 h-12 rounded-xl object-cover border border-zinc-800 shrink-0"
-              />
+              {bandLogoUrl && !logoFailed ? (
+                <img
+                  src={bandLogoUrl}
+                  alt={bandRecord.name}
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoFailed(true)}
+                  className="w-12 h-12 rounded-lg object-cover border border-zinc-800 shrink-0 bg-black"
+                />
+              ) : (
+                <div
+                  aria-label={`${bandRecord.name} monogram`}
+                  className="w-12 h-12 rounded-lg bg-[#111116] border border-zinc-800 shrink-0 flex items-center justify-center"
+                >
+                  <span className="font-mono font-semibold text-xs tracking-wider text-zinc-400">
+                    {bandInitials}
+                  </span>
+                </div>
+              )}
               <div className="min-w-0">
-                <h4 className="text-sm font-bold text-white truncate">{bandRecord.name}</h4>
-                <p className="text-xs text-zinc-400 font-mono flex items-center gap-1.5 flex-wrap">
-                  <span>{bandRecord.genre} • {bandRecord.city || bandRecord.country || 'Global'}</span>
-                  <span
-                    className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${getBandStatusBadgeClass(resolveBandStatus(bandRecord))}`}
-                  >
-                    {getBandStatusLabel(resolveBandStatus(bandRecord))}
+                <h4 className="text-sm font-semibold text-zinc-100 truncate">{bandRecord.name}</h4>
+                <p className="text-xs text-zinc-400 truncate mt-0.5">
+                  <span className="text-zinc-300">{bandRecord.genre || 'Extreme Metal'}</span>
+                  {' · '}
+                  {bandRecord.city || bandRecord.country || 'Global'}
+                  {' · '}
+                  <span className={bandStatus === 'active' ? 'text-emerald-400' : 'text-zinc-400'}>
+                    {bandStatusLabel}
                   </span>
                 </p>
               </div>
@@ -602,31 +634,32 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
 
             <div className="flex items-center gap-4 text-right shrink-0">
               <div>
-                <span className="text-sm font-black text-white font-mono block tabular-nums">
+                <span className="text-sm font-semibold text-zinc-100 font-mono block tabular-nums">
                   {rosterSlots.length}
                 </span>
-                <span className="text-[9px] font-mono text-zinc-400 uppercase">Roster</span>
+                <span className="text-[11px] text-zinc-500">Roster</span>
               </div>
-              <div className="border-l border-zinc-800 pl-4">
-                <span className="text-sm font-black text-white font-mono block tabular-nums">
+              <div className="border-l border-zinc-800/80 pl-4">
+                <span className="text-sm font-semibold text-zinc-100 font-mono block tabular-nums">
                   {bandRecord.discography?.length || 0}
                 </span>
-                <span className="text-[9px] font-mono text-zinc-400 uppercase">Releases</span>
+                <span className="text-[11px] text-zinc-500">Releases</span>
               </div>
             </div>
           </div>
 
           {/* Band Owner Inline Review Queue for Pending Bandmate Lineup Claims */}
           {alreadyVerified && isBandOwner && ownerPendingClaims.length > 0 && (
-            <div className="p-4 rounded-xl border border-emerald-500/35 bg-emerald-950/15 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 text-emerald-300 font-mono text-xs font-bold uppercase">
-                  <Users className="w-4 h-4 text-emerald-400" />
-                  <span>Pending Bandmate Claims ({ownerPendingClaims.length})</span>
+            <div className="p-4 rounded-xl border border-zinc-800/90 bg-[#0d0d11] space-y-3">
+              <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-zinc-100 text-xs font-semibold">
+                  <Users className={`w-4 h-4 ${workspaceTheme.text}`} />
+                  <span>
+                    Pending Bandmate Claims{' '}
+                    <span className="font-mono tabular-nums text-zinc-400">({ownerPendingClaims.length})</span>
+                  </span>
                 </div>
-                <span className="text-[10px] font-mono text-zinc-400">
-                  Band Owner Review
-                </span>
+                <span className="text-xs text-zinc-500">Band owner review</span>
               </div>
               <div className="space-y-2.5">
                 {ownerPendingClaims.map((claim) => {
@@ -637,32 +670,29 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                   const busy = ownerBusyClaimId === claimKey;
                   const slotLabel = claim.lineup_slot_name || 'New Roster Slot';
                   const acctLabel = claim.claimant_name || 'Claimant Account';
+                  const metaLine = [
+                    `Role: ${claim.band_role || 'Member'}`,
+                    claim.stage_name ? `Alias: ${claim.stage_name}` : null,
+                    claim.contact_email || null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
                   return (
                     <div
                       key={claimKey}
-                      className="p-3 rounded-xl bg-[#090a0f] border border-zinc-800 space-y-2.5"
+                      className="p-3.5 rounded-xl bg-[#111116] border border-zinc-800/80 space-y-2.5"
                     >
-                      <div className="flex items-start justify-between gap-2 flex-wrap">
-                        <div className="space-y-0.5 min-w-0">
-                          <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
-                            <span>{acctLabel}</span>
-                            <span className="text-zinc-500">→</span>
-                            <span className="text-emerald-400">{slotLabel}</span>
-                            {claim.stage_name && (
-                              <span className="text-[10px] font-mono text-zinc-400">
-                                (Alias: {claim.stage_name})
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-mono text-zinc-400 flex flex-wrap gap-x-3 gap-y-0.5">
-                            <span>Role: {claim.band_role || 'Member'}</span>
-                            {claim.contact_email && <span>{claim.contact_email}</span>}
-                          </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5 flex-wrap">
+                          <span>{acctLabel}</span>
+                          <span className="text-zinc-500">→</span>
+                          <span className={workspaceTheme.text}>{slotLabel}</span>
                         </div>
+                        <p className="text-xs text-zinc-400">{metaLine}</p>
                       </div>
 
                       {claim.proof_notes && (
-                        <p className="text-[11px] text-zinc-300 bg-zinc-950 border border-zinc-800/80 rounded-lg px-2.5 py-2">
+                        <p className="text-xs text-zinc-300 bg-[#0a0a0d] border border-zinc-800/80 rounded-lg px-3 py-2 leading-relaxed">
                           {claim.proof_notes}
                         </p>
                       )}
@@ -674,23 +704,23 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                             onClick={() =>
                               setOwnerKeepNameMap((prev) => ({ ...prev, [claimKey]: true }))
                             }
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs border cursor-pointer transition-colors ${
                               keepName
-                                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
-                                : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                ? workspaceTheme.badge
+                                : 'bg-[#0a0a0d] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
-                            Keep lineup name as &ldquo;{claim.lineup_slot_name}&rdquo;
+                            Keep &ldquo;{claim.lineup_slot_name}&rdquo;
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               setOwnerKeepNameMap((prev) => ({ ...prev, [claimKey]: false }))
                             }
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs border cursor-pointer transition-colors ${
                               !keepName
-                                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
-                                : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                ? workspaceTheme.badge
+                                : 'bg-[#0a0a0d] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
                             Update to &ldquo;{acctLabel}&rdquo;
@@ -703,7 +733,7 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => handleOwnerRejectLineupClaim(claim)}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-red-950/40 border border-red-500/35 text-red-300 text-[11px] font-mono font-bold uppercase flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-rose-950/40 border border-rose-500/35 text-rose-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           <span>Decline</span>
@@ -712,7 +742,7 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => handleOwnerApproveLineupClaim(claim)}
-                          className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-mono font-black uppercase flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors ${workspaceTheme.ctaSolid}`}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>{busy ? 'Saving...' : 'Approve Slot'}</span>
@@ -727,18 +757,18 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
 
           {/* Confirmation / Locked / Signed-Out States */}
           {showSubmittedConfirmation ? (
-            <div className="p-4 rounded-xl border border-emerald-500/35 bg-emerald-950/15 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 text-emerald-300 font-mono text-xs font-bold uppercase">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <div className="p-4 rounded-xl border border-emerald-500/35 bg-[#0d0d11] space-y-3">
+              <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-emerald-400 text-sm font-semibold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>
                     {submittedClaimType === 'lineup_member'
                       ? 'Lineup Slot Claim Submitted'
                       : 'Verification Pending'}
                   </span>
                 </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">
-                  {submittedClaimType === 'lineup_member' ? 'Sent to Band Admin & Mods' : 'Queued for Review'}
+                <span className="text-xs text-zinc-400">
+                  {submittedClaimType === 'lineup_member' ? 'Sent to Band Owner & Mods' : 'Queued for review'}
                 </span>
               </div>
               <p className="text-xs text-zinc-300 leading-relaxed">
@@ -747,19 +777,17 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                   : `Your ownership claim for ${bandRecord.name}${selectedSlot ? ` (linked to "${selectedSlot.name}")` : ''} is queued for review. Your 14-day Touring Pro Trial starts as soon as your claim is approved.`}
               </p>
               {claimToken && (
-                <div className="p-3 rounded-lg bg-black/50 border border-zinc-800 flex items-center justify-between gap-3">
+                <div className="p-3 rounded-lg bg-[#111116] border border-zinc-800/90 flex items-center justify-between gap-3">
                   <div>
-                    <span className="text-[10px] font-mono text-zinc-400 uppercase block">
-                      Verification Code
-                    </span>
-                    <span className="text-sm font-mono font-bold text-emerald-400 tracking-wider">
+                    <span className="text-[11px] text-zinc-500 block">Verification code</span>
+                    <span className="text-sm font-mono font-semibold text-emerald-400 tracking-wider tabular-nums">
                       {claimToken}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={handleCopyToken}
-                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     {copiedToken ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedToken ? 'Copied' : 'Copy'}</span>
@@ -770,40 +798,36 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-mono font-black uppercase cursor-pointer"
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
                 >
                   Done
                 </button>
               </div>
             </div>
           ) : showPendingOwnershipLock ? (
-            <div className="p-4 rounded-xl border border-violet-500/35 bg-violet-950/15 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 text-violet-300 font-mono text-xs font-bold uppercase">
-                  <Clock className="w-4 h-4 text-violet-400" />
+            <div className="p-4 rounded-xl border border-zinc-800/90 bg-[#0d0d11] space-y-3">
+              <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-zinc-100 text-sm font-semibold">
+                  <Clock className={`w-4 h-4 ${workspaceTheme.text}`} />
                   <span>Verification Pending</span>
                 </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">
-                  Anti-Hijack Lock Active
-                </span>
+                <span className="text-xs text-amber-400">Anti-hijack lock active</span>
               </div>
               <p className="text-xs text-zinc-300 leading-relaxed">
                 An ownership claim for this band page is already under review. Additional ownership requests remain paused until moderation finishes.
               </p>
               {bandRecord.claim_token && (
-                <div className="p-3 rounded-lg bg-black/50 border border-zinc-800 flex items-center justify-between gap-3">
+                <div className="p-3 rounded-lg bg-[#111116] border border-zinc-800/90 flex items-center justify-between gap-3">
                   <div>
-                    <span className="text-[10px] font-mono text-zinc-400 uppercase block">
-                      Verification Code
-                    </span>
-                    <span className="text-sm font-mono font-bold text-emerald-400 tracking-wider">
+                    <span className="text-[11px] text-zinc-500 block">Verification code</span>
+                    <span className="text-sm font-mono font-semibold text-emerald-400 tracking-wider tabular-nums">
                       {bandRecord.claim_token}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={handleCopyToken}
-                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     {copiedToken ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedToken ? 'Copied' : 'Copy'}</span>
@@ -814,15 +838,15 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-xs font-mono font-bold uppercase border border-zinc-800 cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-200 text-xs font-medium border border-zinc-800 cursor-pointer transition-colors"
                 >
                   Close
                 </button>
               </div>
             </div>
           ) : !resolvedUserId ? (
-            <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/15 space-y-2">
-              <div className="flex items-center gap-2 text-amber-300 font-mono text-xs font-bold uppercase">
+            <div className="p-4 rounded-xl border border-amber-500/35 bg-[#0d0d11] space-y-2.5">
+              <div className="flex items-center gap-2 text-amber-300 text-sm font-semibold">
                 <Lock className="w-4 h-4" />
                 <span>Sign In Required</span>
               </div>
@@ -833,7 +857,7 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-xs font-mono font-bold uppercase border border-zinc-800 cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-200 text-xs font-medium border border-zinc-800 cursor-pointer transition-colors"
                 >
                   Close
                 </button>
@@ -842,17 +866,17 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
           ) : (
             <form onSubmit={handleSubmitClaim} className="space-y-4">
               {alreadyVerified && (
-                <div className="p-3 rounded-xl border border-emerald-500/25 bg-emerald-950/15 flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="p-3.5 rounded-xl border border-zinc-800/80 bg-[#0d0d11] flex items-start gap-2.5">
+                  <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${workspaceTheme.text}`} />
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    <strong className="text-emerald-300">Official Band Page:</strong> Select your unclaimed roster slot below to link your profile as a verified bandmate. Your claim goes to the Band Owner &amp; Moderators.
+                    <strong className="text-zinc-100">Official Band Page:</strong> Select your unclaimed roster slot below to link your profile as a verified bandmate. Your claim goes to the Band Owner &amp; Moderators.
                   </p>
                 </div>
               )}
 
               {errorMsg && (
-                <div className="p-3 rounded-xl border border-red-500/40 bg-red-950/25 text-xs text-red-200 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-950/25 text-xs text-rose-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                   <span>{errorMsg}</span>
                 </div>
               )}
@@ -861,13 +885,12 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                 <div className="space-y-4">
                   {/* Step 1: Roster Slot Picker */}
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <label className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-200">
+                    <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                      <label className="text-xs font-semibold text-zinc-200">
                         1. Which member in this lineup are you?
                       </label>
-                      <span className="text-[10px] font-mono text-emerald-400/90 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3" />
-                        <span>Stage names &amp; aliases supported</span>
+                      <span className="text-xs text-zinc-400">
+                        Stage names &amp; aliases supported
                       </span>
                     </div>
 
@@ -879,25 +902,23 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                             key={slot.id || `slot-${slot.index}`}
                             type="button"
                             onClick={() => handleSelectRosterSlot(slot)}
-                            className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                            className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                               isSelected
-                                ? 'bg-emerald-500/15 border-emerald-500/70 shadow-[0_0_16px_rgba(16,185,129,0.12)]'
-                                : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900/60'
+                                ? `${workspaceTheme.bgSoft} ${workspaceTheme.borderStrong}`
+                                : 'bg-[#0d0d11] border-zinc-800/80 hover:border-zinc-700 hover:bg-[#111116]'
                             }`}
                           >
                             <div className="min-w-0">
-                              <div className={`text-xs font-bold truncate ${isSelected ? 'text-emerald-200' : 'text-white'}`}>
+                              <div className={`text-xs font-semibold truncate ${isSelected ? 'text-zinc-100' : 'text-zinc-200'}`}>
                                 {slot.name}
                               </div>
-                              <div className="text-[11px] font-mono text-zinc-400 truncate">
+                              <div className="text-xs text-zinc-400 truncate mt-0.5">
                                 {slot.role}
                               </div>
                             </div>
                             <span
-                              className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border shrink-0 ${
-                                isSelected
-                                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 font-bold'
-                                  : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                              className={`text-[11px] font-medium shrink-0 ${
+                                isSelected ? workspaceTheme.text : 'text-zinc-500'
                               }`}
                             >
                               {isSelected ? 'Selected' : 'Unclaimed'}
@@ -910,29 +931,27 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                       <button
                         type="button"
                         onClick={handleSelectNotListed}
-                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                        className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                           unclaimedSlots.length % 2 === 0 ? 'sm:col-span-2' : ''
                         } ${
                           selectionMode === 'not_listed'
-                            ? 'bg-emerald-500/15 border-emerald-500/70'
-                            : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900/60'
+                            ? `${workspaceTheme.bgSoft} ${workspaceTheme.borderStrong}`
+                            : 'bg-[#0d0d11] border-zinc-800/80 hover:border-zinc-700 hover:bg-[#111116]'
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className={`text-xs font-bold ${selectionMode === 'not_listed' ? 'text-emerald-200' : 'text-zinc-200'}`}>
+                          <div className="text-xs font-semibold text-zinc-100">
                             I&apos;m not listed yet / Claiming on behalf of the band
                           </div>
-                          <div className="text-[11px] font-mono text-zinc-400">
+                          <div className="text-xs text-zinc-400 mt-0.5">
                             {alreadyVerified
                               ? 'Request a new roster slot or bandmate link'
                               : 'Band manager, new member, or claiming full band ownership'}
                           </div>
                         </div>
                         <span
-                          className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border shrink-0 ${
-                            selectionMode === 'not_listed'
-                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 font-bold'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-500'
+                          className={`text-[11px] font-medium shrink-0 ${
+                            selectionMode === 'not_listed' ? workspaceTheme.text : 'text-zinc-500'
                           }`}
                         >
                           {selectionMode === 'not_listed' ? 'Selected' : 'Other'}
@@ -941,7 +960,7 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                     </div>
 
                     {rosterSlots.some((s) => s.claimed) && (
-                      <p className="text-[11px] text-zinc-500 font-mono">
+                      <p className="text-xs text-zinc-500">
                         Already claimed slots ({rosterSlots.filter((s) => s.claimed).map((s) => s.name).join(', ')}) are hidden above.
                       </p>
                     )}
@@ -949,8 +968,8 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
 
                   {/* Role selector when "Not listed yet" is selected */}
                   {selectionMode === 'not_listed' && (
-                    <div className="space-y-2 p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/60">
-                      <label className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-300 block">
+                    <div className="space-y-2.5 p-4 rounded-xl border border-zinc-800/80 bg-[#0d0d11]">
+                      <label className="text-xs font-semibold text-zinc-200 block">
                         Your Role in the Band
                       </label>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -961,10 +980,10 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                               key={roleOpt}
                               type="button"
                               onClick={() => setBandRole(roleOpt)}
-                              className={`px-3 py-2 rounded-lg text-xs font-mono font-bold border text-left transition-colors cursor-pointer ${
+                              className={`px-3 py-2 rounded-lg text-xs font-medium border text-left transition-colors cursor-pointer ${
                                 selected
-                                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
-                                  : 'bg-[#090a0f] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                  ? workspaceTheme.badge
+                                  : 'bg-[#111116] border-zinc-800/90 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                               }`}
                             >
                               {roleOpt}
@@ -978,16 +997,16 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                           value={customRole}
                           onChange={(e) => setCustomRole(e.target.value)}
                           placeholder="Specify your role (e.g. Synth, Lead Guitar, Booking)"
-                          className="w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-emerald-500 outline-none"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                         />
                       )}
                     </div>
                   )}
 
                   {/* Stage Name / Alias & Billing Name Preference */}
-                  <div className="space-y-3 p-3.5 rounded-xl border border-zinc-800 bg-[#0d1017]">
+                  <div className="space-y-3 p-4 rounded-xl border border-zinc-800/80 bg-[#0d0d11]">
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-300 block">
+                      <label className="text-xs font-semibold text-zinc-200 block">
                         2. Stage Name / Alias <span className="text-zinc-500 font-normal">(Optional)</span>
                       </label>
                       <input
@@ -999,26 +1018,26 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                             ? `Leave blank to keep "${selectedSlot.name}" or enter your stage alias`
                             : 'e.g. Corpsegrinder, Necrobutcher, or your moniker'
                         }
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-emerald-500 outline-none placeholder-zinc-600"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                       />
-                      <p className="text-[11px] text-zinc-400 leading-relaxed">
-                        Your personal account (<span className="text-zinc-200">{accountDisplayName}</span>) does <strong className="text-zinc-200">not</strong> need to match the roster name—stage names and mononyms bind cleanly by account ID.
+                      <p className="text-xs text-zinc-400 leading-relaxed">
+                        Your personal account (<span className="text-zinc-200">{accountDisplayName}</span>) does not need to match the roster name—stage names bind cleanly by account ID.
                       </p>
                     </div>
 
                     {selectedSlot && (
-                      <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
-                        <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 block">
-                          Lineup Display Preference on Approval
+                      <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+                        <span className="text-xs font-medium text-zinc-300 block">
+                          Lineup display preference on approval
                         </span>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <button
                             type="button"
                             onClick={() => setKeepExistingLineupName(true)}
-                            className={`px-3 py-2 rounded-lg text-xs font-mono border text-left cursor-pointer transition-colors ${
+                            className={`px-3 py-2 rounded-lg text-xs border text-left cursor-pointer transition-colors ${
                               keepExistingLineupName
-                                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
-                                : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                ? workspaceTheme.badge
+                                : 'bg-[#111116] border-zinc-800/90 text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
                             Keep lineup name as &ldquo;{selectedSlot.name}&rdquo;
@@ -1026,10 +1045,10 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setKeepExistingLineupName(false)}
-                            className={`px-3 py-2 rounded-lg text-xs font-mono border text-left cursor-pointer transition-colors ${
+                            className={`px-3 py-2 rounded-lg text-xs border text-left cursor-pointer transition-colors ${
                               !keepExistingLineupName
-                                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
-                                : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                ? workspaceTheme.badge
+                                : 'bg-[#111116] border-zinc-800/90 text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
                             Update to &ldquo;{stageName.trim() || accountDisplayName}&rdquo;
@@ -1040,55 +1059,55 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                   </div>
 
                   {/* Seamless Handover Guarantee */}
-                  <div className="p-3.5 rounded-xl border border-emerald-500/20 bg-emerald-950/10 flex items-start gap-2.5">
-                    <Layers className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <p className="text-[11px] text-zinc-300 leading-relaxed">
+                  <div className="p-3.5 rounded-xl border border-zinc-800/80 bg-[#0d0d11] flex items-start gap-2.5">
+                    <Layers className={`w-4 h-4 shrink-0 mt-0.5 ${workspaceTheme.text}`} />
+                    <p className="text-xs text-zinc-400 leading-relaxed">
                       {alreadyVerified
                         ? 'Approving your claim binds your account directly to the existing roster slot—no duplicate musician rows are ever created.'
                         : 'All existing discography, lineup history, and followers stay intact. Your 14-day Touring Pro Trial starts automatically on approval.'}
                     </p>
                   </div>
 
-                  <div className="pt-2 flex items-center justify-end gap-3 border-t border-zinc-800/80">
+                  <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-zinc-800/80">
                     <button
                       type="button"
                       onClick={onClose}
-                      className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white text-xs font-mono font-bold uppercase cursor-pointer"
+                      className="px-4 py-2 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 text-xs font-medium border border-zinc-800/90 cursor-pointer transition-colors"
                     >
                       Cancel
                     </button>
                     <button
                       type="button"
                       onClick={handleContinueStep2}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors"
+                      className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
                     >
                       <span>Continue to Proof</span>
-                      <ArrowRight className="w-4 h-4" />
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Selection Recap Pill */}
-                  <div className="p-3 rounded-xl border border-zinc-800 bg-[#0d1017] flex items-center justify-between gap-2 flex-wrap text-xs font-mono">
+                  {/* Selection Recap */}
+                  <div className="p-3.5 rounded-xl border border-zinc-800/80 bg-[#0d0d11] flex items-center justify-between gap-2 flex-wrap text-xs">
                     <div className="text-zinc-300">
                       {selectedSlot ? (
                         <>
-                          Claiming Slot: <strong className="text-emerald-400">{selectedSlot.name}</strong> ({selectedSlot.role})
+                          Claiming slot: <strong className={workspaceTheme.text}>{selectedSlot.name}</strong> ({selectedSlot.role})
                         </>
                       ) : (
                         <>
-                          Role: <strong className="text-emerald-400">{effectiveRole}</strong> (Not listed yet)
+                          Role: <strong className={workspaceTheme.text}>{effectiveRole}</strong> · Not listed yet
                         </>
                       )}
                       {stageName.trim() && (
-                        <span className="text-zinc-400"> • Alias: <strong className="text-white">{stageName.trim()}</strong></span>
+                        <span className="text-zinc-400"> · Alias: <strong className="text-zinc-100">{stageName.trim()}</strong></span>
                       )}
                     </div>
                     <button
                       type="button"
                       onClick={() => setStep(1)}
-                      className="text-[11px] text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
+                      className={`text-xs font-medium hover:underline cursor-pointer ${workspaceTheme.text}`}
                     >
                       Change
                     </button>
@@ -1096,8 +1115,8 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
 
                   {/* Contact Email */}
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-emerald-400" />
+                    <label className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-zinc-400" />
                       <span>1. Contact Email (Required)</span>
                     </label>
                     <input
@@ -1106,15 +1125,15 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                       value={contactEmail}
                       onChange={(e) => setContactEmail(e.target.value)}
                       placeholder="you@yourband.com"
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2.5 text-xs font-mono text-white focus:border-emerald-500 outline-none placeholder-zinc-600"
+                      className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                     />
                   </div>
 
                   {/* Lightweight Verification Links */}
                   <div className="space-y-2">
-                    <label className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                      <Link2 className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>2. Band or Social Links (provide a link OR note below)</span>
+                    <label className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5 text-zinc-400" />
+                      <span>2. Band or Social Links (provide a link or note below)</span>
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <input
@@ -1122,35 +1141,35 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                         value={bandcampUrl}
                         onChange={(e) => setBandcampUrl(e.target.value)}
                         placeholder="Bandcamp URL (e.g. https://band.bandcamp.com)"
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus:border-emerald-500 outline-none placeholder-zinc-600"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                       />
                       <input
                         type="text"
                         value={instagramUrl}
                         onChange={(e) => setInstagramUrl(e.target.value)}
                         placeholder="Instagram URL or @handle"
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus:border-emerald-500 outline-none placeholder-zinc-600"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                       />
                       <input
                         type="text"
                         value={facebookUrl}
                         onChange={(e) => setFacebookUrl(e.target.value)}
                         placeholder="Facebook Page URL"
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus:border-emerald-500 outline-none placeholder-zinc-600"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                       />
                       <input
                         type="text"
                         value={metalArchivesUrl}
                         onChange={(e) => setMetalArchivesUrl(e.target.value)}
                         placeholder="Metal Archives / Linktree URL"
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus:border-emerald-500 outline-none placeholder-zinc-600"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                       />
                     </div>
                   </div>
 
                   {/* Verification Note */}
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-300 block">
+                    <label className="text-xs font-semibold text-zinc-200 block">
                       3. Verification Note (or quick proof)
                     </label>
                     <textarea
@@ -1158,24 +1177,24 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                       value={proofNotes}
                       onChange={(e) => setProofNotes(e.target.value)}
                       placeholder="e.g. Messaging from our official IG @bandhandle, added NX-CLAIM token to Bandcamp bio, or ask our drummer to confirm..."
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs font-mono text-zinc-100 focus:border-emerald-500 outline-none placeholder-zinc-600 resize-none"
+                      className={`w-full bg-[#111116] border border-zinc-800/90 rounded-xl px-3 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none resize-none transition-colors ${workspaceTheme.focusBorder}`}
                     />
                   </div>
 
                   {/* Optional Fast-Track Verification Code */}
-                  <div className="p-3.5 rounded-xl border border-zinc-800 bg-[#0d1017] flex items-center justify-between gap-3 flex-wrap">
+                  <div className="p-3.5 rounded-xl border border-zinc-800/80 bg-[#0d0d11] flex items-center justify-between gap-3 flex-wrap">
                     <div className="min-w-0">
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 font-bold block">
-                        Optional Fast-Track Code (Paste in Bandcamp/IG Bio)
+                      <span className="text-[11px] text-zinc-400 block">
+                        Optional fast-track code (paste in Bandcamp or IG bio)
                       </span>
-                      <span className="text-sm font-mono font-black text-emerald-400 tracking-widest">
+                      <span className="text-sm font-mono font-semibold text-emerald-400 tracking-wider tabular-nums">
                         {claimToken}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={handleCopyToken}
-                      className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono font-bold text-white flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                      className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
                     >
                       {copiedToken ? (
                         <>
@@ -1191,12 +1210,12 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                     </button>
                   </div>
 
-                  <div className="pt-2 flex items-center justify-between gap-3 border-t border-zinc-800/80">
+                  <div className="pt-3 flex items-center justify-between gap-3 border-t border-zinc-800/80">
                     <button
                       type="button"
                       onClick={() => setStep(1)}
                       disabled={submitting}
-                      className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-xs font-mono font-bold uppercase flex items-center gap-1.5 cursor-pointer border border-zinc-800"
+                      className="px-3.5 py-2 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-zinc-800/90 transition-colors"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                       <span>Back</span>
@@ -1205,16 +1224,16 @@ export const BandClaimHandoverModal: React.FC<BandClaimHandoverModalProps> = ({
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-colors"
+                      className={`px-4 py-2 rounded-lg disabled:opacity-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
                     >
                       {submitting ? (
                         <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                           <span>Submitting Claim...</span>
                         </>
                       ) : (
                         <>
-                          <ShieldCheck className="w-4 h-4" />
+                          <ShieldCheck className="w-3.5 h-3.5" />
                           <span>
                             {alreadyVerified ? 'Submit Roster Claim' : 'Submit Verification Claim'}
                           </span>

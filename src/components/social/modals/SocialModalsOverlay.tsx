@@ -30,6 +30,7 @@ import { FanPitWallDrawer } from '../drawers/FanPitWallDrawer';
 import { InteractiveCropperModal } from '../../InteractiveCropperModal';
 import { MetalArchivesImportModal } from './MetalArchivesImportModal';
 import { profileStore } from '../../../utils/indexedDB';
+import { isClientAdmin } from '../../../utils/apiConfig';
 import { uploadBase64ToStorage, normalizeLoadedProfile as defaultNormalizeLoadedProfile, sanitizeCreativePayload, formatCreativePayload, extractGlobalProfilePayload, executeWithSchemaResilience, sanitizeBandPayload, executeSanitizedProfileUpsert } from '../../../supabase';
 import { FeedItem } from '../../../data/socialFeedMockData';
 
@@ -141,6 +142,8 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
         setNewStoryStickerY={setNewStoryStickerY}
         setStories={setStories}
         userProfile={userProfile}
+        portalRole={portalRole}
+        activeWorkspace={props.activeWorkspace || userProfile?.active_workspace}
         triggerNotification={triggerNotification}
         getSupabase={getSupabase}
       />
@@ -500,9 +503,9 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
         triggerNotification={triggerNotification}
       />
 
-      {/* Secured Admin Console Overlay */}
+      {/* Role-Gated Admin Ban Control & Moderation Console */}
       <AdminConsoleModal
-        isOpen={isAdminMode}
+        isOpen={isAdminMode && isClientAdmin(userProfile)}
         onClose={() => setIsAdminMode(false)}
         blacklistRecords={blacklistRecords}
         setBlacklistRecords={setBlacklistRecords}
@@ -516,6 +519,8 @@ export const SocialModalsOverlay: React.FC<SocialModalsOverlayProps> = (props) =
         setReports={setReports}
         triggerNotification={triggerNotification}
         supabase={supabase}
+        userProfile={userProfile}
+        portalRole={portalRole}
       />
 
       

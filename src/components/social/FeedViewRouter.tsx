@@ -1203,6 +1203,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       <StoriesBar
         stories={stories}
         portalRole={portalRole}
+        activeWorkspace={userProfile?.active_workspace}
         onAddStory={() => setShowUploadStoryModal(true)}
         onSelectStory={(story) => setActiveStory(story)}
       />

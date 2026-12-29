@@ -115,6 +115,41 @@ describe('FeedFilterBar & FeedLoadingSkeleton stateless extractions', () => {
     expect(html).toContain('pink-');
   });
 
+  it('removes the inline feed search input while keeping All Stream, Followed, Saved pills and compact sort dropdown intact', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(FeedFilterBar, {
+        portalRole: 'band',
+        feedSearchQuery: '',
+        onSearchChange: () => {},
+        feedSortBy: 'latest',
+        onSortChange: () => {},
+        activeCategoryFilter: 'all',
+        onCategoryChange: () => {},
+        savedCount: 3,
+        isFilterActive: false,
+        filteredCount: 12,
+        onResetFilters: () => {},
+      })
+    );
+
+    // Inline feed search bar is removed
+    expect(html).not.toContain('<input');
+    expect(html).not.toContain('Search posts, bands, venues, gear');
+
+    // Filter pills remain present and properly styled
+    expect(html).toContain('All Stream');
+    expect(html).toContain('Followed');
+    expect(html).toContain('Saved');
+    expect(html).toContain('>3<');
+
+    // Compact sort dropdown remains alongside pills with all options intact
+    expect(html).toContain('aria-label="Sort feed"');
+    expect(html).toContain('Latest');
+    expect(html).toContain('Most Hyped');
+    expect(html).toContain('Most Discussed');
+    expect(html).toContain('whitespace-nowrap shrink-0');
+  });
+
   it('renders FeedLoadingSkeleton cleanly', () => {
     const html = renderToStaticMarkup(React.createElement(FeedLoadingSkeleton));
     expect(html).toContain('animate-pulse');

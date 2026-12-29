@@ -7,6 +7,7 @@ import {
   fetchAuthoritativeStories,
   syncLocalStoriesToCloud,
 } from '../utils/storiesPersistenceService';
+import { DEFAULT_STORY_TEXT_STYLE, StoryTextStyleId } from '../utils/storyStyleUtils';
 
 export function useSocialStoriesState() {
   const [stories, setStories] = useState<StoryItem[]>(() => {
@@ -122,14 +123,11 @@ export function useSocialStoriesState() {
   const [showUploadStoryModal, setShowUploadStoryModal] = useState(false);
   const [newStoryImage, setNewStoryImage] = useState('');
   const [newStoryVideo, setNewStoryVideo] = useState('');
-  const [selectedStoryFile, setSelectedStoryFile] = useState<File | null>(null);
-  const [fallbackBase64, setFallbackBase64] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [newStoryCaption, setNewStoryCaption] = useState('');
   const [newStoryMusic, setNewStoryMusic] = useState('');
   const [newStoryTextOverlay, setNewStoryTextOverlay] = useState('');
-  const [newStoryTextStyle, setNewStoryTextStyle] = useState<'metal' | 'neon' | 'cyber' | 'minimal'>('metal');
-  const [newStoryTextColor, setNewStoryTextColor] = useState('#ffffff');
+  const [newStoryTextStyle, setNewStoryTextStyle] = useState<StoryTextStyleId>(DEFAULT_STORY_TEXT_STYLE);
   const [newStoryTextColorHex, setNewStoryTextColorHex] = useState('#ffffff');
   const [newStoryBorder, setNewStoryBorder] = useState('none');
   const [selectedStorySticker, setSelectedStorySticker] = useState('');
@@ -154,10 +152,6 @@ export function useSocialStoriesState() {
     setNewStoryImage,
     newStoryVideo,
     setNewStoryVideo,
-    selectedStoryFile,
-    setSelectedStoryFile,
-    fallbackBase64,
-    setFallbackBase64,
     isUploading,
     setIsUploading,
     newStoryCaption,
@@ -168,8 +162,6 @@ export function useSocialStoriesState() {
     setNewStoryTextOverlay,
     newStoryTextStyle,
     setNewStoryTextStyle,
-    newStoryTextColor,
-    setNewStoryTextColor,
     newStoryTextColorHex,
     setNewStoryTextColorHex,
     newStoryBorder,

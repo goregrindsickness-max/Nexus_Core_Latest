@@ -79,13 +79,26 @@ function nexusBuildVersionPlugin(version: string): Plugin {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  const isBuild = command === 'build';
+
   return {
     define: {
       'process.env.GOOGLE_MAPS_PLATFORM_KEY': JSON.stringify(process.env.GOOGLE_MAPS_PLATFORM_KEY || ''),
       __APP_BUILD_VERSION__: JSON.stringify(BUILD_VERSION),
     },
-    plugins: [react(), tailwindcss(), nexusBuildVersionPlugin(BUILD_VERSION)],
+    // In production builds, Vite's native Go esbuild handles React 19 automatic JSX
+    // without loading @babel/core over ~17MB of TSX, cutting peak V8 heap usage dramatically.
+    esbuild: {
+      jsx: 'automatic',
+      jsxDev: !isBuild,
+      legalComments: 'none',
+    },
+    plugins: [
+      ...(isBuild ? [] : [react()]),
+      tailwindcss(),
+      nexusBuildVersionPlugin(BUILD_VERSION),
+    ],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
@@ -99,8 +112,20 @@ export default defineConfig(() => {
       chunkSizeWarningLimit: 5000,
       target: ['es2020', 'chrome87', 'safari14', 'firefox78', 'edge88'],
       rollupOptions: {
+        cache: false,
         maxParallelFileOps: 2,
+        onwarn(warning, defaultHandler) {
+          if (
+            warning.code === 'MODULE_LEVEL_DIRECTIVE' &&
+            typeof warning.message === 'string' &&
+            warning.message.includes('"use client"')
+          ) {
+            return;
+          }
+          defaultHandler(warning);
+        },
         output: {
+          compact: true,
           manualChunks(id) {
             const normalized = id.replace(/\\/g, '/');
             if (!normalized.includes('/node_modules/')) return undefined;

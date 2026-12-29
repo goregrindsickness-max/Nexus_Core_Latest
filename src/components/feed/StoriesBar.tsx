@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveObsidianWorkspaceTheme } from '../../utils/obsidianWorkspaceTheme';
 
 export interface StoryItem {
   id: string;
@@ -17,6 +18,7 @@ export interface StoryItem {
 export interface StoriesBarProps {
   stories: StoryItem[];
   portalRole?: string;
+  activeWorkspace?: string;
   onAddStory: () => void;
   onSelectStory: (story: StoryItem) => void;
 }
@@ -24,11 +26,11 @@ export interface StoriesBarProps {
 export const StoriesBar: React.FC<StoriesBarProps> = ({
   stories,
   portalRole,
+  activeWorkspace,
   onAddStory,
   onSelectStory,
 }) => {
-  const isLabel = portalRole === 'label';
-  const isPromoter = (portalRole || '').toLowerCase() === 'promoter';
+  const wsTheme = resolveObsidianWorkspaceTheme(portalRole, activeWorkspace);
   const [viewedIds, setViewedIds] = React.useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem('nexus_viewed_stories_v1');
@@ -77,13 +79,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         <span className="flex items-center gap-2">
           <span>🔥 Stories from the Pit</span>
           {unseenCount > 0 && (
-            <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
-              isLabel
-                ? 'text-amber-300 bg-orange-950/60 border-orange-500/45'
-                : isPromoter
-                ? 'text-amber-300 bg-amber-950/60 border-amber-500/45'
-                : 'text-teal-300 bg-teal-950/60 border-teal-500/40'
-            }`}>
+            <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${wsTheme.badge}`}>
               {unseenCount} New
             </span>
           )}
@@ -92,32 +88,18 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       </h3>
 
       {isCompactMode ? (
-        <div className={`min-h-[68px] py-1.5 px-3 rounded-2xl bg-[#090a0f] border flex items-center gap-3 overflow-x-auto no-scrollbar select-none ${
-          isLabel
-            ? 'border-orange-500/30 shadow-[0_0_16px_rgba(249,115,22,0.12)]'
-            : isPromoter
-            ? 'border-amber-500/35 shadow-[0_0_16px_rgba(245,158,11,0.14)]'
-            : 'border-zinc-800/80'
-        }`}>
+        <div
+          className={`min-h-[68px] py-1.5 px-3 rounded-2xl bg-[#090a0f] border ${wsTheme.border} flex items-center gap-3 overflow-x-auto no-scrollbar select-none`}
+        >
           {/* Compact + Add to Story Button */}
           <button
             type="button"
             onClick={onAddStory}
-            className={`min-h-[44px] inline-flex items-center gap-2.5 pr-3.5 pl-1.5 py-1.5 rounded-full bg-zinc-900/90 border border-dashed border-zinc-700 hover:bg-zinc-900 transition-all shrink-0 cursor-pointer group focus:outline-none focus:ring-2 ${
-              isLabel
-                ? 'hover:border-amber-400/70 focus:ring-orange-500/40'
-                : isPromoter
-                ? 'hover:border-yellow-400/75 focus:ring-amber-500/40'
-                : 'hover:border-teal-400/60 focus:ring-purple-500/40'
-            }`}
+            className={`min-h-[44px] inline-flex items-center gap-2.5 pr-3.5 pl-1.5 py-1.5 rounded-full bg-zinc-900/90 border border-dashed border-zinc-700 ${wsTheme.hoverBorder} hover:bg-zinc-900 transition-all shrink-0 cursor-pointer group focus:outline-none focus:ring-2 ${wsTheme.ring}`}
           >
-            <div className={`w-8 h-8 rounded-full bg-zinc-950 flex items-center justify-center transition-colors ${
-              isLabel
-                ? 'border border-orange-500/55 group-hover:border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(249,115,22,0.28)]'
-                : isPromoter
-                ? 'border border-amber-500/60 group-hover:border-yellow-400 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
-                : 'border border-purple-500/50 group-hover:border-teal-400 text-teal-300 shadow-[0_0_12px_rgba(157,78,223,0.28)]'
-            }`}>
+            <div
+              className={`w-8 h-8 rounded-full bg-zinc-950 border ${wsTheme.border} ${wsTheme.text} flex items-center justify-center transition-colors`}
+            >
               <span className="text-sm font-black leading-none">+</span>
             </div>
             <span className="text-[11px] font-bold text-zinc-200 group-hover:text-white whitespace-nowrap transition-colors">
@@ -148,14 +130,15 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   >
                     <div
                       className={`p-[2px] rounded-full transition-transform group-hover:scale-105 ${
-                        isSeen
-                          ? 'bg-zinc-700 opacity-75'
-                          : isLabel
-                          ? 'bg-gradient-to-tr from-orange-600 via-amber-500 to-orange-400 shadow-[0_0_12px_rgba(249,115,22,0.45),0_0_8px_rgba(245,158,11,0.35)]'
-                          : isPromoter
-                          ? 'bg-gradient-to-tr from-amber-500 via-yellow-400 to-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.45),0_0_8px_rgba(234,179,8,0.32)]'
-                          : 'bg-gradient-to-tr from-[#9d4edf] via-purple-500 to-[#00ffcc] shadow-[0_0_12px_rgba(157,78,223,0.45),0_0_8px_rgba(0,255,204,0.35)]'
+                        isSeen ? 'bg-zinc-700 opacity-75' : 'shadow-sm'
                       }`}
+                      style={
+                        isSeen
+                          ? undefined
+                          : {
+                              background: `linear-gradient(135deg, ${wsTheme.hex}, rgba(255,255,255,0.22))`,
+                            }
+                      }
                     >
                       <div className="w-9 h-9 rounded-full bg-zinc-950 p-[1.5px] overflow-hidden flex items-center justify-center">
                         {hasAvatar ? (
@@ -166,7 +149,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                             referrerPolicy="no-referrer"
                           />
                         ) : (
-                          <span className={`text-xs font-black ${isLabel || isPromoter ? 'text-amber-300' : 'text-teal-300'}`}>
+                          <span className={`text-xs font-black ${wsTheme.text}`}>
                             {story?.name ? story.name.charAt(0).toUpperCase() : '?'}
                           </span>
                         )}
@@ -191,21 +174,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
           <button
             type="button"
             onClick={onAddStory}
-            className={`w-28 h-40 rounded-xl relative overflow-hidden flex-shrink-0 cursor-pointer bg-zinc-900 border border-dashed border-zinc-800 flex flex-col items-center justify-center p-3 text-center transition-all duration-200 group hover:scale-[1.02] focus:outline-none ${
-              isLabel
-                ? 'hover:border-orange-500/60'
-                : isPromoter
-                ? 'hover:border-amber-500/65'
-                : 'hover:border-rose-500/50'
-            }`}
+            className={`w-28 h-40 rounded-xl relative overflow-hidden flex-shrink-0 cursor-pointer bg-zinc-900 border border-dashed border-zinc-800 ${wsTheme.hoverBorder} flex flex-col items-center justify-center p-3 text-center transition-all duration-200 group hover:scale-[1.02] focus:outline-none focus:ring-2 ${wsTheme.ring}`}
           >
-            <div className={`w-8 h-8 rounded-full border border-zinc-700 flex items-center justify-center bg-zinc-950 text-zinc-500 mb-2 transition-colors shadow-inner ${
-              isLabel
-                ? 'group-hover:border-orange-500/80 group-hover:text-amber-300'
-                : isPromoter
-                ? 'group-hover:border-amber-400 group-hover:text-amber-300'
-                : 'group-hover:border-rose-500/80 group-hover:text-rose-400'
-            }`}>
+            <div
+              className={`w-8 h-8 rounded-full border ${wsTheme.border} flex items-center justify-center bg-zinc-950 ${wsTheme.text} mb-2 transition-colors shadow-inner`}
+            >
               <span className="text-sm font-black">+</span>
             </div>
             <span className="text-[10px] font-bold text-zinc-400 group-hover:text-white transition-colors">
@@ -239,18 +212,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 className={`w-28 h-40 rounded-xl relative overflow-hidden flex-shrink-0 cursor-pointer group border transition-all duration-200 ${
                   isSeen
                     ? 'border-zinc-800 opacity-75 hover:opacity-100'
-                    : isLabel
-                    ? 'border-orange-500/65 shadow-[0_0_14px_rgba(249,115,22,0.28)]'
-                    : isPromoter
-                    ? 'border-amber-500/65 shadow-[0_0_14px_rgba(245,158,11,0.28)]'
-                    : (story.border || 'border-purple-500/70 shadow-[0_0_14px_rgba(157,78,223,0.28)]')
-                } ${
-                  isLabel
-                    ? 'hover:shadow-lg hover:shadow-orange-950/35 focus:ring-orange-500/50'
-                    : isPromoter
-                    ? 'hover:shadow-lg hover:shadow-amber-950/35 focus:ring-amber-500/50'
-                    : 'hover:shadow-lg hover:shadow-rose-950/30 focus:ring-rose-500/50'
-                } hover:scale-[1.03] active:scale-[0.98] focus:outline-none focus:ring-2`}
+                    : (story.border && story.border !== 'none' ? story.border : wsTheme.borderStrong)
+                } ${wsTheme.ring} hover:scale-[1.03] active:scale-[0.98] focus:outline-none focus:ring-2`}
               >
                 {isVideo ? (
                   story.image && !/\.(mp4|webm|mov)(\?|$)/i.test(story.image) ? (
@@ -286,9 +249,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
 
                 <div
                   className={`absolute top-2 left-2 w-8 h-8 rounded-full border-2 ${
-                    isSeen ? 'border-zinc-600' : isPromoter ? 'border-amber-400' : (story.border || 'border-rose-500')
+                    isSeen
+                      ? 'border-zinc-600'
+                      : (story.border && story.border !== 'none' ? story.border : wsTheme.borderStrong)
                   } flex items-center justify-center bg-zinc-900 font-black ${
-                    isPromoter ? 'text-amber-300' : (story.textColor || 'text-rose-400')
+                    story.textColor || wsTheme.text
                   } text-xs z-10 overflow-hidden shadow-md pointer-events-none`}
                 >
                   {story?.avatar &&

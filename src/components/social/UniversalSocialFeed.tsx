@@ -956,10 +956,6 @@ export function UniversalSocialFeed({
     setNewStoryImage,
     newStoryVideo,
     setNewStoryVideo,
-    selectedStoryFile,
-    setSelectedStoryFile,
-    fallbackBase64,
-    setFallbackBase64,
     isUploading,
     setIsUploading,
     newStoryCaption,
@@ -970,8 +966,6 @@ export function UniversalSocialFeed({
     setNewStoryTextOverlay,
     newStoryTextStyle,
     setNewStoryTextStyle,
-    newStoryTextColor,
-    setNewStoryTextColor,
     newStoryTextColorHex,
     setNewStoryTextColorHex,
     newStoryBorder,
@@ -7167,6 +7161,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         adminClickCount={adminClickCount}
         setAdminClickCount={setAdminClickCount}
         setShowAdminPINModal={setShowAdminPINModal}
+        onOpenAdminConsole={() => setIsAdminMode(true)}
         adminPINRef={adminPINRef}
         setIsCartOpen={setIsCartOpen}
         cartItems={cartItems}
@@ -7583,6 +7578,10 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         setShowReportModal={setShowReportModal}
         showAdminPINModal={showAdminPINModal}
         setShowAdminPINModal={setShowAdminPINModal}
+        onOpenAdminConsole={() => {
+          setLeftDrawerOpen(false);
+          setIsAdminMode(true);
+        }}
         showLabelEpkModal={showLabelEpkModal}
         setShowLabelEpkModal={setShowLabelEpkModal}
         showViewEpksModal={showViewEpksModal}
@@ -7658,6 +7657,7 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         setSelectedClipFile={setSelectedClipFile}
         triggerNotification={triggerNotification}
         portalRole={portalRole}
+        activeWorkspace={userProfile?.active_workspace}
         activeBand={resolvedActiveBand || activeBand}
 
         // Stories
@@ -8053,6 +8053,8 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
             onPrev={handlePrevStory}
             triggerNotification={triggerNotification}
             userProfile={userProfile}
+            portalRole={portalRole}
+            activeWorkspace={userProfile?.active_workspace}
             allProfiles={allProfiles}
             discoverProfiles={discoverProfiles}
           />

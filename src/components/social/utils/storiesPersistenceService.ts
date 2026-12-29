@@ -2,6 +2,16 @@ import { getSupabase } from '../../../supabase';
 import { uploadStoryMediaToStorage } from '../../../services/storageService';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
 import { isUploadSizeLimitError } from '../../../lib/uploadGuard';
+import {
+  DEFAULT_STORY_TEXT_STYLE,
+  normalizeStoryHexColor,
+  normalizeStoryPresetBg,
+  normalizeStoryTextAlign,
+  normalizeStoryTextEffects,
+  normalizeStoryTextStyle,
+  StoryTextAlign,
+  StoryTextEffects,
+} from './storyStyleUtils';
 
 export interface StoryItem {
   id: string;
@@ -27,6 +37,9 @@ export interface StoryItem {
   textx?: number;
   textY?: number;
   texty?: number;
+  textAlign?: StoryTextAlign;
+  textEffects?: StoryTextEffects;
+  presetBg?: string;
   border?: string;
   stickers?: any[];
   stickerScale?: number;
@@ -46,6 +59,9 @@ export interface StoryItem {
     filter?: string;
     link?: string;
     showTimestamp?: boolean;
+    textAlign?: StoryTextAlign;
+    textEffects?: StoryTextEffects;
+    presetBg?: string;
     poll?: {
       question: string;
       option1: string;
@@ -116,6 +132,9 @@ export function isGenuineActiveStory(raw: any): boolean {
       raw.caption ||
       raw.textOverlay ||
       raw.textoverlay ||
+      raw.presetBg ||
+      raw.interactiveData?.presetBg ||
+      raw.interactive_data?.presetBg ||
       raw.interactiveData?.poll ||
       raw.interactive_data?.poll
   );
@@ -166,6 +185,30 @@ export function normalizeStory(raw: any, idx = 0): StoryItem {
   const cleanImage = typeof image === 'string' && !image.startsWith('data:') ? image : null;
   const mediaUrl = cleanVideo || cleanImage || safeMedia || '';
 
+  const rawInteractive = raw.interactiveData || raw.interactive_data || {};
+  const normalizedTextStyle = normalizeStoryTextStyle(raw.textStyle || raw.textstyle || DEFAULT_STORY_TEXT_STYLE);
+  const normalizedTextAlign = normalizeStoryTextAlign(
+    raw.textAlign || raw.textalign || rawInteractive.textAlign
+  );
+  const normalizedTextEffects = normalizeStoryTextEffects(
+    raw.textEffects || raw.texteffects || rawInteractive.textEffects
+  );
+  const normalizedColorHex = normalizeStoryHexColor(
+    raw.textColorHex || raw.textcolorhex || raw.textColor || raw.textcolor || '#ffffff'
+  );
+  const normalizedPresetBg = normalizeStoryPresetBg(
+    raw.presetBg || raw.presetbg || rawInteractive.presetBg
+  );
+  const mergedInteractiveData =
+    raw.interactiveData || raw.interactive_data || normalizedPresetBg || normalizedTextAlign || normalizedTextEffects
+      ? {
+          ...rawInteractive,
+          textAlign: normalizedTextAlign,
+          textEffects: normalizedTextEffects,
+          ...(normalizedPresetBg ? { presetBg: normalizedPresetBg } : {}),
+        }
+      : undefined;
+
   return {
     ...raw,
     id,
@@ -181,10 +224,13 @@ export function normalizeStory(raw: any, idx = 0): StoryItem {
     music: raw.music || raw.musicTrack || null,
     textOverlay: raw.textOverlay || raw.textoverlay || null,
     textoverlay: raw.textOverlay || raw.textoverlay || null,
-    textStyle: raw.textStyle || raw.textstyle || 'metal',
-    textstyle: raw.textStyle || raw.textstyle || 'metal',
-    textColorHex: raw.textColorHex || raw.textcolorhex || raw.textColor || raw.textcolor || '#ffffff',
-    textcolorhex: raw.textColorHex || raw.textcolorhex || raw.textColor || raw.textcolor || '#ffffff',
+    textStyle: normalizedTextStyle,
+    textstyle: normalizedTextStyle,
+    textAlign: normalizedTextAlign,
+    textEffects: normalizedTextEffects,
+    presetBg: normalizedPresetBg,
+    textColorHex: normalizedColorHex,
+    textcolorhex: normalizedColorHex,
     textSize: raw.textSize ?? raw.textsize ?? 16,
     textsize: raw.textSize ?? raw.textsize ?? 16,
     textX: raw.textX ?? raw.textx ?? 50,
@@ -199,7 +245,7 @@ export function normalizeStory(raw: any, idx = 0): StoryItem {
     stickerx: raw.stickerX ?? raw.stickerx ?? 50,
     stickerY: raw.stickerY ?? raw.stickery ?? 30,
     stickery: raw.stickerY ?? raw.stickery ?? 30,
-    interactiveData: raw.interactiveData || raw.interactive_data || undefined,
+    interactiveData: mergedInteractiveData,
     timestamp: raw.timestamp || raw.created_at || new Date().toISOString(),
     created_at: raw.created_at || raw.timestamp || new Date().toISOString(),
     expires_at: raw.expires_at || new Date((Date.parse(String(raw.created_at || raw.timestamp || Date.now())) || Date.now()) + STORY_TTL_MS).toISOString(),
@@ -408,6 +454,26 @@ export async function publishStoryAuthoritative(
   const safeAvatar =
     typeof newStory.avatar === 'string' && !newStory.avatar.startsWith('data:') ? newStory.avatar : undefined;
 
+  const normalizedAlign = normalizeStoryTextAlign(
+    newStory.textAlign || newStory.interactiveData?.textAlign
+  );
+  const normalizedTextEffects = normalizeStoryTextEffects(
+    newStory.textEffects || newStory.interactiveData?.textEffects
+  );
+  const normalizedColorHex = normalizeStoryHexColor(
+    newStory.textColorHex || newStory.textcolorhex || '#ffffff'
+  );
+  const normalizedPreset = normalizeStoryPresetBg(
+    newStory.presetBg || newStory.interactiveData?.presetBg
+  );
+  const normalizedStyle = normalizeStoryTextStyle(newStory.textStyle || newStory.textstyle);
+  const enrichedInteractiveData = {
+    ...(newStory.interactiveData || {}),
+    textAlign: normalizedAlign,
+    textEffects: normalizedTextEffects,
+    ...(normalizedPreset ? { presetBg: normalizedPreset } : {}),
+  };
+
   const finalStory: StoryItem = {
     ...newStory,
     avatar: safeAvatar,
@@ -415,6 +481,14 @@ export async function publishStoryAuthoritative(
     mediaUrl: mediaUrl || '',
     image: isVideo ? null : mediaUrl || null,
     video: isVideo ? mediaUrl || null : null,
+    textStyle: normalizedStyle,
+    textstyle: normalizedStyle,
+    textColorHex: normalizedColorHex,
+    textcolorhex: normalizedColorHex,
+    textAlign: normalizedAlign,
+    textEffects: normalizedTextEffects,
+    presetBg: normalizedPreset,
+    interactiveData: enrichedInteractiveData,
     created_at: createdAt,
     timestamp: createdAt,
     expires_at: expiresAt,
@@ -433,7 +507,7 @@ export async function publishStoryAuthoritative(
       video: finalStory.video || null,
       music: finalStory.music || null,
       textoverlay: finalStory.textOverlay || null,
-      textstyle: finalStory.textStyle || 'metal',
+      textstyle: finalStory.textStyle || DEFAULT_STORY_TEXT_STYLE,
       textcolorhex: finalStory.textColorHex || '#ffffff',
       textsize: finalStory.textSize || 16,
       textx: finalStory.textX || 50,
@@ -454,10 +528,16 @@ export async function publishStoryAuthoritative(
       delete payload.expires_at;
       const { error: retryErr } = await client.from('nexus_stories').insert([payload]);
       if (retryErr) {
-        console.warn('[StoriesService] nexus_stories insert warning:', retryErr);
+        console.error('[StoriesService] nexus_stories insert failed after fallback:', retryErr);
+        throw new Error(
+          `Could not publish story to cloud (${retryErr.message || retryErr.code || 'database error'}).`
+        );
       }
     } else if (insertErr) {
-      console.warn('[StoriesService] nexus_stories insert warning:', insertErr);
+      console.error('[StoriesService] nexus_stories insert failed:', insertErr);
+      throw new Error(
+        `Could not publish story to cloud (${insertErr.message || insertErr.code || 'database error'}).`
+      );
     }
   }
 

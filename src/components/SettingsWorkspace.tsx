@@ -55,6 +55,7 @@ import {
   BandEpkReadinessMeter,
   ReadinessStep,
 } from './portals/Band/BandSettingsPrimitives';
+import { resolveObsidianWorkspaceTheme } from '../utils/obsidianWorkspaceTheme';
 
 const GENRE_CLUSTERS = [
   {
@@ -178,8 +179,10 @@ const CREW_ROLE_PRESETS = [
   'Photographer',
 ];
 
+const BAND_OBSIDIAN_THEME = resolveObsidianWorkspaceTheme('band');
+
 const INPUT_CLASS =
-  'w-full bg-[#0e1017] border border-white/[0.08] hover:border-white/[0.16] focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/20 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-600 focus:outline-none transition-all';
+  `w-full bg-[#111116] border border-white/[0.08] hover:border-white/[0.16] ${BAND_OBSIDIAN_THEME.focusBorder} focus:ring-1 focus:ring-[#39ff14]/20 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-600 focus:outline-none transition-colors`;
 
 const LABEL_CLASS =
   'text-[10px] font-mono text-zinc-400 uppercase tracking-widest font-bold block';
@@ -893,10 +896,10 @@ export default function SettingsWorkspace(props: any) {
       className="flex flex-col text-left pt-5 sm:pt-7 pb-10 px-1 sm:px-0"
     >
       {/* HERO BAND CONSOLE CARD — KEEPING NEON GREEN CHASE BORDER */}
-      <div className="neon-green-chase-border shadow-2xl shadow-emerald-950/25 w-full rounded-[1.25rem]">
-        <div className="neon-green-chase-content relative overflow-hidden flex flex-col bg-[#090a0f]">
-          {/* Extended Cover Banner with Smooth Dissolve into #090a0f */}
-          <div className="relative h-40 sm:h-48 w-full overflow-hidden bg-gradient-to-br from-emerald-950/55 via-[#0b1311] to-[#090a0f]">
+      <div className="neon-green-chase-border shadow-2xl shadow-black/70 w-full rounded-[1.25rem]">
+        <div className="neon-green-chase-content relative overflow-hidden flex flex-col bg-[#0a0a0d]">
+          {/* Extended Cover Banner with Smooth Dissolve into #0a0a0d */}
+          <div className="relative h-40 sm:h-48 w-full overflow-hidden bg-[#0d0d11]">
             {displayCover ? (
               <img
                 src={displayCover}
@@ -905,33 +908,24 @@ export default function SettingsWorkspace(props: any) {
                 referrerPolicy="no-referrer"
               />
             ) : (
-              <>
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'radial-gradient(ellipse 65% 55% at 24% 45%, rgba(16, 185, 129, 0.22) 0%, rgba(16, 185, 129, 0.05) 48%, transparent 76%)',
-                  }}
-                />
-                <div className="absolute inset-0 opacity-[0.045] bg-[linear-gradient(to_right,#ffffff_1px,transparent_1px),linear-gradient(to_bottom,#ffffff_1px,transparent_1px)] bg-[size:18px_24px]" />
-              </>
+              <div className="absolute inset-0 bg-[#0d0d11]" />
             )}
-            {/* Smooth multi-stop dissolve into #090a0f */}
-            <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent via-35% to-[#090a0f] pointer-events-none" />
-            <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#090a0f] via-[#090a0f]/80 via-40% to-transparent pointer-events-none" />
+            {/* Smooth legibility dissolve into #0a0a0d */}
+            <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent via-35% to-[#0a0a0d] pointer-events-none" />
+            <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0a0a0d] via-[#0a0a0d]/85 via-40% to-transparent pointer-events-none" />
 
             {/* Top-right verification status pill */}
             <div className="absolute top-3.5 right-3.5 z-20 flex items-center gap-2">
               {isVerifiedState ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#090a0f]/75 backdrop-blur-md border border-emerald-500/35 text-emerald-300 text-[10px] font-mono font-bold uppercase tracking-wider">
-                  <BadgeCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0a0a0d]/85 backdrop-blur-md border ${BAND_OBSIDIAN_THEME.border} ${BAND_OBSIDIAN_THEME.text} text-[10px] font-mono font-bold uppercase tracking-wider`}>
+                  <BadgeCheck className="w-3.5 h-3.5" />
                   Verified Artist
                 </span>
               ) : (
                 <button
                   type="button"
                   onClick={() => openAndScrollToModule('identity', 'band-settings-identity')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#090a0f]/75 hover:bg-[#090a0f]/95 backdrop-blur-md border border-amber-500/35 text-amber-300 text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0a0a0d]/85 hover:bg-[#111116] backdrop-blur-md border border-amber-500/35 text-amber-300 text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer"
                 >
                   <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
                   Unverified
@@ -944,7 +938,7 @@ export default function SettingsWorkspace(props: any) {
           <div className="relative z-10 px-4 sm:px-6 pb-5 pt-1 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="flex items-end gap-4 min-w-0">
-                {/* Machined Double-Ring Emerald Logo overlapping extended cover */}
+                {/* Clean Framed Band Logo overlapping extended cover */}
                 <button
                   type="button"
                   title="Edit band profile & switcher details"
@@ -952,15 +946,9 @@ export default function SettingsWorkspace(props: any) {
                     setEditingBand(activeBand);
                     setIsBandModalOpen(true);
                   }}
-                  className="relative group/logo -mt-16 sm:-mt-20 shrink-0 rounded-full p-[2.5px] transition-transform duration-200 hover:scale-[1.03] cursor-pointer focus:outline-none"
-                  style={{
-                    background:
-                      'linear-gradient(135deg, #10b981 0%, rgba(16,185,129,0.45) 55%, rgba(255,255,255,0.2) 100%)',
-                    boxShadow:
-                      '0 0 24px rgba(16,185,129,0.34), 0 10px 24px -8px rgba(0,0,0,0.85)',
-                  }}
+                  className={`relative group/logo -mt-16 sm:-mt-20 shrink-0 rounded-full p-[2px] bg-[#111116] border-2 ${BAND_OBSIDIAN_THEME.borderStrong} shadow-xl shadow-black/80 transition-transform duration-200 hover:scale-[1.03] cursor-pointer focus:outline-none`}
                 >
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#090a0f] border-2 border-[#090a0f] overflow-hidden flex items-center justify-center relative">
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#0a0a0d] border-2 border-[#0a0a0d] overflow-hidden flex items-center justify-center relative">
                     {displayLogo ? (
                       <img
                         src={displayLogo}
@@ -969,11 +957,11 @@ export default function SettingsWorkspace(props: any) {
                         referrerPolicy="no-referrer"
                       />
                     ) : (
-                      <span className="font-mono font-black text-xl text-emerald-400">
+                      <span className={`font-mono font-black text-xl ${BAND_OBSIDIAN_THEME.text}`}>
                         {bandInitials || 'BN'}
                       </span>
                     )}
-                    <div className="absolute inset-0 bg-black/55 flex items-center justify-center opacity-0 group-hover/logo:opacity-100 transition-opacity backdrop-blur-[2px]">
+                    <div className="absolute inset-0 bg-black/55 flex items-center justify-center opacity-0 group-hover/logo:opacity-100 transition-opacity">
                       <Camera className="w-5 h-5 text-emerald-300" />
                     </div>
                   </div>
@@ -1000,7 +988,7 @@ export default function SettingsWorkspace(props: any) {
                         ·
                       </span>
                     )}
-                    {heroFounded && <span>Est. {heroFounded}</span>}
+                    {heroFounded && <span className="tabular-nums">Est. {heroFounded}</span>}
                   </div>
                 </div>
               </div>
@@ -1010,7 +998,7 @@ export default function SettingsWorkspace(props: any) {
                 <button
                   type="button"
                   onClick={() => openAndScrollToModule('identity', 'band-settings-identity')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-mono font-black text-[11px] uppercase tracking-wider transition-all shadow-[0_8px_20px_-6px_rgba(16,185,129,0.45)] active:scale-[0.98] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-mono font-black text-[11px] uppercase tracking-wider transition-colors active:scale-[0.98] cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   Edit Brand
@@ -1131,7 +1119,7 @@ export default function SettingsWorkspace(props: any) {
                 </span>
               </div>
 
-              <div className="rounded-2xl border border-white/[0.09] bg-[#090a0f] overflow-hidden shadow-lg">
+              <div className="rounded-2xl border border-white/[0.09] bg-[#0a0a0d] overflow-hidden shadow-lg">
                 {/* Interactive Cover Dropzone */}
                 <div
                   onDragEnter={(e) => {
@@ -1157,7 +1145,7 @@ export default function SettingsWorkspace(props: any) {
                   className={`relative h-36 sm:h-44 w-full cursor-pointer overflow-hidden group/cover transition-all ${
                     coverUploaderDragActive
                       ? 'ring-2 ring-inset ring-emerald-400 bg-emerald-950/30'
-                      : 'bg-gradient-to-br from-emerald-950/45 via-[#0b1311] to-[#090a0f]'
+                      : 'bg-[#0d0d11]'
                   }`}
                 >
                   {displayCover ? (
@@ -1176,10 +1164,10 @@ export default function SettingsWorkspace(props: any) {
                     </div>
                   )}
 
-                  <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent via-35% to-[#090a0f] pointer-events-none" />
-                  <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#090a0f] via-[#090a0f]/75 to-transparent pointer-events-none" />
+                  <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent via-35% to-[#0a0a0d] pointer-events-none" />
+                  <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0a0a0d] via-[#0a0a0d]/75 to-transparent pointer-events-none" />
 
-                  <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#090a0f]/80 group-hover/cover:bg-emerald-500 group-hover/cover:text-zinc-950 border border-white/[0.14] text-zinc-200 text-[10px] font-mono font-bold uppercase tracking-wider backdrop-blur-md transition-colors">
+                  <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0a0a0d]/80 group-hover/cover:bg-emerald-500 group-hover/cover:text-zinc-950 border border-white/[0.14] text-zinc-200 text-[10px] font-mono font-bold uppercase tracking-wider backdrop-blur-md transition-colors">
                     <Upload className="w-3 h-3" />
                     {coverUploaderDragActive ? 'Drop Cover' : 'Change Cover'}
                   </div>
@@ -1227,18 +1215,14 @@ export default function SettingsWorkspace(props: any) {
                       e.stopPropagation();
                       bandInfoLogoFileInputRef.current?.click();
                     }}
-                    className={`relative -mt-12 shrink-0 w-20 h-20 rounded-full p-[2px] cursor-pointer group/logodrop transition-transform hover:scale-[1.03] ${
+                    className={`relative -mt-12 shrink-0 w-20 h-20 rounded-full p-[2px] bg-[#111116] border-2 ${BAND_OBSIDIAN_THEME.borderStrong} cursor-pointer group/logodrop transition-transform hover:scale-[1.03] ${
                       logoUploaderDragActive
                         ? 'ring-2 ring-emerald-400 scale-105'
                         : ''
                     }`}
-                    style={{
-                      background:
-                        'linear-gradient(135deg, #10b981 0%, rgba(16,185,129,0.45) 60%, rgba(255,255,255,0.18) 100%)',
-                    }}
                     title="Click or drop image to update Band Logo"
                   >
-                    <div className="w-full h-full rounded-full bg-[#090a0f] border-2 border-[#090a0f] overflow-hidden flex items-center justify-center relative">
+                    <div className="w-full h-full rounded-full bg-[#0a0a0d] border-2 border-[#0a0a0d] overflow-hidden flex items-center justify-center relative">
                       {displayLogo ? (
                         <img
                           src={displayLogo}
@@ -1255,7 +1239,7 @@ export default function SettingsWorkspace(props: any) {
                         <Camera className="w-4 h-4 text-emerald-300" />
                       </div>
                     </div>
-                    <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-emerald-400 text-zinc-950 border-2 border-[#090a0f] flex items-center justify-center shadow-md">
+                    <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-emerald-400 text-zinc-950 border-2 border-[#0a0a0d] flex items-center justify-center shadow-md">
                       <Camera className="w-3 h-3" />
                     </span>
                     <input
@@ -1463,7 +1447,7 @@ export default function SettingsWorkspace(props: any) {
                 </span>
               </div>
 
-              <div className="bg-[#090a0f] border border-white/[0.08] rounded-2xl p-3.5 space-y-3">
+              <div className="bg-[#0a0a0d] border border-white/[0.08] rounded-2xl p-3.5 space-y-3">
                 <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-zinc-800">
                   {GENRE_CLUSTERS.map((cluster, idx) => (
                     <button
@@ -1481,7 +1465,7 @@ export default function SettingsWorkspace(props: any) {
                   ))}
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 p-3 bg-[#0e1017] rounded-xl border border-white/[0.06] min-h-[100px]">
+                <div className="flex flex-wrap gap-1.5 p-3 bg-[#111116] rounded-xl border border-white/[0.06] min-h-[100px]">
                   {GENRE_CLUSTERS[activeClusterIdx].genres.map((genre, gIdx) => {
                     const isSelected = safeSelectedMicroGenres.includes(genre);
                     return (
@@ -1531,7 +1515,7 @@ export default function SettingsWorkspace(props: any) {
             <div className="space-y-3 pt-2 border-t border-white/[0.06]">
               <button
                 type="button"
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-[#090a0f] border border-white/[0.08] hover:border-emerald-500/30 transition-all cursor-pointer select-none"
+                className="w-full flex items-center justify-between p-3 rounded-xl bg-[#0a0a0d] border border-white/[0.08] hover:border-emerald-500/30 transition-all cursor-pointer select-none"
                 onClick={() => setIsLineupCollapsed(!isLineupCollapsed)}
               >
                 <div className="flex items-center gap-2">
@@ -1576,7 +1560,7 @@ export default function SettingsWorkspace(props: any) {
                                 ? `lineup-mem-${member.id}-${index}`
                                 : `lineup-mem-${index}`
                             }
-                            className="bg-[#090a0f] border border-white/[0.08] hover:border-emerald-500/25 rounded-xl p-3.5 space-y-3 relative transition-colors"
+                            className="bg-[#0a0a0d] border border-white/[0.08] hover:border-emerald-500/25 rounded-xl p-3.5 space-y-3 relative transition-colors"
                           >
                             <button
                               type="button"
@@ -1743,7 +1727,7 @@ export default function SettingsWorkspace(props: any) {
             </div>
 
             {/* Official Artist Verification & Claim */}
-            <div className="bg-[#090a0f] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
+            <div className="bg-[#0a0a0d] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
               <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
@@ -1962,7 +1946,7 @@ export default function SettingsWorkspace(props: any) {
                   </p>
                 </div>
               ) : releasesList.length === 0 ? (
-                <div className="border border-white/[0.07] rounded-2xl p-8 text-center space-y-2.5 bg-[#090a0f]">
+                <div className="border border-white/[0.07] rounded-2xl p-8 text-center space-y-2.5 bg-[#0a0a0d]">
                   <Disc className="w-9 h-9 text-zinc-600 mx-auto" />
                   <p className="text-xs text-zinc-300 font-mono font-bold">
                     No releases in catalog yet
@@ -1983,14 +1967,15 @@ export default function SettingsWorkspace(props: any) {
                     return (
                       <div
                         key={rel.id ? `rel-${rel.id}-${idx}` : `rel-${idx}`}
-                        className="p-3 bg-[#090a0f] border border-white/[0.08] hover:border-emerald-500/30 rounded-2xl flex flex-col gap-3 transition-all group/rel"
+                        className="p-3 bg-[#0a0a0d] border border-white/[0.08] hover:border-emerald-500/30 rounded-2xl flex flex-col gap-3 transition-all group/rel"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="w-16 h-16 rounded-xl bg-[#0e1017] border border-white/[0.08] overflow-hidden shrink-0 flex items-center justify-center shadow-inner">
+                          <div className="w-16 h-16 rounded-xl bg-[#111116] border border-white/[0.08] overflow-hidden shrink-0 flex items-center justify-center shadow-inner">
                             {rel.coverUrl ? (
                               <img
                                 src={rel.coverUrl}
                                 alt={rel.title}
+                                referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover group-hover/rel:scale-105 transition-transform duration-300"
                               />
                             ) : (
@@ -2094,7 +2079,7 @@ export default function SettingsWorkspace(props: any) {
               )
             ) : (
               /* Release Editor View */
-              <div className="space-y-5 bg-[#090a0f] p-4 sm:p-5 border border-white/[0.09] rounded-2xl">
+              <div className="space-y-5 bg-[#0a0a0d] p-4 sm:p-5 border border-white/[0.09] rounded-2xl">
                 <div className="flex items-center justify-between border-b border-white/[0.07] pb-3">
                   <h4 className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-2">
                     <Disc className="w-4 h-4 text-emerald-400" />
@@ -2115,12 +2100,13 @@ export default function SettingsWorkspace(props: any) {
                   {/* Cover Art Uploader */}
                   <div className="space-y-3">
                     <label className={LABEL_CLASS}>Release Cover Art</label>
-                    <div className="aspect-square w-full rounded-2xl border border-white/[0.09] bg-[#0e1017] overflow-hidden relative group shadow-md flex flex-col items-center justify-center">
+                    <div className="aspect-square w-full rounded-2xl border border-white/[0.09] bg-[#111116] overflow-hidden relative group shadow-md flex flex-col items-center justify-center">
                       {editingRelease.coverUrl || editingRelease.coverImage ? (
                         <>
                           <img
                             src={editingRelease.coverUrl || editingRelease.coverImage}
                             alt="Cover Preview"
+                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
                           />
                           <button
@@ -2194,7 +2180,7 @@ export default function SettingsWorkspace(props: any) {
                           className={`w-full h-full flex flex-col items-center justify-center p-4 text-center cursor-pointer border-2 border-dashed rounded-2xl transition-all ${
                             releaseCoverDragActive
                               ? 'border-emerald-400 bg-emerald-500/10'
-                              : 'border-white/[0.1] hover:border-emerald-500/40 bg-[#0e1017]'
+                              : 'border-white/[0.1] hover:border-emerald-500/40 bg-[#111116]'
                           }`}
                         >
                           <Upload className="w-6 h-6 text-zinc-500 mb-2 group-hover:text-emerald-400 transition-colors" />
@@ -2299,7 +2285,7 @@ export default function SettingsWorkspace(props: any) {
                     </div>
 
                     {/* Store Sync */}
-                    <div className="bg-[#0e1017] border border-white/[0.08] p-3.5 rounded-xl space-y-2.5">
+                    <div className="bg-[#111116] border border-white/[0.08] p-3.5 rounded-xl space-y-2.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                           <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
@@ -2376,7 +2362,7 @@ export default function SettingsWorkspace(props: any) {
                 </div>
 
                 {/* Tracklist Builder */}
-                <div className="border border-white/[0.08] rounded-xl p-3.5 bg-[#0e1017]/60 space-y-3">
+                <div className="border border-white/[0.08] rounded-xl p-3.5 bg-[#111116]/60 space-y-3">
                   <div className="flex items-center justify-between border-b border-white/[0.06] pb-2.5">
                     <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase tracking-widest">
                       Tracklist Builder ({editingRelease.tracks?.length || 0})
@@ -2415,7 +2401,7 @@ export default function SettingsWorkspace(props: any) {
                               ? `release-trk-${trk.id}-${tIdx}`
                               : `release-trk-${tIdx}`
                           }
-                          className="p-2.5 bg-[#090a0f] border border-white/[0.07] rounded-xl space-y-2"
+                          className="p-2.5 bg-[#0a0a0d] border border-white/[0.07] rounded-xl space-y-2"
                         >
                           <div className="flex items-center gap-2">
                             <span className="text-[10px] font-mono text-zinc-500 font-black tabular-nums shrink-0 w-5">
@@ -2433,7 +2419,7 @@ export default function SettingsWorkspace(props: any) {
                                 }));
                               }}
                               placeholder="Track Title"
-                              className="flex-1 bg-[#0e1017] border border-white/[0.08] focus:border-emerald-500/50 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none"
+                              className="flex-1 bg-[#111116] border border-white/[0.08] focus:border-emerald-500/50 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none"
                             />
                             <input
                               type="text"
@@ -2447,7 +2433,7 @@ export default function SettingsWorkspace(props: any) {
                                 }));
                               }}
                               placeholder="4:12"
-                              className="w-20 bg-[#0e1017] border border-white/[0.08] focus:border-emerald-500/50 rounded-lg px-2 py-1.5 text-[11px] font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none"
+                              className="w-20 bg-[#111116] border border-white/[0.08] focus:border-emerald-500/50 rounded-lg px-2 py-1.5 text-[11px] font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none"
                             />
                             <button
                               type="button"
@@ -2490,7 +2476,7 @@ export default function SettingsWorkspace(props: any) {
                                   }}
                                   rows={3}
                                   placeholder="Paste track lyrics here..."
-                                  className="w-full bg-[#0e1017] border border-white/[0.08] rounded-lg p-2 text-[10px] font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500/40"
+                                  className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-[10px] font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500/40"
                                 />
                               </div>
                             </details>
@@ -2580,7 +2566,7 @@ export default function SettingsWorkspace(props: any) {
                 pendingJoinRequests.map((request: any, idx: number) => (
                   <div
                     key={request.id ? `join-req-${request.id}-${idx}` : `join-req-${idx}`}
-                    className="bg-[#090a0f] border border-emerald-500/25 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="bg-[#0a0a0d] border border-emerald-500/25 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-1 min-w-0">
                       <p className="text-sm font-bold text-white truncate">
@@ -2688,7 +2674,7 @@ export default function SettingsWorkspace(props: any) {
             {showAddCrewForm && (
               <form
                 onSubmit={handleAddCrewSubmit}
-                className="bg-[#090a0f] border border-emerald-500/30 rounded-2xl p-4 space-y-3.5"
+                className="bg-[#0a0a0d] border border-emerald-500/30 rounded-2xl p-4 space-y-3.5"
               >
                 <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
                   <span className="text-[10.5px] font-mono font-bold uppercase tracking-widest text-emerald-400">
@@ -2793,7 +2779,7 @@ export default function SettingsWorkspace(props: any) {
                   return (
                     <div
                       key={crew.id ? `crew-${crew.id}-${idx}` : `crew-${idx}`}
-                      className="bg-[#090a0f] border border-white/[0.08] hover:border-emerald-500/30 p-3.5 rounded-2xl flex flex-col justify-between gap-3 transition-colors"
+                      className="bg-[#0a0a0d] border border-white/[0.08] hover:border-emerald-500/30 p-3.5 rounded-2xl flex flex-col justify-between gap-3 transition-colors"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -2870,7 +2856,7 @@ export default function SettingsWorkspace(props: any) {
                                 `Updated ${crew.name}'s clearance to Level ${val}`
                               );
                             }}
-                            className="w-full bg-[#0e1017] border border-white/[0.08] focus:border-emerald-500/50 rounded-lg px-2 py-1.5 text-[10px] text-zinc-200 font-mono focus:outline-none cursor-pointer"
+                            className="w-full bg-[#111116] border border-white/[0.08] focus:border-emerald-500/50 rounded-lg px-2 py-1.5 text-[10px] text-zinc-200 font-mono focus:outline-none cursor-pointer"
                           >
                             <option value="1">Lvl 1 - Temp (Read Events/Social)</option>
                             <option value="2">
@@ -2885,7 +2871,7 @@ export default function SettingsWorkspace(props: any) {
               </div>
             ) : (
               !showAddCrewForm && (
-                <div className="rounded-2xl border border-white/[0.06] bg-[#090a0f] py-6 px-4 text-center text-xs font-mono text-zinc-500">
+                <div className="rounded-2xl border border-white/[0.06] bg-[#0a0a0d] py-6 px-4 text-center text-xs font-mono text-zinc-500">
                   No touring crew added yet. Tap &ldquo;Add Crew Member&rdquo; to register
                   TM, FOH, merch, or drivers.
                 </div>
@@ -2974,7 +2960,7 @@ export default function SettingsWorkspace(props: any) {
                   {userReviews.map((rev: any, idx: number) => (
                     <div
                       key={rev.id ? `user-rev-${rev.id}-${idx}` : `user-rev-${idx}`}
-                      className="bg-[#090a0f] border border-white/[0.08] p-3 rounded-xl space-y-1.5 text-xs"
+                      className="bg-[#0a0a0d] border border-white/[0.08] p-3 rounded-xl space-y-1.5 text-xs"
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-0.5">
@@ -3031,7 +3017,7 @@ export default function SettingsWorkspace(props: any) {
                   Help independent touring crews streamline shows, merch, and press kits.
                 </p>
 
-                <div className="space-y-1.5 bg-[#090a0f] p-3 rounded-xl border border-white/[0.08]">
+                <div className="space-y-1.5 bg-[#0a0a0d] p-3 rounded-xl border border-white/[0.08]">
                   <label className="text-[9px] font-mono text-zinc-400 uppercase tracking-widest block font-bold">
                     Tap Star Rating
                   </label>
@@ -3121,7 +3107,7 @@ export default function SettingsWorkspace(props: any) {
       </SettingsSectionGroup>
 
       {/* RECESSED DANGER ZONE (NATIVE IN-APP TYPE-TO-CONFIRM — ZERO window.confirm) */}
-      <div className="mt-2 rounded-2xl bg-[#090a0f] border border-rose-500/20 p-4 sm:p-5 space-y-3">
+      <div className="mt-2 rounded-2xl bg-[#0a0a0d] border border-rose-500/20 p-4 sm:p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400 flex items-center justify-center shrink-0">
@@ -3159,7 +3145,7 @@ export default function SettingsWorkspace(props: any) {
               value={wipeConfirmText}
               onChange={(e) => setWipeConfirmText(e.target.value)}
               placeholder='Type "WIPE" to confirm device cache reset'
-              className="flex-1 bg-[#0e1017] border border-rose-500/35 focus:border-rose-400 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none"
+              className="flex-1 bg-[#111116] border border-rose-500/35 focus:border-rose-400 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none"
             />
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -3197,9 +3183,9 @@ export default function SettingsWorkspace(props: any) {
       {/* FLOATING STICKY UNSAVED CHANGES BAR */}
       {hasUnsavedChanges && (
         <div className="sticky bottom-3 z-30 mt-2">
-          <div className="rounded-2xl bg-[#0e1017]/95 backdrop-blur-xl border border-emerald-500/40 shadow-[0_18px_45px_-12px_rgba(0,0,0,0.9),0_0_24px_rgba(16,185,129,0.18)] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div className="rounded-2xl bg-[#111116]/95 backdrop-blur-xl border border-emerald-500/40 shadow-2xl shadow-black/80 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 shadow-[0_0_8px_rgba(16,185,129,0.9)]" />
+              <span className={`w-2 h-2 rounded-full ${BAND_OBSIDIAN_THEME.dot} shrink-0`} />
               <span className="text-xs font-mono font-bold text-zinc-100 truncate">
                 Unsaved band profile changes
               </span>
@@ -3219,7 +3205,7 @@ export default function SettingsWorkspace(props: any) {
                 type="button"
                 onClick={handleBandInfoSubmit}
                 disabled={isSavingBand}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-[10.5px] font-mono font-black uppercase tracking-wider transition-all shadow-[0_6px_18px_-4px_rgba(16,185,129,0.5)] cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[10.5px] font-mono font-black uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-3.5 h-3.5" />
                 {isSavingBand ? 'Saving...' : 'Save Changes'}

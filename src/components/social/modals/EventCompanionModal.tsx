@@ -31,7 +31,8 @@ import {
   Pin,
   Megaphone,
   Tag,
-  AlertTriangle
+  AlertTriangle,
+  Pencil
 } from 'lucide-react';
 import { bandSetlists } from '../../../data/socialFeedMockData';
 import {
@@ -59,6 +60,7 @@ import {
   formatClockTime,
   formatTimezoneShort,
 } from '../../../utils/localePreferences';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
 type PitCategory = 'chat' | 'set_times' | 'merch' | 'meetup' | 'pit';
 
@@ -68,12 +70,12 @@ const PIT_CATEGORIES: Array<{
   shortLabel: string;
   badgeClass: string;
 }> = [
-  { id: 'all', label: 'All Activity', shortLabel: 'All', badgeClass: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
-  { id: 'chat', label: '💬 General', shortLabel: '💬 Chat', badgeClass: 'bg-zinc-800/90 text-zinc-300 border-zinc-700' },
-  { id: 'set_times', label: '⏱️ Set Times', shortLabel: '⏱️ Set Times', badgeClass: 'bg-amber-950/80 text-amber-300 border-amber-500/40' },
-  { id: 'merch', label: '👕 Merch Report', shortLabel: '👕 Merch', badgeClass: 'bg-purple-950/80 text-purple-300 border-purple-500/40' },
-  { id: 'meetup', label: '🚗 Meetup / Rides', shortLabel: '🚗 Meetup', badgeClass: 'bg-cyan-950/80 text-cyan-300 border-cyan-500/40' },
-  { id: 'pit', label: '🔥 Front Row / Pit', shortLabel: '🔥 In Pit', badgeClass: 'bg-rose-950/80 text-rose-300 border-rose-500/40' },
+  { id: 'all', label: 'All Activity', shortLabel: 'All', badgeClass: 'bg-[#14141c] text-zinc-300 border-white/[0.08]' },
+  { id: 'chat', label: 'General', shortLabel: 'Chat', badgeClass: 'bg-[#14141c] text-zinc-300 border-white/[0.08]' },
+  { id: 'set_times', label: 'Set Times', shortLabel: 'Set Times', badgeClass: 'bg-amber-950/60 text-amber-300 border-amber-500/35' },
+  { id: 'merch', label: 'Merch Report', shortLabel: 'Merch', badgeClass: 'bg-purple-950/60 text-purple-300 border-purple-500/35' },
+  { id: 'meetup', label: 'Meetup & Rides', shortLabel: 'Meetup', badgeClass: 'bg-cyan-950/60 text-cyan-300 border-cyan-500/35' },
+  { id: 'pit', label: 'Front Row & Pit', shortLabel: 'In Pit', badgeClass: 'bg-rose-950/60 text-rose-300 border-rose-500/35' },
 ];
 
 const PIT_REACTION_EMOJIS = ['🤘', '🔥', '💀', '🍻'];
@@ -114,6 +116,7 @@ interface EventCompanionModalProps {
   venueMessageInput: string;
   setVenueMessageInput: (val: string) => void;
   userProfile?: any;
+  portalRole?: string;
   getSupabase?: () => any;
   onCheckoutTicket?: (gig: any) => void;
   onEditShow?: (gig: any) => void;
@@ -138,6 +141,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
   venueMessageInput,
   setVenueMessageInput,
   userProfile,
+  portalRole,
   getSupabase,
   onCheckoutTicket,
   onEditShow,
@@ -145,6 +149,14 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
   onDeleteGig,
   triggerNotification
 }) => {
+  const workspaceTheme = useMemo(
+    () =>
+      resolveObsidianWorkspaceTheme(
+        userProfile?.active_workspace || userProfile?.account_type,
+        portalRole
+      ),
+    [userProfile?.active_workspace, userProfile?.account_type, portalRole]
+  );
   const localePrefs = useLocalePreferences({ userProfile });
   const eventTimezoneLabel = formatTimezoneShort(
     activeEventData?.timezone || activeEventData?.venue_timezone || localePrefs.timezone
@@ -722,21 +734,21 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 h-[100dvh] bg-black/95 backdrop-blur-xl z-[10080] flex flex-col pb-[env(safe-area-inset-bottom)] zoom-in-95 duration-300"
+          className="fixed inset-0 h-[100dvh] bg-[#070709] z-[10080] flex flex-col pb-[env(safe-area-inset-bottom)]"
         >
           {/* Header */}
-          <div className="px-4 py-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] border-b border-zinc-900 bg-black/80 flex items-center justify-between sticky top-0 z-10 backdrop-blur-md">
+          <div className="px-4 py-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] border-b border-white/[0.08] bg-[#0a0a0d] flex items-center justify-between gap-3 sticky top-0 z-10">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-full bg-rose-500/20 flex items-center justify-center border border-rose-500/50 shrink-0">
-                <div className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+              <div className={`w-10 h-10 rounded-xl bg-[#111116] flex items-center justify-center border border-white/[0.08] shrink-0 ${workspaceTheme.text}`}>
+                <Calendar className="w-4 h-4" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-white font-black uppercase tracking-wider leading-tight text-sm sm:text-base truncate">
+                  <h2 className="text-white font-black uppercase tracking-tight leading-tight text-sm sm:text-base truncate font-display">
                     {getCommunityShowDisplayTitle(activeEventData, activeEventData.headliner || activeEventData.title || 'Live Show')}
                   </h2>
                   {(activeEventData.date || getEffectiveShowStartDate(activeEventData)) && (
-                    <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-rose-950/80 border border-rose-500/40 text-rose-300">
+                    <span className="text-[10px] font-mono font-semibold tabular-nums px-2 py-0.5 rounded-md bg-[#111116] border border-white/[0.08] text-zinc-300 whitespace-nowrap">
                       {(() => {
                         const startRaw = getEffectiveShowStartDate(activeEventData);
                         const endRaw = getEffectiveShowEndDate(activeEventData);
@@ -761,14 +773,14 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     </div>
                   );
                 })()}
-                <div className="text-[10px] text-zinc-400 font-mono flex items-center gap-1.5 truncate mt-0.5">
-                  <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
-                  <span className="truncate">{activeEventData.venue}</span>
-                  {activeEventData.city && <span className="text-zinc-500 truncate">• {activeEventData.city}</span>}
+                <div className="text-[11px] text-zinc-400 font-mono flex items-center gap-1.5 truncate mt-0.5">
+                  <MapPin className={`w-3 h-3 shrink-0 ${workspaceTheme.text}`} />
+                  <span className="truncate text-zinc-300">{activeEventData.venue}</span>
+                  {activeEventData.city && <span className="text-zinc-500 truncate">· {activeEventData.city}</span>}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               {onEditShow && isShowOwner && (
                 <button
                   type="button"
@@ -776,10 +788,11 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     setIsEventModeActive(false);
                     onEditShow(activeEventData);
                   }}
-                  className="w-9 h-9 bg-zinc-900 hover:bg-zinc-800 text-emerald-400 rounded-full flex items-center justify-center transition-colors border border-white/10 cursor-pointer shrink-0 shadow-md"
+                  aria-label="Edit show details"
+                  className="w-9 h-9 bg-[#111116] hover:bg-[#191922] text-zinc-300 hover:text-white rounded-xl flex items-center justify-center transition-colors border border-white/[0.08] cursor-pointer shrink-0"
                   title="Edit Show Details"
                 >
-                  <span className="text-sm">✏️</span>
+                  <Pencil className="w-4 h-4" />
                 </button>
               )}
               {(onDeleteShow || onDeleteGig) && isShowOwner && (
@@ -788,10 +801,11 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   onClick={() => {
                     setShowDeleteConfirm(prev => !prev);
                   }}
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-all border cursor-pointer shrink-0 shadow-md ${
-                    showDeleteConfirm 
-                      ? 'bg-rose-600 text-white border-rose-500 shadow-rose-900/50 scale-105' 
-                      : 'bg-zinc-900 hover:bg-rose-950/80 text-zinc-400 hover:text-rose-400 border-zinc-800 hover:border-rose-500/50'
+                  aria-label="Delete show"
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors border cursor-pointer shrink-0 ${
+                    showDeleteConfirm
+                      ? 'bg-rose-600 text-white border-rose-500'
+                      : 'bg-[#111116] hover:bg-rose-950/60 text-zinc-400 hover:text-rose-300 border-white/[0.08] hover:border-rose-500/40'
                   }`}
                   title="Permanently Delete Show"
                 >
@@ -801,17 +815,18 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
               <button
                 type="button"
                 onClick={() => setIsEventModeActive(false)}
-                className="w-9 h-9 bg-zinc-900 hover:bg-zinc-800 rounded-full flex items-center justify-center transition-colors border border-zinc-800 cursor-pointer shrink-0"
+                aria-label="Close event companion"
+                className="w-9 h-9 bg-[#111116] hover:bg-[#191922] rounded-xl flex items-center justify-center transition-colors border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer shrink-0"
                 title="Close"
               >
-                <X className="w-4 h-4 text-zinc-400" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
           {/* Delete Confirmation Banner */}
           {showDeleteConfirm && (
-            <div className="bg-rose-950/90 border-b border-rose-500/60 px-4 py-3 text-center animate-in slide-in-from-top-2">
+            <div className="bg-[#140a0c] border-b border-rose-500/35 px-4 py-3 text-center">
               <div className="max-w-md mx-auto space-y-2.5">
                 <div className="flex items-center justify-center gap-2 text-rose-200 font-bold text-xs uppercase tracking-wider">
                   <Trash2 className="w-4 h-4 text-rose-400" />
@@ -824,7 +839,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowDeleteConfirm(false)}
-                    className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs font-mono font-bold transition-all cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-lg bg-[#111116] hover:bg-[#1a1a22] border border-white/[0.08] text-zinc-300 text-xs font-mono font-bold transition-colors cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -838,7 +853,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         setIsEventModeActive(false);
                       }
                     }}
-                    className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold transition-all shadow-lg shadow-rose-950 cursor-pointer flex items-center gap-1.5"
+                    className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Confirm Delete
                   </button>
@@ -848,41 +863,54 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
           )}
 
           {/* Navigation Tabs */}
-          <div className="flex border-b border-zinc-900 bg-zinc-950/60 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Event companion sections"
+            className="flex border-b border-white/[0.08] bg-[#0a0a0d] shrink-0 overflow-x-auto no-scrollbar"
+          >
             <button
+              type="button"
+              role="tab"
+              aria-selected={eventModeTab === 'info'}
               onClick={() => setEventModeTab('info')}
-              className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`flex-1 py-3 px-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
                 eventModeTab === 'info'
-                  ? 'text-rose-500 border-rose-500 bg-rose-500/5'
-                  : 'text-zinc-500 border-transparent hover:text-zinc-300'
+                  ? `${workspaceTheme.text} ${workspaceTheme.borderStrong} bg-white/[0.03]`
+                  : 'text-zinc-500 border-transparent hover:text-zinc-200'
               }`}
             >
-              <Ticket className="w-3.5 h-3.5" />
-              <span>Access & Tickets</span>
+              <Ticket className="w-3.5 h-3.5 shrink-0" />
+              <span>Access &amp; Tickets</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={eventModeTab === 'setlist'}
               onClick={() => setEventModeTab('setlist')}
-              className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`flex-1 py-3 px-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
                 eventModeTab === 'setlist'
-                  ? 'text-rose-500 border-rose-500 bg-rose-500/5'
-                  : 'text-zinc-500 border-transparent hover:text-zinc-300'
+                  ? `${workspaceTheme.text} ${workspaceTheme.borderStrong} bg-white/[0.03]`
+                  : 'text-zinc-500 border-transparent hover:text-zinc-200'
               }`}
             >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Lineup & Setlists</span>
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span>Lineup &amp; Setlists</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={eventModeTab === 'chat'}
               onClick={() => setEventModeTab('chat')}
-              className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`flex-1 py-3 px-3 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
                 eventModeTab === 'chat'
-                  ? 'text-rose-500 border-rose-500 bg-rose-500/5'
-                  : 'text-zinc-500 border-transparent hover:text-zinc-300'
+                  ? `${workspaceTheme.text} ${workspaceTheme.borderStrong} bg-white/[0.03]`
+                  : 'text-zinc-500 border-transparent hover:text-zinc-200'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
               <span>Venue Pit Wall</span>
               {venueMessages.filter(m => !isMockSeedMessage(m)).length > 0 && (
-                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[9px] font-mono bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                <span className="ml-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums bg-[#111116] text-zinc-200 border border-white/[0.08]">
                   {venueMessages.filter(m => !isMockSeedMessage(m)).length}
                 </span>
               )}
@@ -891,24 +919,21 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
           {/* Tab Content */}
           {eventModeTab === 'chat' ? (
-            <div className="flex-1 min-h-0 flex flex-col w-full max-w-3xl mx-auto overflow-hidden bg-[#07080b] border-x border-zinc-900/80">
+            <div className="flex-1 min-h-0 flex flex-col w-full max-w-3xl mx-auto overflow-hidden bg-[#070709] border-x border-white/[0.08]">
               {/* Top Venue Pit Wall Header & Pinned Show Bulletin */}
-              <div className="px-4 py-2.5 bg-zinc-950/95 border-b border-zinc-800/80 flex flex-col gap-2 shrink-0">
+              <div className="px-4 py-3 bg-[#0a0a0d] border-b border-white/[0.08] flex flex-col gap-2.5 shrink-0">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="relative flex items-center justify-center shrink-0">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping absolute" />
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 relative" />
-                    </div>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
                     <div className="min-w-0">
-                      <div className="text-xs font-black uppercase tracking-wider text-white truncate flex items-center gap-1.5">
+                      <div className="text-xs font-black uppercase tracking-wider text-white truncate flex items-center gap-2">
                         <span>Live Venue Pit Wall</span>
-                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 font-bold">
-                          REALTIME
+                        <span className="text-[10px] font-mono text-emerald-400 font-semibold">
+                          Live
                         </span>
                       </div>
                       <p className="text-[10px] text-zinc-400 font-mono truncate">
-                        {activeEventData?.venue || 'Venue'}{activeEventData?.city ? ` • ${activeEventData.city}` : ''}
+                        {activeEventData?.venue || 'Venue'}{activeEventData?.city ? ` · ${activeEventData.city}` : ''}
                       </p>
                     </div>
                   </div>
@@ -919,18 +944,18 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                       onClick={() => {
                         setPinDraftText(
                           pinnedNotice?.text ||
-                            `Doors: ${formatClockTime(activeEventData?.doors_time || activeEventData?.time || '19:00', localePrefs.timeFormat)}${eventTimezoneLabel ? ` ${eventTimezoneLabel}` : ''} • Lineup: ${fullLineup.slice(0, 3).join(' / ')}`
+                            `Doors: ${formatClockTime(activeEventData?.doors_time || activeEventData?.time || '19:00', localePrefs.timeFormat)}${eventTimezoneLabel ? ` ${eventTimezoneLabel}` : ''} · Lineup: ${fullLineup.slice(0, 3).join(' / ')}`
                         );
                         setIsEditingPin(prev => !prev);
                       }}
-                      className="text-[10px] font-mono text-amber-300 hover:text-amber-200 bg-amber-950/50 hover:bg-amber-900/50 border border-amber-500/40 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
+                      className="text-[10px] font-mono font-semibold text-amber-300 hover:text-amber-200 bg-[#111116] hover:bg-[#191922] border border-amber-500/35 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                       title="Pin Set Times or Live Show Update"
                     >
                       <Pin className="w-3 h-3 text-amber-400" />
                       <span>{pinnedNotice ? 'Update Pin' : 'Pin Set Times'}</span>
                     </button>
-                    <div className="text-[10px] font-mono text-zinc-300 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded-lg flex items-center gap-1">
-                      <Users className="w-3 h-3 text-rose-400" />
+                    <div className="text-[10px] font-mono tabular-nums text-zinc-300 bg-[#111116] border border-white/[0.08] px-2.5 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap">
+                      <Users className={`w-3 h-3 ${workspaceTheme.text}`} />
                       <span>{uniqueParticipantCount} active</span>
                     </div>
                   </div>
@@ -938,11 +963,11 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
                 {/* Pinned Show Bulletin Editor */}
                 {isEditingPin && (
-                  <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/40 space-y-2 animate-in fade-in duration-150">
+                  <div className="p-2.5 rounded-xl bg-[#111116] border border-amber-500/35 space-y-2">
                     <div className="flex items-center justify-between text-[10px] font-mono text-amber-300 font-bold uppercase">
                       <span className="flex items-center gap-1.5">
                         <Megaphone className="w-3.5 h-3.5 text-amber-400" />
-                        Pin Live Show Status / Set Times Banner
+                        Pin Show Status / Set Times
                       </span>
                       <button
                         type="button"
@@ -957,13 +982,13 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         type="text"
                         value={pinDraftText}
                         onChange={e => setPinDraftText(e.target.value)}
-                        placeholder="e.g. Doors 7PM • Opener 8PM • Headliner 9:30PM • Merch open by stage right"
-                        className="flex-1 bg-black/80 border border-amber-500/40 rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400"
+                        placeholder="e.g. Doors 7PM · Opener 8PM · Headliner 9:30PM · Merch open stage right"
+                        className="flex-1 bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400/60"
                       />
                       <button
                         type="button"
                         onClick={() => handleSavePinnedNotice(pinDraftText)}
-                        className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-[10px] uppercase cursor-pointer shrink-0"
+                        className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-[10px] uppercase cursor-pointer shrink-0 transition-colors"
                       >
                         Save Pin
                       </button>
@@ -971,7 +996,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleSavePinnedNotice('')}
-                          className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950 text-zinc-400 hover:text-rose-300 border border-zinc-800 text-[10px] font-mono cursor-pointer shrink-0"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-rose-950/60 text-zinc-400 hover:text-rose-300 border border-white/[0.08] text-[10px] font-mono cursor-pointer shrink-0 transition-colors"
                         >
                           Clear
                         </button>
@@ -982,23 +1007,24 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
                 {/* Active Pinned Bulletin Display */}
                 {pinnedNotice?.text ? (
-                  <div className="px-3 py-2 rounded-xl bg-gradient-to-r from-amber-950/60 via-zinc-900/90 to-zinc-950 border border-amber-500/40 flex items-center justify-between gap-2">
+                  <div className="px-3 py-2 rounded-xl bg-[#111116] border border-amber-500/35 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <div className="min-w-0">
                         <p className="text-xs text-amber-100 font-medium break-words leading-snug">
                           {pinnedNotice.text}
                         </p>
-                        <span className="text-[9px] font-mono text-amber-400/80">
+                        <span className="text-[10px] font-mono text-amber-400/80">
                           Pinned by {pinnedNotice.updatedBy}
                         </span>
                       </div>
                     </div>
                   </div>
                 ) : (
-                  <div className="px-3 py-1.5 rounded-lg bg-zinc-900/60 border border-zinc-800/80 flex items-center justify-between text-[10px] font-mono text-zinc-400">
+                  <div className="px-3 py-1.5 rounded-lg bg-[#0d0d11] border border-white/[0.08] flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-zinc-400">
+                    <Clock className="w-3 h-3 text-zinc-500 shrink-0" />
                     <span className="truncate">
-                      ⏱️ Doors: <strong className="text-zinc-200">{formatClockTime(activeEventData?.doors_time || activeEventData?.time || '19:00', localePrefs.timeFormat)}{eventTimezoneLabel ? ` (${eventTimezoneLabel})` : ''}</strong> • Lineup: <strong className="text-zinc-200">{fullLineup.slice(0, 3).join(', ')}</strong>
+                      Doors: <strong className="text-zinc-200">{formatClockTime(activeEventData?.doors_time || activeEventData?.time || '19:00', localePrefs.timeFormat)}{eventTimezoneLabel ? ` (${eventTimezoneLabel})` : ''}</strong> · Lineup: <strong className="text-zinc-200">{fullLineup.slice(0, 3).join(', ')}</strong>
                     </span>
                   </div>
                 )}
@@ -1012,10 +1038,10 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         key={cat.id}
                         type="button"
                         onClick={() => setActiveCategoryFilter(cat.id)}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold whitespace-nowrap transition-all border cursor-pointer shrink-0 ${
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold whitespace-nowrap transition-colors border cursor-pointer shrink-0 ${
                           isActive
-                            ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
-                            : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border-zinc-800'
+                            ? `${workspaceTheme.bgTint} ${workspaceTheme.text} ${workspaceTheme.borderStrong}`
+                            : 'bg-[#111116] hover:bg-[#17171f] text-zinc-400 hover:text-zinc-200 border-white/[0.08]'
                         }`}
                       >
                         {cat.label}
@@ -1028,12 +1054,12 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
               {/* Messages Feed Area */}
               <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3.5 custom-scrollbar">
                 {isLoadingPitWall && visibleMessages.length === 0 ? (
-                  <div className="text-center py-12 text-xs font-mono text-zinc-500 animate-pulse">
-                    Syncing live Venue Pit Wall...
+                  <div className="text-center py-12 text-xs font-mono text-zinc-500">
+                    Syncing Venue Pit Wall...
                   </div>
                 ) : visibleMessages.length === 0 ? (
                   <div className="text-center py-10 px-4 flex flex-col items-center gap-3 max-w-md mx-auto">
-                    <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400 shadow-inner">
+                    <div className={`w-12 h-12 rounded-2xl bg-[#0d0d11] border border-white/[0.08] flex items-center justify-center ${workspaceTheme.text}`}>
                       <MessageSquare className="w-6 h-6" />
                     </div>
                     <div className="space-y-1">
@@ -1043,7 +1069,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                           : `No ${PIT_CATEGORIES.find(c => c.id === activeCategoryFilter)?.shortLabel} posts yet`}
                       </p>
                       <p className="text-xs text-zinc-400 leading-relaxed">
-                        This is a live, real-time channel for attendees, bands, and fans at <strong className="text-zinc-200">{activeEventData.venue || 'the venue'}</strong>. Drop a message below or tap a topic to kick off the conversation:
+                        Live channel for attendees, bands, and fans at <strong className="text-zinc-200">{activeEventData.venue || 'the venue'}</strong>. Drop a message below or tap a starter prompt:
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -1051,7 +1077,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         { text: 'Anyone know the exact set times for tonight?', cat: 'set_times' as PitCategory },
                         { text: 'How is the merch line looking right now?', cat: 'merch' as PitCategory },
                         { text: 'Who is heading to the venue early for front row?', cat: 'meetup' as PitCategory },
-                        { text: 'Soundcheck is sounding massive in here! 🤘', cat: 'pit' as PitCategory },
+                        { text: 'Soundcheck is sounding massive in here!', cat: 'pit' as PitCategory },
                       ].map((prompt, idx) => (
                         <button
                           key={idx}
@@ -1061,7 +1087,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                             setVenueMessageInput(prompt.text);
                             inputRef.current?.focus();
                           }}
-                          className="text-[11px] font-mono bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-rose-500/50 text-zinc-300 hover:text-white px-3 py-1.5 rounded-xl transition-all cursor-pointer"
+                          className="text-[11px] font-mono bg-[#0d0d11] hover:bg-[#14141c] border border-white/[0.08] hover:border-white/[0.16] text-zinc-300 hover:text-white px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
                         >
                           "{prompt.text}"
                         </button>
@@ -1099,8 +1125,10 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                             }
                           }}
                           className={`w-9 h-9 rounded-full ${
-                            isMe ? 'bg-rose-600 ring-2 ring-rose-500/40' : 'bg-zinc-800 border border-zinc-700 hover:border-rose-500/60'
-                          } flex items-center justify-center text-xs text-white font-bold shrink-0 overflow-hidden shadow transition-all cursor-pointer`}
+                            isMe
+                              ? `bg-[#14141c] border ${workspaceTheme.borderStrong}`
+                              : 'bg-[#111116] border border-white/[0.1] hover:border-white/[0.25]'
+                          } flex items-center justify-center text-xs text-white font-bold shrink-0 overflow-hidden transition-colors cursor-pointer`}
                           title={`View ${msg.username || 'Attendee'}'s profile`}
                         >
                           {msg.avatar_url ? (
@@ -1113,10 +1141,10 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         <div className={`flex flex-col max-w-[82%] sm:max-w-[74%] ${isMe ? 'items-end' : 'items-start'}`}>
                           {/* Message Bubble */}
                           <div
-                            className={`w-full rounded-2xl px-3.5 py-2.5 text-xs shadow-md ${
+                            className={`w-full rounded-2xl px-3.5 py-2.5 text-xs ${
                               isMe
-                                ? 'bg-gradient-to-br from-rose-600 to-rose-700 text-white rounded-tr-sm border border-rose-500/50'
-                                : 'bg-zinc-900/95 border border-zinc-800 text-zinc-100 rounded-tl-sm'
+                                ? `bg-[#14141c] border ${workspaceTheme.border} text-zinc-100 rounded-tr-sm`
+                                : 'bg-[#0d0d11] border border-white/[0.08] text-zinc-100 rounded-tl-sm'
                             }`}
                           >
                             {/* Author + Role + Category + Time Header */}
@@ -1136,24 +1164,24 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                                     }
                                   }}
                                   className={`text-[11px] font-bold truncate hover:underline cursor-pointer ${
-                                    isMe ? 'text-white' : 'text-rose-300'
+                                    isMe ? workspaceTheme.text : 'text-white'
                                   }`}
                                 >
                                   {msg.username || 'Scene Attendee'}
                                 </button>
                                 {msg.role && msg.role !== 'Fan' && (
-                                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 rounded bg-black/30 text-amber-300 border border-amber-400/30">
-                                    {msg.role}
+                                  <span className="text-[9px] font-mono uppercase text-amber-300">
+                                    · {msg.role}
                                   </span>
                                 )}
                                 {msg.category && msg.category !== 'chat' && (
-                                  <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded border ${catMeta.badgeClass}`}>
+                                  <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${catMeta.badgeClass}`}>
                                     {catMeta.shortLabel}
                                   </span>
                                 )}
                               </div>
                               {msg.timestamp && (
-                                <span className={`text-[9px] font-mono shrink-0 ${isMe ? 'text-rose-200/80' : 'text-zinc-500'}`}>
+                                <span className="text-[9px] font-mono tabular-nums shrink-0 text-zinc-500">
                                   {msg.timestamp}
                                 </span>
                               )}
@@ -1161,17 +1189,11 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
                             {/* Quoted Reply Context if replying to another message */}
                             {msg.replyTo && msg.replyTo.text && (
-                              <div
-                                className={`mb-1.5 px-2.5 py-1.5 rounded-lg border-l-2 text-[11px] ${
-                                  isMe
-                                    ? 'bg-black/25 border-rose-200 text-rose-100'
-                                    : 'bg-black/40 border-rose-500 text-zinc-300'
-                                }`}
-                              >
-                                <span className="font-mono font-bold text-[10px] block opacity-90">
-                                  ↩ @{msg.replyTo.username}
+                              <div className="mb-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-[#070709] text-[11px] text-zinc-300">
+                                <span className="font-mono font-bold text-[10px] block text-zinc-400">
+                                  Reply to @{msg.replyTo.username}
                                 </span>
-                                <span className="line-clamp-2 opacity-85">{msg.replyTo.text}</span>
+                                <span className="line-clamp-2 opacity-90">{msg.replyTo.text}</span>
                               </div>
                             )}
 
@@ -1183,7 +1205,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
                           {/* Action & Reactions Bar Under Message */}
                           <div className={`flex items-center gap-1.5 mt-1 flex-wrap ${isMe ? 'justify-end' : 'justify-start'}`}>
-                            {/* Quick Reaction Pills */}
+                            {/* Quick Reaction Buttons */}
                             {PIT_REACTION_EMOJIS.map(emoji => {
                               const users = Array.isArray(reactionsMap[emoji]) ? reactionsMap[emoji] : [];
                               const count = users.length;
@@ -1194,7 +1216,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                                     key={emoji}
                                     type="button"
                                     onClick={() => handleToggleReaction(msg.id, emoji)}
-                                    className="opacity-70 sm:opacity-0 group-hover:opacity-100 text-[10px] px-1.5 py-0.5 rounded-md bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-all cursor-pointer"
+                                    className="opacity-70 sm:opacity-0 group-hover:opacity-100 text-[10px] px-1.5 py-0.5 rounded-md bg-[#111116] hover:bg-[#191922] border border-white/[0.08] text-zinc-400 hover:text-white transition-all cursor-pointer"
                                     title={`React with ${emoji}`}
                                   >
                                     {emoji}
@@ -1206,10 +1228,10 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                                   key={emoji}
                                   type="button"
                                   onClick={() => handleToggleReaction(msg.id, emoji)}
-                                  className={`text-[10px] font-mono px-2 py-0.5 rounded-full border flex items-center gap-1 transition-all cursor-pointer ${
+                                  className={`text-[10px] font-mono tabular-nums px-2 py-0.5 rounded-lg border flex items-center gap-1 transition-colors cursor-pointer ${
                                     hasReacted
-                                      ? 'bg-rose-950/90 border-rose-500/60 text-rose-200 font-bold'
-                                      : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                                      ? `${workspaceTheme.bgTint} ${workspaceTheme.borderStrong} ${workspaceTheme.text} font-bold`
+                                      : 'bg-[#111116] border-white/[0.08] text-zinc-300 hover:border-white/[0.16]'
                                   }`}
                                 >
                                   <span>{emoji}</span>
@@ -1229,7 +1251,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                                 });
                                 inputRef.current?.focus();
                               }}
-                              className="text-[10px] font-mono text-zinc-400 hover:text-zinc-200 px-2 py-0.5 rounded-md hover:bg-zinc-900 flex items-center gap-1 transition-colors cursor-pointer"
+                              className="text-[10px] font-mono text-zinc-400 hover:text-zinc-200 px-2 py-0.5 rounded-md hover:bg-[#111116] flex items-center gap-1 transition-colors cursor-pointer"
                             >
                               <Reply className="w-3 h-3" />
                               <span>Reply</span>
@@ -1240,7 +1262,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteMessage(msg.id)}
-                                className="text-[10px] font-mono text-zinc-500 hover:text-rose-400 px-1.5 py-0.5 rounded-md hover:bg-zinc-900 transition-colors cursor-pointer"
+                                className="text-[10px] font-mono text-zinc-500 hover:text-rose-400 px-1.5 py-0.5 rounded-md hover:bg-[#111116] transition-colors cursor-pointer"
                                 title="Delete message"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1256,14 +1278,14 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
               </div>
 
               {/* Composer Area (Always visible above bottom bar) */}
-              <div className="p-3 sm:p-4 bg-zinc-950 border-t border-zinc-800/90 sticky bottom-0 z-20 shrink-0 space-y-2 shadow-[0_-10px_30px_rgba(0,0,0,0.8)]">
+              <div className="p-3 sm:p-4 bg-[#0a0a0d] border-t border-white/[0.08] sticky bottom-0 z-20 shrink-0 space-y-2">
                 {/* Active Reply Banner */}
                 {replyingTo && (
-                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-zinc-900 border border-rose-500/40 text-xs">
+                  <div className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#111116] border ${workspaceTheme.border} text-xs`}>
                     <div className="flex items-center gap-2 min-w-0">
-                      <Reply className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <Reply className={`w-3.5 h-3.5 shrink-0 ${workspaceTheme.text}`} />
                       <span className="text-zinc-400 font-mono text-[11px] truncate">
-                        Replying to <strong className="text-rose-300">@{replyingTo.username}</strong>: "{replyingTo.text}"
+                        Replying to <strong className="text-zinc-100">@{replyingTo.username}</strong>: "{replyingTo.text}"
                       </span>
                     </div>
                     <button
@@ -1276,7 +1298,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   </div>
                 )}
 
-                {/* Post Tag Selector + Quick Prompts */}
+                {/* Post Tag Selector */}
                 <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
                   <div className="flex items-center gap-1 shrink-0">
                     <span className="text-[10px] font-mono text-zinc-500 uppercase mr-1 flex items-center gap-1">
@@ -1287,10 +1309,10 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         key={cat.id}
                         type="button"
                         onClick={() => setComposerCategory(cat.id as PitCategory)}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono transition-all border cursor-pointer ${
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono transition-colors border cursor-pointer whitespace-nowrap ${
                           composerCategory === cat.id
-                            ? cat.badgeClass + ' font-bold ring-1 ring-white/20'
-                            : 'bg-zinc-900/70 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                            ? `${cat.badgeClass} font-bold`
+                            : 'bg-[#111116] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
                         }`}
                       >
                         {cat.shortLabel}
@@ -1317,7 +1339,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                           ? `Reply to @${replyingTo.username}...`
                           : `Message the ${activeEventData.headliner || 'Venue'} Pit Wall...`
                       }
-                      className="w-full bg-zinc-900 border border-zinc-700 hover:border-zinc-600 focus:border-rose-500 rounded-xl py-3 px-4 text-sm text-white placeholder-zinc-400 focus:outline-none focus:ring-1 focus:ring-rose-500 transition-all shadow-inner"
+                      className={`w-full bg-[#070709] border border-white/[0.09] hover:border-white/[0.16] ${workspaceTheme.focusBorder} rounded-xl py-3 px-4 text-sm text-white placeholder-zinc-500 focus:outline-none transition-colors`}
                       value={venueMessageInput}
                       onChange={(e) => setVenueMessageInput(e.target.value)}
                       autoComplete="off"
@@ -1327,7 +1349,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     id="venue-pit-wall-send-btn"
                     type="submit"
                     disabled={!venueMessageInput.trim()}
-                    className="px-4 h-11 bg-rose-600 hover:bg-rose-500 active:scale-95 text-white rounded-xl flex items-center justify-center gap-1.5 shrink-0 transition-all shadow-lg shadow-rose-950/60 disabled:opacity-40 disabled:scale-100 disabled:cursor-not-allowed cursor-pointer font-mono font-bold text-xs uppercase"
+                    className={`px-4 h-11 ${workspaceTheme.ctaSolid} active:scale-[0.98] rounded-xl flex items-center justify-center gap-1.5 shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer font-mono font-bold text-xs uppercase`}
                     title="Post to Pit Wall"
                   >
                     <Send className="w-4 h-4" />
@@ -1339,21 +1361,21 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
           ) : (
             <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
               {eventModeTab === 'info' && (
-                <div className="max-w-md mx-auto space-y-4 animate-in fade-in duration-300 pb-8">
-                
+                <div className="max-w-md mx-auto space-y-4 pb-8">
+
                 {/* 1. EVENT FLYER */}
                 {activeEventData.flyer_url && (
-                  <div className="bg-[#0b0d10] border border-zinc-800 rounded-2xl overflow-hidden shadow-lg">
-                    <div className="p-2.5 bg-zinc-900/60 border-b border-zinc-800/80 flex items-center justify-between">
-                      <div className="text-[10px] font-mono font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <span>🖼️ Official Event Flyer</span>
-                      </div>
+                  <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl overflow-hidden">
+                    <div className="px-3.5 py-2.5 bg-[#0a0a0d] border-b border-white/[0.08] flex items-center justify-between">
+                      <span className="text-[10px] font-mono font-bold text-zinc-300 uppercase tracking-wider">
+                        Official Event Flyer
+                      </span>
                     </div>
-                    <div className="p-2 flex justify-center bg-black/40">
-                      <img 
-                        src={activeEventData.flyer_url} 
+                    <div className="p-2.5 flex justify-center bg-[#070709]">
+                      <img
+                        src={activeEventData.flyer_url}
                         alt={activeEventData.headliner || 'Event Flyer'}
-                        className="w-full h-auto object-contain rounded-xl border border-zinc-800 max-h-[600px]"
+                        className="w-full h-auto object-contain rounded-xl border border-white/[0.08] max-h-[600px]"
                         referrerPolicy="no-referrer"
                       />
                     </div>
@@ -1373,7 +1395,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   if (locationCity && state && !locationCity.toLowerCase().includes(state.toLowerCase())) {
                     locationCity = `${locationCity}, ${state}`;
                   }
-                  
+
                   const navQueryParts = [
                     (venueName !== 'Live Venue' && venueName !== 'Underground Venue' && venueName !== 'Music Venue') ? venueName : '',
                     streetAddress,
@@ -1391,25 +1413,25 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   };
 
                   return (
-                    <div className="bg-[#0b0d10] border border-zinc-800/90 rounded-2xl p-4 space-y-3.5 shadow-lg relative overflow-hidden">
-                      <div className="flex items-center justify-between">
+                    <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <MapPin className="w-4 h-4 text-emerald-400" />
+                          <MapPin className={`w-4 h-4 ${workspaceTheme.text}`} />
                           <span className="text-xs font-black text-white uppercase tracking-wider font-mono">
                             Venue Information
                           </span>
                         </div>
                         {capacityVal ? (
-                          <div className="px-2.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold flex items-center gap-1">
-                            <Users className="w-3 h-3" />
+                          <div className="text-[10px] font-mono tabular-nums text-zinc-400 flex items-center gap-1">
+                            <Users className="w-3 h-3 text-zinc-500" />
                             <span>{capacityVal} Cap</span>
                           </div>
                         ) : null}
                       </div>
 
-                      <div className="p-3.5 bg-black/60 rounded-xl border border-zinc-800 space-y-2">
+                      <div className="p-3.5 bg-[#0a0a0d] rounded-xl border border-white/[0.06] space-y-2">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="space-y-0.5">
+                          <div className="space-y-0.5 min-w-0">
                             <div className="text-sm font-black text-white tracking-wide">
                               {venueName}
                             </div>
@@ -1420,16 +1442,18 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                             ) : null}
                             {locationCity ? (
                               <div className="text-[11px] text-zinc-400 font-mono">
-                                {locationCity}{country ? ` • ${country}` : ''}
+                                {locationCity}{country ? ` · ${country}` : ''}
                               </div>
                             ) : null}
                           </div>
-                          
+
                           {(streetAddress || locationCity) ? (
                             <button
+                              type="button"
                               onClick={handleCopy}
                               title="Copy venue address"
-                              className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700 transition-colors flex-shrink-0 cursor-pointer"
+                              aria-label="Copy venue address"
+                              className="p-2 rounded-lg bg-[#111116] border border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/[0.16] transition-colors flex-shrink-0 cursor-pointer"
                             >
                               {copiedAddress ? (
                                 <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -1441,7 +1465,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         </div>
 
                         {capacityVal ? (
-                          <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px] font-mono text-zinc-400">
+                          <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-400">
                             <span className="text-zinc-500">Official Capacity</span>
                             <span className="text-zinc-200 font-bold">{capacityVal} Attendees</span>
                           </div>
@@ -1453,11 +1477,11 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         href={googleMapsUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-full py-2.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full py-2.5 px-4 bg-[#111116] hover:bg-[#191922] border border-white/[0.12] text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
                       >
-                        <Navigation className="w-4 h-4" />
-                        <span>Get Live Directions (Google Maps)</span>
-                        <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                        <Navigation className={`w-4 h-4 ${workspaceTheme.text}`} />
+                        <span>Get Directions (Google Maps)</span>
+                        <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
                       </a>
                     </div>
                   );
@@ -1465,35 +1489,35 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
                 {/* 3. OFFICIAL BOX OFFICE / TICKET PURCHASE UNDER VENUE INFORMATION */}
                 {externalTicketUrl ? (
-                  <div className="bg-gradient-to-br from-amber-950/35 via-[#12100c] to-zinc-950 border border-amber-500/40 rounded-2xl p-4 shadow-xl shadow-black/40 space-y-3 relative overflow-hidden">
+                  <div className="bg-[#0d0d11] border border-amber-500/35 rounded-2xl p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0 shadow">
+                        <div className="w-9 h-9 rounded-xl bg-[#111116] border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0">
                           <ExternalLink className="w-4 h-4" />
                         </div>
                         <div>
                           <div className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5 flex-wrap">
                             <span>External Box Office</span>
-                            <span className="text-[9px] font-mono font-bold text-amber-300 bg-amber-950/80 border border-amber-500/40 px-1.5 py-0.2 rounded">
-                              {externalProviderName}
+                            <span className="text-[10px] font-mono font-semibold text-amber-300">
+                              · {externalProviderName}
                             </span>
                           </div>
                           <div className="text-[10px] text-zinc-400 font-mono">
-                            Off-platform vendor • No in-app confirmation or QR code
+                            Off-platform vendor · No in-app confirmation or QR code
                           </div>
                         </div>
                       </div>
 
                       {activeEventData.price && (
                         <div className="sm:text-right">
-                          <span className="inline-block text-xs font-black text-amber-300 font-mono px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-500/35 shadow break-words max-w-full">
+                          <span className="inline-block text-xs font-black text-amber-300 font-mono tabular-nums px-2.5 py-1 rounded-lg bg-[#111116] border border-amber-500/35 break-words max-w-full">
                             {activeEventData.price}
                           </span>
                         </div>
                       )}
                     </div>
 
-                    <div className="p-3 rounded-xl bg-black/50 border border-amber-500/30 flex items-start gap-2 text-[10.5px] font-mono text-amber-100/90 leading-relaxed">
+                    <div className="p-3 rounded-xl bg-[#0a0a0d] border border-amber-500/25 flex items-start gap-2 text-[11px] font-mono text-amber-100/90 leading-relaxed">
                       <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <span>
                         Tickets are sold directly via <strong className="text-white">{externalProviderName}</strong> outside Nexus Core. Buying through an external link does not sync order confirmation here and does not generate a scannable entry QR code in Nexus Core — keep your {externalProviderName} receipt/pass for admission.
@@ -1504,35 +1528,33 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                       href={externalTicketUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full py-3.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
+                      className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <span>Buy Tickets on {externalProviderName}</span>
                       <ExternalLink className="w-4 h-4" />
                     </a>
                   </div>
                 ) : isNativePaidBoxOffice ? (
-                  <div className="bg-gradient-to-br from-blue-950/50 via-[#0c121e] to-zinc-950 border border-blue-500/40 rounded-2xl p-4 shadow-xl shadow-blue-950/30 space-y-3 relative overflow-hidden">
-                    <div className="absolute -right-8 -bottom-8 w-28 h-28 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
-                    
+                  <div className={`bg-[#0d0d11] border ${workspaceTheme.border} rounded-2xl p-4 space-y-3`}>
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-500/40 flex items-center justify-center text-blue-400 shrink-0 shadow">
+                        <div className={`w-9 h-9 rounded-xl bg-[#111116] border ${workspaceTheme.border} flex items-center justify-center ${workspaceTheme.text} shrink-0`}>
                           <Ticket className="w-4 h-4" />
                         </div>
                         <div>
                           <div className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5 flex-wrap">
                             <span>Official Box Office</span>
-                            <span className="text-[9px] font-mono font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-1.5 py-0.2 rounded">
-                              Active
+                            <span className="text-[10px] font-mono font-semibold text-emerald-400">
+                              · Active
                             </span>
                           </div>
-                          <div className="text-[10px] text-zinc-400 font-mono">Instant In-App QR Delivery • Protected Payout</div>
+                          <div className="text-[10px] text-zinc-400 font-mono">Instant In-App QR Delivery · Protected Payout</div>
                         </div>
                       </div>
 
                       {activeEventData.price && (
                         <div className="sm:text-right">
-                          <span className="inline-block text-xs font-black text-emerald-400 font-mono px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-500/40 shadow break-words max-w-full">
+                          <span className="inline-block text-xs font-black text-emerald-400 font-mono tabular-nums px-2.5 py-1 rounded-lg bg-[#111116] border border-emerald-500/35 break-words max-w-full">
                             {activeEventData.price}
                           </span>
                         </div>
@@ -1544,7 +1566,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         {customTicketTiers.map((tier, idx) => (
                           <span
                             key={tier.id || `tier-chip-${idx}`}
-                            className="px-2 py-1 rounded-lg bg-zinc-950/90 border border-blue-500/25 text-[10px] font-mono text-zinc-200"
+                            className="px-2.5 py-1 rounded-lg bg-[#0a0a0d] border border-white/[0.08] text-[10px] font-mono tabular-nums text-zinc-200"
                           >
                             {tier.name}: <strong className="text-emerald-400">${tier.price}</strong>
                           </span>
@@ -1555,46 +1577,46 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onCheckoutTicket ? onCheckoutTicket(activeEventData) : null}
-                      className="w-full py-3.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg shadow-blue-900/40 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
+                      className={`w-full py-3 ${workspaceTheme.ctaSolid} font-black text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer`}
                     >
                       <Ticket className="w-4 h-4" />
-                      <span>
+                      <span className="tabular-nums">
                         {customTicketTiers.length > 1
                           ? `Choose from ${customTicketTiers.length} Ticket Tiers`
-                          : `Buy Tickets ${activeEventData.price ? `(${activeEventData.price})` : '• In-App Pass'}`}
+                          : `Buy Tickets ${activeEventData.price ? `(${activeEventData.price})` : '· In-App Pass'}`}
                       </span>
                     </button>
                   </div>
                 ) : isTicketSetup && admissionInfo.isFreeOrDoorOnly ? (
-                  <div className="bg-zinc-950/80 border border-zinc-800 rounded-2xl p-4 space-y-2.5">
+                  <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 shrink-0">
+                        <div className="w-8 h-8 rounded-lg bg-[#111116] border border-white/[0.08] flex items-center justify-center text-zinc-400 shrink-0">
                           <Ticket className="w-4 h-4" />
                         </div>
                         <div>
                           <div className="text-xs font-black text-white uppercase tracking-wider">Door / Venue Admission</div>
-                          <div className="text-[10px] text-zinc-400 font-mono">Handled at venue door • No online pre-sale required</div>
+                          <div className="text-[10px] text-zinc-400 font-mono">Handled at venue door · No online pre-sale required</div>
                         </div>
                       </div>
-                      <span className="text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/50 border border-emerald-500/30 px-2 py-0.5 rounded">
+                      <span className="text-[10px] font-mono font-bold text-emerald-300 bg-[#111116] border border-emerald-500/35 px-2 py-0.5 rounded-md whitespace-nowrap">
                         {admissionInfo.label}
                       </span>
                     </div>
                   </div>
                 ) : (
-                  <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-2xl p-4 space-y-2.5">
+                  <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 shrink-0">
-                          <Ticket className="w-4 h-4 text-zinc-600" />
+                        <div className="w-8 h-8 rounded-lg bg-[#111116] border border-white/[0.08] flex items-center justify-center text-zinc-500 shrink-0">
+                          <Ticket className="w-4 h-4 text-zinc-500" />
                         </div>
                         <div>
-                          <div className="text-xs font-black text-zinc-400 uppercase tracking-wider">Ticketing Status</div>
+                          <div className="text-xs font-black text-zinc-300 uppercase tracking-wider">Ticketing Status</div>
                           <div className="text-[10px] text-zinc-500 font-mono">Box office not yet linked for this event</div>
                         </div>
                       </div>
-                      <span className="text-[9px] font-mono font-bold uppercase text-zinc-500 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded">
+                      <span className="text-[9px] font-mono font-bold uppercase text-zinc-500 bg-[#111116] border border-white/[0.08] px-2 py-0.5 rounded-md">
                         Not Setup
                       </span>
                     </div>
@@ -1602,7 +1624,7 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     <button
                       disabled
                       type="button"
-                      className="w-full py-3 bg-zinc-900/80 border border-zinc-800/90 text-zinc-500 font-bold text-xs uppercase tracking-wider rounded-xl cursor-not-allowed flex items-center justify-center gap-2 select-none"
+                      className="w-full py-3 bg-[#111116] border border-white/[0.08] text-zinc-500 font-bold text-xs uppercase tracking-wider rounded-xl cursor-not-allowed flex items-center justify-center gap-2 select-none"
                     >
                       <Ticket className="w-4 h-4 text-zinc-600" />
                       <span>Tickets Not Yet Setup for this Event</span>
@@ -1612,34 +1634,34 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
 
                 {/* 4. EVENT SCHEDULE & SAFETY GRID */}
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-[#0b0d10] p-3 rounded-2xl border border-zinc-900 text-left font-mono">
-                    <Clock className="w-4 h-4 text-rose-500 mb-1" />
-                    <div className="text-[8px] text-zinc-500 uppercase tracking-widest font-black">Gate Schedule</div>
-                    <div className="text-xs text-white font-black mt-1.5 flex items-center gap-1.5 flex-wrap">
+                  <div className="bg-[#0d0d11] p-3.5 rounded-2xl border border-white/[0.08] text-left font-mono">
+                    <Clock className={`w-4 h-4 mb-1.5 ${workspaceTheme.text}`} />
+                    <div className="text-[9px] text-zinc-500 uppercase tracking-widest font-bold">Gate Schedule</div>
+                    <div className="text-xs text-white font-black tabular-nums mt-1.5 flex items-center gap-1.5 flex-wrap">
                       <span>{formatClockTime(activeEventData.time || activeEventData.doors_time || 'Doors 20:00', localePrefs.timeFormat)}</span>
                       {eventTimezoneLabel && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
+                        <span className="text-[9px] font-semibold text-zinc-400">
                           {eventTimezoneLabel}
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="bg-[#0b0d10] p-3 rounded-2xl border border-zinc-900 text-left font-mono">
-                    <Shield className="w-4 h-4 text-rose-500 mb-1" />
-                    <div className="text-[8px] text-zinc-500 uppercase tracking-widest font-black">Safety Code</div>
-                    <div className="text-[11px] text-zinc-400 font-bold mt-1.5 leading-tight">
+                  <div className="bg-[#0d0d11] p-3.5 rounded-2xl border border-white/[0.08] text-left font-mono">
+                    <Shield className={`w-4 h-4 mb-1.5 ${workspaceTheme.text}`} />
+                    <div className="text-[9px] text-zinc-500 uppercase tracking-widest font-bold">Safety Code</div>
+                    <div className="text-[11px] text-zinc-300 font-semibold mt-1.5 leading-snug">
                       {activeEventData.safety_code || activeEventData.safetyCode || 'Bag search / 18+ ID / Earplugs Rec'}
                     </div>
                   </div>
                 </div>
 
-                {/* 4. GATE ENTRY & QR PASS STATUS */}
+                {/* 5. GATE ENTRY & QR PASS STATUS */}
                 {externalTicketUrl ? (
-                  <div className="bg-[#0b0d10] border border-amber-500/30 rounded-2xl p-4 text-center space-y-2.5">
-                    <div className="w-11 h-11 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
+                  <div className="bg-[#0d0d11] border border-amber-500/30 rounded-2xl p-4 text-center space-y-2.5">
+                    <div className="w-11 h-11 rounded-xl bg-[#111116] border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
                       <ExternalLink className="w-5 h-5" />
                     </div>
-                    <div className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-mono text-[9px] font-bold uppercase tracking-widest border border-amber-500/30">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
                       External Entry Pass Only
                     </div>
                     <h3 className="text-sm font-black text-white uppercase tracking-tight">
@@ -1650,50 +1672,49 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     </p>
                   </div>
                 ) : purchasedPass ? (
-                  <div className="bg-[#0b0d10] border border-emerald-500/40 rounded-2xl p-4 text-center space-y-3.5 relative overflow-hidden">
-                    <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500" />
-
-                    <div className="w-14 h-14 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center mx-auto text-emerald-400">
+                  <div className="bg-[#0d0d11] border border-emerald-500/35 rounded-2xl p-4 text-center space-y-3.5">
+                    <div className="w-14 h-14 rounded-2xl bg-[#111116] border border-emerald-500/35 flex items-center justify-center mx-auto text-emerald-400">
                       <QrCode className="w-7 h-7" />
                     </div>
 
                     <div>
-                      <div className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[9px] font-bold uppercase tracking-widest border border-emerald-500/30 mb-1.5">
-                        NEXUS PASS VERIFIED
+                      <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-emerald-400 mb-1">
+                        Nexus Pass Verified
                       </div>
                       <h3 className="text-base font-black text-white uppercase tracking-tight">
                         {purchasedPass.data?.ticketType || 'Standard Admission Pass'}
                       </h3>
-                      <p className="text-xs text-zinc-400 mt-0.5">
+                      <p className="text-xs text-zinc-400 tabular-nums mt-0.5">
                         Present your Digital Pass barcode at the venue gate ({purchasedPass.quantity || 1}x pass)
                       </p>
                     </div>
 
                     {isTicketScanned ? (
-                      <div className="p-3 bg-emerald-950/30 border border-emerald-500/30 rounded-xl space-y-0.5">
+                      <div className="p-3 bg-[#0a0a0d] border border-emerald-500/35 rounded-xl space-y-0.5">
                         <div className="text-emerald-400 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" /> SCANNED & ADMITTED
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Scanned &amp; Admitted
                         </div>
-                        <div className="text-[10px] text-zinc-400 font-mono">Gate Timestamp: {scanTime}</div>
+                        <div className="text-[10px] text-zinc-400 font-mono tabular-nums">Gate Timestamp: {scanTime}</div>
                       </div>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => {
                           setIsTicketScanned(true);
                           setScanTime(new Date().toLocaleTimeString());
                         }}
-                        className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <QrCode className="w-4 h-4" /> Simulate Door Scan
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="bg-[#0b0d10] border border-zinc-800 rounded-2xl p-4 text-center space-y-2.5">
-                    <div className="w-11 h-11 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center mx-auto text-zinc-500">
+                  <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 text-center space-y-2.5">
+                    <div className="w-11 h-11 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center mx-auto text-zinc-400">
                       <QrCode className="w-5 h-5" />
                     </div>
-                    <div className="inline-block px-2.5 py-0.5 rounded-full bg-zinc-900 text-zinc-400 font-mono text-[9px] font-bold uppercase tracking-widest border border-zinc-800">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-zinc-400">
                       {isNativePaidBoxOffice ? 'No In-App Pass Purchased Yet' : 'Door / Unlinked Entry'}
                     </div>
                     <p className="text-[11px] text-zinc-400 font-mono leading-relaxed">
@@ -1704,18 +1725,18 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                   </div>
                 )}
 
-                {/* 4. INTERACTIVE RSVP LIST & ATTENDANCE TRACKER */}
-                <div className="bg-[#0b0d10] border border-zinc-800/90 rounded-2xl p-4 space-y-3.5 shadow-lg">
-                  <div className="flex items-center justify-between">
+                {/* 6. INTERACTIVE RSVP LIST & ATTENDANCE TRACKER */}
+                <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Users className="w-4 h-4 text-amber-400" />
                       <span className="text-xs font-black text-white uppercase tracking-wider">
-                        Fan Attendance & RSVP
+                        Fan Attendance &amp; RSVP
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-[9.5px] font-mono text-zinc-400">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-zinc-400">
                       <span className="text-emerald-400 font-bold">{rsvpCounts.going} Going</span>
-                      <span>•</span>
+                      <span aria-hidden="true">·</span>
                       <span className="text-amber-400">{rsvpCounts.maybe} Maybe</span>
                     </div>
                   </div>
@@ -1726,17 +1747,17 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRsvpChange('going')}
-                      className={`py-2.5 px-2 rounded-xl text-xs font-black font-mono uppercase tracking-wider flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-xl text-xs font-black font-mono uppercase tracking-wider flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                         rsvpStatus === 'going'
-                          ? 'bg-emerald-500/20 text-emerald-300 border-2 border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.25)]'
-                          : 'bg-zinc-900/80 hover:bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/65'
+                          : 'bg-[#111116] hover:bg-[#17171f] text-zinc-400 hover:text-white border border-white/[0.08]'
                       }`}
                     >
                       <div className="flex items-center gap-1">
                         <Flame className={`w-3.5 h-3.5 ${rsvpStatus === 'going' ? 'text-emerald-400 fill-emerald-400' : 'text-zinc-500'}`} />
                         <span>Going</span>
                       </div>
-                      <span className="text-[9px] font-normal text-zinc-400">
+                      <span className="text-[10px] font-normal tabular-nums text-zinc-400">
                         {rsvpCounts.going} fans
                       </span>
                     </button>
@@ -1745,17 +1766,17 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRsvpChange('maybe')}
-                      className={`py-2.5 px-2 rounded-xl text-xs font-black font-mono uppercase tracking-wider flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-xl text-xs font-black font-mono uppercase tracking-wider flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                         rsvpStatus === 'maybe'
-                          ? 'bg-amber-500/20 text-amber-300 border-2 border-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
-                          : 'bg-zinc-900/80 hover:bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                          ? 'bg-amber-500/15 text-amber-300 border border-amber-500/65'
+                          : 'bg-[#111116] hover:bg-[#17171f] text-zinc-400 hover:text-white border border-white/[0.08]'
                       }`}
                     >
                       <div className="flex items-center gap-1">
                         <HelpCircle className={`w-3.5 h-3.5 ${rsvpStatus === 'maybe' ? 'text-amber-400' : 'text-zinc-500'}`} />
                         <span>Maybe</span>
                       </div>
-                      <span className="text-[9px] font-normal text-zinc-400">
+                      <span className="text-[10px] font-normal tabular-nums text-zinc-400">
                         {rsvpCounts.maybe} fans
                       </span>
                     </button>
@@ -1764,45 +1785,45 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRsvpChange('cant_make')}
-                      className={`py-2.5 px-2 rounded-xl text-xs font-black font-mono uppercase tracking-wider flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                      className={`py-2.5 px-2 rounded-xl text-xs font-black font-mono uppercase tracking-wider flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                         rsvpStatus === 'cant_make'
-                          ? 'bg-rose-500/20 text-rose-300 border-2 border-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.25)]'
-                          : 'bg-zinc-900/80 hover:bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/65'
+                          : 'bg-[#111116] hover:bg-[#17171f] text-zinc-400 hover:text-white border border-white/[0.08]'
                       }`}
                     >
                       <div className="flex items-center gap-1">
                         <XCircle className={`w-3.5 h-3.5 ${rsvpStatus === 'cant_make' ? 'text-rose-400' : 'text-zinc-500'}`} />
                         <span>Can't Go</span>
                       </div>
-                      <span className="text-[9px] font-normal text-zinc-400">
+                      <span className="text-[10px] font-normal tabular-nums text-zinc-400">
                         {rsvpCounts.cant_make}
                       </span>
                     </button>
                   </div>
 
                   {/* Attendance Roster Preview */}
-                  <div className="pt-2 border-t border-zinc-900/80 flex items-center justify-between">
+                  <div className="pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
                     <div className="flex items-center -space-x-1.5 overflow-hidden">
-                      <div className="w-6 h-6 rounded-full bg-rose-600 border-2 border-black flex items-center justify-center text-[9px] font-black text-white">
+                      <div className="w-6 h-6 rounded-full bg-zinc-800 border-2 border-[#0d0d11] flex items-center justify-center text-[9px] font-black text-zinc-200">
                         M
                       </div>
-                      <div className="w-6 h-6 rounded-full bg-indigo-600 border-2 border-black flex items-center justify-center text-[9px] font-black text-white">
+                      <div className="w-6 h-6 rounded-full bg-zinc-700 border-2 border-[#0d0d11] flex items-center justify-center text-[9px] font-black text-zinc-200">
                         K
                       </div>
-                      <div className="w-6 h-6 rounded-full bg-emerald-600 border-2 border-black flex items-center justify-center text-[9px] font-black text-white">
+                      <div className="w-6 h-6 rounded-full bg-zinc-800 border-2 border-[#0d0d11] flex items-center justify-center text-[9px] font-black text-zinc-200">
                         D
                       </div>
-                      <div className="w-6 h-6 rounded-full bg-amber-600 border-2 border-black flex items-center justify-center text-[9px] font-black text-white">
+                      <div className="w-6 h-6 rounded-full bg-zinc-700 border-2 border-[#0d0d11] flex items-center justify-center text-[9px] font-black text-zinc-200">
                         S
                       </div>
                       {rsvpStatus === 'going' && (
-                        <div className="w-6 h-6 rounded-full bg-emerald-500 border-2 border-black flex items-center justify-center text-[9px] font-black text-black">
+                        <div className="w-6 h-6 rounded-full bg-emerald-500 border-2 border-[#0d0d11] flex items-center justify-center text-[8px] font-black text-black">
                           YOU
                         </div>
                       )}
                     </div>
                     <span className="text-[10px] font-mono text-zinc-400">
-                      {rsvpStatus ? `Your RSVP: ${rsvpStatus.toUpperCase().replace('_', ' ')}` : 'Tap to cast your attendance RSVP'}
+                      {rsvpStatus ? `Your RSVP: ${rsvpStatus.toUpperCase().replace('_', ' ')}` : 'Tap to set your attendance RSVP'}
                     </span>
                   </div>
                 </div>
@@ -1811,27 +1832,27 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
             )}
 
             {eventModeTab === 'setlist' && (
-              <div className="max-w-md mx-auto space-y-4 animate-in fade-in duration-300 pb-8">
-                
+              <div className="max-w-md mx-auto space-y-4 pb-8">
+
                 {/* 1. TOUR REFERENCE HEADER & FULL LINEUP OVERVIEW */}
-                <div className="bg-[#0b0d10] border border-zinc-800/80 rounded-2xl p-4 shadow-lg space-y-3">
+                <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 space-y-3">
                   <div className="flex items-center justify-between">
-                    <div className="space-y-0.5">
-                      <span className="text-[9px] font-black tracking-widest text-rose-500 uppercase font-mono block">
-                        TOUR REFERENCE & LINEUP
+                    <div className="space-y-0.5 min-w-0">
+                      <span className={`text-[10px] font-bold tracking-wider uppercase font-mono block ${workspaceTheme.text}`}>
+                        Tour Reference &amp; Lineup
                       </span>
-                      <h3 className="text-sm font-black text-white uppercase tracking-tight">
-                        {activeEventData.headliner} CIRCUIT
+                      <h3 className="text-sm font-black text-white uppercase tracking-tight truncate font-display">
+                        {activeEventData.headliner} Circuit
                       </h3>
                     </div>
-                    <div className="w-9 h-9 rounded-xl bg-zinc-900/80 border border-zinc-800 flex items-center justify-center shrink-0 shadow text-rose-500">
+                    <div className={`w-9 h-9 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center shrink-0 ${workspaceTheme.text}`}>
                       <Layers className="w-4 h-4" />
                     </div>
                   </div>
 
                   {/* Full Tour Billing Lineup */}
-                  <div className="space-y-2 pt-1 border-t border-zinc-900">
-                    <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+                  <div className="space-y-2 pt-2.5 border-t border-white/[0.06]">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 tabular-nums">
                       Official Show Lineup ({fullLineup.length} Acts)
                     </div>
                     <div className="space-y-1.5">
@@ -1841,35 +1862,35 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                         return (
                           <div
                             key={`lineup-band-${band}-${idx}`}
-                            className={`p-2 rounded-xl flex items-center justify-between border ${
+                            className={`p-2.5 rounded-xl flex items-center justify-between gap-2 border ${
                               isHeadliner
-                                ? 'bg-rose-950/20 border-rose-500/40 text-white'
+                                ? `bg-[#111116] ${workspaceTheme.border} text-white`
                                 : isSupport
-                                ? 'bg-amber-950/20 border-amber-500/30 text-zinc-200'
-                                : 'bg-zinc-900/50 border-zinc-800 text-zinc-300'
+                                ? 'bg-[#0a0a0d] border-white/[0.08] text-zinc-200'
+                                : 'bg-[#0a0a0d] border-white/[0.06] text-zinc-300'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5">
-                              <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded ${
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className={`text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md border shrink-0 ${
                                 isHeadliner
-                                  ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                  ? `${workspaceTheme.bgSoft} ${workspaceTheme.text} ${workspaceTheme.border}`
                                   : isSupport
-                                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                                  : 'bg-zinc-800 text-zinc-400'
+                                  ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                  : 'bg-[#111116] text-zinc-400 border-white/[0.08]'
                               }`}>
-                                {isHeadliner ? '👑 HEADLINER' : isSupport ? '🎸 SUPPORT' : `⚡ ACT ${idx + 1}`}
+                                {isHeadliner ? 'Headliner' : isSupport ? 'Support' : `Act ${idx + 1}`}
                               </span>
-                              <span className="text-xs font-black uppercase tracking-wide">
+                              <span className="text-xs font-black uppercase tracking-wide truncate">
                                 {band}
                               </span>
                             </div>
                             {(() => {
-                              const setTimeVal = isHeadliner 
-                                ? (activeEventData.set_time || activeEventData.time) 
+                              const setTimeVal = isHeadliner
+                                ? (activeEventData.set_time || activeEventData.time)
                                 : (activeEventData.support_lineup?.[idx - 1]?.set_time);
                               if (!setTimeVal) return null;
                               return (
-                                <span className="text-[9px] font-mono text-zinc-400">
+                                <span className="text-[10px] font-mono tabular-nums text-zinc-400 shrink-0">
                                   {setTimeVal}
                                 </span>
                               );
@@ -1885,10 +1906,10 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between px-1">
                     <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
-                      Expected Setlists (Tap to Expand)
+                      Expected Setlists
                     </span>
-                    <span className="text-[9px] font-mono text-zinc-400">
-                      Zero-Maintenance Static Cache
+                    <span className="text-[10px] font-mono text-zinc-500">
+                      Tap to expand
                     </span>
                   </div>
 
@@ -1900,39 +1921,40 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                       activeEventData?.setlists?.[upperBand] ||
                       null
                     );
-                    
+
                     const isExpanded = !!expandedSetlists[band];
 
                     return (
                       <div
                         key={`setlist-accordion-${band}-${idx}`}
-                        className="bg-[#0b0d10] border border-zinc-800/90 rounded-2xl overflow-hidden transition-all duration-200 shadow-md"
+                        className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl overflow-hidden"
                       >
                         {/* Collapsed Header Bar */}
                         <button
                           type="button"
+                          aria-expanded={isExpanded}
                           onClick={() => toggleSetlistAccordion(band)}
-                          className="w-full p-3.5 flex items-center justify-between text-left cursor-pointer hover:bg-zinc-900/50 transition-colors"
+                          className="w-full p-3.5 flex items-center justify-between text-left cursor-pointer hover:bg-[#111116] transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 shrink-0">
-                              <Music className="w-3.5 h-3.5 text-rose-500" />
+                            <div className={`w-8 h-8 rounded-lg bg-[#111116] border border-white/[0.08] flex items-center justify-center shrink-0 ${workspaceTheme.text}`}>
+                              <Music className="w-3.5 h-3.5" />
                             </div>
                             <div className="min-w-0">
                               <div className="text-xs font-black text-white uppercase tracking-wide truncate">
                                 {band} Setlist
                               </div>
-                              <div className="text-[9.5px] font-mono text-zinc-400">
-                                {tracks ? `${tracks.length} Songs • Expected Tour Roster` : 'Setlist Pending Tour Desk Submission'}
+                              <div className="text-[10px] font-mono tabular-nums text-zinc-400">
+                                {tracks ? `${tracks.length} Songs · Expected Tour Roster` : 'Setlist Pending Submission'}
                               </div>
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0 ml-2">
-                            <span className="text-[9px] font-mono font-bold uppercase text-zinc-400 hidden xs:inline">
+                            <span className="text-[10px] font-mono font-semibold text-zinc-400 hidden xs:inline">
                               {isExpanded ? 'Collapse' : 'View Tracks'}
                             </span>
-                            <div className={`w-5 h-5 rounded-md bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 transition-transform duration-200 ${isExpanded ? 'rotate-180 text-rose-400' : ''}`}>
+                            <div className={`w-6 h-6 rounded-md bg-[#111116] border border-white/[0.08] flex items-center justify-center text-zinc-400 transition-transform duration-200 ${isExpanded ? `rotate-180 ${workspaceTheme.text}` : ''}`}>
                               <ChevronDown className="w-3.5 h-3.5" />
                             </div>
                           </div>
@@ -1946,30 +1968,30 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                               animate={{ height: 'auto', opacity: 1 }}
                               exit={{ height: 0, opacity: 0 }}
                               transition={{ duration: 0.2 }}
-                              className="border-t border-zinc-900/80 bg-zinc-950/80 p-3 divide-y divide-zinc-900"
+                              className="border-t border-white/[0.06] bg-[#0a0a0d] p-3 divide-y divide-white/[0.05]"
                             >
                               {tracks && tracks.length > 0 ? (
                                 tracks.map((song, songIdx) => (
                                   <div
                                     key={`companion-song-${band}-${song}-${songIdx}`}
-                                    className="flex items-center justify-between py-2.5 px-2 hover:bg-zinc-900/30 transition-all rounded-lg"
+                                    className="flex items-center justify-between py-2.5 px-2 hover:bg-[#111116] transition-colors rounded-lg"
                                   >
                                     <div className="flex items-center gap-2.5 min-w-0">
-                                      <span className="font-mono text-[10px] text-rose-500/70 font-bold tracking-widest shrink-0 w-5">
+                                      <span className={`font-mono text-[10px] tabular-nums font-bold shrink-0 w-5 ${workspaceTheme.textMuted}`}>
                                         {(songIdx + 1).toString().padStart(2, '0')}
                                       </span>
-                                      <span className="text-xs font-bold text-zinc-200 truncate">
+                                      <span className="text-xs font-semibold text-zinc-200 truncate">
                                         {song}
                                       </span>
                                     </div>
-                                    <div className="flex items-center gap-1 shrink-0">
+                                    <div className="flex items-center gap-1.5 shrink-0">
                                       {songIdx >= tracks.length - 2 && (
-                                        <span className="text-[8px] font-mono text-amber-400/90 uppercase tracking-widest bg-amber-500/10 border border-amber-500/20 px-1 py-0.2 rounded mr-1">
+                                        <span className="text-[9px] font-mono text-amber-300 uppercase tracking-wider">
                                           Encore
                                         </span>
                                       )}
-                                      <span className="text-[8px] font-mono text-zinc-400 uppercase tracking-widest">
-                                        STANDARD
+                                      <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider">
+                                        Standard
                                       </span>
                                     </div>
                                   </div>
@@ -1979,8 +2001,8 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                                   <p className="text-xs text-zinc-400 font-medium">
                                     Setlist not yet submitted for this tour stop.
                                   </p>
-                                  <p className="text-[9px] font-mono text-zinc-400">
-                                    Auto-syncs once sound check logs are registered.
+                                  <p className="text-[10px] font-mono text-zinc-500">
+                                    Syncs automatically once soundcheck logs are registered.
                                   </p>
                                 </div>
                               )}
@@ -1993,8 +2015,8 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                 </div>
 
                 <div className="text-center py-2">
-                  <p className="text-[8px] font-mono text-zinc-400 uppercase tracking-widest">
-                    • CURATED BY NEXUS TOUR DESK • STATICALLY CACHED FOR SPOTTY CONNECTIONS •
+                  <p className="text-[10px] font-mono text-zinc-500">
+                    Cached locally for offline venue access
                   </p>
                 </div>
               </div>

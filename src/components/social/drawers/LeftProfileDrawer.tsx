@@ -37,6 +37,8 @@ import { PaymentMethodsSettings } from "../../PaymentMethodsSettings";
 import { CommunityBandCuratorModal } from "../modals/CommunityBandCuratorModal";
 import { communityBandManager } from "../../../lib/communityBands";
 import { isMiguelNameOrProfile } from "../utils/profileUtils";
+import { isClientAdmin } from "../../../utils/apiConfig";
+import { resolveObsidianWorkspaceTheme } from "../../../utils/obsidianWorkspaceTheme";
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME } from "../../../utils/followSyncService";
 import { bugMonitor } from "../../../services/bugMonitorService";
 import { useModalStore } from "../../../store/useModalStore";
@@ -137,6 +139,7 @@ interface LeftProfileDrawerProps {
   setShowReportModal?: (val: boolean) => void;
   showAdminPINModal?: boolean;
   setShowAdminPINModal?: (val: boolean) => void;
+  onOpenAdminConsole?: () => void;
   showLabelEpkModal?: boolean;
   setShowLabelEpkModal?: (val: boolean) => void;
   showViewEpksModal?: boolean;
@@ -234,6 +237,7 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
     setShowReportModal,
     showAdminPINModal,
     setShowAdminPINModal,
+    onOpenAdminConsole,
     showLabelEpkModal,
     setShowLabelEpkModal,
     showViewEpksModal,
@@ -599,9 +603,9 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
       <div
         id="nexus-birthday-settings"
         data-testid="profile-birthday-settings"
-        className={`pt-3 border-t border-zinc-900 space-y-3 transition-all rounded-xl ${
+        className={`pt-3 border-t border-white/[0.08] space-y-3 transition-all rounded-xl ${
           birthdaySectionHighlight
-            ? 'ring-2 ring-amber-400/70 bg-amber-950/15 p-3 -mx-1 shadow-[0_0_20px_rgba(245,158,11,0.2)]'
+            ? 'ring-1 ring-amber-400/60 bg-amber-950/15 p-3 -mx-1'
             : ''
         }`}
       >
@@ -845,18 +849,19 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
     triggerNotification?.(next.singleTapEnabled ? '⚡ Single-Tap buying enabled for all presales & merch.' : 'Single-Tap buying disabled.');
   };
 
+  const workspaceTheme = React.useMemo(
+    () => resolveObsidianWorkspaceTheme(portalRole, (userProfile as any)?.active_workspace),
+    [portalRole, (userProfile as any)?.active_workspace]
+  );
+
 if (!leftDrawerOpen) return null;
 
   return (
         <div className={`fixed inset-0 ${isCommunityCuratorOpen ? 'z-[1000020]' : 'z-[250]'} flex`}>
           <div className="absolute inset-0 bg-black/80 backdrop-blur-md transition-opacity" onClick={() => setLeftDrawerOpen(false)} />
-          <div className="relative w-[85%] sm:w-80 max-w-sm bg-[#030303] border-r border-zinc-900 h-[100dvh] max-h-[100dvh] flex flex-col animate-in slide-in-from-left duration-300 shadow-[0_0_80px_rgba(0,0,0,0.95)] overflow-hidden bg-[linear-gradient(to_right,rgba(239,68,68,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(239,68,68,0.06)_1px,transparent_1px)] [background-size:20px_20px]">
-            {/* Ambient Aura Glows for Left Drawer */}
-            <div className="absolute top-0 left-0 w-64 h-64 bg-rose-950/5 rounded-full blur-[90px] pointer-events-none z-0" />
-            <div className="absolute bottom-20 right-0 w-52 h-52 bg-purple-950/5 rounded-full blur-[80px] pointer-events-none z-0" />
-
-            <div className="p-6 pt-[max(1.5rem,env(safe-area-inset-top))] border-b border-zinc-900 flex flex-col gap-4 bg-zinc-950/40 backdrop-blur-md shrink-0 z-10 relative overflow-hidden">
-              <button onClick={() => setLeftDrawerOpen(false)} className="absolute top-4 right-4 w-7 h-7 flex items-center justify-center bg-black/40 hover:bg-rose-900/40 border border-zinc-800 hover:border-rose-500/50 text-zinc-400 hover:text-rose-400 rounded-full transition-all z-50 cursor-pointer"><X className="w-4 h-4" /></button>
+          <div className="relative w-[85%] sm:w-80 max-w-sm bg-[#070709] border-r border-white/[0.08] h-[100dvh] max-h-[100dvh] flex flex-col animate-in slide-in-from-left duration-300 shadow-2xl shadow-black/90 overflow-hidden">
+            <div className="p-6 pt-[max(1.5rem,env(safe-area-inset-top))] border-b border-white/[0.08] flex flex-col gap-4 bg-[#0a0a0d] shrink-0 z-10 relative overflow-hidden">
+              <button onClick={() => setLeftDrawerOpen(false)} className="absolute top-4 right-4 w-7 h-7 flex items-center justify-center bg-[#111116]/90 hover:bg-white/[0.08] border border-white/[0.1] hover:border-white/[0.2] text-zinc-400 hover:text-white rounded-full transition-colors z-50 cursor-pointer" aria-label="Close drawer"><X className="w-4 h-4" /></button>
               {/* Optional Cover Image backdrop */}
               <div className="absolute inset-0 w-full h-full pointer-events-none z-0">
                 {(() => {
@@ -864,8 +869,9 @@ if (!leftDrawerOpen) return null;
                   return effectiveCover ? (
                     <img 
                       src={effectiveCover} 
-                      className="w-full h-full object-cover opacity-20 blur-[1px]" 
+                      className="w-full h-full object-cover opacity-20" 
                       alt="" 
+                      referrerPolicy="no-referrer"
                       onError={(e) => {
                         handleImageErrorWithCache(e, effectiveCover, undefined).catch(() => {});
                         e.currentTarget.onerror = null;
@@ -873,7 +879,7 @@ if (!leftDrawerOpen) return null;
                       }}
                     />
                   ) : (
-                    <div className="w-full h-full bg-gradient-to-b from-rose-950/15 via-transparent to-transparent" />
+                    <div className="w-full h-full bg-[#0a0a0d]" />
                   );
                 })()}
               </div>
@@ -893,8 +899,9 @@ if (!leftDrawerOpen) return null;
                       {effectiveAvatar && (
                         <img 
                           src={effectiveAvatar} 
-                          className="w-14 h-14 rounded-full object-cover border border-rose-500/40 shrink-0 shadow-lg" 
+                          className={`w-14 h-14 rounded-full object-cover border ${workspaceTheme.borderStrong} shrink-0 shadow-lg`} 
                           alt="Profile" 
+                          referrerPolicy="no-referrer"
                           onError={(e) => {
                             handleImageErrorWithCache(e, effectiveAvatar, undefined).catch(() => {});
                             e.currentTarget.onerror = null;
@@ -905,7 +912,7 @@ if (!leftDrawerOpen) return null;
                           }}
                         />
                       )}
-                      <div className={`w-14 h-14 rounded-full bg-rose-950/40 border border-rose-500/50 flex items-center justify-center font-black text-rose-400 text-xl shrink-0 ${effectiveAvatar ? 'hidden' : ''}`}>
+                      <div className={`w-14 h-14 rounded-full ${workspaceTheme.bgSoft} border ${workspaceTheme.borderStrong} flex items-center justify-center font-black ${workspaceTheme.text} text-xl shrink-0 ${effectiveAvatar ? 'hidden' : ''}`}>
                         {effectiveName.replace(/^@+/, '').charAt(0).toUpperCase()}
                       </div>
                     </div>
@@ -925,7 +932,7 @@ if (!leftDrawerOpen) return null;
                                     : (profileHandle ? `@${profileHandle.replace(/^@+/, '')}` : (profileFullLegalName || 'Guest')))}
                     </h2>
                     {isEmbedded && (
-                      <span className="text-[7px] font-black uppercase tracking-wider bg-rose-500/20 border border-rose-500/40 text-rose-400 px-1.5 py-0.5 rounded">
+                      <span className={`text-[7px] font-black uppercase tracking-wider border px-1.5 py-0.5 rounded ${workspaceTheme.badge}`}>
                         PRO
                       </span>
                     )}
@@ -959,15 +966,16 @@ if (!leftDrawerOpen) return null;
                   >
                     <div className="space-y-1 px-3 flex-1">
                       {/* Short Profile blurb preview inside root */}
-                      <div className="mx-1 mb-3 p-3 bg-zinc-950/50 rounded-xl border border-zinc-900 text-center">
-                        <p className="text-[11px] text-zinc-400 italic">"{profileBlurb || 'No profile blurb written yet.'}"</p>
-                        <div className="mt-2 flex flex-wrap gap-1 justify-center">
-                          <span className="text-[8px] font-black uppercase tracking-wider bg-rose-950/40 border border-rose-900/40 text-rose-400 px-2 py-0.5 rounded-md font-mono">
-                            {portalRole === 'fan_only' ? 'Fan Only' : 'Industry Pro'}
+                      <div className="mx-1 mb-3 p-3 bg-[#0d0d11] rounded-xl border border-white/[0.08] text-center">
+                        <p className="text-[11px] text-zinc-300 italic">"{profileBlurb || 'No profile blurb written yet.'}"</p>
+                        <div className="mt-2 flex flex-wrap gap-1.5 justify-center">
+                          <span className={`text-[8px] font-black uppercase tracking-wider border px-2 py-0.5 rounded-md font-mono ${workspaceTheme.badge}`}>
+                            {portalRole === 'fan_only' ? 'Fan Only' : workspaceTheme.label}
                           </span>
                           {pioneerUnlocked && (
-                            <span className="text-[8px] font-black uppercase tracking-wider bg-amber-500/20 border border-amber-400/40 text-amber-300 px-2 py-0.5 rounded-md font-mono">
-                              🏆 {SCENE_PIONEER_BADGE_LABEL}
+                            <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-wider bg-amber-500/15 border border-amber-400/35 text-amber-300 px-2 py-0.5 rounded-md font-mono">
+                              <Award className="w-2.5 h-2.5" />
+                              {SCENE_PIONEER_BADGE_LABEL}
                             </span>
                           )}
                         </div>
@@ -979,10 +987,10 @@ if (!leftDrawerOpen) return null;
                         <button 
                           type="button"
                           onClick={() => setDrawerCurrentView('profile')} 
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-zinc-800 transition-all duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 group-hover:border-cyan-500/40 group-hover:bg-cyan-500/15 group-hover:shadow-[0_0_10px_rgba(6,182,212,0.25)] transition-all shrink-0">
+                            <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:border-cyan-500/45 group-hover:bg-cyan-500/15 transition-colors shrink-0">
                               <User className="w-4 h-4" />
                             </div>
                             <div className="flex flex-col min-w-0">
@@ -1002,10 +1010,10 @@ if (!leftDrawerOpen) return null;
                           <button 
                             type="button"
                             onClick={() => setDrawerCurrentView('payment')} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-zinc-800 transition-all duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:border-purple-500/40 group-hover:bg-purple-500/15 group-hover:shadow-[0_0_10px_rgba(168,85,247,0.25)] transition-all shrink-0">
+                              <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/25 flex items-center justify-center text-purple-400 group-hover:border-purple-500/45 group-hover:bg-purple-500/15 transition-colors shrink-0">
                                 <CreditCard className="w-4 h-4" />
                               </div>
                               <div className="flex flex-col min-w-0">
@@ -1026,10 +1034,10 @@ if (!leftDrawerOpen) return null;
                           <button 
                             type="button"
                             onClick={() => setDrawerCurrentView('vip')} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-zinc-800 transition-all duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 group-hover:border-rose-500/40 group-hover:bg-rose-500/15 group-hover:shadow-[0_0_10px_rgba(244,63,94,0.25)] transition-all shrink-0">
+                              <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:border-rose-500/45 group-hover:bg-rose-500/15 transition-colors shrink-0">
                                 <Crown className="w-4 h-4" />
                               </div>
                               <div className="flex flex-col min-w-0">
@@ -1050,10 +1058,10 @@ if (!leftDrawerOpen) return null;
                           <button 
                             type="button"
                             onClick={() => setDrawerCurrentView('collections')} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-zinc-800 transition-all duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 group-hover:border-emerald-500/40 group-hover:bg-emerald-500/15 group-hover:shadow-[0_0_10px_rgba(16,185,129,0.25)] transition-all shrink-0">
+                              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 group-hover:border-emerald-500/45 group-hover:bg-emerald-500/15 transition-colors shrink-0">
                                 <Library className="w-4 h-4" />
                               </div>
                               <div className="flex flex-col min-w-0">
@@ -1076,10 +1084,10 @@ if (!leftDrawerOpen) return null;
                             setLeftDrawerOpen(false);
                             setShowMapModal?.(true);
                           }} 
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-zinc-800 transition-all duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 group-hover:border-cyan-500/40 group-hover:bg-cyan-500/15 group-hover:shadow-[0_0_10px_rgba(6,182,212,0.25)] transition-all shrink-0">
+                            <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:border-cyan-500/45 group-hover:bg-cyan-500/15 transition-colors shrink-0">
                               <Calendar className="w-4 h-4" />
                             </div>
                             <div className="flex flex-col min-w-0">
@@ -1098,10 +1106,10 @@ if (!leftDrawerOpen) return null;
                         <button 
                           type="button"
                           onClick={() => setDrawerCurrentView('following')} 
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-zinc-800 transition-all duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 group-hover:border-blue-500/40 group-hover:bg-blue-500/15 group-hover:shadow-[0_0_10px_rgba(59,130,246,0.25)] transition-all shrink-0">
+                            <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/25 flex items-center justify-center text-blue-400 group-hover:border-blue-500/45 group-hover:bg-blue-500/15 transition-colors shrink-0">
                               <Users className="w-4 h-4" />
                             </div>
                             <div className="flex flex-col min-w-0">
@@ -1124,10 +1132,10 @@ if (!leftDrawerOpen) return null;
                               communityBandManager.fetchFromSupabase().catch(() => {});
                               setIsCommunityCuratorOpen(true);
                             }} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-zinc-800 transition-all duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 group-hover:border-amber-500/40 group-hover:bg-amber-500/15 group-hover:shadow-[0_0_10px_rgba(245,158,11,0.25)] transition-all shrink-0">
+                              <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:border-amber-500/45 group-hover:bg-amber-500/15 transition-colors shrink-0">
                                 <Disc className="w-4 h-4" />
                               </div>
                               <div className="flex flex-col min-w-0">
@@ -1147,10 +1155,10 @@ if (!leftDrawerOpen) return null;
                         <button
                           type="button"
                           onClick={() => setDrawerCurrentView('public_entities')}
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/60 hover:bg-zinc-900/90 border border-zinc-900 hover:border-amber-500/40 transition-all duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-amber-500/40 transition-colors duration-200 group cursor-pointer text-left"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 group-hover:border-amber-500/40 group-hover:bg-amber-500/15 group-hover:shadow-[0_0_10px_rgba(245,158,11,0.25)] transition-all shrink-0">
+                            <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:border-amber-500/45 group-hover:bg-amber-500/15 transition-colors shrink-0">
                               <Building2 className="w-4 h-4" />
                             </div>
                             <div className="flex flex-col min-w-0">
@@ -1174,19 +1182,19 @@ if (!leftDrawerOpen) return null;
                               useModalStore.getState().openBugMonitor();
                               window.dispatchEvent(new CustomEvent('nexus:open-bug-monitor'));
                             }} 
-                            className={`w-full flex items-center justify-between p-2.5 rounded-xl transition-all duration-200 group cursor-pointer text-left border ${
+                            className={`w-full flex items-center justify-between p-2.5 rounded-xl transition-colors duration-200 group cursor-pointer text-left border ${
                               bugStats.unresolved > 0
-                                ? 'bg-zinc-950/90 hover:bg-zinc-900 border-amber-500/40 hover:border-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.12)]'
-                                : 'bg-zinc-950/60 hover:bg-zinc-900/90 border-zinc-900 hover:border-zinc-800'
+                                ? 'bg-[#0d0d11] hover:bg-[#111116] border-amber-500/45 hover:border-amber-400'
+                                : 'bg-[#0d0d11] hover:bg-[#111116] border-white/[0.08] hover:border-white/[0.15]'
                             }`}
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all ${
+                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                                 bugStats.unresolved > 0 
-                                  ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400 group-hover:border-amber-400 group-hover:bg-amber-500/20 group-hover:shadow-[0_0_12px_rgba(245,158,11,0.25)]' 
-                                  : 'bg-zinc-800/40 border border-zinc-800 text-zinc-400 group-hover:text-zinc-200'
+                                  ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400 group-hover:border-amber-400 group-hover:bg-amber-500/20' 
+                                  : 'bg-[#111116] border border-white/[0.08] text-zinc-400 group-hover:text-zinc-200'
                               }`}>
-                                <Bug className={`w-4 h-4 ${bugStats.unresolved > 0 ? 'animate-pulse text-amber-400' : ''}`} />
+                                <Bug className={`w-4 h-4 ${bugStats.unresolved > 0 ? 'text-amber-400' : ''}`} />
                               </div>
                               <div className="flex flex-col min-w-0">
                                 <div className="flex items-center gap-2">
@@ -1194,7 +1202,7 @@ if (!leftDrawerOpen) return null;
                                     Bug Diagnostics
                                   </span>
                                   {bugStats.unresolved > 0 && (
-                                    <span className="px-1.5 py-0.2 text-[9px] font-mono font-bold bg-rose-600 text-white rounded-full leading-none">
+                                    <span className="px-1.5 py-0.5 text-[9px] font-mono tabular-nums font-bold bg-rose-600 text-white rounded-full leading-none">
                                       {bugStats.unresolved > 99 ? '99+' : bugStats.unresolved}
                                     </span>
                                   )}
@@ -1210,6 +1218,38 @@ if (!leftDrawerOpen) return null;
                             <div className="flex items-center gap-1.5 shrink-0 ml-2">
                               <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 group-hover:text-amber-300 group-hover:border-amber-500/30">
                                 Owner
+                              </span>
+                              <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-zinc-300 group-hover:translate-x-0.5 transition-all" />
+                            </div>
+                          </button>
+                        )}
+
+                        {/* Role-Gated Ban Control & Moderation Console (Verified Admins Only) */}
+                        {isClientAdmin(userProfile) && onOpenAdminConsole && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLeftDrawerOpen(false);
+                              onOpenAdminConsole();
+                            }}
+                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0b0b0e] hover:bg-zinc-900/90 border border-zinc-800/80 hover:border-rose-500/40 transition-all duration-200 group cursor-pointer text-left"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:border-rose-500/45 group-hover:bg-rose-500/15 transition-all shrink-0">
+                                <Shield className="w-4 h-4" />
+                              </div>
+                              <div className="flex flex-col min-w-0">
+                                <span className="text-xs font-bold text-zinc-200 group-hover:text-white transition-colors truncate">
+                                  Ban Control & Moderation
+                                </span>
+                                <span className="text-[10px] text-zinc-500 group-hover:text-zinc-400 font-mono transition-colors truncate">
+                                  Blacklist registry & report queue
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                              <span className="text-[10px] font-mono text-zinc-400 group-hover:text-rose-300 transition-colors">
+                                Admin
                               </span>
                               <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-zinc-300 group-hover:translate-x-0.5 transition-all" />
                             </div>
@@ -1276,9 +1316,9 @@ if (!leftDrawerOpen) return null;
                     animate={{ x: 0, opacity: 1 }}
                     exit={{ x: "100%", opacity: 0 }}
                     transition={{ duration: 0.2, ease: "easeOut" }}
-                    className="absolute inset-0 overflow-y-auto bg-[#030303] flex flex-col z-20 bg-[linear-gradient(to_right,rgba(239,68,68,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(239,68,68,0.06)_1px,transparent_1px)] [background-size:20px_20px]"
+                    className="absolute inset-0 overflow-y-auto bg-[#070709] flex flex-col z-20"
                   >
-                    <div className="sticky top-0 z-10 bg-zinc-950/90 backdrop-blur p-4 border-b border-zinc-900 flex items-center shrink-0 cursor-pointer text-zinc-400 hover:text-white" onClick={() => setDrawerCurrentView('root')}>
+                    <div className="sticky top-0 z-10 bg-[#0a0a0d]/95 backdrop-blur-md p-4 border-b border-white/[0.08] flex items-center shrink-0 cursor-pointer text-zinc-400 hover:text-white transition-colors" onClick={() => setDrawerCurrentView('root')}>
                       <ArrowRight className="w-4 h-4 rotate-180 mr-2" />
                       <span className="text-xs font-black uppercase tracking-widest font-display">Back</span>
                     </div>
@@ -1286,31 +1326,31 @@ if (!leftDrawerOpen) return null;
                       {drawerCurrentView === 'profile' && (
                         !(portalRole === 'industry_pro' || portalRole === 'fan_only') ? (
                           <div className="space-y-5 pb-8">
-                            <div className="flex items-center justify-between gap-2 border-b border-zinc-900 pb-3 mb-4 flex-wrap">
+                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3 mb-4 flex-wrap">
                               <h3 className="text-sm font-black text-orange-400 uppercase tracking-widest font-display">
                                 {(portalRole as any) === 'label' ? 'Label Brand Registry' : 'Professional Brand Registry'}
                               </h3>
-                              <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded ${(currentClearance as any) == 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : (currentClearance as any) == 4 ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse'}`}>
-                                {(currentClearance as any) == 5 && '🔑 LEVEL 5 OWNER'}
-                                {(currentClearance as any) == 4 && '💼 LEVEL 4 PARTNER'}
-                                {(currentClearance as any) == 3 && '📣 LEVEL 3 REP'}
-                                {(currentClearance as any) == 2 && '🔒 LEVEL 2 STAFF'}
-                                {(currentClearance as any) == 1 && '📱 LEVEL 1 TEMP'}
+                              <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded ${(currentClearance as any) == 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : (currentClearance as any) == 4 ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30'}`}>
+                                {(currentClearance as any) == 5 && 'LEVEL 5 OWNER'}
+                                {(currentClearance as any) == 4 && 'LEVEL 4 PARTNER'}
+                                {(currentClearance as any) == 3 && 'LEVEL 3 REP'}
+                                {(currentClearance as any) == 2 && 'LEVEL 2 STAFF'}
+                                {(currentClearance as any) == 1 && 'LEVEL 1 TEMP'}
                               </span>
                             </div>
 
-                            <div className="p-3.5 bg-cyan-950/10 border border-cyan-900/40 text-cyan-400 rounded-xl text-[10px] leading-normal font-medium">
-                              ℹ️ <strong>CORE IDENTITY LOCKED:</strong> Most brand identity settings are locked in the social feed to maintain a single source of truth. Please use the workspace portal settings to update your core details. You can update your Bio/Manifesto and Roster Ticker below.
+                            <div className="p-3.5 bg-[#0d0d11] border border-cyan-500/30 text-cyan-300 rounded-xl text-[10px] leading-normal font-medium">
+                              <strong>CORE IDENTITY LOCKED:</strong> Most brand identity settings are locked in the social feed to maintain a single source of truth. Please use the workspace portal settings to update your core details. You can update your Bio/Manifesto and Roster Ticker below.
                             </div>
 
                             {/* Owner Bug Diagnostics Console */}
                             {isOwner && (
-                              <div className="bg-zinc-950/80 border border-amber-500/30 p-3 rounded-2xl flex items-center justify-between gap-3">
+                              <div className="bg-[#0d0d11] border border-amber-500/30 p-3 rounded-2xl flex items-center justify-between gap-3">
                                 <div className="flex items-center gap-2.5 min-w-0">
                                   <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                                    bugStats.unresolved > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-zinc-900 text-zinc-400'
+                                    bugStats.unresolved > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-[#111116] text-zinc-400'
                                   }`}>
-                                    <Bug className={`w-4 h-4 ${bugStats.unresolved > 0 ? 'animate-pulse' : ''}`} />
+                                    <Bug className="w-4 h-4" />
                                   </div>
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-1.5">
@@ -1351,7 +1391,7 @@ if (!leftDrawerOpen) return null;
                                       {(() => {
                                         const logo = resolveEffectiveAvatar(portalRole || 'industry_pro', activeBand, userProfile, profileAvatarUrl);
                                         return logo ? (
-                                          <img src={logo} className="w-full h-full object-cover opacity-90" alt="Avatar" />
+                                          <img src={logo} className="w-full h-full object-cover opacity-90" alt="Avatar" referrerPolicy="no-referrer" />
                                         ) : (
                                           <span className="font-black text-zinc-600 text-sm">{(profileHandle || 'U').replace(/^@+/, '').charAt(0).toUpperCase()}</span>
                                         );
@@ -1365,11 +1405,11 @@ if (!leftDrawerOpen) return null;
                                 <div className="space-y-1">
                                   <label className="text-[10px] uppercase font-bold text-zinc-500">{portalRole === 'band' ? 'Band Cover Banner' : (portalRole === 'creative' ? 'Creative Banner' : ((portalRole as any) === 'label' ? 'Label Banner' : (portalRole === 'promoter' ? 'Promoter Banner' : 'Cover Banner')))}</label>
                                   <div className="flex items-center gap-2 mt-1">
-                                    <div className="w-16 h-12 rounded border border-zinc-800 bg-zinc-950 flex items-center justify-center overflow-hidden">
+                                    <div className="w-16 h-12 rounded border border-white/[0.08] bg-[#111116] flex items-center justify-center overflow-hidden">
                                       {(() => {
                                         const cover = resolveEffectiveCover(portalRole || 'industry_pro', activeBand, userProfile, profileCoverUrl);
                                         return cover ? (
-                                          <img src={cover} className="w-full h-full object-cover opacity-90" alt="Cover" />
+                                          <img src={cover} className="w-full h-full object-cover opacity-90" alt="Cover" referrerPolicy="no-referrer" />
                                         ) : (
                                           <span className="text-[8px] text-zinc-600 font-mono">None</span>
                                         );
@@ -1394,7 +1434,7 @@ if (!leftDrawerOpen) return null;
                                       : ((portalRole as any) === 'label' ? (userProfile?.label_company_name || 'Pro Label') : (profileFullLegalName || ''))
                                   } 
                                   disabled
-                                  className="w-full mt-1 bg-zinc-950/50 border border-zinc-850/50 rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
+                                  className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
                                 />
                               </div>
 
@@ -1414,7 +1454,7 @@ if (!leftDrawerOpen) return null;
                                         : ((portalRole as any) === 'label' ? (userProfile?.label_url_slug || 'label_pro').replace(/^@+/, '') : (profileHandle || '').replace(/^@+/, ''))
                                     } 
                                     disabled
-                                    className="w-full bg-zinc-950/50 border border-zinc-850/50 rounded-xl py-2.5 pl-7 pr-3 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
+                                    className="w-full bg-zinc-950/50 border border-white/[0.08] rounded-xl py-2.5 pl-7 pr-3 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
                                   />
                                 </div>
                               </div>
@@ -1427,7 +1467,7 @@ if (!leftDrawerOpen) return null;
                                     value={portalRole === 'band' ? (activeBand?.homebase || activeBand?.city || profileLocation || '') : labelHeadquarters} 
                                     placeholder="Not set"
                                     disabled
-                                    className="w-full mt-1 bg-zinc-950/50 border border-zinc-850/50 rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
+                                    className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
                                   />
                                 </div>
                                 <div>
@@ -1436,7 +1476,7 @@ if (!leftDrawerOpen) return null;
                                     type="text" 
                                     value={portalRole === 'band' ? (activeBand?.formed_year || activeBand?.year_formed || '2023') : labelFoundedYear} 
                                     disabled
-                                    className="w-full mt-1 bg-zinc-950/50 border border-zinc-850/50 rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
+                                    className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
                                   />
                                 </div>
                               </div>
@@ -1449,7 +1489,7 @@ if (!leftDrawerOpen) return null;
                                       type="text" 
                                       value={labelRosterCount} 
                                       disabled
-                                      className="w-full mt-1 bg-zinc-950/50 border border-zinc-850/50 rounded-xl px-3 py-2.5 text-xs text-zinc-500 disabled:cursor-not-allowed font-medium" 
+                                      className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-500 disabled:cursor-not-allowed font-medium" 
                                     />
                                   </div>
                                 ) : null}
@@ -1461,7 +1501,7 @@ if (!leftDrawerOpen) return null;
                                     value={profilePin} 
                                     disabled
                                     placeholder="******"
-                                    className="w-full mt-1 bg-zinc-950/50 border border-zinc-850/50 rounded-xl px-3 py-2.5 text-xs text-zinc-500 font-mono tracking-widest text-center disabled:cursor-not-allowed font-medium" 
+                                    className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-500 font-mono tracking-widest text-center disabled:cursor-not-allowed font-medium" 
                                   />
                                 </div>
                               </div>
@@ -1487,7 +1527,7 @@ if (!leftDrawerOpen) return null;
                                     return listToDisplay.map((genre, idx) => (
                                       <span
                                         key={`genre-${genre}-${idx}`}
-                                        className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider rounded border bg-orange-950/40 text-orange-400 border-orange-500/40 shadow-[0_0_8px_rgba(249,115,22,0.15)]"
+                                        className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider rounded border bg-orange-950/35 text-orange-300 border-orange-500/35"
                                       >
                                         {genre}
                                       </span>
@@ -1611,9 +1651,9 @@ if (!leftDrawerOpen) return null;
                             <div className="bg-zinc-950/80 border border-amber-500/30 p-3 rounded-2xl flex items-center justify-between gap-3">
                               <div className="flex items-center gap-2.5 min-w-0">
                                 <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                                  bugStats.unresolved > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-zinc-900 text-zinc-400'
+                                  bugStats.unresolved > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-[#111116] text-zinc-400'
                                 }`}>
-                                  <Bug className={`w-4 h-4 ${bugStats.unresolved > 0 ? 'animate-pulse' : ''}`} />
+                                  <Bug className="w-4 h-4" />
                                 </div>
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5">
@@ -1653,7 +1693,7 @@ if (!leftDrawerOpen) return null;
                                 <div className="text-[9px] uppercase font-bold text-zinc-500 mb-1">Profile Avatar</div>
                                 <div 
                                   onClick={() => avatarFileInputRef.current?.click()}
-                                  className="w-full relative group/avatar bg-zinc-900/10 hover:bg-zinc-900/30 border border-dashed border-zinc-850 hover:border-rose-500/50 rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all duration-300 h-36"
+                                  className="w-full relative group/avatar bg-zinc-900/10 hover:bg-zinc-900/30 border border-dashed border-white/[0.08] hover:border-rose-500/50 rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all duration-300 h-36"
                                 >
                                   <input 
                                     ref={avatarFileInputRef}
@@ -1677,7 +1717,7 @@ if (!leftDrawerOpen) return null;
                                   <div className="relative">
                                     {profileAvatarUrl ? (
                                       <div className="relative">
-                                        <img src={profileAvatarUrl} className={`w-16 h-16 rounded-full object-cover group-hover/avatar:scale-105 transition-transform ${getRoleBorderAndGlowClass(portalRole)}`} alt="Avatar" />
+                                        <img src={profileAvatarUrl} referrerPolicy="no-referrer" className={`w-16 h-16 rounded-full object-cover group-hover/avatar:scale-105 transition-transform ${getRoleBorderAndGlowClass(portalRole)}`} alt="Avatar" />
                                         <button 
                                           type="button" 
                                           onClick={(e) => {
@@ -1737,7 +1777,7 @@ if (!leftDrawerOpen) return null;
                                 <div className="text-[9px] uppercase font-bold text-zinc-500 mb-1">Optional Cover Banner</div>
                                 <div 
                                   onClick={() => coverFileInputRef.current?.click()}
-                                  className="w-full relative group/cover bg-zinc-900/10 hover:bg-zinc-900/30 border border-dashed border-zinc-850 hover:border-rose-500/50 rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all duration-300 h-36"
+                                  className="w-full relative group/cover bg-zinc-900/10 hover:bg-zinc-900/30 border border-dashed border-white/[0.08] hover:border-rose-500/50 rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all duration-300 h-36"
                                 >
                                   <input 
                                     ref={coverFileInputRef}
@@ -1760,7 +1800,7 @@ if (!leftDrawerOpen) return null;
 
                                   {profileCoverUrl ? (
                                     <div className="relative w-full aspect-[2.5/1] rounded-lg overflow-hidden border border-zinc-800 shadow-md group-hover/cover:scale-[1.02] transition-transform">
-                                      <img src={profileCoverUrl} className="w-full h-full object-cover" alt="Cover Preview" />
+                                      <img src={profileCoverUrl} referrerPolicy="no-referrer" className="w-full h-full object-cover" alt="Cover Preview" />
                                       <button 
                                         type="button" 
                                         onClick={(e) => {
@@ -1776,7 +1816,7 @@ if (!leftDrawerOpen) return null;
                                       </button>
                                     </div>
                                   ) : (
-                                    <div className="w-full aspect-[2.5/1] rounded-lg bg-zinc-950 border border-zinc-850 flex flex-col items-center justify-center gap-1 text-zinc-500 group-hover/cover:border-rose-500/30 group-hover/cover:text-zinc-300 transition-all">
+                                    <div className="w-full aspect-[2.5/1] rounded-lg bg-zinc-950 border border-white/[0.08] flex flex-col items-center justify-center gap-1 text-zinc-500 group-hover/cover:border-rose-500/30 group-hover/cover:text-zinc-300 transition-all">
                                       <ImageIcon className="w-4 h-4 text-zinc-600 group-hover/cover:text-rose-400 transition-colors" />
                                       <span className="text-[7px] font-mono uppercase tracking-widest text-zinc-600 group-hover/cover:text-zinc-400">No Banner Set</span>
                                     </div>
@@ -1860,7 +1900,7 @@ if (!leftDrawerOpen) return null;
                                 type="text" 
                                 value={profileHandle} 
                                 onChange={(e) => setProfileHandle(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
-                                className="w-full bg-zinc-950 border border-zinc-850 rounded-xl py-2.5 pl-7 pr-3 text-xs text-white focus:border-rose-500 focus:outline-none" 
+                                className="w-full bg-zinc-950 border border-white/[0.08] rounded-xl py-2.5 pl-7 pr-3 text-xs text-white focus:border-rose-500 focus:outline-none" 
                               />
                             </div>
                           </div>
@@ -1871,7 +1911,7 @@ if (!leftDrawerOpen) return null;
                               type="email" 
                               value={profileEmail} 
                               onChange={(e) => setProfileEmail(e.target.value)}
-                              className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2.5 text-xs text-white focus:border-rose-500 focus:outline-none" 
+                              className="w-full mt-1 bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-white focus:border-rose-500 focus:outline-none" 
                             />
                           </div>
 
@@ -1890,7 +1930,7 @@ if (!leftDrawerOpen) return null;
                                   if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, city: newCity, city_state: newLoc, location: newLoc } : null); }
                                 }}
                                 placeholder="e.g. Detroit"
-                                className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none" 
+                                className="w-full mt-1 bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none" 
                               />
                             </div>
 
@@ -1904,7 +1944,7 @@ if (!leftDrawerOpen) return null;
                                   if (setUserProfile) { setUserProfile((prev: any) => prev ? { ...prev, country: newCountry } : null); }
                                   if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, country: newCountry } : null); }
                                 }}
-                                className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none font-mono"
+                                className="w-full mt-1 bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none font-mono"
                               >
                                 {COUNTRIES.map((c, cIdx) => (
                                   <option key={`country-${c.code}-${cIdx}`} value={c.code}>{c.name}</option>
@@ -1926,7 +1966,7 @@ if (!leftDrawerOpen) return null;
                                     if (setUserProfile) { setUserProfile((prev: any) => prev ? { ...prev, state_province: newState, city_state: newLoc, location_code: newLoc } : null); }
                                     if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, state_province: newState, city_state: newLoc, location: newLoc } : null); }
                                   }}
-                                  className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none font-mono"
+                                  className="w-full mt-1 bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none font-mono"
                                 >
                                   <option value="">Select State</option>
                                   {US_STATES.map((st, stIdx) => (
@@ -1945,7 +1985,7 @@ if (!leftDrawerOpen) return null;
                                     if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, state_province: newState, city_state: newLoc, location: newLoc } : null); }
                                   }}
                                   placeholder="Region / Province (Opt.)"
-                                  className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none"
+                                  className="w-full mt-1 bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none"
                                 />
                               )}
                             </div>
@@ -1973,7 +2013,7 @@ if (!leftDrawerOpen) return null;
                                   }
                                 }}
                                 placeholder={isUnitedStatesCountry(profileCountry || 'US') ? 'e.g. 48201' : 'e.g. SW1A 1AA / 10115'}
-                                className="w-full mt-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white font-mono focus:border-rose-500 focus:outline-none" 
+                                className="w-full mt-1 bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white font-mono focus:border-rose-500 focus:outline-none" 
                               />
                             </div>
                           </div>
@@ -1981,10 +2021,10 @@ if (!leftDrawerOpen) return null;
                           {/* Primary Scene Role Display */}
                           <div className="space-y-1.5">
                             <label className="text-[10px] uppercase font-bold text-zinc-400">Primary Scene Role</label>
-                            <div className="p-3 bg-zinc-950 border border-zinc-850 rounded-xl flex items-center justify-between">
+                            <div className="p-3 bg-zinc-950 border border-white/[0.08] rounded-xl flex items-center justify-between">
                               <div className="flex items-center gap-2">
                                 <div className={`w-2.5 h-2.5 rounded-full ${
-                                  portalRole === 'fan_only' ? 'bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.6)]' : 'bg-purple-400 shadow-[0_0_8px_rgba(168,85,247,0.6)]'
+                                  portalRole === 'fan_only' ? 'bg-cyan-400' : 'bg-purple-400'
                                 }`} />
                                 <span className="text-xs font-black uppercase tracking-wider text-white font-mono">
                                   {portalRole === 'fan_only' ? 'Fan Only' : `Industry Pro ${portalRole && portalRole !== 'industry_pro' && typeof (portalRole as any) === 'string' ? `(${String(portalRole).toUpperCase()})` : ''}`}
@@ -2026,7 +2066,7 @@ if (!leftDrawerOpen) return null;
                                         if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, top_song_artist: artist, top_song_title: profileTopSongTitle, favoriteSong: full } : null); }
                                       }}
                                       placeholder="e.g. Devourment"
-                                      className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-purple-500 focus:outline-none font-medium" 
+                                      className="w-full bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:border-purple-500 focus:outline-none font-medium" 
                                     />
                                   </div>
                                   <div>
@@ -2044,7 +2084,7 @@ if (!leftDrawerOpen) return null;
                                           if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, top_song_title: title, favoriteSong: full } : null); }
                                         }}
                                         placeholder="e.g. Babykiller"
-                                        className="flex-1 bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-purple-500 focus:outline-none font-medium" 
+                                        className="flex-1 bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:border-purple-500 focus:outline-none font-medium" 
                                       />
                                       {(portalRole as any) === 'band' && (
                                         <button
@@ -2061,7 +2101,7 @@ if (!leftDrawerOpen) return null;
                                             setProfileTopSongTitle(item.title);
                                             setProfileFavoriteSong(`${item.artist} - ${item.title}`);
                                           }}
-                                          className="px-2 py-1.5 bg-zinc-900 hover:bg-zinc-850 text-emerald-400 border border-zinc-800 rounded-xl text-[9px] font-bold font-mono transition-colors uppercase shrink-0"
+                                          className="px-2 py-1.5 bg-zinc-900 hover:bg-white/[0.06] text-emerald-400 border border-zinc-800 rounded-xl text-[9px] font-bold font-mono transition-colors uppercase shrink-0"
                                           title="Auto-select track"
                                         >
                                           Auto
@@ -2087,7 +2127,7 @@ if (!leftDrawerOpen) return null;
                                     if (selectedUserProfile?.isYou) { setSelectedUserProfile((prev: any) => prev ? { ...prev, top_song_url: val } : null); }
                                   }}
                                   placeholder="https://open.spotify.com/track/..."
-                                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-3 py-2 text-xs text-white focus:border-purple-500 focus:outline-none font-medium" 
+                                  className="w-full bg-zinc-950 border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-white focus:border-purple-500 focus:outline-none font-medium" 
                                 />
                               </div>
 
@@ -2175,8 +2215,8 @@ if (!leftDrawerOpen) return null;
                                                   }}
                                                   className={`px-2 py-1 text-[8.5px] font-mono font-bold uppercase tracking-wider rounded border transition-all cursor-pointer ${
                                                     isSelected 
-                                                      ? 'bg-purple-950/60 text-purple-300 border-purple-500/60 shadow-[0_0_8px_rgba(168,85,247,0.3)]' 
-                                                      : 'bg-zinc-950 text-zinc-500 border-zinc-850 hover:text-zinc-300 hover:border-zinc-750'
+                                                      ? 'bg-purple-950/60 text-purple-300 border-purple-500/60' 
+                                                      : 'bg-[#111116] text-zinc-500 border-white/[0.08] hover:text-zinc-300 hover:border-white/[0.16]'
                                                   }`}
                                                 >
                                                   {tag.label}
@@ -2367,7 +2407,7 @@ if (!leftDrawerOpen) return null;
                               }}
                               rows={3}
                               placeholder="Write your short scene blurb..."
-                              className="w-full bg-zinc-950 border border-zinc-850 rounded-xl p-2.5 text-xs text-white placeholder-zinc-600 focus:border-rose-500 focus:outline-none resize-none font-medium"
+                              className="w-full bg-zinc-950 border border-white/[0.08] rounded-xl p-2.5 text-xs text-white placeholder-zinc-600 focus:border-rose-500 focus:outline-none resize-none font-medium"
                             />
                           </div>
 
@@ -2381,9 +2421,9 @@ if (!leftDrawerOpen) return null;
                             }`}>
                               <div className="flex items-center gap-2">
                                 {isOnline ? (
-                                  <Wifi className="w-4 h-4 text-emerald-500 animate-pulse" />
+                                  <Wifi className="w-4 h-4 text-emerald-400" />
                                 ) : (
-                                  <WifiOff className="w-4 h-4 text-amber-500 animate-pulse" />
+                                  <WifiOff className="w-4 h-4 text-amber-400" />
                                 )}
                                 <div className="text-left">
                                   <p className="text-[10px] font-black uppercase tracking-wider leading-none">
@@ -2457,8 +2497,8 @@ if (!leftDrawerOpen) return null;
                           <div className="space-y-6 pb-8">
                             <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
                               <h3 className="text-sm font-black text-orange-400 uppercase tracking-widest font-display">Loyalty Matrix Control</h3>
-                              <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded ${(currentClearance as any) == 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse'}`}>
-                                {(currentClearance as any) == 5 ? '🔑 LEVEL 5 OWNER' : '🔒 LEVEL 2 STAFF'}
+                              <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded ${(currentClearance as any) == 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30'}`}>
+                                {(currentClearance as any) == 5 ? 'LEVEL 5 OWNER' : 'LEVEL 2 STAFF'}
                               </span>
                             </div>
 
@@ -2492,7 +2532,7 @@ if (!leftDrawerOpen) return null;
                                       value={loyaltyPointMultiplier}
                                       onChange={(e) => setLoyaltyPointMultiplier(e.target.value.replace(/\D/g, ''))}
                                       disabled={(currentClearance as any) < 4}
-                                      className="w-16 bg-zinc-950 border border-zinc-850 rounded-lg px-2 py-1.5 text-xs text-center font-mono font-bold text-white focus:border-orange-500 focus:outline-none disabled:opacity-50"
+                                      className="w-16 bg-zinc-950 border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-center font-mono font-bold text-white focus:border-orange-500 focus:outline-none disabled:opacity-50"
                                     />
                                     <span className="text-xs text-zinc-400">Points earned per $1 spent in your storefront.</span>
                                   </div>
@@ -2529,7 +2569,7 @@ if (!leftDrawerOpen) return null;
                                             <Trash2 className="w-4 h-4" />
                                           </button>
                                         ) : (
-                                          <span className="text-[8px] font-mono text-zinc-650">Locked</span>
+                                          <span className="text-[8px] font-mono text-zinc-500">Locked</span>
                                         )}
                                       </div>
                                     ))}
@@ -2551,14 +2591,14 @@ if (!leftDrawerOpen) return null;
                                           placeholder="Tier Name (e.g. Elite VIP)"
                                           value={newTierName}
                                           onChange={(e) => setNewTierName(e.target.value)}
-                                          className="w-full bg-zinc-950 border border-zinc-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
+                                          className="w-full bg-zinc-950 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
                                         />
                                         <input
                                           type="text"
                                           placeholder="Points needed (e.g. 5000)"
                                           value={newTierPoints}
                                           onChange={(e) => setNewTierPoints(e.target.value.replace(/\D/g, ''))}
-                                          className="w-full bg-zinc-950 border border-zinc-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none font-mono"
+                                          className="w-full bg-zinc-950 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none font-mono"
                                         />
                                       </div>
                                       <input
@@ -2566,7 +2606,7 @@ if (!leftDrawerOpen) return null;
                                         placeholder="Milestone Reward Description"
                                         value={newTierReward}
                                         onChange={(e) => setNewTierReward(e.target.value)}
-                                        className="w-full bg-zinc-950 border border-zinc-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
+                                        className="w-full bg-zinc-950 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
                                       />
                                       <button
                                         type="button"
@@ -2616,8 +2656,8 @@ if (!leftDrawerOpen) return null;
                               <span className="text-zinc-400 font-bold">Tier 1: Scenester</span>
                               <span className="text-rose-400 font-bold">1,240 / 2,000 pts</span>
                             </div>
-                            <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden">
-                              <div className="h-full bg-rose-500 w-[62%] rounded-full shadow-[0_0_8px_#f43f5e]" />
+                            <div className="w-full h-2 bg-[#111116] rounded-full overflow-hidden border border-white/[0.06]">
+                              <div className="h-full bg-rose-500 w-[62%] rounded-full" />
                             </div>
                           </div>
                           
@@ -2651,7 +2691,7 @@ if (!leftDrawerOpen) return null;
                             {/* Tier 2 Block */}
                             <div className="p-3 bg-zinc-950/20 border border-zinc-900 rounded-xl space-y-3 opacity-60">
                               <div className="text-[10px] font-black uppercase text-zinc-400 tracking-wider font-mono flex items-center justify-between">
-                                <span>Tier 2: Pit Crew <span className="text-zinc-650">(2,000 - 3,999 pts)</span></span>
+                                <span>Tier 2: Pit Crew <span className="text-zinc-500">(2,000 - 3,999 pts)</span></span>
                                 <span className="text-[8px] uppercase tracking-widest bg-zinc-900 text-zinc-500 px-1.5 py-0.5 rounded">Locked</span>
                               </div>
                               <div className="space-y-2.5">
@@ -2665,7 +2705,7 @@ if (!leftDrawerOpen) return null;
                                 <div className="flex gap-2.5 items-start">
                                   <Zap className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                                   <div>
-                                    <div className="text-xs font-bold text-zinc-300">⚡ Exclusive Demo Streams</div>
+                                    <div className="text-xs font-bold text-zinc-300">Exclusive Demo Streams</div>
                                     <div className="text-[10px] text-zinc-500">Listen to pre-release band demos early.</div>
                                   </div>
                                 </div>
@@ -2673,23 +2713,23 @@ if (!leftDrawerOpen) return null;
                             </div>
 
                             {/* Tier 3 Block */}
-                            <div className="p-3 bg-zinc-950/10 border border-zinc-950 rounded-xl space-y-3 opacity-40">
+                            <div className="p-3 bg-[#0d0d11]/60 border border-white/[0.06] rounded-xl space-y-3 opacity-50">
                               <div className="text-[10px] font-black uppercase text-zinc-500 tracking-wider font-mono flex items-center justify-between">
-                                <span>Tier 3: Die-Hard <span className="text-zinc-700">(4,000+ pts)</span></span>
-                                <span className="text-[8px] uppercase tracking-widest bg-zinc-950 text-zinc-650 px-1.5 py-0.5 rounded">Locked</span>
+                                <span>Tier 3: Die-Hard <span className="text-zinc-600">(4,000+ pts)</span></span>
+                                <span className="text-[8px] uppercase tracking-widest bg-[#111116] text-zinc-500 px-1.5 py-0.5 rounded">Locked</span>
                               </div>
                               <div className="space-y-2.5">
                                 <div className="flex gap-2.5 items-start">
                                   <Ticket className="w-4 h-4 text-zinc-600 shrink-0 mt-0.5" />
                                   <div>
-                                    <div className="text-xs font-bold text-zinc-400">🎫 VIP Presale Access</div>
+                                    <div className="text-xs font-bold text-zinc-400">VIP Presale Access</div>
                                     <div className="text-[10px] text-zinc-500">Early access to limited run tickets before general admission.</div>
                                   </div>
                                 </div>
                                 <div className="flex gap-2.5 items-start">
                                   <Volume2 className="w-4 h-4 text-zinc-600 shrink-0 mt-0.5" />
                                   <div>
-                                    <div className="text-xs font-bold text-zinc-400">🎸 Side-Stage Festival Access</div>
+                                    <div className="text-xs font-bold text-zinc-400">Side-Stage Festival Access</div>
                                     <div className="text-[10px] text-zinc-500">Unlocks special viewing balconies at premium fests.</div>
                                   </div>
                                 </div>
@@ -2698,30 +2738,30 @@ if (!leftDrawerOpen) return null;
                           </div>
 
                           {/* How to Earn Points Block */}
-                          <div className="border-t border-zinc-800/60 pt-4 mt-2">
-                            <h4 className="text-[10px] font-black uppercase text-rose-500 tracking-wider font-mono mb-2.5 flex items-center gap-1.5">
-                              🔥 HOW TO EARN SCENE POINTS
+                          <div className="border-t border-white/[0.08] pt-4 mt-2">
+                            <h4 className="text-[10px] font-black uppercase text-rose-400 tracking-wider font-mono mb-2.5 flex items-center gap-1.5">
+                              <Zap className="w-3 h-3" /> HOW TO EARN SCENE POINTS
                             </h4>
                             <ul className="space-y-2 text-xs text-zinc-400">
-                              <li className="flex items-start gap-2 bg-zinc-950/30 p-2 rounded-lg border border-zinc-900/40">
-                                <span className="shrink-0 text-sm">🎟️</span>
+                              <li className="flex items-start gap-2.5 bg-[#0d0d11] p-2.5 rounded-lg border border-white/[0.06]">
+                                <Ticket className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
                                 <div>
                                   <span className="font-bold text-zinc-200">Native Ticketing:</span>
-                                  <span className="text-rose-400 font-mono ml-1 font-bold">+50 Points</span> <span className="text-[10px] text-zinc-500">per ticket purchased.</span>
+                                  <span className="text-rose-400 font-mono tabular-nums ml-1 font-bold">+50 Points</span> <span className="text-[10px] text-zinc-500">per ticket purchased.</span>
                                 </div>
                               </li>
-                              <li className="flex items-start gap-2 bg-zinc-950/30 p-2 rounded-lg border border-zinc-900/40">
-                                <span className="shrink-0 text-sm">📦</span>
+                              <li className="flex items-start gap-2.5 bg-[#0d0d11] p-2.5 rounded-lg border border-white/[0.06]">
+                                <ShoppingBag className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
                                 <div>
                                   <span className="font-bold text-zinc-200">Merch Catalog Store:</span>
-                                  <span className="text-rose-400 font-mono ml-1 font-bold">+2 Points</span> <span className="text-[10px] text-zinc-500">per $1 spent on apparel/media.</span>
+                                  <span className="text-rose-400 font-mono tabular-nums ml-1 font-bold">+2 Points</span> <span className="text-[10px] text-zinc-500">per $1 spent on apparel/media.</span>
                                 </div>
                               </li>
-                              <li className="flex items-start gap-2 bg-zinc-950/30 p-2 rounded-lg border border-zinc-900/40">
-                                <span className="shrink-0 text-sm">📍</span>
+                              <li className="flex items-start gap-2.5 bg-[#0d0d11] p-2.5 rounded-lg border border-white/[0.06]">
+                                <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
                                 <div>
                                   <span className="font-bold text-zinc-200">Live Venue Check-In:</span>
-                                  <span className="text-rose-400 font-mono ml-1 font-bold">+25 Points</span> <span className="text-[10px] text-zinc-500">for checking into an active show frame from the pit.</span>
+                                  <span className="text-rose-400 font-mono tabular-nums ml-1 font-bold">+25 Points</span> <span className="text-[10px] text-zinc-500">for checking into an active show frame from the pit.</span>
                                 </div>
                               </li>
                             </ul>
@@ -2734,8 +2774,8 @@ if (!leftDrawerOpen) return null;
                         <div className="space-y-6 pb-8">
                           <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
                             <h3 className="text-sm font-black text-orange-400 uppercase tracking-widest font-display">Warehouse Ledger</h3>
-                            <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded ${(currentClearance as any) == 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse'}`}>
-                              {(currentClearance as any) == 5 ? '🔑 LEVEL 5 OWNER' : '🔒 LEVEL 2 STAFF'}
+                            <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded ${(currentClearance as any) == 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30'}`}>
+                              {(currentClearance as any) == 5 ? 'LEVEL 5 OWNER' : 'LEVEL 2 STAFF'}
                             </span>
                           </div>
 
@@ -2745,8 +2785,8 @@ if (!leftDrawerOpen) return null;
 
                           {/* Security warning if staff */}
                           {(currentClearance as any) < 4 && (
-                            <div className="p-3.5 bg-red-950/10 border border-[#00ffcc]/30 text-red-400 rounded-xl text-[10px] leading-normal font-medium">
-                              🔒 <strong>STAFF LOCK ACTIVE:</strong> Support staff accounts cannot edit prices, change stock numbers, toggle public visibility, or add new catalog listings.
+                            <div className="p-3.5 bg-red-950/15 border border-red-500/30 text-red-300 rounded-xl text-[10px] leading-normal font-medium">
+                              <strong>STAFF LOCK ACTIVE:</strong> Support staff accounts cannot edit prices, change stock numbers, toggle public visibility, or add new catalog listings.
                             </div>
                           )}
 
@@ -2769,7 +2809,7 @@ if (!leftDrawerOpen) return null;
                               }).map((rawItem, itIdx) => {
                                 const item = rawItem as any;
                                 return (
-                                  <div key={item.id ? `item-${item.id}-${itIdx}` : `item-${itIdx}`} className={`p-3 bg-zinc-950/40 border rounded-xl flex flex-col gap-2.5 transition-colors ${item.hidden ? 'border-zinc-900/60 opacity-50' : 'border-zinc-850 hover:border-zinc-800'}`}>
+                                  <div key={item.id ? `item-${item.id}-${itIdx}` : `item-${itIdx}`} className={`p-3 bg-zinc-950/40 border rounded-xl flex flex-col gap-2.5 transition-colors ${item.hidden ? 'border-zinc-900/60 opacity-50' : 'border-white/[0.08] hover:border-zinc-800'}`}>
                                     <div className="flex items-start justify-between gap-3">
                                       <div>
                                         <div className="text-xs font-black text-white flex items-center gap-1.5">
@@ -2843,7 +2883,7 @@ if (!leftDrawerOpen) return null;
                                   placeholder="Catalog Item Title (e.g. TDF Hooded Zip-up)"
                                   value={newProdName}
                                   onChange={(e) => setNewProdName(e.target.value)}
-                                  className="w-full bg-zinc-950 border border-zinc-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
+                                  className="w-full bg-zinc-950 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
                                 />
 
                                 <div className="grid grid-cols-2 gap-2">
@@ -2852,14 +2892,14 @@ if (!leftDrawerOpen) return null;
                                     placeholder="Price in USD (e.g. 24.99)"
                                     value={newProdPrice}
                                     onChange={(e) => setNewProdPrice(e.target.value)}
-                                    className="w-full bg-zinc-950 border border-zinc-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none font-mono"
+                                    className="w-full bg-zinc-950 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none font-mono"
                                   />
                                   <input
                                     type="text"
                                     placeholder="Stock Ticker (e.g. ONLY 3 LEFT)"
                                     value={newProdStock}
                                     onChange={(e) => setNewProdStock(e.target.value)}
-                                    className="w-full bg-zinc-950 border border-zinc-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none font-mono"
+                                    className="w-full bg-zinc-950 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none font-mono"
                                   />
                                 </div>
 
@@ -2867,7 +2907,7 @@ if (!leftDrawerOpen) return null;
                                   <select
                                     value={newProdCategory}
                                     onChange={(e) => setNewProdCategory(e.target.value as any)}
-                                    className="bg-zinc-950 border border-zinc-850 rounded-lg px-2 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
+                                    className="bg-zinc-950 border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
                                   >
                                     <option value="media">Physical Media</option>
                                     <option value="apparel">Apparel / Merch</option>
@@ -2875,7 +2915,7 @@ if (!leftDrawerOpen) return null;
                                   <select
                                     value={newProdSubcategory}
                                     onChange={(e) => setNewProdSubcategory(e.target.value)}
-                                    className="bg-zinc-950 border border-zinc-850 rounded-lg px-2 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
+                                    className="bg-zinc-950 border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
                                   >
                                     <option value="vinyl">Vinyl LP</option>
                                     <option value="cd">Compact Disc</option>
@@ -2890,7 +2930,7 @@ if (!leftDrawerOpen) return null;
                                   placeholder="Short item description..."
                                   value={newProdDesc}
                                   onChange={(e) => setNewProdDesc(e.target.value)}
-                                  className="w-full bg-zinc-950 border border-zinc-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
+                                  className="w-full bg-zinc-950 border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
                                 />
 
                                 <button
@@ -2955,11 +2995,11 @@ if (!leftDrawerOpen) return null;
                               <h3 className="text-sm font-black text-orange-400 uppercase tracking-widest font-display">Security Access Matrix</h3>
                             </div>
                             <span className="text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded bg-orange-500/10 text-orange-400 border border-orange-500/30">
-                              {(currentClearance as any) == 5 && '🔑 LEVEL 5 OWNER'}
-                              {(currentClearance as any) == 4 && '💼 LEVEL 4 PARTNER'}
-                              {(currentClearance as any) == 3 && '📣 LEVEL 3 REP'}
-                              {(currentClearance as any) == 2 && '🔒 LEVEL 2 STAFF'}
-                              {(currentClearance as any) == 1 && '📱 LEVEL 1 TEMP'}
+                              {(currentClearance as any) == 5 && 'LEVEL 5 OWNER'}
+                              {(currentClearance as any) == 4 && 'LEVEL 4 PARTNER'}
+                              {(currentClearance as any) == 3 && 'LEVEL 3 REP'}
+                              {(currentClearance as any) == 2 && 'LEVEL 2 STAFF'}
+                              {(currentClearance as any) == 1 && 'LEVEL 1 TEMP'}
                             </span>
                           </div>
 
@@ -2973,7 +3013,7 @@ if (!leftDrawerOpen) return null;
                           <div className="space-y-3">
                             <div className="flex justify-between items-center">
                               <h4 className="text-[10px] font-black uppercase text-zinc-400 tracking-wider font-mono">Label Personnel Directory</h4>
-                              <span className="text-[9px] font-mono text-zinc-500">{teamMembers.length} active members</span>
+                              <span className="text-[9px] font-mono tabular-nums text-zinc-500">{teamMembers.length} active members</span>
                             </div>
 
                             <div className="space-y-2.5">
@@ -2982,7 +3022,7 @@ if (!leftDrawerOpen) return null;
                                 return (
                                   <div 
                                     key={member.id ? `team-member-${member.id}-${mIdx}` : `team-member-${mIdx}`} 
-                                    className={`p-3.5 bg-zinc-950/40 border rounded-xl transition-all duration-200 ${isExpanded ? 'border-orange-500/30 bg-zinc-950/70' : 'border-zinc-900 hover:border-zinc-800'}`}
+                                    className={`p-3.5 bg-[#0d0d11] border rounded-xl transition-colors duration-200 ${isExpanded ? 'border-orange-500/35 bg-[#111116]' : 'border-white/[0.08] hover:border-white/[0.15]'}`}
                                   >
                                     {/* Main row card click to expand */}
                                     <div 
@@ -2993,14 +3033,14 @@ if (!leftDrawerOpen) return null;
                                         <div className="text-xs font-black text-white flex items-center gap-2">
                                           {member?.name}
                                           {member.email === userProfile?.email && (
-                                            <span className="text-[7px] font-mono font-bold bg-orange-950/40 text-orange-400 border border-orange-500/20 px-1 py-0.2 rounded">YOU</span>
+                                            <span className="text-[7px] font-mono font-bold bg-orange-950/40 text-orange-400 border border-orange-500/20 px-1 py-0.5 rounded">YOU</span>
                                           )}
                                         </div>
                                         <div className="text-[9.5px] text-zinc-400 mt-0.5">{member.role}</div>
                                         <div className="text-[8.5px] font-mono text-zinc-600 mt-0.5">{member.email}</div>
                                       </div>
                                       <div className="flex items-center gap-2">
-                                        <span className={`text-[8.5px] font-mono font-black uppercase px-2 py-0.5 rounded ${member.clearanceLevel === 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/20' : 'bg-zinc-850 text-zinc-400 border border-zinc-800'}`}>
+                                        <span className={`text-[8.5px] font-mono font-black uppercase px-2 py-0.5 rounded ${member.clearanceLevel === 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/20' : 'bg-[#111116] text-zinc-400 border border-white/[0.08]'}`}>
                                           Lvl {member.clearanceLevel || 2} {member.clearanceLevel === 5 ? 'Owner' : member.clearanceLevel === 4 ? 'Partner' : member.clearanceLevel === 3 ? 'Rep' : member.clearanceLevel === 2 ? 'Staff' : 'Temp'}
                                         </span>
                                         <ChevronDown className={`w-4 h-4 text-zinc-600 transition-transform duration-200 ${isExpanded ? 'rotate-180 text-orange-400' : ''}`} />
@@ -3009,15 +3049,15 @@ if (!leftDrawerOpen) return null;
 
                                     {/* Expanded granular options with toggles */}
                                     {isExpanded && (
-                                      <div className="mt-4 pt-4 border-t border-zinc-900/80 space-y-3.5 animate-fade-in">
+                                      <div className="mt-4 pt-4 border-t border-white/[0.08] space-y-3.5 animate-fade-in">
                                         {/* 5-Level Clearance switch */}
-                                        <div className="flex flex-col gap-2 py-1 border-b border-zinc-900/40 pb-3">
+                                        <div className="flex flex-col gap-2 py-1 border-b border-white/[0.06] pb-3">
                                           <div className="flex items-center justify-between">
                                             <div>
                                               <span className="text-[9.5px] font-bold text-white uppercase tracking-wider block">Security Clearance Level</span>
-                                              <span className="text-[8.5px] text-zinc-550 font-mono">Assign dynamic clearance (Levels 1 - 5)</span>
+                                              <span className="text-[8.5px] text-zinc-500 font-mono">Assign dynamic clearance (Levels 1 - 5)</span>
                                             </div>
-                                            <span className="text-[9px] font-black uppercase text-orange-400 bg-orange-950/40 border border-orange-500/20 px-2 py-0.5 rounded font-mono animate-pulse">
+                                            <span className="text-[9px] font-black uppercase text-orange-400 bg-orange-950/40 border border-orange-500/25 px-2 py-0.5 rounded font-mono">
                                               Level {member.clearanceLevel || 2}
                                             </span>
                                           </div>
@@ -3246,27 +3286,21 @@ if (!leftDrawerOpen) return null;
 
                                 return (
                                   <div className="space-y-5 animate-in fade-in duration-300">
-                                    {/* SKEUOMORPHIC PREMIUM MUSIC PLAYER DECK */}
-                                    <div className="bg-zinc-950 border border-rose-900/40 shadow-[0_0_20px_rgba(244,63,94,0.1)] rounded-2xl p-4 space-y-4">
-                                      <div className="flex items-center justify-between border-b border-zinc-900/60 pb-2">
+                                    {/* PREMIUM MUSIC PLAYER DECK */}
+                                    <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 space-y-4">
+                                      <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
                                         <div className="flex items-center gap-2">
-                                          <Radio className="w-4 h-4 text-rose-500 animate-pulse" />
+                                          <Radio className="w-4 h-4 text-rose-400" />
                                           <h3 className="text-xs font-mono font-black text-zinc-100 uppercase tracking-widest">Premium Music Player</h3>
                                         </div>
-                                        <span className="text-[7.5px] font-mono bg-[#000000] px-2 py-0.5 border border-[#1A1A1A] text-zinc-400 uppercase rounded">STUDIO HI-FI MATRIX</span>
+                                        <span className="text-[7.5px] font-mono bg-[#070709] px-2 py-0.5 border border-white/[0.08] text-zinc-400 uppercase rounded">STUDIO HI-FI MATRIX</span>
                                       </div>
 
                                       {/* SKEUOMORPHIC GRID */}
                                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
                                         {/* OFFICIAL ALBUM COVER ART */}
                                         <div className="sm:col-span-4 flex justify-center">
-                                          <div className="relative w-28 h-28 rounded-2xl overflow-hidden bg-zinc-950 border border-zinc-800 shadow-2xl flex items-center justify-center group">
-                                            {/* Glow Behind */}
-                                            <div 
-                                              className="absolute inset-0 bg-rose-500/10 rounded-2xl blur-xl transition-opacity duration-500" 
-                                              style={{ opacity: collPlayerIsPlaying ? 0.7 : 0.2 }} 
-                                            />
-                                            
+                                          <div className="relative w-28 h-28 rounded-2xl overflow-hidden bg-[#0a0a0d] border border-white/[0.1] shadow-xl flex items-center justify-center group">
                                             {activeMusicItem.data.thumbnail || activeMusicItem.data.coverUrl || activeMusicItem.data.image ? (
                                               <img 
                                                 src={activeMusicItem.data.thumbnail || activeMusicItem.data.coverUrl || activeMusicItem.data.image} 
@@ -3281,15 +3315,15 @@ if (!leftDrawerOpen) return null;
                                               </div>
                                             )}
 
-                                            {/* Gradient Overlay */}
-                                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-60 pointer-events-none" />
+                                            {/* Legibility Scrim */}
+                                            <div className="absolute inset-x-0 bottom-0 h-10 bg-black/75 pointer-events-none" />
 
                                             {/* Bottom Badges */}
                                             <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
-                                              <span className="px-1 py-0.2 rounded bg-black/80 backdrop-blur-md border border-zinc-800 text-[6.5px] font-mono text-rose-400 uppercase tracking-widest font-bold truncate max-w-[70px]">
+                                              <span className="px-1 py-0.5 rounded bg-black/80 border border-white/[0.1] text-[6.5px] font-mono text-rose-400 uppercase tracking-widest font-bold truncate max-w-[70px]">
                                                 {activeMusicItem.data.band || activeMusicItem.data.artist || 'NEXUS'}
                                               </span>
-                                              <span className="px-1 py-0.2 rounded bg-black/80 backdrop-blur-md border border-zinc-800 text-[6px] font-mono text-zinc-400 uppercase font-bold">
+                                              <span className="px-1 py-0.5 rounded bg-black/80 border border-white/[0.1] text-[6px] font-mono text-zinc-400 uppercase font-bold">
                                                 HI-FI
                                               </span>
                                             </div>
@@ -3302,8 +3336,8 @@ if (!leftDrawerOpen) return null;
                                           <div className="space-y-1 w-full flex flex-col items-center">
                                             <div className="flex items-center gap-1.5 justify-center w-full">
                                               <span className="text-[7px] font-mono text-zinc-500 uppercase tracking-widest font-black font-semibold">ACTIVE DECK STEREO</span>
-                                              <span className={`px-1.5 py-0.5 rounded-full text-[7px] font-mono uppercase font-black tracking-widest flex items-center gap-1 ${collPlayerIsPlaying ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20 animate-pulse' : 'bg-zinc-900 text-zinc-500 border border-zinc-850'}`}>
-                                                <span className={`w-1 h-1 rounded-full ${collPlayerIsPlaying ? 'bg-rose-500 animate-ping' : 'bg-zinc-600'}`} />
+                                              <span className={`px-1.5 py-0.5 rounded-full text-[7px] font-mono uppercase font-black tracking-widest flex items-center gap-1 ${collPlayerIsPlaying ? 'bg-rose-500/10 text-rose-400 border border-rose-500/25' : 'bg-[#111116] text-zinc-500 border border-white/[0.08]'}`}>
+                                                <span className={`w-1 h-1 rounded-full ${collPlayerIsPlaying ? 'bg-rose-400' : 'bg-zinc-600'}`} />
                                                 {collPlayerIsPlaying ? 'PLAYING' : 'PAUSED'}
                                               </span>
                                             </div>
@@ -3344,7 +3378,7 @@ if (!leftDrawerOpen) return null;
                                             {Array.from({ length: 24 }).map((_, idx) => (
                                               <div
                                                 key={`eq-bar-${activeMusicItem.id}-${idx}`}
-                                                className={`flex-1 rounded-t-sm transition-all duration-300 ${collPlayerIsPlaying ? 'bg-rose-500' : 'bg-zinc-850'}`}
+                                                className={`flex-1 rounded-t-sm transition-all duration-300 ${collPlayerIsPlaying ? 'bg-rose-500' : 'bg-zinc-800'}`}
                                                 style={{ height: `${collPlayerIsPlaying ? Math.floor(15 + Math.random() * 85) : 10}%` }}
                                               />
                                             ))}
@@ -3371,7 +3405,7 @@ if (!leftDrawerOpen) return null;
                                               }}
                                             >
                                               <div 
-                                                className="h-full bg-gradient-to-r from-rose-600 to-rose-400 rounded-full transition-all duration-300" 
+                                                className="h-full bg-rose-500 rounded-full transition-all duration-300" 
                                                 style={{ width: `${collPlayerProgress}%` }} 
                                               />
                                             </div>
@@ -3390,7 +3424,7 @@ if (!leftDrawerOpen) return null;
                                                   setCollPlayerProgress(0);
                                                   setCollPlayerIsPlaying(true);
                                                 }}
-                                                className="p-1.5 bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all active:scale-90"
+                                                className="p-1.5 bg-zinc-900 hover:bg-white/[0.06] border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all active:scale-90"
                                                 title="Previous Track"
                                               >
                                                 <SkipBack className="w-3.5 h-3.5" />
@@ -3411,7 +3445,7 @@ if (!leftDrawerOpen) return null;
                                                   setCollPlayerIsPlaying(false); 
                                                   setCollPlayerProgress(0); 
                                                 }} 
-                                                className="p-1.5 bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all active:scale-90"
+                                                className="p-1.5 bg-zinc-900 hover:bg-white/[0.06] border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all active:scale-90"
                                                 title="Stop"
                                               >
                                                 <Square className="w-3.5 h-3.5" />
@@ -3426,7 +3460,7 @@ if (!leftDrawerOpen) return null;
                                                   setCollPlayerProgress(0);
                                                   setCollPlayerIsPlaying(true);
                                                 }}
-                                                className="p-1.5 bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all active:scale-90"
+                                                className="p-1.5 bg-zinc-900 hover:bg-white/[0.06] border border-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-all active:scale-90"
                                                 title="Next Track"
                                               >
                                                 <SkipForward className="w-3.5 h-3.5" />
@@ -3443,7 +3477,7 @@ if (!leftDrawerOpen) return null;
                                                 step="0.05" 
                                                 value={collPlayerVolume} 
                                                 onChange={(e) => setCollPlayerVolume(Number(e.target.value))} 
-                                                className="w-14 accent-rose-500 h-1 bg-zinc-850 rounded-lg appearance-none cursor-pointer" 
+                                                className="w-14 accent-rose-500 h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer" 
                                               />
                                               <span className="text-[8px] text-zinc-500 font-mono w-5 text-right shrink-0">{Math.round(collPlayerVolume * 100)}%</span>
                                             </div>
@@ -3466,15 +3500,15 @@ if (!leftDrawerOpen) return null;
                                                   setCollPlayerProgress(0);
                                                   setCollPlayerIsPlaying(true);
                                                 }}
-                                                className={`flex items-center justify-between p-2 rounded-lg border transition-all cursor-pointer ${isCurrent ? 'bg-rose-500/10 border-rose-600/60 text-white shadow-[0_0_12px_rgba(239,68,68,0.15)]' : 'bg-black/40 border-zinc-900 hover:border-zinc-800 text-zinc-400 hover:text-zinc-200'}`}
+                                                className={`flex items-center justify-between p-2 rounded-lg border transition-colors cursor-pointer ${isCurrent ? 'bg-rose-500/10 border-rose-500/50 text-white' : 'bg-[#0a0a0d] border-white/[0.06] hover:border-white/[0.14] text-zinc-400 hover:text-zinc-200'}`}
                                               >
                                                 <div className="flex items-center gap-2 min-w-0">
-                                                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-mono text-[8px] font-bold ${isCurrent ? 'bg-rose-600 text-white' : 'bg-zinc-900 border border-zinc-800 text-zinc-500'}`}>
+                                                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-mono text-[8px] font-bold ${isCurrent ? 'bg-rose-600 text-white' : 'bg-[#111116] border border-white/[0.08] text-zinc-500'}`}>
                                                     {isCurrent && collPlayerIsPlaying ? <Pause className="w-2 h-2" /> : <Play className="w-2 h-2 ml-0.5" />}
                                                   </span>
                                                   <span className={`text-[10px] font-mono uppercase tracking-wide truncate block ${isCurrent ? 'text-white font-bold' : 'text-zinc-300'}`}>{track.title}</span>
                                                 </div>
-                                                <span className="text-[9px] font-mono font-medium text-zinc-500 shrink-0">{duration}</span>
+                                                <span className="text-[9px] font-mono tabular-nums font-medium text-zinc-500 shrink-0">{duration}</span>
                                               </div>
                                             );
                                           })}
@@ -3499,14 +3533,12 @@ if (!leftDrawerOpen) return null;
                                                 setCollPlayerProgress(0);
                                                 setCollPlayerIsPlaying(true);
                                               }}
-                                              className={`bg-[#0c0d10] border rounded-xl overflow-hidden relative cursor-pointer group transition-all duration-300 ${isActive ? 'border-rose-500/80 shadow-[0_0_15px_rgba(244,63,94,0.15)] ring-1 ring-rose-500/30' : 'border-zinc-850 hover:border-zinc-700'}`}
+                                              className={`bg-[#0d0d11] border rounded-xl overflow-hidden relative cursor-pointer group transition-colors duration-200 ${isActive ? 'border-rose-500/70 ring-1 ring-rose-500/25' : 'border-white/[0.08] hover:border-white/[0.16]'}`}
                                             >
-                                              <div className={`absolute top-0 right-0 w-20 h-20 bg-rose-500/5 blur-xl rounded-full pointer-events-none transition-opacity duration-300 ${isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} />
-                                              
                                               <div className="p-3.5 relative z-10 flex gap-4 items-center">
-                                                <div className="w-16 h-16 bg-zinc-900 rounded border border-zinc-800 flex items-center justify-center shrink-0 overflow-hidden relative shadow-lg shadow-black/40">
+                                                <div className="w-16 h-16 bg-[#111116] rounded border border-white/[0.08] flex items-center justify-center shrink-0 overflow-hidden relative">
                                                   {item.data.thumbnail ? (
-                                                    <img src={item.data.thumbnail} alt={item.data.title || item.data.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                                                    <img src={item.data.thumbnail} alt={item.data.title || item.data.name} referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                                                   ) : (
                                                     <Disc className="w-7 h-7 text-zinc-500" />
                                                   )}
@@ -3522,7 +3554,7 @@ if (!leftDrawerOpen) return null;
                                                   <div className="flex items-center gap-1.5">
                                                     <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-widest font-black">STUDIO LP</span>
                                                     {isActive && (
-                                                      <span className="bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[7px] font-mono px-1.5 py-0.2 rounded uppercase font-black tracking-widest animate-pulse font-bold">DECK LOADED</span>
+                                                      <span className="bg-rose-500/10 text-rose-400 border border-rose-500/25 text-[7px] font-mono px-1.5 py-0.5 rounded uppercase font-black tracking-widest">DECK LOADED</span>
                                                     )}
                                                   </div>
                                                   <h4 className="text-sm font-bold text-white truncate leading-tight mt-0.5">{item.data.title || item.data.name}</h4>
@@ -3606,24 +3638,24 @@ if (!leftDrawerOpen) return null;
                                               {item.type === 'ticket' && (
                                                 <>
                                                   {item.data.isListedForResale && (
-                                                    <div className="absolute top-2 right-2 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-0.5 text-[9px] font-mono text-amber-400 font-bold uppercase animate-pulse">
+                                                    <div className="absolute top-2 right-2 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-0.5 text-[9px] font-mono tabular-nums text-amber-400 font-bold uppercase">
                                                       Resale Listed (${item.data.resellPrice?.toFixed(2)})
                                                     </div>
                                                   )}
                                                   <div className="flex gap-4 mb-3">
-                                                    <div className="w-12 h-12 bg-zinc-900 rounded-lg flex flex-col items-center justify-center shrink-0 border border-zinc-800">
+                                                    <div className="w-12 h-12 bg-[#111116] rounded-lg flex flex-col items-center justify-center shrink-0 border border-white/[0.08]">
                                                       <span className="text-[10px] text-zinc-500 font-bold uppercase">{new Date(item.date).toLocaleString('default', { month: 'short' })}</span>
-                                                      <span className="text-lg font-black text-white">{new Date(item.date).getDate()}</span>
+                                                      <span className="text-lg font-black tabular-nums text-white">{new Date(item.date).getDate()}</span>
                                                     </div>
                                                     <div>
                                                       <div className="text-sm font-bold text-white uppercase tracking-wide">{item.data.headliner || item.data.name}</div>
                                                       <div className="text-xs text-zinc-400 mt-0.5 font-mono">{item.data.venue} • {item.data.time || '8:00 PM'}</div>
-                                                      <div className="mt-2 text-rose-500 text-[10px] font-mono tracking-widest uppercase flex items-center gap-1">
+                                                      <div className="mt-2 text-rose-400 text-[10px] font-mono tracking-widest uppercase flex items-center gap-1">
                                                         <Ticket className="w-3 h-3" /> Admit {item.quantity}
                                                       </div>
                                                     </div>
                                                   </div>
-                                                  <div className="border-t border-dashed border-zinc-800 bg-zinc-900 border border-zinc-800 p-3 flex flex-col items-center mt-2 rounded-b-lg">
+                                                  <div className="border-t border-dashed border-white/[0.1] bg-[#0a0a0d] border border-white/[0.08] p-3 flex flex-col items-center mt-2 rounded-b-lg">
                                                     <Barcode 
                                                       value={`TKT-${item.id.slice(-6).toUpperCase()}`} 
                                                       format="CODE128" 
@@ -3631,7 +3663,7 @@ if (!leftDrawerOpen) return null;
                                                       height={26} 
                                                       displayValue={false} 
                                                       background="transparent" 
-                                                      lineColor="#00ffcc" 
+                                                      lineColor={workspaceTheme.hex} 
                                                     />
                                                     <span className="text-[7px] font-mono text-zinc-400 tracking-[0.25em] font-bold mt-0.5">
                                                       *TKT-{item.id.slice(-6).toUpperCase()}*
@@ -3641,9 +3673,9 @@ if (!leftDrawerOpen) return null;
                                               )}
                                               {item.type === 'merch' && (
                                                 <div className="flex gap-4 items-center">
-                                                  <div className="w-16 h-16 bg-zinc-900 rounded border border-zinc-800 flex items-center justify-center shrink-0 overflow-hidden">
+                                                  <div className="w-16 h-16 bg-[#111116] rounded border border-white/[0.08] flex items-center justify-center shrink-0 overflow-hidden">
                                                     {item.data.thumbnail ? (
-                                                      <img src={item.data.thumbnail} alt={item.data.name} className="w-full h-full object-cover" />
+                                                      <img src={item.data.thumbnail} alt={item.data.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                                                     ) : (
                                                       <ShoppingBag className="w-6 h-6 text-zinc-500" />
                                                     )}
@@ -3719,30 +3751,30 @@ if (!leftDrawerOpen) return null;
                         const getLiveStatus = (profile: any) => {
                           if (profile.category === 'bands') {
                             const mod = profile?.name.length % 3;
-                            if (mod === 0) return { label: '🔴 LIVE SHOW TONIGHT', color: 'text-emerald-400 bg-emerald-950/20 border-emerald-500/20' };
-                            if (mod === 1) return { label: '💿 IN THE STUDIO', color: 'text-amber-400 bg-amber-950/20 border-amber-500/20' };
-                            return { label: '🤘 ACTIVE ONLINE', color: 'text-rose-400 bg-rose-950/20 border-rose-500/20' };
+                            if (mod === 0) return { label: 'LIVE SHOW TONIGHT', color: 'text-emerald-400 bg-emerald-950/25 border-emerald-500/25' };
+                            if (mod === 1) return { label: 'IN THE STUDIO', color: 'text-amber-400 bg-amber-950/25 border-amber-500/25' };
+                            return { label: 'ACTIVE ONLINE', color: 'text-rose-400 bg-rose-950/25 border-rose-500/25' };
                           }
                           if (profile.category === 'venues') {
                             const mod = profile?.name.length % 3;
-                            if (mod === 0) return { label: '🎫 GIG TONIGHT', color: 'text-emerald-400 bg-emerald-950/20 border-emerald-500/20' };
-                            if (mod === 1) return { label: '🏟️ AUDITIONS OPEN', color: 'text-amber-400 bg-amber-950/20 border-amber-500/20' };
-                            return { label: '🛑 SOLD OUT GIG', color: 'text-zinc-500 bg-zinc-950/40 border-zinc-800/20' };
+                            if (mod === 0) return { label: 'GIG TONIGHT', color: 'text-emerald-400 bg-emerald-950/25 border-emerald-500/25' };
+                            if (mod === 1) return { label: 'BOOKING OPEN', color: 'text-amber-400 bg-amber-950/25 border-amber-500/25' };
+                            return { label: 'SOLD OUT GIG', color: 'text-zinc-500 bg-[#111116] border-white/[0.08]' };
                           }
                           if (profile.category === 'creatives') {
                             const mod = profile?.name.length % 2;
-                            if (mod === 0) return { label: '🎨 COMMISSIONS OPEN', color: 'text-fuchsia-400 bg-fuchsia-950/20 border-fuchsia-500/20' };
-                            return { label: '⚡ NEW ART RELEASED', color: 'text-rose-400 bg-rose-950/20 border-rose-500/20' };
+                            if (mod === 0) return { label: 'COMMISSIONS OPEN', color: 'text-pink-400 bg-pink-950/25 border-pink-500/25' };
+                            return { label: 'NEW ART RELEASED', color: 'text-rose-400 bg-rose-950/25 border-rose-500/25' };
                           }
                           if (profile.category === 'labels') {
                             const mod = profile?.name.length % 2;
-                            if (mod === 0) return { label: '💿 NEW RELEASES', color: 'text-orange-400 bg-orange-950/20 border-orange-500/20' };
-                            return { label: '📦 SHIPS WORLDWIDE', color: 'text-zinc-400 bg-zinc-950/20 border-zinc-800/20' };
+                            if (mod === 0) return { label: 'NEW RELEASES', color: 'text-orange-400 bg-orange-950/25 border-orange-500/25' };
+                            return { label: 'SHIPS WORLDWIDE', color: 'text-zinc-300 bg-[#111116] border-white/[0.08]' };
                           }
                           const mod = profile?.name.length % 3;
-                          if (mod === 0) return { label: '🔥 IN THE PIT', color: 'text-rose-400 bg-rose-950/20 border-rose-500/20' };
-                          if (mod === 1) return { label: '🎸 JAMMING', color: 'text-emerald-400 bg-emerald-950/20 border-emerald-500/20' };
-                          return { label: '💤 OFFLINE', color: 'text-zinc-600 bg-zinc-950/20 border-zinc-900/30' };
+                          if (mod === 0) return { label: 'IN THE PIT', color: 'text-rose-400 bg-rose-950/25 border-rose-500/25' };
+                          if (mod === 1) return { label: 'JAMMING', color: 'text-emerald-400 bg-emerald-950/25 border-emerald-500/25' };
+                          return { label: 'OFFLINE', color: 'text-zinc-500 bg-[#0d0d11] border-white/[0.06]' };
                         };
 
                         const activeCategoryCount = (cat: 'bands' | 'venues' | 'creatives' | 'labels' | 'friends') => {
@@ -3831,10 +3863,9 @@ if (!leftDrawerOpen) return null;
                             {/* Toolbar: Followed Feed Switch & Bulk Alert Switch */}
                             <div className="grid grid-cols-2 gap-2">
                               {/* 1. Toggle followed feed */}
-                              <div className="flex items-center justify-between p-2.5 bg-zinc-950 border border-zinc-900/60 rounded-xl gap-2">
+                              <div className="flex items-center justify-between p-2.5 bg-[#0d0d11] border border-white/[0.08] rounded-xl gap-2">
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <span className="flex h-1.5 w-1.5 relative shrink-0">
-                                    {filterShowFollowedOnly && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>}
                                     <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${filterShowFollowedOnly ? 'bg-rose-500' : 'bg-zinc-700'}`}></span>
                                   </span>
                                   <span className="text-[9px] font-bold uppercase text-zinc-400 truncate leading-tight font-mono">Followed Feed Only</span>
@@ -3844,7 +3875,7 @@ if (!leftDrawerOpen) return null;
                                     const nextVal = !filterShowFollowedOnly;
                                     setFilterShowFollowedOnly(nextVal);
                                   }}
-                                  className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase transition-all shrink-0 ${filterShowFollowedOnly ? 'bg-rose-950/60 border border-rose-500/30 text-rose-400' : 'bg-zinc-900 border border-zinc-850 text-zinc-500 hover:text-zinc-300'}`}
+                                  className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase transition-colors shrink-0 ${filterShowFollowedOnly ? 'bg-rose-950/60 border border-rose-500/35 text-rose-400' : 'bg-[#111116] border border-white/[0.08] text-zinc-500 hover:text-zinc-300'}`}
                                 >
                                   {filterShowFollowedOnly ? 'ON' : 'OFF'}
                                 </button>
@@ -3854,7 +3885,7 @@ if (!leftDrawerOpen) return null;
                               <button
                                 disabled={activeFollowed.length === 0}
                                 onClick={toggleCategoryAlerts}
-                                className="flex items-center justify-center gap-1.5 p-2.5 bg-zinc-950 border border-zinc-900/60 rounded-xl hover:bg-zinc-900/40 text-[9px] font-bold uppercase text-zinc-400 hover:text-white transition-all disabled:opacity-50 disabled:pointer-events-none font-mono"
+                                className="flex items-center justify-center gap-1.5 p-2.5 bg-[#0d0d11] border border-white/[0.08] rounded-xl hover:bg-[#111116] text-[9px] font-bold uppercase text-zinc-400 hover:text-white transition-colors disabled:opacity-50 disabled:pointer-events-none font-mono"
                               >
                                 {activeFollowed.every(p => p.notificationsEnabled) ? (
                                   <>
@@ -3873,7 +3904,7 @@ if (!leftDrawerOpen) return null;
                             {/* List of Followed profiles */}
                             <div className="space-y-2 pt-1">
                               {activeFollowed.length === 0 ? (
-                                <div className="text-center py-8 px-4 bg-zinc-950/30 border border-dashed border-zinc-900 rounded-2xl">
+                                <div className="text-center py-8 px-4 bg-[#0d0d11] border border-dashed border-white/[0.1] rounded-2xl">
                                   <Users className="w-7 h-7 text-zinc-700 mx-auto mb-2" />
                                   <h4 className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider font-mono">No Followed Accounts</h4>
                                   <p className="text-[9px] text-zinc-600 mt-1 max-w-[180px] mx-auto leading-relaxed">You are not following anyone here yet. Tap "+ Follow" below!</p>
@@ -3881,13 +3912,13 @@ if (!leftDrawerOpen) return null;
                               ) : (
                                 <div className="space-y-2">
                                   {activeFollowed.map((profile, pIdx) => (
-                                    <div key={profile.id ? `foll-${profile.id}-${pIdx}` : `foll-${pIdx}`} className="flex items-center justify-between p-2.5 bg-zinc-900/40 rounded-xl border border-zinc-800/40 hover:border-zinc-800 transition-all">
+                                    <div key={profile.id ? `foll-${profile.id}-${pIdx}` : `foll-${pIdx}`} className="flex items-center justify-between p-2.5 bg-[#0d0d11] rounded-xl border border-white/[0.08] hover:border-white/[0.15] transition-colors">
                                       <div className="flex items-center gap-2.5 min-w-0">
                                         {/* Avatar image with indicator */}
-                                        <div className="relative w-9 h-9 rounded-lg overflow-hidden border border-zinc-800 shrink-0">
-                                          <img src={profile.image} alt={profile?.name} className="w-full h-full object-cover" />
+                                        <div className="relative w-9 h-9 rounded-lg overflow-hidden border border-white/[0.1] shrink-0">
+                                          <img src={profile.image} alt={profile?.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                                           {(profile.category === 'friends' || profile.category === 'bands') && (
-                                            <span className="absolute bottom-0 right-0 w-2 h-2 bg-emerald-500 rounded-full border border-zinc-950" />
+                                            <span className="absolute bottom-0 right-0 w-2 h-2 bg-emerald-500 rounded-full border border-[#0d0d11]" />
                                           )}
                                         </div>
                                         
@@ -3916,7 +3947,7 @@ if (!leftDrawerOpen) return null;
                                               setLeftDrawerOpen(false);
                                             }}
                                             title="View Tracks"
-                                            className="w-6 h-6 rounded bg-zinc-950 border border-zinc-900 flex items-center justify-center text-rose-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer"
+                                            className="w-6 h-6 rounded bg-[#111116] border border-white/[0.08] flex items-center justify-center text-rose-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                                           >
                                             <Play className="w-2.5 h-2.5 fill-rose-500/20" />
                                           </button>
@@ -3929,7 +3960,7 @@ if (!leftDrawerOpen) return null;
                                               setLeftDrawerOpen(false);
                                             }}
                                             title="View Gigs"
-                                            className="w-6 h-6 rounded bg-zinc-950 border border-zinc-900 flex items-center justify-center text-rose-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer"
+                                            className="w-6 h-6 rounded bg-[#111116] border border-white/[0.08] flex items-center justify-center text-rose-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                                           >
                                             <Ticket className="w-2.5 h-2.5" />
                                           </button>
@@ -3938,7 +3969,7 @@ if (!leftDrawerOpen) return null;
                                           <button 
                                             onClick={() => {}}
                                             title="Listen"
-                                            className="w-6 h-6 rounded bg-zinc-950 border border-zinc-900 flex items-center justify-center text-rose-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer"
+                                            className="w-6 h-6 rounded bg-[#111116] border border-white/[0.08] flex items-center justify-center text-rose-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                                           >
                                             <Disc className="w-2.5 h-2.5" />
                                           </button>
@@ -3955,7 +3986,7 @@ if (!leftDrawerOpen) return null;
                                               setLeftDrawerOpen(false);
                                             }}
                                             title="Direct Message"
-                                            className="w-6 h-6 rounded bg-zinc-950 border border-zinc-900 flex items-center justify-center text-rose-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer"
+                                            className="w-6 h-6 rounded bg-[#111116] border border-white/[0.08] flex items-center justify-center text-rose-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                                           >
                                             <MessageSquare className="w-2.5 h-2.5" />
                                           </button>
@@ -3965,10 +3996,10 @@ if (!leftDrawerOpen) return null;
                                         <button 
                                           onClick={() => toggleNotifications(profile.id, profile?.name)}
                                           title={profile.notificationsEnabled ? "Mute alerts" : "Enable alerts"}
-                                          className={`w-6 h-6 rounded border flex items-center justify-center transition-all cursor-pointer ${
+                                          className={`w-6 h-6 rounded border flex items-center justify-center transition-colors cursor-pointer ${
                                             profile.notificationsEnabled 
-                                              ? 'bg-rose-950/20 border-rose-500/30 text-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.1)]' 
-                                              : 'bg-zinc-950 border-zinc-900 text-zinc-600 hover:text-zinc-400'
+                                              ? 'bg-rose-950/25 border-rose-500/35 text-rose-400' 
+                                              : 'bg-[#111116] border-white/[0.08] text-zinc-500 hover:text-zinc-300'
                                           }`}
                                         >
                                           {profile.notificationsEnabled ? <Bell className="w-2.5 h-2.5" /> : <BellOff className="w-2.5 h-2.5" />}
@@ -3978,7 +4009,7 @@ if (!leftDrawerOpen) return null;
                                         <button 
                                           onClick={() => toggleFollowProfile(profile.id, profile?.name)}
                                           title="Unfollow"
-                                          className="w-6 h-6 rounded bg-zinc-950 border border-zinc-900 hover:border-rose-500/30 text-zinc-600 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
+                                          className="w-6 h-6 rounded bg-[#111116] border border-white/[0.08] hover:border-rose-500/35 text-zinc-500 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
                                         >
                                           <UserMinus className="w-2.5 h-2.5" />
                                         </button>
@@ -3991,24 +4022,24 @@ if (!leftDrawerOpen) return null;
 
                             {/* Suggestions List */}
                             {activeSuggested.length > 0 && (
-                              <div className="pt-3 border-t border-zinc-900 space-y-2">
+                              <div className="pt-3 border-t border-white/[0.08] space-y-2">
                                 <div className="text-[9px] text-zinc-500 font-black uppercase tracking-wider font-mono">Suggested to Follow</div>
                                 <div className="space-y-1.5 max-h-48 overflow-y-auto no-scrollbar pr-0.5">
                                   {activeSuggested.map((profile, pIdx) => (
-                                    <div key={profile.id ? `sugg-${profile.id}-${pIdx}` : `sugg-${pIdx}`} className="flex items-center justify-between p-2 bg-zinc-950/40 rounded-lg border border-zinc-900 hover:border-zinc-850 transition-all">
+                                    <div key={profile.id ? `sugg-${profile.id}-${pIdx}` : `sugg-${pIdx}`} className="flex items-center justify-between p-2 bg-[#0d0d11] rounded-lg border border-white/[0.06] hover:border-white/[0.14] transition-colors">
                                       <div className="flex items-center gap-2 min-w-0">
-                                        <div className="w-7 h-7 rounded overflow-hidden border border-zinc-900 shrink-0">
-                                          <img src={profile.image} alt={profile?.name} className="w-full h-full object-cover opacity-50" />
+                                        <div className="w-7 h-7 rounded overflow-hidden border border-white/[0.08] shrink-0">
+                                          <img src={profile.image} alt={profile?.name} referrerPolicy="no-referrer" className="w-full h-full object-cover opacity-60" />
                                         </div>
                                         <div className="min-w-0">
                                           <div className="text-[11px] font-bold text-zinc-300 truncate uppercase leading-tight">{profile?.name}</div>
-                                          <p className="text-[8px] text-zinc-600 truncate mt-0.5 font-mono leading-none">{profile.desc}</p>
+                                          <p className="text-[8px] text-zinc-500 truncate mt-0.5 font-mono leading-none">{profile.desc}</p>
                                         </div>
                                       </div>
 
                                       <button 
                                         onClick={() => toggleFollowProfile(profile.id, profile?.name)}
-                                        className="bg-zinc-900 hover:bg-zinc-800 text-rose-400 hover:text-white font-bold text-[8px] uppercase px-2 py-1 rounded-md border border-zinc-850 shrink-0 cursor-pointer transition-colors"
+                                        className="bg-[#111116] hover:bg-white/[0.08] text-rose-400 hover:text-white font-bold text-[8px] uppercase px-2 py-1 rounded-md border border-white/[0.1] shrink-0 cursor-pointer transition-colors"
                                       >
                                         + Follow
                                       </button>
@@ -4027,10 +4058,10 @@ if (!leftDrawerOpen) return null;
 
               {/* 6-Digit Security PIN Validation Dialog Overlay */}
               {isPinModalOpen && (
-                <div className="absolute inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-in fade-in duration-200">
-                  <div className="w-full max-w-xs bg-zinc-950 border border-zinc-900 rounded-2xl p-5 space-y-4 shadow-2xl relative border-rose-500/15">
+                <div className="absolute inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-in fade-in duration-200">
+                  <div className="w-full max-w-xs bg-[#0d0d11] border border-white/[0.1] rounded-2xl p-5 space-y-4 shadow-2xl relative">
                     <div className="text-center space-y-2">
-                      <div className="w-10 h-10 rounded-full bg-rose-950/20 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-500 animate-pulse">
+                      <div className="w-10 h-10 rounded-full bg-rose-950/25 border border-rose-500/35 flex items-center justify-center mx-auto text-rose-400">
                         <ShieldAlert className="w-5 h-5" />
                       </div>
                       <h3 className="text-xs font-black uppercase text-zinc-100 tracking-wider font-display">Confirm Identity PIN</h3>
@@ -4067,7 +4098,7 @@ if (!leftDrawerOpen) return null;
                           setPinEntered('');
                           setPinError('');
                         }}
-                        className="py-2.5 bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-400 hover:text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors font-mono cursor-pointer"
+                        className="py-2.5 bg-zinc-900 hover:bg-white/[0.06] border border-zinc-800 text-zinc-400 hover:text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors font-mono cursor-pointer"
                       >
                         Cancel
                       </button>

@@ -46,6 +46,7 @@ import {
   resolveBandDirectContactEmail,
 } from '../../../utils/routingOffersHelpers';
 import { formatDistanceWithUnit, useLocalePreferences } from '../../../utils/localePreferences';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
 /**
  * Detect if an existing place record appears to be closed, defunct, or former
@@ -146,6 +147,7 @@ export default function BlackBookView({
   focusedVenueRequest = null,
 }: BlackBookViewProps) {
   const { preferences: localePrefs } = useLocalePreferences();
+  const workspaceTheme = useMemo(() => resolveObsidianWorkspaceTheme('band'), []);
   const isMetric = localePrefs.distanceUnit === 'km';
   const resolvedBandId = activeBandId || activeBand?.id || '';
   const bandScopedOffers = useMemo(
@@ -3249,10 +3251,13 @@ Representing ${activeBandName}`;
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#06070a] text-white">
+    <div
+      className="flex flex-col h-full bg-[#070709] text-white"
+      data-obsidian-workspace={workspaceTheme.key}
+    >
       {/* Compact Header & Unified Controls */}
       {(!hideTabs || activeTab === 'directory') && (
-      <div className="flex-none pt-4 pb-4 px-4 sm:px-5 border-b border-zinc-800/90 bg-[#0b0d14]/95 backdrop-blur z-20 relative">
+      <div className="flex-none pt-4 pb-4 px-4 sm:px-5 border-b border-white/[0.08] bg-[#0a0a0d]/95 backdrop-blur z-20 relative">
         {!hideTabs && (
           <div className="flex flex-col gap-3 max-w-[760px] mx-auto mb-3.5">
             <div className="flex items-center justify-between gap-3">
@@ -3268,28 +3273,36 @@ Representing ${activeBandName}`;
               </div>
             </div>
 
-            <div className="flex bg-[#090b11] rounded-lg p-1 border border-zinc-800">
+            <div
+              role="tablist"
+              aria-label="Black Book Sections"
+              className="flex bg-[#070709] rounded-xl p-1 border border-white/[0.08]"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'directory'}
                 onClick={() => setActiveTab('directory')}
-                className={`flex-1 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider font-mono transition-colors cursor-pointer ${
+                className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider font-mono transition-colors cursor-pointer ${
                   activeTab === 'directory'
-                    ? 'bg-purple-500/20 text-purple-200 border border-purple-400/40'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[#39ff14]/15 text-[#39ff14] border border-[#39ff14]/40'
+                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
                 }`}
               >
                 Directory
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'beacons'}
                 onClick={() => setActiveTab('beacons')}
-                className={`flex-1 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider font-mono transition-colors cursor-pointer ${
+                className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider font-mono transition-colors cursor-pointer ${
                   activeTab === 'beacons'
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[#39ff14]/15 text-[#39ff14] border border-[#39ff14]/40'
+                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
                 }`}
               >
-                Beacons & Offers
+                Beacons &amp; Offers
               </button>
             </div>
           </div>
@@ -3298,16 +3311,16 @@ Representing ${activeBandName}`;
         {/* Directory Controls */}
         {activeTab === 'directory' && (
           <div className="flex flex-col gap-3 max-w-[760px] mx-auto w-full">
-            {/* Streamlined Top Bar: + ADD PLACE alongside DIRECTORY TOOLS ▾ */}
+            {/* Streamlined Top Bar: + ADD PLACE alongside DIRECTORY TOOLS */}
             <div className="flex items-center justify-between gap-2.5 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={() => setIsAddVenueOpen(true)}
-                  className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-purple-500/20 to-emerald-500/20 hover:from-purple-500/30 hover:to-emerald-500/30 border border-purple-400/50 hover:border-emerald-400/60 text-zinc-100 font-mono font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3.5 py-2 rounded-lg bg-[#39ff14] hover:bg-[#32e010] text-black font-mono font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Plus className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span>+ Add Place</span>
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Add Place</span>
                 </button>
 
                 <div className="relative" ref={toolsMenuRef}>
@@ -3318,14 +3331,14 @@ Representing ${activeBandName}`;
                     aria-haspopup="menu"
                     className={`px-3 py-2 rounded-lg border font-mono font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                       isToolsMenuOpen || detectedDefunctCount > 0
-                        ? 'bg-[#090b11] border-purple-400/50 text-zinc-100 hover:border-purple-400'
-                        : 'bg-[#090b11] border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-white'
+                        ? 'bg-[#111116] border-[#39ff14]/40 text-zinc-100 hover:border-[#39ff14]/60'
+                        : 'bg-[#0d0d11] border-white/[0.08] text-zinc-300 hover:border-white/[0.18] hover:text-white'
                     }`}
                   >
-                    <Wrench className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                    <Wrench className="w-3.5 h-3.5 text-[#39ff14] shrink-0" />
                     <span>Directory Tools</span>
                     {detectedDefunctCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 text-[10px] tabular-nums">
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] tabular-nums">
                         {detectedDefunctCount}
                       </span>
                     )}
@@ -3335,7 +3348,7 @@ Representing ${activeBandName}`;
                   {isToolsMenuOpen && (
                     <div
                       role="menu"
-                      className="absolute left-0 mt-1.5 w-60 rounded-xl bg-[#090b11] border border-zinc-700/90 shadow-2xl p-1.5 z-40 space-y-1"
+                      className="absolute left-0 mt-1.5 w-60 rounded-xl bg-[#0d0d11] border border-white/[0.1] shadow-2xl p-1.5 z-40 space-y-1"
                     >
                       <button
                         type="button"
@@ -3344,7 +3357,7 @@ Representing ${activeBandName}`;
                           setIsToolsMenuOpen(false);
                           setIsSeederModalOpen(true);
                         }}
-                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider text-emerald-300 hover:bg-emerald-500/15 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider text-[#39ff14] hover:bg-[#39ff14]/10 flex items-center justify-between gap-2 transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
                           <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -3362,7 +3375,7 @@ Representing ${activeBandName}`;
                         className={`w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                           detectedDefunctCount > 0
                             ? 'text-rose-300 hover:bg-rose-500/15'
-                            : 'text-zinc-200 hover:bg-zinc-800/80'
+                            : 'text-zinc-200 hover:bg-white/[0.06]'
                         }`}
                       >
                         <span className="flex items-center gap-2">
@@ -3383,13 +3396,13 @@ Representing ${activeBandName}`;
                           setIsToolsMenuOpen(false);
                           setIsRestoreModalOpen(true);
                         }}
-                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider text-zinc-200 hover:bg-zinc-800/80 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-mono font-bold uppercase tracking-wider text-zinc-200 hover:bg-white/[0.06] flex items-center justify-between gap-2 transition-colors cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
                           <RotateCcw className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                           <span>Trash</span>
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300 text-[10px] tabular-nums">
+                        <span className="px-1.5 py-0.5 rounded bg-[#070709] border border-white/[0.08] text-zinc-300 text-[10px] tabular-nums">
                           {deletedVenuesArchive.length}
                         </span>
                       </button>
@@ -3398,7 +3411,7 @@ Representing ${activeBandName}`;
                 </div>
               </div>
 
-              <div className="text-[11px] font-mono text-zinc-400 px-2.5 py-1.5 bg-[#090b11] rounded-lg border border-zinc-800 tabular-nums whitespace-nowrap">
+              <div className="text-[11px] font-mono text-zinc-400 px-2.5 py-1.5 bg-[#070709] rounded-lg border border-white/[0.08] tabular-nums whitespace-nowrap">
                 <span className="text-zinc-100 font-bold">
                   {categoryFilter === 'promoter' ? filteredPromoters.length : sortedFilteredVenues.length}
                 </span>{' '}
@@ -3409,13 +3422,17 @@ Representing ${activeBandName}`;
             </div>
 
             {/* Category Filter Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 w-full">
+            <div
+              role="tablist"
+              aria-label="Directory Categories"
+              className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 w-full"
+            >
               {[
-                { id: 'venue', label: 'Stages', count: venuesCount, icon: Music, color: 'text-emerald-300', activeBg: 'bg-emerald-500/15', activeBorder: 'border-emerald-400/60' },
-                { id: 'studio', label: 'Studios', count: studiosCount, icon: Mic2, color: 'text-purple-300', activeBg: 'bg-purple-500/20', activeBorder: 'border-purple-400/60' },
-                { id: 'rehearsal', label: 'Rehearsal', count: rehearsalCount, icon: Building2, color: 'text-sky-300', activeBg: 'bg-sky-500/15', activeBorder: 'border-sky-400/60' },
-                { id: 'promoter', label: 'Promoters', count: promotersCount, icon: Briefcase, color: 'text-purple-300', activeBg: 'bg-purple-500/20', activeBorder: 'border-purple-400/60' },
-                { id: 'saved', label: 'Bookmarks', count: savedCount, icon: Star, color: 'text-amber-300', activeBg: 'bg-amber-500/15', activeBorder: 'border-amber-400/60' }
+                { id: 'venue', label: 'Stages', count: venuesCount, icon: Music, color: 'text-[#39ff14]', activeBg: 'bg-[#39ff14]/12', activeBorder: 'border-[#39ff14]/50' },
+                { id: 'studio', label: 'Studios', count: studiosCount, icon: Mic2, color: 'text-purple-300', activeBg: 'bg-purple-500/15', activeBorder: 'border-purple-400/50' },
+                { id: 'rehearsal', label: 'Rehearsal', count: rehearsalCount, icon: Building2, color: 'text-sky-300', activeBg: 'bg-sky-500/15', activeBorder: 'border-sky-400/50' },
+                { id: 'promoter', label: 'Promoters', count: promotersCount, icon: Briefcase, color: 'text-purple-300', activeBg: 'bg-purple-500/15', activeBorder: 'border-purple-400/50' },
+                { id: 'saved', label: 'Bookmarks', count: savedCount, icon: Star, color: 'text-amber-300', activeBg: 'bg-amber-500/15', activeBorder: 'border-amber-400/50' }
               ].map(tab => {
                 const isActive = (categoryFilter === tab.id && !showBookmarksOnly) || (tab.id === 'saved' && showBookmarksOnly);
                 const Icon = tab.icon;
@@ -3423,6 +3440,8 @@ Representing ${activeBandName}`;
                   <button
                     key={`cat-tab-${tab.id}`}
                     type="button"
+                    role="tab"
+                    aria-selected={isActive}
                     onClick={() => {
                       if (tab.id === 'saved') {
                         setShowBookmarksOnly(true);
@@ -3435,7 +3454,7 @@ Representing ${activeBandName}`;
                     className={`px-2.5 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-colors flex items-center justify-between gap-1.5 cursor-pointer border select-none ${
                       isActive
                         ? `${tab.activeBg} ${tab.activeBorder} text-zinc-100`
-                        : 'bg-[#090b11] border-zinc-800/90 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                        : 'bg-[#0d0d11] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]'
                     }`}
                   >
                     <div className="flex items-center gap-1.5 truncate">
@@ -3443,7 +3462,7 @@ Representing ${activeBandName}`;
                       <span className="truncate text-[10px] sm:text-[11px]">{tab.label}</span>
                     </div>
                     <span className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 font-mono tabular-nums ${
-                      isActive ? 'bg-[#06070a] text-zinc-100 font-bold border border-zinc-700/80' : 'bg-[#06070a] text-zinc-500'
+                      isActive ? 'bg-[#070709] text-zinc-100 font-bold border border-white/[0.1]' : 'bg-[#070709] text-zinc-500'
                     }`}>
                       {tab.count}
                     </span>
@@ -3466,7 +3485,7 @@ Representing ${activeBandName}`;
                     }
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full bg-[#090b11] border border-zinc-800 text-sm rounded-lg pl-9 pr-8 py-2 focus:outline-none focus:border-purple-400/70 focus:ring-1 focus:ring-purple-500/30 transition-colors font-sans placeholder:text-zinc-500 text-zinc-100"
+                    className="w-full bg-[#111116] border border-white/[0.08] text-sm rounded-lg pl-9 pr-8 py-2 focus:outline-none focus:border-[#39ff14]/60 transition-colors font-sans placeholder:text-zinc-500 text-zinc-100"
                   />
                   {searchTerm && (
                     <button
@@ -3487,14 +3506,14 @@ Representing ${activeBandName}`;
                     aria-expanded={isFiltersExpanded}
                     className={`px-3 py-2 rounded-lg text-xs font-mono font-bold uppercase transition-colors flex items-center justify-center gap-1.5 border cursor-pointer select-none whitespace-nowrap shrink-0 ${
                       isFiltersExpanded || activeFiltersCount > 0
-                        ? 'bg-purple-500/15 border-purple-400/55 text-purple-200'
-                        : 'bg-[#090b11] border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700'
+                        ? 'bg-[#39ff14]/12 border-[#39ff14]/45 text-[#39ff14]'
+                        : 'bg-[#0d0d11] border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/[0.16]'
                     }`}
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-                    <span>Filters & Hubs</span>
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Filters &amp; Hubs</span>
                     {activeFiltersCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] tabular-nums">
+                      <span className="px-1.5 py-0.5 rounded bg-[#070709] border border-[#39ff14]/35 text-[#39ff14] text-[10px] tabular-nums">
                         {activeFiltersCount}
                       </span>
                     )}
@@ -3505,18 +3524,18 @@ Representing ${activeBandName}`;
 
               {/* Compact active filter summary when drawer is collapsed */}
               {!isFiltersExpanded && categoryFilter !== 'promoter' && activeFiltersCount > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#090b11] border border-zinc-800/80 text-[10px] font-mono text-zinc-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#0d0d11] border border-white/[0.08] text-[10px] font-mono text-zinc-400">
                   <div className="flex flex-wrap items-center gap-2">
                     {selectedCityFilter && (
-                      <span className="text-emerald-300">Hub: {selectedCityFilter}</span>
+                      <span className="text-[#39ff14]">Hub: {selectedCityFilter}</span>
                     )}
                     {radiusMiles && (
-                      <span className="text-cyan-300">
+                      <span className="text-sky-300 tabular-nums">
                         Radius: {formatDistanceWithUnit(radiusMiles, localePrefs.distanceUnit)}
                       </span>
                     )}
                     {standbyFilterOnly && (
-                      <span className="text-emerald-300">Stand By Open</span>
+                      <span className="text-[#39ff14]">Stand By Open</span>
                     )}
                     {sortBy !== 'genre_match' && (
                       <span className="text-purple-300">
@@ -3549,12 +3568,12 @@ Representing ${activeBandName}`;
                     transition={{ duration: 0.18 }}
                     className="overflow-hidden"
                   >
-                    <div className="bg-[#090b11] border border-zinc-800/90 rounded-xl p-3 space-y-3">
+                    <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 space-y-3">
                       {/* Sort + Standby + Expand All */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider inline-flex items-center gap-1 mr-1">
-                            <ArrowUpDown className="w-3 h-3 text-purple-300" />
+                            <ArrowUpDown className="w-3 h-3 text-[#39ff14]" />
                             <span>Sort:</span>
                           </span>
                           {[
@@ -3568,8 +3587,8 @@ Representing ${activeBandName}`;
                               onClick={() => setSortBy(opt.id)}
                               className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors border cursor-pointer whitespace-nowrap ${
                                 sortBy === opt.id
-                                  ? 'bg-purple-500/20 border-purple-400 text-purple-200'
-                                  : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                  ? 'bg-[#39ff14]/15 border-[#39ff14]/50 text-[#39ff14]'
+                                  : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]'
                               }`}
                             >
                               {opt.label}
@@ -3583,14 +3602,14 @@ Representing ${activeBandName}`;
                             onClick={() => setStandbyFilterOnly((prev) => !prev)}
                             className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
                               standbyFilterOnly
-                                ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
-                                : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-emerald-400/40'
+                                ? 'bg-[#39ff14]/15 border-[#39ff14]/50 text-[#39ff14]'
+                                : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-[#39ff14]/35'
                             }`}
                             title="Filter places open for standby routing holds"
                           >
                             <Radio className="w-3 h-3" />
                             <span>Open / Stand By</span>
-                            <span className="px-1 py-0.2 rounded bg-[#06070a] text-[10px] tabular-nums">
+                            <span className="px-1 py-0.5 rounded bg-[#0a0a0d] text-[10px] tabular-nums">
                               {standbyCount}
                             </span>
                           </button>
@@ -3604,8 +3623,8 @@ Representing ${activeBandName}`;
                             }}
                             className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors inline-flex items-center gap-1.5 border cursor-pointer whitespace-nowrap ${
                               areAllExpanded
-                                ? 'bg-purple-500/20 border-purple-400/60 text-purple-200'
-                                : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
+                                : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]'
                             }`}
                             title={areAllExpanded ? 'Collapse All Cards' : 'Expand All Cards'}
                           >
@@ -3616,12 +3635,12 @@ Representing ${activeBandName}`;
                       </div>
 
                       {/* Radius Filter Row */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
                         <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 uppercase tracking-wider">
-                          <SlidersHorizontal className="w-3 h-3 text-cyan-400" />
+                          <SlidersHorizontal className="w-3 h-3 text-sky-400" />
                           <span>Radius:</span>
                           {radiusMiles && (
-                            <span className="text-cyan-300 font-bold normal-case">
+                            <span className="text-sky-300 font-bold normal-case tabular-nums">
                               {radiusAnchor
                                 ? `within ${formatDistanceWithUnit(radiusMiles, localePrefs.distanceUnit)} of ${radiusAnchor.label || 'anchor'}`
                                 : 'Type a city or select a hub to anchor radius'}
@@ -3653,8 +3672,8 @@ Representing ${activeBandName}`;
                                 onClick={() => setRadiusMiles(opt.value)}
                                 className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold uppercase transition-colors border cursor-pointer tabular-nums whitespace-nowrap ${
                                   active
-                                    ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                                    : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                    ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                                    : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]'
                                 }`}
                               >
                                 {opt.label}
@@ -3666,22 +3685,22 @@ Representing ${activeBandName}`;
 
                       {/* Seeded Hubs City Chips */}
                       {seededHubsWithCounts.length > 0 && (
-                        <div className="flex flex-col gap-1.5 pt-2 border-t border-zinc-800/80">
+                        <div className="flex flex-col gap-1.5 pt-2 border-t border-white/[0.06]">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-mono font-bold uppercase text-emerald-300 tracking-wider flex items-center gap-1.5">
-                              <MapPin className="w-3 h-3 text-emerald-400" />
+                            <span className="text-[10px] font-mono font-bold uppercase text-[#39ff14] tracking-wider flex items-center gap-1.5">
+                              <MapPin className="w-3 h-3 text-[#39ff14]" />
                               <span>
                                 Seeded Hubs ({categoryFilter === 'venue' ? 'Stages' : categoryFilter === 'studio' ? 'Studios' : categoryFilter === 'rehearsal' ? 'Rehearsal' : 'Bookmarks'})
                               </span>
                               <span className="text-zinc-500 font-normal normal-case hidden sm:inline">
-                                · press & hold to remove hub
+                                · press &amp; hold to remove hub
                               </span>
                             </span>
                             {selectedCityFilter && (
                               <button
                                 type="button"
                                 onClick={() => setSelectedCityFilter(null)}
-                                className="text-[10px] font-mono text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+                                className="text-[10px] font-mono text-[#39ff14] hover:text-white underline cursor-pointer"
                               >
                                 Show All Hubs
                               </button>
@@ -3694,14 +3713,14 @@ Representing ${activeBandName}`;
                               onClick={() => setSelectedCityFilter(null)}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold shrink-0 transition-colors cursor-pointer border flex items-center gap-1.5 ${
                                 selectedCityFilter === null
-                                  ? 'bg-emerald-400 text-black border-emerald-300 font-black'
-                                  : 'bg-[#0b0d14] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                  ? 'bg-[#39ff14] text-black border-[#39ff14] font-black'
+                                  : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]'
                               }`}
                             >
                               <Globe className="w-3 h-3" />
                               <span>All Hubs</span>
-                              <span className={`px-1.5 py-0.2 rounded text-[10px] tabular-nums ${
-                                selectedCityFilter === null ? 'bg-black/20 text-black' : 'bg-zinc-900 text-zinc-500'
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
+                                selectedCityFilter === null ? 'bg-black/20 text-black' : 'bg-[#111116] text-zinc-500'
                               }`}>
                                 {activeCategoryPlacesCount}
                               </span>
@@ -3729,18 +3748,18 @@ Representing ${activeBandName}`;
                                   title={`${count} ${categoryLabel} in ${city}${totalCount !== count ? ` (${totalCount} all categories)` : ''}\n• Click to filter\n• Press & hold or right-click to delete hub`}
                                   className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer border select-none ${
                                     isSelected
-                                      ? 'bg-emerald-400 text-black border-emerald-300 font-black'
-                                      : 'bg-[#0b0d14] border-zinc-800 text-zinc-300 hover:border-emerald-400/50 hover:text-emerald-200'
+                                      ? 'bg-[#39ff14] text-black border-[#39ff14] font-black'
+                                      : 'bg-[#070709] border-white/[0.08] text-zinc-300 hover:border-[#39ff14]/45 hover:text-[#39ff14]'
                                   }`}
                                 >
-                                  <MapPin className={`w-3 h-3 shrink-0 ${isSelected ? 'text-black' : 'text-emerald-400'}`} />
+                                  <MapPin className={`w-3 h-3 shrink-0 ${isSelected ? 'text-black' : 'text-[#39ff14]'}`} />
                                   <span>{city}</span>
-                                  <span className={`px-1.5 py-0.2 rounded text-[10px] tabular-nums ${
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
                                     isSelected
                                       ? 'bg-black/25 text-black'
                                       : count > 0
-                                        ? 'bg-zinc-900 text-emerald-300 border border-emerald-500/20'
-                                        : 'bg-zinc-900/60 text-zinc-600'
+                                        ? 'bg-[#111116] text-[#39ff14] border border-[#39ff14]/25'
+                                        : 'bg-[#111116] text-zinc-500'
                                   }`}>
                                     {count}
                                   </span>
@@ -3770,7 +3789,7 @@ Representing ${activeBandName}`;
                   Loading promoter roster...
                 </div>
               ) : filteredPromoters.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-center border border-dashed border-zinc-800 rounded-xl bg-[#0b0d14] p-6 space-y-2">
+                <div className="flex flex-col items-center justify-center py-16 text-center border border-dashed border-white/[0.1] rounded-xl bg-[#0d0d11] p-6 space-y-2">
                   <Briefcase className="w-8 h-8 text-zinc-600" />
                   <p className="text-zinc-200 font-mono text-sm uppercase font-bold">No Promoters Found</p>
                   <p className="text-zinc-500 font-mono text-xs max-w-md">
@@ -3793,13 +3812,18 @@ Representing ${activeBandName}`;
                     return (
                       <div
                         key={`bb-promoter-${promoter.id || idx}`}
-                        className="bg-[#0b0d14] border border-zinc-800 hover:border-purple-500/50 rounded-xl p-4 text-left space-y-3 transition-colors"
+                        className="bg-[#0d0d11] border border-white/[0.08] hover:border-purple-500/45 rounded-xl p-4 text-left space-y-3 transition-colors"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-11 h-11 rounded-lg bg-[#090b11] border border-purple-500/40 flex items-center justify-center font-display font-black text-sm text-purple-300 shrink-0 overflow-hidden">
+                            <div className="w-11 h-11 rounded-lg bg-[#070709] border border-purple-500/35 flex items-center justify-center font-display font-black text-sm text-purple-300 shrink-0 overflow-hidden">
                               {promoter.promoter_logo ? (
-                                <img src={promoter.promoter_logo} alt={pName} className="w-full h-full object-cover" />
+                                <img
+                                  src={promoter.promoter_logo}
+                                  alt={pName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
                               ) : (
                                 initials || 'PR'
                               )}
@@ -3840,7 +3864,7 @@ Representing ${activeBandName}`;
                         )}
 
                         {(activeVenuesList.length > 0 || genresList.length > 0) && (
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/80 pt-2">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 border-t border-white/[0.06] pt-2">
                             {activeVenuesList.length > 0 && (
                               <span>
                                 <span className="text-zinc-500 uppercase">Rooms:</span>{' '}
@@ -3850,7 +3874,7 @@ Representing ${activeBandName}`;
                             {genresList.length > 0 && (
                               <span>
                                 <span className="text-zinc-500 uppercase">Genres:</span>{' '}
-                                <span className="text-cyan-300">{genresList.slice(0, 3).join(' · ')}</span>
+                                <span className="text-[#39ff14]">{genresList.slice(0, 3).join(' · ')}</span>
                               </span>
                             )}
                           </div>
@@ -3868,9 +3892,9 @@ Representing ${activeBandName}`;
                                 avatar: initials || 'PR',
                               })
                             }
-                            className="px-3 py-2 rounded-lg bg-[#090b11] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            className="px-3 py-2 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.1] text-zinc-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
                           >
-                            <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
+                            <MessageSquare className="w-3.5 h-3.5 text-[#39ff14]" />
                             <span>Direct Message</span>
                           </button>
                           <button
@@ -3889,7 +3913,7 @@ Representing ${activeBandName}`;
                                 promoter_id: promoter.id,
                               })
                             }
-                            className="px-3 py-2 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/60 text-purple-100 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            className="px-3 py-2 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/45 text-purple-200 font-mono font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
                           >
                             <Send className="w-3.5 h-3.5 text-purple-300" />
                             <span>Pitch / Send Offer</span>
@@ -3904,7 +3928,7 @@ Representing ${activeBandName}`;
                       <button
                         type="button"
                         onClick={() => setVisibleCount((prev) => prev + BLACK_BOOK_PAGE_SIZE)}
-                        className="px-5 py-2.5 rounded-lg bg-[#0b0d14] hover:bg-[#111420] border border-zinc-700 hover:border-purple-400/60 text-zinc-100 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer tabular-nums"
+                        className="px-5 py-2.5 rounded-lg bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.1] hover:border-[#39ff14]/45 text-zinc-100 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer tabular-nums transition-colors"
                       >
                         Showing {paginatedPromoters.shownCount} of {paginatedPromoters.totalCount} · Load More
                       </button>
@@ -3920,8 +3944,8 @@ Representing ${activeBandName}`;
                 Loading Black Book directory...
               </div>
             ) : sortedFilteredVenues.length === 0 ? (
-              <div className="max-w-[760px] mx-auto flex flex-col items-center justify-center py-14 text-center border border-dashed border-zinc-800 rounded-xl bg-[#0b0d14] p-6 space-y-3">
-                <MapPin className="w-9 h-9 text-zinc-700 mb-1" />
+              <div className="max-w-[760px] mx-auto flex flex-col items-center justify-center py-14 text-center border border-dashed border-white/[0.1] rounded-xl bg-[#0d0d11] p-6 space-y-3">
+                <MapPin className="w-9 h-9 text-zinc-600 mb-1" />
                 <p className="text-zinc-200 font-mono text-sm uppercase tracking-wider font-bold">No saved Black Book matches</p>
                 <p className="text-zinc-500 font-mono text-xs max-w-md">
                   {searchTerm
@@ -3932,7 +3956,7 @@ Representing ${activeBandName}`;
                   <button
                     type="button"
                     onClick={() => setIsAddVenueOpen(true)}
-                    className="px-4 py-2 bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/60 text-purple-100 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-4 py-2 bg-[#39ff14] hover:bg-[#32e010] text-black rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Enter Venue Details Manually</span>
@@ -3940,9 +3964,9 @@ Representing ${activeBandName}`;
                   <button
                     type="button"
                     onClick={() => setIsSeederModalOpen(true)}
-                    className="px-4 py-2 bg-[#090b11] hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-4 py-2 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.1] text-zinc-200 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                    <Sparkles className="w-3.5 h-3.5 text-[#39ff14]" />
                     <span>Seed More Hubs</span>
                   </button>
                 </div>
@@ -3993,7 +4017,7 @@ Representing ${activeBandName}`;
                       type="button"
                       onClick={handleLoadMoreButtonClick}
                       disabled={isLoadingMoreVenues}
-                      className="px-5 py-2.5 rounded-lg bg-[#0b0d14] hover:bg-[#111420] border border-zinc-700 hover:border-purple-400/60 text-zinc-100 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50 tabular-nums"
+                      className="px-5 py-2.5 rounded-lg bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.1] hover:border-[#39ff14]/45 text-zinc-100 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50 tabular-nums transition-colors"
                     >
                       {isLoadingMoreVenues
                         ? 'Loading More Places...'
@@ -4004,7 +4028,7 @@ Representing ${activeBandName}`;
                       <button
                         type="button"
                         onClick={() => setVisibleCount(paginatedVenues.totalCount)}
-                        className="px-4 py-2.5 rounded-lg bg-[#090b11] hover:bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer tabular-nums"
+                        className="px-4 py-2.5 rounded-lg bg-[#0a0a0d] hover:bg-[#111116] border border-white/[0.08] text-zinc-400 hover:text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer tabular-nums transition-colors"
                       >
                         Show All ({paginatedVenues.totalCount})
                       </button>
@@ -4016,13 +4040,13 @@ Representing ${activeBandName}`;
 
             {/* OpenStreetMap / Photon Live Discovery Results (Category Monogram Cards) */}
             {searchTerm.trim().length >= 2 && (loadingOsm || uniqueOsmDiscoveries.length > 0) && (
-              <div className="max-w-[680px] mx-auto pt-3 space-y-2.5 border-t border-zinc-800/80">
+              <div className="max-w-[680px] mx-auto pt-3 space-y-2.5 border-t border-white/[0.08]">
                 <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-zinc-400">
                   <span className="flex items-center gap-1.5">
-                    <Globe className="w-3.5 h-3.5 text-[#00ffcc]" />
+                    <Globe className="w-3.5 h-3.5 text-[#39ff14]" />
                     <span>Live OpenStreetMap Discovery</span>
                   </span>
-                  {loadingOsm && <span className="text-[#00ffcc]">Searching OSM...</span>}
+                  {loadingOsm && <span className="text-[#39ff14]">Searching OSM...</span>}
                 </div>
 
                 <div className="space-y-2">
@@ -4034,20 +4058,21 @@ Representing ${activeBandName}`;
                     return (
                       <div
                         key={`osm-disc-${osm.id}`}
-                        className="bg-[#121216] border border-zinc-800 hover:border-[#00ffcc]/50 rounded-xl p-3 flex items-center justify-between gap-3 text-left transition-colors"
+                        className="bg-[#0d0d11] border border-white/[0.08] hover:border-[#39ff14]/45 rounded-xl p-3 flex items-center justify-between gap-3 text-left transition-colors"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <img
                             src={monogramUri}
                             alt={osm.name}
-                            className="w-10 h-10 rounded-lg border border-zinc-800 shrink-0"
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-lg border border-white/[0.08] shrink-0"
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-display font-bold text-sm text-zinc-100 truncate">
                                 {osm.name}
                               </span>
-                              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#18181b] border border-zinc-700 text-[#00ffcc]">
+                              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#111116] border border-white/[0.1] text-[#39ff14]">
                                 {osm.place_type || 'venue'} • OSM
                               </span>
                             </div>
@@ -4063,7 +4088,7 @@ Representing ${activeBandName}`;
                           type="button"
                           onClick={() => handleSaveOsmPlace(osm)}
                           disabled={savingOsmId === osm.id}
-                          className="px-3 py-2 rounded-lg bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/60 text-[#00ffcc] font-mono font-bold text-[10px] uppercase tracking-wider shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                          className="px-3 py-2 rounded-lg bg-[#39ff14]/12 hover:bg-[#39ff14]/22 border border-[#39ff14]/45 text-[#39ff14] font-mono font-bold text-[10px] uppercase tracking-wider shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-50 transition-colors"
                         >
                           {savingOsmId === osm.id ? 'Saving...' : 'Save to Black Book'}
                         </button>
@@ -4122,12 +4147,12 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 50, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#121216] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-2xl mx-auto"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0a0a0d] border border-white/[0.08] rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-2xl mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#09090b]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <div>
                   <h3 className="font-display font-bold text-zinc-100 flex items-center gap-2">
-                    <Mail className="w-4 h-4 text-[#A855F7]" /> Route Pitch Composer
+                    <Mail className="w-4 h-4 text-[#39ff14]" /> Route Pitch Composer
                   </h3>
                   <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
                     {selectedVenue.name} • {[selectedVenue.city, selectedVenue.state].filter(Boolean).join(', ')}{' '}
@@ -4143,7 +4168,7 @@ Representing ${activeBandName}`;
                 </button>
               </div>
               
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#121216] flex-1 flex flex-col min-h-0">
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#0a0a0d] flex-1 flex flex-col min-h-0">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
                   <div>
                     <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Proposed Show Date</label>
@@ -4151,7 +4176,7 @@ Representing ${activeBandName}`;
                       type="date"
                       value={pitchOfferForm.targetDate}
                       onChange={(e) => setPitchOfferForm((p) => ({ ...p, targetDate: e.target.value }))}
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#39ff14]/50"
                     />
                   </div>
                   <div>
@@ -4161,7 +4186,7 @@ Representing ${activeBandName}`;
                       min={0}
                       value={pitchOfferForm.guaranteeAmount}
                       onChange={(e) => setPitchOfferForm((p) => ({ ...p, guaranteeAmount: e.target.value }))}
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 tabular-nums focus:outline-none focus:border-[#A855F7]"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-200 tabular-nums focus:outline-none focus:border-[#39ff14]/50"
                     />
                   </div>
                   <div>
@@ -4169,7 +4194,7 @@ Representing ${activeBandName}`;
                     <select
                       value={pitchOfferForm.showType}
                       onChange={(e) => setPitchOfferForm((p) => ({ ...p, showType: e.target.value as 'standard' | 'festival' }))}
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#39ff14]/50"
                     >
                       <option value="standard">Standard Club / Venue</option>
                       <option value="festival">Festival / Showcase</option>
@@ -4182,15 +4207,15 @@ Representing ${activeBandName}`;
                   <textarea
                     value={pitchText}
                     onChange={(e) => setPitchText(e.target.value)}
-                    className="w-full flex-grow bg-[#09090b] border border-zinc-800 rounded-lg p-3 text-xs sm:text-sm font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]/60 resize-y min-h-[150px] leading-relaxed"
+                    className="w-full flex-grow bg-[#111116] border border-white/[0.08] rounded-lg p-3 text-xs sm:text-sm font-mono text-zinc-200 focus:outline-none focus:border-[#39ff14]/50 resize-y min-h-[150px] leading-relaxed"
                     placeholder="Structure custom touring query details..."
                   />
                 </div>
                 
                 {/* Custom suggestions container */}
-                <div className="bg-[#18181b] p-3.5 rounded-lg border border-zinc-800 text-left">
-                  <p className="text-[10px] uppercase font-mono text-[#A855F7] font-bold mb-2 tracking-widest">
-                    Intel Suggestions Checklist:
+                <div className="bg-[#0d0d11] p-3.5 rounded-lg border border-white/[0.08] text-left">
+                  <p className="text-[10px] uppercase font-mono text-zinc-400 font-bold mb-2 tracking-widest">
+                    Intel Suggestions Checklist
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {[
@@ -4204,7 +4229,7 @@ Representing ${activeBandName}`;
                         key={`bb-pitch-sug-${i}-${sug.label}`}
                         type="button"
                         onClick={() => setPitchText(prev => prev + sug.text)}
-                        className="px-2.5 py-1.5 bg-[#09090b] hover:bg-[#A855F7]/20 border border-[#A855F7]/40 text-[10px] uppercase font-bold text-purple-300 rounded transition-colors cursor-pointer font-mono"
+                        className="px-2.5 py-1.5 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] hover:border-[#39ff14]/40 text-[10px] uppercase font-bold text-zinc-200 rounded transition-colors cursor-pointer font-mono"
                       >
                         {sug.label}
                       </button>
@@ -4213,25 +4238,25 @@ Representing ${activeBandName}`;
                 </div>
               </div>
 
-              <div className="p-4 border-t border-zinc-800 bg-[#09090b] flex flex-col sm:flex-row gap-2.5">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex flex-col sm:flex-row gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-400 border border-zinc-800 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
+                  className="px-4 py-2.5 bg-[#111116] hover:bg-white/[0.06] text-zinc-400 border border-white/[0.08] rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyPitch}
-                  className="flex-1 bg-[#18181b] hover:bg-zinc-800 text-zinc-100 border border-zinc-700 py-2.5 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
+                  className="flex-1 bg-[#111116] hover:bg-white/[0.06] text-zinc-100 border border-white/[0.12] py-2.5 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
                 >
                   Copy Pitch Only
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveDraftOfferFromPitch}
-                  className="flex-1 bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 text-[#00ffcc] border border-[#00ffcc]/60 py-2.5 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
+                  className="flex-1 bg-[#39ff14] hover:bg-[#32e612] text-black py-2.5 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer"
                 >
                   Save Draft Offer & Copy
                 </button>
@@ -4254,58 +4279,63 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 50, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-[8%] bg-[#13161a] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-lg mx-auto"
+              className="fixed left-4 right-4 top-[8%] bg-[#0a0a0d] border border-white/[0.08] rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-lg mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#0a0a0c]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <h3 className="font-display font-bold text-white flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-[#00ffcc]" /> Add New Place to Black Book
+                  <MapPin className="w-4 h-4 text-[#39ff14]" /> Add New Place to Black Book
                 </h3>
-                <button onClick={() => setIsAddVenueOpen(false)} className="text-zinc-500 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
+                <button type="button" onClick={() => setIsAddVenueOpen(false)} className="text-zinc-500 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
               </div>
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#0d0f12] text-left">
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#0a0a0d] text-left">
                 <div>
                   <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Place / Facility Name</label>
-                  <input type="text" value={newVenueForm.name} onChange={e => setNewVenueForm(p => ({ ...p, name: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2.5 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="e.g., The Empty Bottle or Sunset Sound" />
+                  <input type="text" value={newVenueForm.name} onChange={e => setNewVenueForm(p => ({ ...p, name: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="e.g., The Empty Bottle or Sunset Sound" />
                 </div>
 
                 <div>
                   <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Category / Place Type</label>
                   <div className="grid grid-cols-2 gap-2">
                     {[
-                      { id: 'venue', label: '🎸 Live Venue / Stage' },
-                      { id: 'studio', label: '🎙️ Recording Studio' },
-                      { id: 'rehearsal', label: '🥁 Rehearsal Space' },
-                      { id: 'other', label: '🏛️ Landmark / Other' }
-                    ].map(typeOpt => (
-                      <button
-                        key={`new-pt-${typeOpt.id}`}
-                        type="button"
-                        onClick={() => setNewVenueForm(p => ({ ...p, place_type: typeOpt.id }))}
-                        className={`py-2 px-2.5 rounded border text-xs font-mono font-bold text-left transition-all ${
-                          newVenueForm.place_type === typeOpt.id
-                            ? 'bg-teal-950/60 border-teal-400 text-teal-300'
-                            : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {typeOpt.label}
-                      </button>
-                    ))}
+                      { id: 'venue', label: 'Live Venue / Stage', icon: Music },
+                      { id: 'studio', label: 'Recording Studio', icon: Mic2 },
+                      { id: 'rehearsal', label: 'Rehearsal Space', icon: Building2 },
+                      { id: 'other', label: 'Landmark / Other', icon: Globe }
+                    ].map(typeOpt => {
+                      const TypeIcon = typeOpt.icon;
+                      const isSel = newVenueForm.place_type === typeOpt.id;
+                      return (
+                        <button
+                          key={`new-pt-${typeOpt.id}`}
+                          type="button"
+                          onClick={() => setNewVenueForm(p => ({ ...p, place_type: typeOpt.id }))}
+                          className={`py-2 px-2.5 rounded-lg border text-xs font-mono font-bold text-left flex items-center gap-2 transition-colors cursor-pointer ${
+                            isSel
+                              ? 'bg-[#39ff14]/15 border-[#39ff14]/50 text-[#39ff14]'
+                              : 'bg-[#111116] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
+                          }`}
+                        >
+                          <TypeIcon className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-[#39ff14]' : 'text-zinc-500'}`} />
+                          <span className="truncate">{typeOpt.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 
                 {/* State, Province & Country Inputs */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-1">
-                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">City <span className="text-teal-400">*</span></label>
-                    <input type="text" value={newVenueForm.city} onChange={e => setNewVenueForm(p => ({ ...p, city: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="e.g. Chicago / Berlin" />
+                    <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">City <span className="text-[#39ff14]">*</span></label>
+                    <input type="text" value={newVenueForm.city} onChange={e => setNewVenueForm(p => ({ ...p, city: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="e.g. Chicago / Berlin" />
                   </div>
                   <div>
                     <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">State/Province</label>
-                    <input type="text" value={newVenueForm.state} onChange={e => setNewVenueForm(p => ({ ...p, state: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="Region / State" />
+                    <input type="text" value={newVenueForm.state} onChange={e => setNewVenueForm(p => ({ ...p, state: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="Region / State" />
                   </div>
                   <div>
                     <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Country</label>
-                    <input type="text" value={newVenueForm.country} onChange={e => setNewVenueForm(p => ({ ...p, country: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="US / DE / GB..." />
+                    <input type="text" value={newVenueForm.country} onChange={e => setNewVenueForm(p => ({ ...p, country: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="US / DE / GB..." />
                   </div>
                 </div>
 
@@ -4316,7 +4346,7 @@ Representing ${activeBandName}`;
                     type="text" 
                     value={newVenueForm.address} 
                     onChange={e => setNewVenueForm(p => ({ ...p, address: e.target.value }))} 
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white font-mono" 
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono" 
                     placeholder="e.g., 2208 Elliston Pl or 1035 N Western Ave" 
                   />
                 </div>
@@ -4328,7 +4358,7 @@ Representing ${activeBandName}`;
                     type="url" 
                     value={newVenueForm.website} 
                     onChange={e => setNewVenueForm(p => ({ ...p, website: e.target.value }))} 
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white font-mono" 
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono" 
                     placeholder="https://venue.com" 
                   />
                 </div>
@@ -4338,19 +4368,19 @@ Representing ${activeBandName}`;
                     <label className="block text-[10px] uppercase font-mono text-zinc-400">Max Room Capacity</label>
                     <span className="text-[10px] font-mono text-zinc-500">Set 0 for studios / rehearsals</span>
                   </div>
-                  <input type="number" value={newVenueForm.capacity} onChange={e => setNewVenueForm(p => ({ ...p, capacity: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white font-mono" placeholder={newVenueForm.place_type === 'venue' ? '350' : '0'} />
+                  <input type="number" value={newVenueForm.capacity} onChange={e => setNewVenueForm(p => ({ ...p, capacity: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono tabular-nums" placeholder={newVenueForm.place_type === 'venue' ? '350' : '0'} />
                 </div>
                 <div>
                   <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Contact Email <span className="text-zinc-500 lowercase">(optional)</span></label>
-                  <input type="email" value={newVenueForm.email} onChange={e => setNewVenueForm(p => ({ ...p, email: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="booking@venue.com" />
+                  <input type="email" value={newVenueForm.email} onChange={e => setNewVenueForm(p => ({ ...p, email: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="booking@venue.com" />
                 </div>
                 <div>
                   <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Contact / Talent Buyer Name <span className="text-zinc-500 lowercase">(optional)</span></label>
-                  <input type="text" value={newVenueForm.buyers} onChange={e => setNewVenueForm(p => ({ ...p, buyers: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="Booking Coordinator / Studio Manager" />
+                  <input type="text" value={newVenueForm.buyers} onChange={e => setNewVenueForm(p => ({ ...p, buyers: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="Booking Coordinator / Studio Manager" />
                 </div>
               </div>
-              <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c]">
-                <button onClick={handleAddVenue} className="w-full bg-[#00ffcc] text-black hover:bg-[#00e6b8] py-3 rounded-lg font-bold tracking-wider uppercase text-xs font-mono transition-colors cursor-pointer shadow-[0_0_15px_rgba(0,255,204,0.3)]">Save Place to Directory</button>
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709]">
+                <button type="button" onClick={handleAddVenue} className="w-full bg-[#39ff14] text-black hover:bg-[#32e612] py-3 rounded-lg font-bold tracking-wider uppercase text-xs font-mono transition-colors cursor-pointer">Save Place to Directory</button>
               </div>
             </motion.div>
           </>
@@ -4370,62 +4400,62 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 50, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-[15%] bg-[#13161a] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
+              className="fixed left-4 right-4 top-[15%] bg-[#0a0a0d] border border-white/[0.08] rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#0a0a0c]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <h3 className="font-display font-bold text-white flex items-center gap-2">
-                  <Star className="w-4 h-4 text-amber-500" /> Contribute Intel
+                  <Star className="w-4 h-4 text-amber-400" /> Contribute Intel
                 </h3>
-                <button onClick={() => setIntelVenueId(null)} className="text-zinc-500 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
+                <button type="button" onClick={() => setIntelVenueId(null)} className="text-zinc-500 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
               </div>
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#0d0f12] text-left">
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#0a0a0d] text-left">
                 <div className="flex flex-col gap-4">
                   <div className="flex-1">
-                    <label className="block text-[10px] uppercase font-mono text-amber-500 mb-1.5">Payout Rating</label>
-                    <div className="flex items-center gap-1">
+                    <label className="block text-[10px] uppercase font-mono text-amber-400 mb-1.5">Payout Rating</label>
+                    <div className="flex items-center gap-1.5">
                       {[1, 2, 3, 4, 5].map((val, idx) => (
                         <button
                           key={`payout-${val}-${idx}`}
                           type="button"
                           onClick={() => setNewIntelForm(p => ({ ...p, payout: val }))}
-                          className={`flex-1 h-8 rounded border flex items-center justify-center cursor-pointer transition-colors ${
+                          className={`flex-1 h-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                             newIntelForm.payout >= val
-                              ? 'bg-orange-500 text-black border-orange-500'
-                              : 'bg-zinc-900 text-zinc-600 border-zinc-800 hover:border-amber-500/50'
+                              ? 'bg-amber-500 text-black border-amber-500'
+                              : 'bg-[#111116] text-zinc-500 border-white/[0.08] hover:border-amber-500/40'
                           }`}
                         >
-                          <span className="font-mono font-bold text-xs">{val}</span>
+                          <span className="font-mono font-bold text-xs tabular-nums">{val}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                   <div className="flex-1">
-                    <label className="block text-[10px] uppercase font-mono text-amber-500 mb-1.5">Load-in Rating</label>
-                    <div className="flex items-center gap-1">
+                    <label className="block text-[10px] uppercase font-mono text-amber-400 mb-1.5">Load-in Rating</label>
+                    <div className="flex items-center gap-1.5">
                       {[1, 2, 3, 4, 5].map((val, idx) => (
                         <button
                           key={`loadin-${val}-${idx}`}
                           type="button"
                           onClick={() => setNewIntelForm(p => ({ ...p, loadIn: val }))}
-                          className={`flex-1 h-8 rounded border flex items-center justify-center cursor-pointer transition-colors ${
+                          className={`flex-1 h-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                             newIntelForm.loadIn >= val
-                              ? 'bg-orange-500 text-black border-orange-500'
-                              : 'bg-zinc-900 text-zinc-600 border-zinc-800 hover:border-amber-500/50'
+                              ? 'bg-amber-500 text-black border-amber-500'
+                              : 'bg-[#111116] text-zinc-500 border-white/[0.08] hover:border-amber-500/40'
                           }`}
                         >
-                          <span className="font-mono font-bold text-xs">{val}</span>
+                          <span className="font-mono font-bold text-xs tabular-nums">{val}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-amber-500 mb-1">Intel Notes (Staff, rules, tips)</label>
-                  <textarea rows={4} value={newIntelForm.notes} onChange={e => setNewIntelForm(p => ({ ...p, notes: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-amber-500/50 text-white resize-none" placeholder="Sound guy was named Dave, super helpful..." />
+                  <label className="block text-[10px] uppercase font-mono text-amber-400 mb-1">Intel Notes (Staff, rules, tips)</label>
+                  <textarea rows={4} value={newIntelForm.notes} onChange={e => setNewIntelForm(p => ({ ...p, notes: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm focus:outline-none focus:border-amber-400/50 text-white resize-none" placeholder="Sound guy was named Dave, super helpful..." />
                 </div>
               </div>
-              <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c]">
-                <button onClick={handleAddIntel} className="w-full bg-[#primary] bg-amber-500 text-black hover:bg-amber-400 py-3 rounded-lg font-bold tracking-wider uppercase text-sm transition-colors cursor-pointer">Submit Intel</button>
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709]">
+                <button type="button" onClick={handleAddIntel} className="w-full bg-amber-500 text-black hover:bg-amber-400 py-3 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer">Submit Intel</button>
               </div>
             </motion.div>
           </>
@@ -4444,29 +4474,29 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 50, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-[15%] bg-[#13161a] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
+              className="fixed left-4 right-4 top-[15%] bg-[#0a0a0d] border border-white/[0.08] rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#0a0a0c]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <h3 className="font-display font-bold text-white flex items-center gap-2">
-                  <Edit2 className="w-4 h-4 text-[#00ffcc]" /> Suggest Contact Data Correction
+                  <Edit2 className="w-4 h-4 text-[#39ff14]" /> Suggest Contact Data Correction
                 </h3>
-                <button onClick={() => setSuggestionModalVenue(null)} className="text-zinc-500 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
+                <button type="button" onClick={() => setSuggestionModalVenue(null)} className="text-zinc-500 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
               </div>
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#0d0f12] text-left">
-                <div className="text-[10px] text-zinc-400 font-mono bg-[#18181b] border border-zinc-800 p-3 rounded-lg leading-relaxed">
-                  <span className="text-[#00ffcc] font-bold uppercase tracking-widest">NETWORK PROTOCOL:</span> Submitted contact updates are routed through a verification queue to prevent dead links. Live sync occurs upon network confirmation.
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#0a0a0d] text-left">
+                <div className="text-[11px] text-zinc-300 font-mono bg-[#0d0d11] border border-white/[0.08] p-3 rounded-lg leading-relaxed">
+                  <span className="text-[#39ff14] font-bold uppercase tracking-widest">Network Protocol:</span> Submitted contact updates are routed through a verification queue to prevent dead links. Live sync occurs upon network confirmation.
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">New Talent Buyer Name</label>
-                  <input type="text" value={suggestionForm.buyer_name} onChange={e => setSuggestionForm(p => ({ ...p, buyer_name: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="John Doe" />
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">New Talent Buyer Name</label>
+                  <input type="text" value={suggestionForm.buyer_name} onChange={e => setSuggestionForm(p => ({ ...p, buyer_name: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="John Doe" />
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">New Booking Email Address</label>
-                  <input type="email" value={suggestionForm.booking_email} onChange={e => setSuggestionForm(p => ({ ...p, booking_email: e.target.value }))} className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-[#00ffcc]/50 text-white" placeholder="booking@venue.com" />
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">New Booking Email Address</label>
+                  <input type="email" value={suggestionForm.booking_email} onChange={e => setSuggestionForm(p => ({ ...p, booking_email: e.target.value }))} className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white" placeholder="booking@venue.com" />
                 </div>
               </div>
-              <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c]">
-                <button onClick={handleSubmitSuggestion} className="w-full bg-orange-500 text-black hover:bg-orange-400 py-3 rounded-lg font-bold tracking-wider uppercase text-sm transition-colors cursor-pointer shadow-[0_0_15px_rgba(249,115,22,0.3)]">Submit Correction</button>
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709]">
+                <button type="button" onClick={handleSubmitSuggestion} className="w-full bg-[#39ff14] text-black hover:bg-[#32e612] py-3 rounded-lg font-mono font-bold tracking-wider uppercase text-xs transition-colors cursor-pointer">Submit Correction</button>
               </div>
             </motion.div>
           </>
@@ -4486,9 +4516,9 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 40, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.96 }}
-              className="fixed left-4 right-4 top-[15%] bg-[#090a0f] border border-rose-500/45 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
+              className="fixed left-4 right-4 top-[15%] bg-[#0a0a0d] border border-rose-500/35 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#06070b]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <h3 className="font-display font-bold text-white flex items-center gap-2 text-sm sm:text-base">
                   <Flag className="w-4 h-4 text-rose-400" /> Report Venue Closure / Flag
                 </h3>
@@ -4501,16 +4531,16 @@ Representing ${activeBandName}`;
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#090a0f] text-left">
-                <div className="text-[11px] text-zinc-300 font-mono bg-rose-950/30 border border-rose-500/35 p-3 rounded-lg leading-relaxed">
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#0a0a0d] text-left">
+                <div className="text-[11px] text-zinc-300 font-mono bg-rose-950/25 border border-rose-500/30 p-3 rounded-lg leading-relaxed">
                   Flagging <strong className="text-white">{reportClosedVenue.name}</strong>. Reports are saved locally as pending review and will sync automatically once community venue flags are enabled.
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Status Reason</label>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Status Reason</label>
                   <select
                     value={reportClosedReason}
                     onChange={(e) => setReportClosedReason(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm font-mono text-white focus:outline-none focus:border-rose-400/60"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm font-mono text-white focus:outline-none focus:border-rose-400/60"
                   >
                     <option value="permanently_closed">Permanently Closed</option>
                     <option value="temporarily_closed">Temporarily Closed / Renovating</option>
@@ -4519,21 +4549,21 @@ Representing ${activeBandName}`;
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Optional Note or Source Link</label>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Optional Note or Source Link</label>
                   <textarea
                     value={reportClosedNote}
                     onChange={(e) => setReportClosedNote(e.target.value)}
                     rows={3}
                     placeholder="e.g., Announcement post, shuttered date, or replacement room..."
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-rose-400/60 resize-none"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-rose-400/60 resize-none"
                   />
                 </div>
               </div>
-              <div className="p-4 border-t border-zinc-800 bg-[#06070b] flex items-center justify-end gap-2">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setReportClosedVenue(null)}
-                  className="px-4 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
+                  className="px-4 py-2 rounded-lg border border-white/[0.08] bg-[#111116] hover:bg-white/[0.06] text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -4563,9 +4593,9 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 40, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.96 }}
-              className="fixed left-4 right-4 top-[12%] bg-[#090a0f] border border-[#39ff14]/45 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
+              className="fixed left-4 right-4 top-[12%] bg-[#0a0a0d] border border-[#39ff14]/35 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[85vh] flex flex-col max-w-lg mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#06070b]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <h3 className="font-display font-bold text-white flex items-center gap-2 text-sm sm:text-base">
                   <BadgeCheck className="w-4 h-4 text-[#39ff14]" /> Ownership Verification Claim
                 </h3>
@@ -4578,16 +4608,16 @@ Representing ${activeBandName}`;
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#090a0f] text-left">
-                <div className="text-[11px] text-zinc-300 font-mono bg-[#39ff14]/10 border border-[#39ff14]/35 p-3 rounded-lg leading-relaxed">
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#0a0a0d] text-left">
+                <div className="text-[11px] text-zinc-300 font-mono bg-[#39ff14]/10 border border-[#39ff14]/30 p-3 rounded-lg leading-relaxed">
                   Submitting an ownership verification claim for <strong className="text-white">{claimVenueTarget.name}</strong>. While under review, public claiming is marked pending. Saved locally for review until venue claims sync is enabled.
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Your Role</label>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Your Role</label>
                   <select
                     value={claimVenueForm.role}
                     onChange={(e) => setClaimVenueForm((p) => ({ ...p, role: e.target.value }))}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm font-mono text-white focus:outline-none focus:border-[#39ff14]/50"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm font-mono text-white focus:outline-none focus:border-[#39ff14]/50"
                   >
                     <option value="Venue Owner / Manager">Venue Owner / Manager</option>
                     <option value="Talent Buyer / Booker">Talent Buyer / Booker</option>
@@ -4596,41 +4626,41 @@ Representing ${activeBandName}`;
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Verification Email</label>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Verification Email</label>
                   <input
                     type="email"
                     value={claimVenueForm.contact_email}
                     onChange={(e) => setClaimVenueForm((p) => ({ ...p, contact_email: e.target.value }))}
                     placeholder="booking@venue.com"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Proof Link (Website, IG Bio, or Domain)</label>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Proof Link (Website, IG Bio, or Domain)</label>
                   <input
                     type="url"
                     value={claimVenueForm.proof_url}
                     onChange={(e) => setClaimVenueForm((p) => ({ ...p, proof_url: e.target.value }))}
                     placeholder="https://instagram.com/yourvenue"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-mono text-zinc-500 mb-1">Notes</label>
+                  <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Notes</label>
                   <textarea
                     value={claimVenueForm.notes}
                     onChange={(e) => setClaimVenueForm((p) => ({ ...p, notes: e.target.value }))}
                     rows={2}
                     placeholder="Optional details to verify booking authority..."
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50 resize-none"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-[#39ff14]/50 resize-none"
                   />
                 </div>
               </div>
-              <div className="p-4 border-t border-zinc-800 bg-[#06070b] flex items-center justify-end gap-2">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setClaimVenueTarget(null)}
-                  className="px-4 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
+                  className="px-4 py-2 rounded-lg border border-white/[0.08] bg-[#111116] hover:bg-white/[0.06] text-zinc-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -4661,28 +4691,29 @@ Representing ${activeBandName}`;
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 220 }}
-              className="fixed right-0 top-0 bottom-0 z-50 h-full w-full max-w-md bg-zinc-950 border-l border-zinc-900 shadow-2xl flex flex-col"
+              className="fixed right-0 top-0 bottom-0 z-50 h-full w-full max-w-md bg-[#0a0a0d] border-l border-white/[0.08] shadow-2xl flex flex-col"
               onClick={e => e.stopPropagation()}
             >
               {/* Header */}
-              <div className="p-5 border-b border-zinc-900 flex items-center justify-between bg-zinc-950 text-left">
+              <div className="p-5 border-b border-white/[0.08] flex items-center justify-between bg-[#070709] text-left">
                 <div className="flex items-center space-x-3.5">
-                  <div className="w-11 h-11 rounded-full bg-purple-900/60 text-purple-200 border-2 border-purple-500/30 flex items-center justify-center font-bold font-display tracking-wider text-sm select-none shadow-[0_0_15px_rgba(168,85,247,0.25)] relative">
+                  <div className="w-11 h-11 rounded-full bg-[#111116] text-zinc-100 border border-[#39ff14]/35 flex items-center justify-center font-bold font-display tracking-wider text-sm select-none relative">
                     {selectedPromoter.avatar}
-                    <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-zinc-950" />
+                    <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#39ff14] border-2 border-[#070709]" />
                   </div>
                   <div>
                     <h4 className="text-sm font-black text-white tracking-wide uppercase select-all flex items-center space-x-1.5">
                       <span>{selectedPromoter.name}</span>
                     </h4>
-                    <p className="text-[10px] text-purple-400 font-mono tracking-widest uppercase mt-0.5 select-text">
+                    <p className="text-[10px] text-[#39ff14] font-mono tracking-widest uppercase mt-0.5 select-text">
                       Promoter @ {selectedPromoter.venue}
                     </p>
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSelectedPromoter(null)}
-                  className="w-8 h-8 rounded-full border border-zinc-800 bg-zinc-900/40 hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+                  className="w-8 h-8 rounded-lg border border-white/[0.08] bg-[#111116] hover:bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                   title="Close Drawer"
                 >
                   <X className="w-4 h-4" />
@@ -4690,14 +4721,14 @@ Representing ${activeBandName}`;
               </div>
 
               {/* Contextual Attachment Block */}
-              <div className="p-4 bg-zinc-900/20 border-b border-zinc-900/60 text-left">
-                <div className="bg-[#a855f7]/5 border border-[#a855f7]/20 rounded-xl p-3 shadow-inner">
-                  <span className="text-[9px] font-mono font-black text-purple-400 uppercase tracking-widest block mb-1">
-                    CURRENT ACTIVE UNBOOKED ROUTING GAPS:
+              <div className="p-4 bg-[#0a0a0d] border-b border-white/[0.06] text-left">
+                <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3">
+                  <span className="text-[9px] font-mono font-black text-zinc-400 uppercase tracking-widest block mb-1">
+                    Current Active Unbooked Routing Gaps
                   </span>
                   <div className="space-y-1.5 mt-2">
                     {routingGaps.map((gap, gIdx) => (
-                      <div key={`bb-genre-${gIdx}`} className="inline-flex bg-purple-950/40 text-purple-300 border border-purple-500/20 px-2.5 py-1 rounded-md text-[10px] font-mono font-bold leading-normal w-full items-center space-x-1.5 select-all">
+                      <div key={`bb-genre-${gIdx}`} className="inline-flex bg-[#111116] text-zinc-200 border border-white/[0.06] px-2.5 py-1 rounded-md text-[10px] font-mono font-bold leading-normal w-full items-center space-x-1.5 select-all">
                         <span className="truncate">{gap}</span>
                       </div>
                     ))}
@@ -4706,14 +4737,14 @@ Representing ${activeBandName}`;
               </div>
 
               {/* Secure Chat Area */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-zinc-950/40 flex flex-col text-left">
-                <div className="text-[10px] text-zinc-500 font-mono text-center select-none uppercase tracking-widest border-b border-zinc-900/60 pb-2.5">
-                  DIRECT NATIVE MESSAGE ROUTER
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#070709] flex flex-col text-left">
+                <div className="text-[10px] text-zinc-500 font-mono text-center select-none uppercase tracking-widest border-b border-white/[0.06] pb-2.5">
+                  Direct Native Message Router
                 </div>
 
                 <div className="flex-1 space-y-4">
                   {(!chatMessages[selectedPromoter.name] || chatMessages[selectedPromoter.name].length === 0) ? (
-                    <div className="text-center text-zinc-600 font-mono text-xs py-16 select-none max-w-xs mx-auto">
+                    <div className="text-center text-zinc-500 font-mono text-xs py-16 select-none max-w-xs mx-auto">
                       No transmission history recorded. Initiate immediate pipeline message below to bypass email lag.
                     </div>
                   ) : (
@@ -4725,16 +4756,16 @@ Representing ${activeBandName}`;
                         }`}
                       >
                         <div
-                          className={`p-3 rounded-xl text-xs leading-relaxed font-sans shadow-md ${
+                          className={`p-3 rounded-xl text-xs leading-relaxed font-sans ${
                             msg.sender === 'user'
-                              ? 'bg-[#A855F7]/25 border border-[#A855F7]/50 text-zinc-100 rounded-tr-none font-medium'
-                              : 'bg-zinc-900 text-zinc-200 rounded-tl-none border border-zinc-800'
+                              ? 'bg-[#39ff14]/15 border border-[#39ff14]/40 text-zinc-100 rounded-tr-none font-medium'
+                              : 'bg-[#111116] text-zinc-200 rounded-tl-none border border-white/[0.08]'
                           }`}
                         >
                           {msg.text}
                         </div>
-                        <span className="text-[9px] text-zinc-600 font-mono mt-1 select-none">
-                          {msg.time} {msg.sender === 'user' && '│ Transmitted'}
+                        <span className="text-[9px] text-zinc-500 font-mono mt-1 select-none tabular-nums">
+                          {msg.time} {msg.sender === 'user' && '• Transmitted'}
                         </span>
                       </div>
                     ))
@@ -4743,7 +4774,7 @@ Representing ${activeBandName}`;
               </div>
 
               {/* Chat Input Matrix */}
-              <div className="p-4 bg-zinc-950 border-t border-zinc-900 flex flex-col gap-2.5 text-left">
+              <div className="p-4 bg-[#070709] border-t border-white/[0.08] flex flex-col gap-2.5 text-left">
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
@@ -4753,18 +4784,19 @@ Representing ${activeBandName}`;
                       if (e.key === 'Enter') handleSendMessage();
                     }}
                     placeholder={`Direct message to ${selectedPromoter.name}...`}
-                    className="flex-1 bg-zinc-900 border border-zinc-800 rounded focus:border-purple-500 text-sm p-3 text-zinc-100 outline-none placeholder:text-zinc-600 transition-colors"
+                    className="flex-1 bg-[#111116] border border-white/[0.08] rounded-lg focus:border-[#39ff14]/50 text-sm p-3 text-zinc-100 outline-none placeholder:text-zinc-600 transition-colors"
                   />
                   <button
+                    type="button"
                     onClick={handleSendMessage}
-                    className="h-11 w-11 bg-purple-600 hover:bg-purple-500 text-white rounded flex items-center justify-center transition-all cursor-pointer shadow-[0_0_12px_rgba(168,85,247,0.3)] shrink-0 active:scale-95"
+                    className="h-11 w-11 bg-[#39ff14] hover:bg-[#32e612] text-black rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 active:scale-95"
                     title="Send Message"
                   >
                     <Send className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="text-[9px] text-zinc-600 font-mono select-none uppercase text-center tracking-widest">
-                  Secure Direct Promoter Link Established
+                <div className="text-[9px] text-zinc-500 font-mono select-none uppercase text-center tracking-widest">
+                  Direct Promoter Channel Ready
                 </div>
               </div>
             </motion.div>
@@ -4786,24 +4818,25 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 40, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-[10%] bottom-[10%] bg-[#0f1217] border border-teal-500/40 rounded-2xl z-50 overflow-hidden shadow-[0_0_50px_rgba(20,184,166,0.25)] flex flex-col max-w-2xl mx-auto"
+              className="fixed left-4 right-4 top-[10%] bottom-[10%] bg-[#0a0a0d] border border-white/[0.08] rounded-2xl z-50 overflow-hidden shadow-2xl flex flex-col max-w-2xl mx-auto"
             >
               {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-teal-500/20 flex items-center justify-between bg-[#080a0d]">
+              <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-teal-950/80 border border-teal-500/50 flex items-center justify-center shadow-[0_0_12px_rgba(20,184,166,0.3)]">
-                    <Sparkles className="w-5 h-5 text-teal-400" />
+                  <div className="w-9 h-9 rounded-lg bg-[#111116] border border-[#39ff14]/35 flex items-center justify-center">
+                    <Sparkles className="w-5 h-5 text-[#39ff14]" />
                   </div>
                   <div>
                     <h3 className="font-display font-bold text-white text-base tracking-wide flex items-center gap-2">
                       MusicBrainz Tour Hub Seeder
                     </h3>
-                    <p className="text-[11px] text-teal-400/70 font-mono">
+                    <p className="text-[11px] text-zinc-400 font-mono">
                       Query open place databases & geocode tour routing coordinates
                     </p>
                   </div>
                 </div>
                 <button 
+                  type="button"
                   onClick={() => setIsSeederModalOpen(false)} 
                   disabled={isSeedingActive}
                   className="text-zinc-500 hover:text-white cursor-pointer disabled:opacity-30 p-1"
@@ -4813,19 +4846,19 @@ Representing ${activeBandName}`;
               </div>
 
               {/* Modal Content */}
-              <div className="p-6 overflow-y-auto space-y-5 bg-[#0b0e12] flex-1 text-left">
+              <div className="p-6 overflow-y-auto space-y-5 bg-[#0a0a0d] flex-1 text-left">
                 {/* Info Protocol Note */}
-                <div className="text-xs text-zinc-300 font-mono bg-teal-950/20 border border-teal-500/30 p-3.5 rounded-xl leading-relaxed">
-                  <span className="text-teal-400 font-bold uppercase tracking-wider block mb-1">
-                    APP-WIDE VENUE SEEDING PROTOCOL:
+                <div className="text-xs text-zinc-300 font-mono bg-[#0d0d11] border border-white/[0.08] p-3.5 rounded-xl leading-relaxed">
+                  <span className="text-[#39ff14] font-bold uppercase tracking-wider block mb-1">
+                    App-Wide Venue Seeding Protocol
                   </span>
-                  Harvests verified music venues and recording/rehearsal spaces for selected hubs and persists them directly into the Supabase <code className="text-teal-300">venues</code> table for all users app-wide. Automatically filters out irrelevant noise such as <strong>churches</strong>, <strong>arenas</strong>, and <strong>convention centers</strong>.
+                  Harvests verified music venues and recording/rehearsal spaces for selected hubs and persists them directly into the Supabase <code className="text-[#39ff14]">venues</code> table for all users app-wide. Automatically filters out irrelevant noise such as <strong>churches</strong>, <strong>arenas</strong>, and <strong>convention centers</strong>.
                 </div>
 
                 {/* Hub Selection Matrix */}
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <label className="text-[11px] uppercase font-mono font-bold text-teal-300 tracking-wider">
+                    <label className="text-[11px] uppercase font-mono font-bold text-zinc-200 tracking-wider tabular-nums">
                       Target Tour Hubs ({selectedHubs.length} Selected)
                     </label>
                     <div className="flex gap-2">
@@ -4842,7 +4875,7 @@ Representing ${activeBandName}`;
                           <button
                             type="button"
                             onClick={() => setSelectedHubs([...new Set([...availablePresets.map(h => h.city), ...availableCustomHubs])])}
-                            className="text-[10px] font-mono text-teal-400 hover:text-teal-300 underline cursor-pointer"
+                            className="text-[10px] font-mono text-[#39ff14] hover:text-[#32e612] underline cursor-pointer"
                           >
                             Select Available
                           </button>
@@ -4853,22 +4886,22 @@ Representing ${activeBandName}`;
 
                   {/* Selected Hubs Visual Summary Bar */}
                   {selectedHubs.length > 0 ? (
-                    <div className="mb-3 p-2.5 bg-teal-950/40 border border-teal-500/40 rounded-xl flex flex-wrap items-center gap-1.5 shadow-[0_0_15px_rgba(20,184,166,0.15)]">
-                      <span className="text-[10px] font-mono font-bold text-teal-300 uppercase tracking-wider mr-1">
+                    <div className="mb-3 p-2.5 bg-[#0d0d11] border border-[#39ff14]/35 rounded-xl flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-mono font-bold text-[#39ff14] uppercase tracking-wider mr-1">
                         Active Queue:
                       </span>
                       {selectedHubs.map(hubCity => (
                         <span
                           key={`selected-pill-${hubCity}`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-900/80 border border-teal-400 text-teal-100 text-[11px] font-mono font-bold shadow-sm"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#39ff14]/15 border border-[#39ff14]/40 text-zinc-100 text-[11px] font-mono font-bold"
                         >
-                          <Check className="w-3 h-3 text-teal-300" />
+                          <Check className="w-3 h-3 text-[#39ff14]" />
                           {hubCity}
                           <button
                             type="button"
                             onClick={() => toggleHubSelection(hubCity)}
                             disabled={isSeedingActive}
-                            className="hover:text-red-400 ml-0.5 cursor-pointer text-teal-300/70"
+                            className="hover:text-rose-400 ml-0.5 cursor-pointer text-zinc-400"
                             title={`Deselect ${hubCity}`}
                           >
                             <X className="w-3 h-3" />
@@ -4877,8 +4910,8 @@ Representing ${activeBandName}`;
                       ))}
                     </div>
                   ) : (
-                    <div className="mb-2.5 p-2 bg-zinc-900/50 border border-zinc-800 rounded-lg text-[11px] font-mono text-zinc-400">
-                      ℹ️ <span className="text-zinc-300">No hubs selected.</span> Choose from available unseeded regions below or add a custom metro.
+                    <div className="mb-2.5 p-2.5 bg-[#0d0d11] border border-white/[0.08] rounded-lg text-[11px] font-mono text-zinc-400">
+                      <span className="text-zinc-200 font-semibold">No hubs selected.</span> Choose from available unseeded regions below or add a custom metro.
                     </div>
                   )}
 
@@ -4893,15 +4926,15 @@ Representing ${activeBandName}`;
                             type="button"
                             onClick={() => toggleHubSelection(hub.city)}
                             disabled={isSeedingActive}
-                            className={`px-3 py-2 rounded-lg border text-xs font-mono font-bold text-left flex items-center justify-between transition-all cursor-pointer ${
+                            className={`px-3 py-2 rounded-lg border text-xs font-mono font-bold text-left flex items-center justify-between transition-colors cursor-pointer ${
                               isSelected
-                                ? 'bg-teal-950/70 border-teal-400 text-teal-100 shadow-[0_0_12px_rgba(45,212,191,0.25)] ring-1 ring-teal-400/50'
-                                : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                                ? 'bg-[#39ff14]/15 border-[#39ff14]/50 text-zinc-100'
+                                : 'bg-[#111116] border-white/[0.08] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-200'
                             }`}
                           >
                             <span className="truncate">{hub.label}</span>
                             {isSelected ? (
-                              <Check className="w-3.5 h-3.5 text-teal-300 shrink-0 ml-1" />
+                              <Check className="w-3.5 h-3.5 text-[#39ff14] shrink-0 ml-1" />
                             ) : (
                               <Square className="w-3 h-3 text-zinc-600 shrink-0 ml-1" />
                             )}
@@ -4910,8 +4943,8 @@ Representing ${activeBandName}`;
                       })}
                     </div>
                   ) : (
-                    <div className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-lg text-xs font-mono text-zinc-400">
-                      All default preset tour hubs have been seeded! Add any custom metro or international region below.
+                    <div className="p-3 bg-[#0d0d11] border border-white/[0.08] rounded-lg text-xs font-mono text-zinc-400">
+                      All default preset tour hubs have been seeded. Add any custom metro or international region below.
                     </div>
                   )}
                 </div>
@@ -4919,8 +4952,8 @@ Representing ${activeBandName}`;
                 {/* Custom User-Added Metros / Regions */}
                 {availableCustomHubs.length > 0 && (
                   <div className="space-y-2">
-                    <label className="text-[11px] uppercase font-mono font-bold text-emerald-400 tracking-wider flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+                    <label className="text-[11px] uppercase font-mono font-bold text-[#39ff14] tracking-wider flex items-center gap-1.5 tabular-nums">
+                      <MapPin className="w-3.5 h-3.5 text-[#39ff14]" />
                       Custom Added Regions ({availableCustomHubs.length})
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -4929,10 +4962,10 @@ Representing ${activeBandName}`;
                         return (
                           <div
                             key={`custom-hub-card-${hubCity}`}
-                            className={`px-3 py-2 rounded-lg border text-xs font-mono font-bold flex items-center justify-between transition-all ${
+                            className={`px-3 py-2 rounded-lg border text-xs font-mono font-bold flex items-center justify-between transition-colors ${
                               isSelected
-                                ? 'bg-emerald-950/70 border-emerald-400 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.3)] ring-1 ring-emerald-400/50'
-                                : 'bg-zinc-900/70 border-zinc-750 text-zinc-300'
+                                ? 'bg-[#39ff14]/15 border-[#39ff14]/50 text-zinc-100'
+                                : 'bg-[#111116] border-white/[0.08] text-zinc-300'
                             }`}
                           >
                             <button
@@ -4941,16 +4974,16 @@ Representing ${activeBandName}`;
                               disabled={isSeedingActive}
                               className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer"
                             >
-                              <MapPin className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                              <MapPin className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-[#39ff14]' : 'text-zinc-500'}`} />
                               <span className="truncate">{hubCity}</span>
                             </button>
                             <div className="flex items-center gap-1.5 shrink-0 ml-1">
-                              {isSelected && <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" />}
+                              {isSelected && <Check className="w-3.5 h-3.5 text-[#39ff14] shrink-0" />}
                               <button
                                 type="button"
                                 onClick={() => handleRemoveCustomHub(hubCity)}
                                 disabled={isSeedingActive}
-                                className="text-zinc-500 hover:text-red-400 p-0.5 cursor-pointer transition-colors"
+                                className="text-zinc-500 hover:text-rose-400 p-0.5 cursor-pointer transition-colors"
                                 title={`Remove custom hub '${hubCity}'`}
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -4967,7 +5000,7 @@ Representing ${activeBandName}`;
                 <div>
                   <label className="block text-[11px] uppercase font-mono font-bold text-zinc-300 mb-1.5 tracking-wider flex items-center justify-between">
                     <span>Add Custom Metro / Region</span>
-                    <span className="text-[10px] text-teal-400 font-normal normal-case">Automatically selected upon adding</span>
+                    <span className="text-[10px] text-zinc-400 font-normal normal-case">Automatically selected upon adding</span>
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -4977,13 +5010,13 @@ Representing ${activeBandName}`;
                       onKeyDown={e => { if (e.key === 'Enter') handleAddCustomHub(); }}
                       disabled={isSeedingActive}
                       placeholder="e.g. Portland, Minneapolis, Montreal, Leeds..."
-                      className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 placeholder:text-zinc-600"
+                      className="flex-1 bg-[#111116] border border-white/[0.08] rounded-lg px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-[#39ff14]/50 placeholder:text-zinc-600"
                     />
                     <button
                       type="button"
                       onClick={handleAddCustomHub}
                       disabled={isSeedingActive || !customCityInput.trim()}
-                      className="px-4 py-2.5 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 disabled:opacity-40 text-black font-mono font-bold rounded-lg text-xs uppercase tracking-wider transition-all shadow-[0_0_10px_rgba(20,184,166,0.3)] cursor-pointer"
+                      className="px-4 py-2.5 bg-[#39ff14] hover:bg-[#32e612] disabled:opacity-40 text-black font-mono font-bold rounded-lg text-xs uppercase tracking-wider transition-colors cursor-pointer"
                     >
                       + Add & Select
                     </button>
@@ -4991,10 +5024,10 @@ Representing ${activeBandName}`;
                 </div>
 
                 {/* Manual Venue Suggestion Notice */}
-                <div className="p-3 bg-purple-950/20 border border-purple-500/30 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+                <div className="p-3 bg-[#0d0d11] border border-white/[0.08] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
                   <div className="space-y-0.5">
-                    <p className="text-xs font-mono font-bold text-purple-200 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                    <p className="text-xs font-mono font-bold text-zinc-100 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#39ff14]" />
                       Looking for a specific DIY space or basement venue?
                     </p>
                     <p className="text-[11px] font-mono text-zinc-400">
@@ -5007,7 +5040,7 @@ Representing ${activeBandName}`;
                       setIsSeederModalOpen(false);
                       setIsAddVenueOpen(true);
                     }}
-                    className="px-3 py-1.5 bg-purple-600/90 hover:bg-purple-500 text-white rounded-lg text-[11px] font-mono font-bold uppercase transition-all shadow-sm shrink-0 cursor-pointer"
+                    className="px-3 py-1.5 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.12] text-zinc-100 rounded-lg text-[11px] font-mono font-bold uppercase transition-colors shrink-0 cursor-pointer"
                   >
                     + Enter Manually
                   </button>
@@ -5015,13 +5048,13 @@ Representing ${activeBandName}`;
 
                 {/* Already Seeded Protected Hubs */}
                 {seededHubs.length > 0 && (
-                  <div className="pt-2 border-t border-zinc-800/80">
+                  <div className="pt-2 border-t border-white/[0.08]">
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[10px] uppercase font-mono font-bold text-zinc-500 tracking-wider flex items-center gap-1">
-                        <CheckCircle className="w-3.5 h-3.5 text-emerald-500" />
+                      <label className="text-[10px] uppercase font-mono font-bold text-zinc-400 tracking-wider flex items-center gap-1 tabular-nums">
+                        <CheckCircle className="w-3.5 h-3.5 text-[#39ff14]" />
                         Already Seeded & Protected ({seededHubs.length})
                       </label>
-                      <span className="text-[9.5px] font-mono text-zinc-600">
+                      <span className="text-[9.5px] font-mono text-zinc-500">
                         Locked to preserve curated entries & prevent noise
                       </span>
                     </div>
@@ -5029,9 +5062,9 @@ Representing ${activeBandName}`;
                       {seededHubs.map(hubCity => (
                         <span
                           key={`seeded-hub-${hubCity}`}
-                          className="px-2 py-0.5 rounded bg-zinc-900/80 border border-zinc-800 text-zinc-400 text-[10px] font-mono flex items-center gap-1.5 group"
+                          className="px-2 py-0.5 rounded bg-[#111116] border border-white/[0.08] text-zinc-300 text-[10px] font-mono flex items-center gap-1.5 group"
                         >
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500/80"></span>
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#39ff14]"></span>
                           <span>{hubCity}</span>
                           <button
                             type="button"
@@ -5040,7 +5073,7 @@ Representing ${activeBandName}`;
                               handleOpenDeleteHub(hubCity);
                             }}
                             title={`Delete / Remove hub ${hubCity}`}
-                            className="text-zinc-500 hover:text-red-400 ml-0.5 p-0.5 rounded cursor-pointer transition-colors"
+                            className="text-zinc-500 hover:text-rose-400 ml-0.5 p-0.5 rounded cursor-pointer transition-colors"
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -5054,33 +5087,33 @@ Representing ${activeBandName}`;
                 {seedingLogs.length > 0 && (
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[10px] uppercase font-mono text-teal-400/80 font-bold tracking-wider">
+                      <label className="text-[10px] uppercase font-mono text-zinc-300 font-bold tracking-wider">
                         Live Seeding Progress Logs
                       </label>
                       {isSeedingActive && (
-                        <span className="text-[10px] font-mono text-teal-400 animate-pulse flex items-center gap-1">
+                        <span className="text-[10px] font-mono text-[#39ff14] flex items-center gap-1">
                           <RefreshCw className="w-3 h-3 animate-spin" /> Ingesting...
                         </span>
                       )}
                     </div>
                     
                     {/* Progress Bar */}
-                    <div className="w-full bg-zinc-900 rounded-full h-1.5 mb-2 overflow-hidden border border-zinc-800">
+                    <div className="w-full bg-[#111116] rounded-full h-1.5 mb-2 overflow-hidden border border-white/[0.08]">
                       <div 
-                        className="bg-gradient-to-r from-teal-500 to-emerald-400 h-full transition-all duration-300 rounded-full"
+                        className="bg-[#39ff14] h-full transition-all duration-300 rounded-full"
                         style={{ width: `${seedingProgress}%` }}
                       />
                     </div>
 
-                    <div className="bg-black/90 border border-zinc-800 rounded-lg p-3 max-h-40 overflow-y-auto font-mono text-[11px] space-y-1 text-zinc-300 select-text">
+                    <div className="bg-[#070709] border border-white/[0.08] rounded-lg p-3 max-h-40 overflow-y-auto font-mono text-[11px] space-y-1 text-zinc-300 select-text">
                       {seedingLogs.map((log, lIdx) => (
                         <div key={`seed-log-${lIdx}`} className="leading-relaxed">
                           {log.includes('[SUCCESS]') || log.includes('⚡') ? (
-                            <span className="text-emerald-400 font-bold">{log}</span>
+                            <span className="text-[#39ff14] font-bold">{log}</span>
                           ) : log.includes('[ERROR]') || log.includes('⚠️') ? (
-                            <span className="text-red-400 font-bold">{log}</span>
+                            <span className="text-rose-400 font-bold">{log}</span>
                           ) : log.includes('[DATABASE]') || log.includes('[SERVER]') ? (
-                            <span className="text-teal-400">{log}</span>
+                            <span className="text-zinc-200">{log}</span>
                           ) : (
                             <span className="text-zinc-400">{log}</span>
                           )}
@@ -5092,12 +5125,12 @@ Representing ${activeBandName}`;
               </div>
 
               {/* Modal Footer Actions */}
-              <div className="p-5 border-t border-teal-500/20 bg-[#080a0d] flex items-center justify-between gap-3">
+              <div className="p-5 border-t border-white/[0.08] bg-[#070709] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setIsSeederModalOpen(false)}
                   disabled={isSeedingActive}
-                  className="px-4 py-3 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-zinc-300 rounded-xl text-xs font-mono font-bold uppercase transition-colors"
+                  className="px-4 py-3 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] disabled:opacity-40 text-zinc-300 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
                 >
                   Close
                 </button>
@@ -5105,7 +5138,7 @@ Representing ${activeBandName}`;
                   type="button"
                   onClick={handleRunVenueSeeder}
                   disabled={isSeedingActive || selectedHubs.length === 0}
-                  className="flex-1 py-3 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 disabled:opacity-50 text-black rounded-xl font-bold font-mono tracking-wider uppercase text-xs transition-all cursor-pointer shadow-[0_0_20px_rgba(20,184,166,0.4)] flex items-center justify-center gap-2"
+                  className="flex-1 py-3 bg-[#39ff14] hover:bg-[#32e612] disabled:opacity-40 text-black rounded-xl font-bold font-mono tracking-wider uppercase text-xs transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
                   {isSeedingActive ? (
                     <>
@@ -5138,35 +5171,35 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 50, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-[6%] bg-[#13161a] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-xl mx-auto"
+              className="fixed left-4 right-4 top-[6%] bg-[#0a0a0d] border border-white/[0.08] rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-xl mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#0a0a0c]">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded bg-purple-950/40 border border-purple-800/40 text-purple-400">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-lg bg-[#111116] border border-[#39ff14]/35 text-[#39ff14]">
                     <Edit2 className="w-4 h-4" />
                   </div>
                   <div>
                     <h3 className="font-display font-bold text-white text-sm">
                       Edit Place Record
                     </h3>
-                    <p className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest">
+                    <p className="text-[10px] font-mono text-zinc-400 uppercase tracking-widest">
                       Override & update custom details in your Black Book
                     </p>
                   </div>
                 </div>
-                <button onClick={() => setIsEditVenueOpen(false)} className="text-zinc-500 hover:text-white cursor-pointer">
+                <button type="button" onClick={() => setIsEditVenueOpen(false)} className="text-zinc-500 hover:text-white cursor-pointer">
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="p-5 overflow-y-auto space-y-4 bg-[#0d0f12] text-left flex-1">
+              <div className="p-5 overflow-y-auto space-y-4 bg-[#0a0a0d] text-left flex-1">
                 <div>
                   <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Place Name</label>
                   <input
                     type="text"
                     value={editVenueForm.name}
                     onChange={e => setEditVenueForm(p => ({ ...p, name: e.target.value }))}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded p-2.5 text-sm focus:outline-none focus:border-purple-500/50 text-white font-medium"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-medium"
                     placeholder="Place name"
                   />
                 </div>
@@ -5175,10 +5208,10 @@ Representing ${activeBandName}`;
                   <label className="block text-[10px] uppercase font-mono text-zinc-400 mb-1">Place Category / Type</label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {[
-                      { id: 'venue', label: 'Live Stage', icon: Music, color: 'text-teal-400' },
+                      { id: 'venue', label: 'Live Stage', icon: Music, color: 'text-[#39ff14]' },
                       { id: 'studio', label: 'Studio', icon: Mic2, color: 'text-purple-400' },
                       { id: 'rehearsal', label: 'Rehearsal', icon: Building2, color: 'text-sky-400' },
-                      { id: 'other', label: 'Other', icon: Globe, color: 'text-zinc-400' }
+                      { id: 'other', label: 'Other', icon: Globe, color: 'text-zinc-300' }
                     ].map(typeOpt => {
                       const Icon = typeOpt.icon;
                       const isSel = editVenueForm.place_type === typeOpt.id;
@@ -5187,10 +5220,10 @@ Representing ${activeBandName}`;
                           key={`edit-pt-${typeOpt.id}`}
                           type="button"
                           onClick={() => setEditVenueForm(p => ({ ...p, place_type: typeOpt.id }))}
-                          className={`py-2 px-2.5 rounded border text-xs font-mono font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          className={`py-2 px-2.5 rounded-lg border text-xs font-mono font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                             isSel
-                              ? 'bg-purple-950/60 border-purple-500 text-white shadow-sm'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                              ? 'bg-[#39ff14]/15 border-[#39ff14]/50 text-white'
+                              : 'bg-[#111116] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           <Icon className={`w-3.5 h-3.5 ${isSel ? typeOpt.color : 'text-zinc-500'}`} />
@@ -5208,7 +5241,7 @@ Representing ${activeBandName}`;
                       type="text"
                       value={editVenueForm.city}
                       onChange={e => setEditVenueForm(p => ({ ...p, city: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white"
                     />
                   </div>
                   <div>
@@ -5217,7 +5250,7 @@ Representing ${activeBandName}`;
                       type="text"
                       value={editVenueForm.state}
                       onChange={e => setEditVenueForm(p => ({ ...p, state: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white"
                     />
                   </div>
                   <div>
@@ -5226,7 +5259,7 @@ Representing ${activeBandName}`;
                       type="text"
                       value={editVenueForm.country}
                       onChange={e => setEditVenueForm(p => ({ ...p, country: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white"
                     />
                   </div>
                 </div>
@@ -5237,7 +5270,7 @@ Representing ${activeBandName}`;
                     type="text"
                     value={editVenueForm.address}
                     onChange={e => setEditVenueForm(p => ({ ...p, address: e.target.value }))}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono"
                     placeholder="123 Main St"
                   />
                 </div>
@@ -5248,7 +5281,7 @@ Representing ${activeBandName}`;
                     type="url"
                     value={editVenueForm.website}
                     onChange={e => setEditVenueForm(p => ({ ...p, website: e.target.value }))}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono"
                     placeholder="https://venue.com"
                   />
                 </div>
@@ -5263,7 +5296,7 @@ Representing ${activeBandName}`;
                       type="number"
                       value={editVenueForm.capacity}
                       onChange={e => setEditVenueForm(p => ({ ...p, capacity: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono tabular-nums"
                       placeholder="350"
                     />
                   </div>
@@ -5273,7 +5306,7 @@ Representing ${activeBandName}`;
                       type="email"
                       value={editVenueForm.email}
                       onChange={e => setEditVenueForm(p => ({ ...p, email: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white"
                       placeholder="booking@venue.com"
                     />
                   </div>
@@ -5286,7 +5319,7 @@ Representing ${activeBandName}`;
                       type="text"
                       value={editVenueForm.buyers}
                       onChange={e => setEditVenueForm(p => ({ ...p, buyers: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white"
                       placeholder="Talent Coordinator"
                     />
                   </div>
@@ -5296,7 +5329,7 @@ Representing ${activeBandName}`;
                       type="tel"
                       value={editVenueForm.phone}
                       onChange={e => setEditVenueForm(p => ({ ...p, phone: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono tabular-nums"
                       placeholder="+1 (555) 010-2000"
                     />
                   </div>
@@ -5314,7 +5347,7 @@ Representing ${activeBandName}`;
                       max={100}
                       value={editVenueForm.genreFit}
                       onChange={e => setEditVenueForm(p => ({ ...p, genreFit: Number(e.target.value) }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono tabular-nums"
                     />
                   </div>
                   <div>
@@ -5326,7 +5359,7 @@ Representing ${activeBandName}`;
                       step="any"
                       value={editVenueForm.lat}
                       onChange={e => setEditVenueForm(p => ({ ...p, lat: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono tabular-nums"
                       placeholder="41.8781"
                     />
                   </div>
@@ -5339,24 +5372,24 @@ Representing ${activeBandName}`;
                       step="any"
                       value={editVenueForm.lng}
                       onChange={e => setEditVenueForm(p => ({ ...p, lng: e.target.value }))}
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded p-2 text-sm focus:outline-none focus:border-purple-500/50 text-white font-mono tabular-nums"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-sm focus:outline-none focus:border-[#39ff14]/50 text-white font-mono tabular-nums"
                       placeholder="-87.6298"
                     />
                   </div>
                 </div>
 
-                <div className="bg-[#09090b] p-3 rounded-lg border border-zinc-800 space-y-2">
+                <div className="bg-[#0d0d11] p-3 rounded-lg border border-white/[0.08] space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] uppercase font-mono text-[#00ffcc] font-bold">
-                      OPEN / STAND BY Availability
+                    <span className="text-[10px] uppercase font-mono text-[#39ff14] font-bold">
+                      Open / Stand By Availability
                     </span>
                     <button
                       type="button"
                       onClick={() => setEditVenueForm(p => ({ ...p, is_standby_open: !p.is_standby_open }))}
-                      className={`px-3 py-1 rounded text-[10px] font-mono font-bold uppercase border cursor-pointer ${
+                      className={`px-3 py-1 rounded text-[10px] font-mono font-bold uppercase border cursor-pointer transition-colors ${
                         editVenueForm.is_standby_open
-                          ? 'bg-[#00ffcc]/20 border-[#00ffcc] text-[#00ffcc]'
-                          : 'bg-[#18181b] border-zinc-700 text-zinc-400'
+                          ? 'bg-[#39ff14]/15 border-[#39ff14]/50 text-[#39ff14]'
+                          : 'bg-[#111116] border-white/[0.08] text-zinc-400'
                       }`}
                     >
                       {editVenueForm.is_standby_open ? 'OPEN / STAND BY ON' : 'OFF'}
@@ -5368,15 +5401,15 @@ Representing ${activeBandName}`;
                       value={editVenueForm.standby_notes}
                       onChange={e => setEditVenueForm(p => ({ ...p, standby_notes: e.target.value }))}
                       placeholder="Standby hold dates or fill-in slot notes..."
-                      className="w-full bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-[#00ffcc]/60"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-[#39ff14]/50"
                     />
                   )}
                 </div>
 
                 {/* Rating Sliders */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-zinc-950 p-3 rounded-lg border border-zinc-900">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0d0d11] p-3 rounded-lg border border-white/[0.08]">
                   <div>
-                    <label className="block text-[10px] uppercase font-mono text-amber-500 mb-1">
+                    <label className="block text-[10px] uppercase font-mono text-amber-400 mb-1 tabular-nums">
                       Payout Rating: {editVenueForm.payoutRating} / 5
                     </label>
                     <div className="flex gap-1">
@@ -5385,10 +5418,10 @@ Representing ${activeBandName}`;
                           key={`ep-payout-${val}`}
                           type="button"
                           onClick={() => setEditVenueForm(p => ({ ...p, payoutRating: val }))}
-                          className={`flex-1 h-7 rounded text-xs font-mono font-bold cursor-pointer transition-colors ${
+                          className={`flex-1 h-7 rounded text-xs font-mono font-bold tabular-nums cursor-pointer transition-colors ${
                             editVenueForm.payoutRating >= val
                               ? 'bg-amber-500 text-black font-black'
-                              : 'bg-zinc-900 text-zinc-500 border border-zinc-800'
+                              : 'bg-[#111116] text-zinc-500 border border-white/[0.08]'
                           }`}
                         >
                           {val}
@@ -5397,7 +5430,7 @@ Representing ${activeBandName}`;
                     </div>
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase font-mono text-amber-500 mb-1">
+                    <label className="block text-[10px] uppercase font-mono text-amber-400 mb-1 tabular-nums">
                       Load-in Rating: {editVenueForm.loadInRating} / 5
                     </label>
                     <div className="flex gap-1">
@@ -5406,10 +5439,10 @@ Representing ${activeBandName}`;
                           key={`ep-loadin-${val}`}
                           type="button"
                           onClick={() => setEditVenueForm(p => ({ ...p, loadInRating: val }))}
-                          className={`flex-1 h-7 rounded text-xs font-mono font-bold cursor-pointer transition-colors ${
+                          className={`flex-1 h-7 rounded text-xs font-mono font-bold tabular-nums cursor-pointer transition-colors ${
                             editVenueForm.loadInRating >= val
                               ? 'bg-amber-500 text-black font-black'
-                              : 'bg-zinc-900 text-zinc-500 border border-zinc-800'
+                              : 'bg-[#111116] text-zinc-500 border border-white/[0.08]'
                           }`}
                         >
                           {val}
@@ -5425,24 +5458,24 @@ Representing ${activeBandName}`;
                     rows={3}
                     value={editVenueForm.notes}
                     onChange={e => setEditVenueForm(p => ({ ...p, notes: e.target.value }))}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded p-2.5 text-xs text-white resize-none font-mono focus:outline-none focus:border-purple-500/50"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-xs text-white resize-none font-mono focus:outline-none focus:border-[#39ff14]/50"
                     placeholder="Enter gear specs, load-in quirks, parking information..."
                   />
                 </div>
               </div>
 
-              <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c] flex items-center justify-between gap-3">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setIsEditVenueOpen(false)}
-                  className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 rounded-lg text-xs font-mono font-bold uppercase transition-colors"
+                  className="px-4 py-2.5 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] text-zinc-300 rounded-lg text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveEditVenue}
-                  className="flex-1 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-lg text-xs font-mono font-bold tracking-wider uppercase transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 py-2.5 bg-[#39ff14] hover:bg-[#32e612] text-black rounded-lg text-xs font-mono font-bold tracking-wider uppercase transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
                   <span>Save Changes</span>
@@ -5466,18 +5499,18 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#101216] border border-red-500/30 rounded-2xl z-50 overflow-hidden shadow-[0_0_50px_rgba(239,68,68,0.25)] max-w-2xl mx-auto max-h-[88vh] flex flex-col"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0a0a0d] border border-rose-500/35 rounded-2xl z-50 overflow-hidden shadow-2xl max-w-2xl mx-auto max-h-[88vh] flex flex-col"
             >
               {/* Header */}
-              <div className="p-5 border-b border-zinc-850 bg-gradient-to-r from-red-950/40 via-zinc-900/60 to-zinc-950 flex items-center justify-between">
+              <div className="p-5 border-b border-white/[0.08] bg-[#070709] flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-red-950/80 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-rose-950/50 border border-rose-500/35 text-rose-400 flex items-center justify-center shrink-0">
                     <ShieldAlert className="w-5 h-5" />
                   </div>
                   <div>
                     <h3 className="font-display font-bold text-white text-base tracking-wide flex items-center gap-2">
                       <span>Directory Health Audit</span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-red-950 border border-red-500/40 text-red-300">
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-950/60 border border-rose-500/35 text-rose-300">
                         Defunct Cleaner
                       </span>
                     </h3>
@@ -5489,16 +5522,16 @@ Representing ${activeBandName}`;
                 <button
                   type="button"
                   onClick={() => setIsAuditModalOpen(false)}
-                  className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg bg-[#111116] border border-white/[0.08] text-zinc-400 hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Body */}
-              <div className="p-5 space-y-4 overflow-y-auto flex-1 custom-scrollbar">
+              <div className="p-5 space-y-4 overflow-y-auto flex-1 custom-scrollbar bg-[#0a0a0d]">
                 {/* Custom Search & Keyword Scanner */}
-                <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-850 space-y-2">
+                <div className="bg-[#0d0d11] p-3 rounded-xl border border-white/[0.08] space-y-2">
                   <label className="block text-[10px] uppercase font-mono font-bold text-zinc-400">
                     Custom Defunct / Keyword Scanner
                   </label>
@@ -5514,12 +5547,12 @@ Representing ${activeBandName}`;
                         }
                       }}
                       placeholder="Search closed venue name, city, or keyword (e.g. 'Al\'s Bar' or 'closed')..."
-                      className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-red-500/60 font-mono"
+                      className="flex-1 bg-[#111116] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500/50 font-mono"
                     />
                     <button
                       type="button"
                       onClick={handleAddCustomAuditScan}
-                      className="px-3.5 py-2 bg-red-950/60 hover:bg-red-900/60 border border-red-500/40 text-red-300 rounded-lg text-xs font-mono font-bold tracking-wider uppercase transition-colors cursor-pointer shrink-0 flex items-center gap-1.5"
+                      className="px-3.5 py-2 bg-rose-950/60 hover:bg-rose-900/60 border border-rose-500/35 text-rose-300 rounded-lg text-xs font-mono font-bold tracking-wider uppercase transition-colors cursor-pointer shrink-0 flex items-center gap-1.5"
                     >
                       <Search className="w-3.5 h-3.5" />
                       <span>Scan</span>
@@ -5540,7 +5573,7 @@ Representing ${activeBandName}`;
                           );
                           handleToggleSelectAllAudit(filtered);
                         }}
-                        className="text-xs font-mono font-bold text-red-400 hover:text-red-300 flex items-center gap-1.5 cursor-pointer bg-red-950/30 px-2.5 py-1 rounded border border-red-500/20"
+                        className="text-xs font-mono font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1.5 cursor-pointer bg-rose-950/30 px-2.5 py-1 rounded border border-rose-500/25"
                       >
                         {auditFlaggedPlaces.length > 0 && selectedAuditIds.size === auditFlaggedPlaces.length ? (
                           <>
@@ -5554,7 +5587,7 @@ Representing ${activeBandName}`;
                           </>
                         )}
                       </button>
-                      <span className="text-xs font-mono text-zinc-400">
+                      <span className="text-xs font-mono text-zinc-400 tabular-nums">
                         <strong className="text-white">{selectedAuditIds.size}</strong> of {auditFlaggedPlaces.length} selected for purge
                       </span>
                     </div>
@@ -5564,16 +5597,16 @@ Representing ${activeBandName}`;
                       value={auditSearch}
                       onChange={e => setAuditSearch(e.target.value)}
                       placeholder="Filter audit list..."
-                      className="bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-red-500/40 w-44 font-mono"
+                      className="bg-[#111116] border border-white/[0.08] rounded-lg px-2.5 py-1 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500/40 w-44 font-mono"
                     />
                   </div>
                 )}
 
                 {/* Flagged Places List */}
                 {auditFlaggedPlaces.length === 0 ? (
-                  <div className="p-8 text-center bg-zinc-950/60 rounded-xl border border-zinc-850 space-y-2">
-                    <CheckCircle className="w-10 h-10 text-emerald-400 mx-auto opacity-80" />
-                    <div className="text-sm font-bold text-white">Your Directory Is Clean!</div>
+                  <div className="p-8 text-center bg-[#0d0d11] rounded-xl border border-white/[0.08] space-y-2">
+                    <CheckCircle className="w-10 h-10 text-[#39ff14] mx-auto opacity-85" />
+                    <div className="text-sm font-bold text-white">Your Directory Is Clean</div>
                     <p className="text-xs font-mono text-zinc-400 max-w-md mx-auto">
                       No automated defunct or permanently closed venue patterns detected in your active listings. Use the custom scanner above to flag specific spots if needed.
                     </p>
@@ -5591,16 +5624,16 @@ Representing ${activeBandName}`;
                           <div
                             key={`audit-v-${venue.id}`}
                             onClick={() => handleToggleAuditSelect(venue.id)}
-                            className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                            className={`p-3 rounded-xl border transition-colors cursor-pointer flex items-start justify-between gap-3 ${
                               isSelected
-                                ? 'bg-red-950/30 border-red-500/50 text-white shadow-sm'
-                                : 'bg-zinc-950/60 border-zinc-850 text-zinc-400 hover:border-zinc-700'
+                                ? 'bg-rose-950/30 border-rose-500/45 text-white'
+                                : 'bg-[#0d0d11] border-white/[0.08] text-zinc-400 hover:border-white/[0.16]'
                             }`}
                           >
                             <div className="flex items-start gap-3 min-w-0">
                               <div className="pt-0.5">
                                 {isSelected ? (
-                                  <CheckSquare className="w-4 h-4 text-red-400 shrink-0" />
+                                  <CheckSquare className="w-4 h-4 text-rose-400 shrink-0" />
                                 ) : (
                                   <Square className="w-4 h-4 text-zinc-600 shrink-0" />
                                 )}
@@ -5608,11 +5641,11 @@ Representing ${activeBandName}`;
                               <div className="min-w-0">
                                 <div className="font-bold text-sm text-white truncate flex items-center gap-2">
                                   <span>{venue.name}</span>
-                                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-red-900/60 border border-red-500/40 text-red-200">
+                                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-950/70 border border-rose-500/35 text-rose-200">
                                     {reason}
                                   </span>
                                 </div>
-                                <div className="text-xs font-mono text-zinc-400 mt-0.5 truncate">
+                                <div className="text-xs font-mono text-zinc-400 mt-0.5 truncate tabular-nums">
                                   {venue.city}{venue.state ? `, ${venue.state}` : ''} • Cap: {venue.capacity || 'N/A'} {venue.address ? `• ${venue.address}` : ''}
                                 </div>
                               </div>
@@ -5624,7 +5657,7 @@ Representing ${activeBandName}`;
                                 e.stopPropagation();
                                 handleOpenDeleteVenue(venue.id, venue.name, venue);
                               }}
-                              className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-red-950/40 transition-colors"
+                              className="p-1.5 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
                               title="Inspect / Single Delete"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -5637,11 +5670,11 @@ Representing ${activeBandName}`;
               </div>
 
               {/* Footer */}
-              <div className="p-4 border-t border-zinc-850 bg-[#0c0d10] flex items-center justify-between gap-3">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setIsAuditModalOpen(false)}
-                  className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
+                  className="px-4 py-2.5 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] text-zinc-300 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
                 >
                   Close
                 </button>
@@ -5649,10 +5682,10 @@ Representing ${activeBandName}`;
                   type="button"
                   disabled={selectedAuditIds.size === 0 || isPurging}
                   onClick={handlePurgeSelectedDefunct}
-                  className="flex-1 py-2.5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-mono font-bold tracking-wider uppercase transition-all shadow-[0_0_20px_rgba(239,68,68,0.35)] flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-mono font-bold tracking-wider uppercase transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
-                  <span>
+                  <span className="tabular-nums">
                     {isPurging
                       ? 'Purging Records...'
                       : `Purge Selected (${selectedAuditIds.size}) Listings`}
@@ -5677,11 +5710,11 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, scale: 0.92, y: 30 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.92, y: 20 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#13161a] border border-red-500/30 rounded-2xl z-50 overflow-hidden shadow-[0_0_40px_rgba(239,68,68,0.2)] max-w-md mx-auto"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0a0a0d] border border-rose-500/35 rounded-2xl z-50 overflow-hidden shadow-2xl max-w-md mx-auto"
             >
               <div className="p-6 text-left space-y-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-red-950/60 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-rose-950/50 border border-rose-500/35 text-rose-400 flex items-center justify-center shrink-0">
                     <Trash2 className="w-6 h-6" />
                   </div>
                   <div>
@@ -5694,9 +5727,9 @@ Representing ${activeBandName}`;
                   </div>
                 </div>
 
-                <div className="bg-zinc-950/80 border border-zinc-850 p-3.5 rounded-xl text-left space-y-1">
+                <div className="bg-[#0d0d11] border border-white/[0.08] p-3.5 rounded-xl text-left space-y-1">
                   <div className="text-white font-bold text-sm">{venueToDelete.name}</div>
-                  <div className="text-xs font-mono text-zinc-400">
+                  <div className="text-xs font-mono text-zinc-400 tabular-nums">
                     {venueToDelete.city}{venueToDelete.state ? `, ${venueToDelete.state}` : ''} • Cap: {venueToDelete.capacity || 'N/A'}
                   </div>
                   <div className="text-[10px] font-mono text-zinc-500 pt-1">
@@ -5709,18 +5742,18 @@ Representing ${activeBandName}`;
                 </p>
               </div>
 
-              <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c] flex items-center gap-3">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setIsDeleteConfirmOpen(false)}
-                  className="flex-1 py-3 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
+                  className="flex-1 py-3 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] text-zinc-300 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
                 >
                   Keep Place
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmDelete}
-                  className="flex-1 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(239,68,68,0.4)] flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 py-3 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>Delete Place</span>
@@ -5747,11 +5780,11 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#101216] border border-red-500/40 rounded-2xl z-50 overflow-hidden shadow-[0_0_50px_rgba(239,68,68,0.25)] max-w-md mx-auto"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0a0a0d] border border-rose-500/35 rounded-2xl z-50 overflow-hidden shadow-2xl max-w-md mx-auto"
             >
-              <div className="p-5 border-b border-zinc-800 bg-[#0c0d10] flex items-center justify-between">
+              <div className="p-5 border-b border-white/[0.08] bg-[#070709] flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-red-950/50 border border-red-500/50 text-red-400 flex items-center justify-center shrink-0 shadow-[0_0_15px_rgba(239,68,68,0.3)]">
+                  <div className="w-10 h-10 rounded-xl bg-rose-950/50 border border-rose-500/40 text-rose-400 flex items-center justify-center shrink-0">
                     <Trash2 className="w-5 h-5" />
                   </div>
                   <div>
@@ -5759,7 +5792,7 @@ Representing ${activeBandName}`;
                       Delete Hub City
                     </h3>
                     <p className="text-xs font-mono text-zinc-400 mt-0.5">
-                      Remove <span className="text-red-400 font-bold">{hubToDelete.city}</span> from Black Book
+                      Remove <span className="text-rose-400 font-bold">{hubToDelete.city}</span> from Black Book
                     </p>
                   </div>
                 </div>
@@ -5769,33 +5802,33 @@ Representing ${activeBandName}`;
                     setIsDeleteHubModalOpen(false);
                     setHubToDelete(null);
                   }}
-                  className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg bg-[#111116] border border-white/[0.08] text-zinc-400 hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="p-5 space-y-4 text-left">
-                <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800/80 space-y-2">
+              <div className="p-5 space-y-4 text-left bg-[#0a0a0d]">
+                <div className="p-3.5 rounded-xl bg-[#0d0d11] border border-white/[0.08] space-y-2">
                   <div className="flex items-center justify-between text-xs font-mono">
                     <span className="text-zinc-400">Target Hub City:</span>
                     <span className="text-white font-bold">{hubToDelete.city}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs font-mono">
                     <span className="text-zinc-400">Places in this Hub:</span>
-                    <span className="text-teal-400 font-bold">{hubToDelete.placesCount} places</span>
+                    <span className="text-[#39ff14] font-bold tabular-nums">{hubToDelete.placesCount} places</span>
                   </div>
                 </div>
 
-                <label className="flex items-start gap-3 p-3 rounded-xl bg-red-950/20 border border-red-900/40 cursor-pointer select-none">
+                <label className="flex items-start gap-3 p-3 rounded-xl bg-rose-950/20 border border-rose-500/30 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={hubToDelete.deletePlaces}
                     onChange={(e) => setHubToDelete(prev => prev ? { ...prev, deletePlaces: e.target.checked } : null)}
-                    className="mt-0.5 rounded border-zinc-700 text-red-500 focus:ring-red-500/30 accent-red-500"
+                    className="mt-0.5 rounded border-white/[0.14] text-rose-500 focus:ring-rose-500/30 accent-rose-500"
                   />
                   <div className="space-y-0.5 text-left">
-                    <p className="text-xs font-mono font-bold text-red-200">
+                    <p className="text-xs font-mono font-bold text-rose-200 tabular-nums">
                       Move all {hubToDelete.placesCount} places in {hubToDelete.city} to Trash
                     </p>
                     <p className="text-[11px] font-mono text-zinc-400">
@@ -5811,21 +5844,21 @@ Representing ${activeBandName}`;
                 </p>
               </div>
 
-              <div className="p-4 border-t border-zinc-800 bg-[#0a0a0c] flex items-center gap-3">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => {
                     setIsDeleteHubModalOpen(false);
                     setHubToDelete(null);
                   }}
-                  className="flex-1 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
+                  className="flex-1 py-2.5 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] text-zinc-300 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmDeleteHub}
-                  className="flex-1 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(239,68,68,0.4)] flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>Delete Hub</span>
@@ -5848,18 +5881,18 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#101216] border border-zinc-700/60 rounded-2xl z-50 overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.8)] max-w-2xl mx-auto max-h-[85vh] flex flex-col"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0a0a0d] border border-white/[0.08] rounded-2xl z-50 overflow-hidden shadow-2xl max-w-2xl mx-auto max-h-[85vh] flex flex-col"
             >
               {/* Header */}
-              <div className="p-5 border-b border-zinc-800 bg-[#0c0d10] flex items-center justify-between">
+              <div className="p-5 border-b border-white/[0.08] bg-[#070709] flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-zinc-900 border border-zinc-750 text-zinc-300 flex items-center justify-center shrink-0">
-                    <RotateCcw className="w-5 h-5 text-teal-400" />
+                  <div className="w-10 h-10 rounded-xl bg-[#111116] border border-white/[0.08] text-zinc-300 flex items-center justify-center shrink-0">
+                    <RotateCcw className="w-5 h-5 text-[#39ff14]" />
                   </div>
                   <div>
                     <h3 className="font-display font-bold text-white text-base tracking-wide flex items-center gap-2">
                       <span>Deleted Places Archive</span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-850 text-zinc-300">
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#111116] border border-white/[0.08] text-zinc-300 tabular-nums">
                         {deletedVenuesArchive.length} in trash
                       </span>
                     </h3>
@@ -5871,16 +5904,16 @@ Representing ${activeBandName}`;
                 <button
                   type="button"
                   onClick={() => setIsRestoreModalOpen(false)}
-                  className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg bg-[#111116] border border-white/[0.08] text-zinc-400 hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Body */}
-              <div className="p-5 space-y-3 overflow-y-auto flex-1 custom-scrollbar">
+              <div className="p-5 space-y-3 overflow-y-auto flex-1 custom-scrollbar bg-[#0a0a0d]">
                 {deletedVenuesArchive.length === 0 ? (
-                  <div className="py-12 text-center space-y-2 border border-dashed border-zinc-800 rounded-xl bg-zinc-950/40">
+                  <div className="py-12 text-center space-y-2 border border-dashed border-white/[0.1] rounded-xl bg-[#0d0d11]">
                     <Trash2 className="w-8 h-8 text-zinc-600 mx-auto" />
                     <p className="text-sm font-mono text-zinc-300 font-bold">Trash is empty</p>
                     <p className="text-xs font-mono text-zinc-500">No deleted or purged venues in the trash archive.</p>
@@ -5890,16 +5923,16 @@ Representing ${activeBandName}`;
                     {deletedVenuesArchive.map((v, idx) => (
                       <div
                         key={`archived-v-${v.id || idx}`}
-                        className="p-3.5 rounded-xl border border-zinc-850 bg-zinc-950/80 hover:border-zinc-750 transition-all flex items-center justify-between gap-3 text-left"
+                        className="p-3.5 rounded-xl border border-white/[0.08] bg-[#0d0d11] hover:border-white/[0.14] transition-colors flex items-center justify-between gap-3 text-left"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-white text-sm truncate">{v.name}</span>
-                            <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
+                            <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#111116] border border-white/[0.08] text-zinc-400 shrink-0">
                               {v.place_type || 'venue'}
                             </span>
                           </div>
-                          <div className="text-xs font-mono text-zinc-400 truncate mt-0.5">
+                          <div className="text-xs font-mono text-zinc-400 truncate mt-0.5 tabular-nums">
                             {v.city}{v.state ? `, ${v.state}` : ''}{v.country ? ` (${v.country})` : ''} • Cap: {v.capacity || 'N/A'}
                           </div>
                           {v.address && (
@@ -5912,7 +5945,7 @@ Representing ${activeBandName}`;
                         <button
                           type="button"
                           onClick={() => handleRestoreVenue(v)}
-                          className="px-3 py-1.5 bg-teal-950/60 hover:bg-teal-900/60 border border-teal-500/50 text-teal-300 rounded-lg text-xs font-mono font-bold tracking-wider uppercase transition-all shrink-0 flex items-center gap-1.5 cursor-pointer shadow-[0_0_10px_rgba(45,212,191,0.2)]"
+                          className="px-3 py-1.5 bg-[#39ff14]/15 hover:bg-[#39ff14]/25 border border-[#39ff14]/45 text-[#39ff14] rounded-lg text-xs font-mono font-bold tracking-wider uppercase transition-colors shrink-0 flex items-center gap-1.5 cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>Restore</span>
@@ -5924,12 +5957,12 @@ Representing ${activeBandName}`;
               </div>
 
               {/* Footer */}
-              <div className="p-4 border-t border-zinc-800 bg-[#0c0d10] flex items-center justify-between gap-3">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center justify-between gap-3">
                 {deletedVenuesArchive.length > 0 && (
                   <button
                     type="button"
                     onClick={handleClearTrashArchive}
-                    className="px-3 py-2 bg-red-950/40 hover:bg-red-900/40 border border-red-500/30 text-red-400 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-3 py-2 bg-rose-950/40 hover:bg-rose-900/40 border border-rose-500/35 text-rose-400 rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Clear Trash</span>
@@ -5939,7 +5972,7 @@ Representing ${activeBandName}`;
                 <button
                   type="button"
                   onClick={() => setIsRestoreModalOpen(false)}
-                  className="px-5 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
+                  className="px-5 py-2 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] text-white rounded-xl text-xs font-mono font-bold uppercase transition-colors cursor-pointer"
                 >
                   Close
                 </button>
@@ -5962,12 +5995,12 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 40, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#121216] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-lg mx-auto"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0a0a0d] border border-white/[0.08] rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-lg mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#09090b]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <div>
                   <h3 className="font-display font-bold text-zinc-100 flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#00ffcc]" /> Room Hold & Rental Inquiry
+                    <KeyRound className="w-4 h-4 text-[#39ff14]" /> Room Hold & Rental Inquiry
                   </h3>
                   <p className="text-[10px] font-mono text-zinc-400 mt-0.5 tabular-nums">
                     {rentRoomVenue.name} • {rentRoomVenue.capacity ? `${rentRoomVenue.capacity} CAP` : 'Full Room'} •{' '}
@@ -5979,10 +6012,10 @@ Representing ${activeBandName}`;
                 </button>
               </div>
 
-              <div className="p-5 overflow-y-auto space-y-3.5 text-left">
-                <div className="bg-[#18181b] border border-zinc-800 rounded-lg p-2.5 text-[11px] font-mono text-zinc-300 flex flex-wrap items-center justify-between gap-2">
+              <div className="p-5 overflow-y-auto space-y-3.5 text-left bg-[#0a0a0d]">
+                <div className="bg-[#0d0d11] border border-white/[0.08] rounded-lg p-2.5 text-[11px] font-mono text-zinc-300 flex flex-wrap items-center justify-between gap-2">
                   <span>Contact: {rentRoomVenue.talent_buyer || rentRoomVenue.buyers || 'Booking Dept.'}</span>
-                  <span className="text-[#00ffcc] select-all">{rentRoomVenue.booking_email || rentRoomVenue.email || 'Direct pipeline'}</span>
+                  <span className="text-[#39ff14] select-all">{rentRoomVenue.booking_email || rentRoomVenue.email || 'Direct pipeline'}</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -5992,7 +6025,7 @@ Representing ${activeBandName}`;
                       type="date"
                       value={rentRoomForm.date}
                       onChange={(e) => setRentRoomForm((p) => ({ ...p, date: e.target.value }))}
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#00ffcc]"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#39ff14]/50"
                     />
                   </div>
                   <div>
@@ -6000,7 +6033,7 @@ Representing ${activeBandName}`;
                     <select
                       value={rentRoomForm.holdType}
                       onChange={(e) => setRentRoomForm((p) => ({ ...p, holdType: e.target.value }))}
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#00ffcc]"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#39ff14]/50"
                     >
                       <option value="First Hold">First Hold</option>
                       <option value="Full Room Rental">Full Room Rental</option>
@@ -6015,7 +6048,7 @@ Representing ${activeBandName}`;
                       placeholder="1200"
                       value={rentRoomForm.rentalBudget}
                       onChange={(e) => setRentRoomForm((p) => ({ ...p, rentalBudget: e.target.value }))}
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 tabular-nums focus:outline-none focus:border-[#00ffcc]"
+                      className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-200 tabular-nums focus:outline-none focus:border-[#39ff14]/50"
                     />
                   </div>
                 </div>
@@ -6026,16 +6059,16 @@ Representing ${activeBandName}`;
                     rows={5}
                     value={rentRoomForm.message}
                     onChange={(e) => setRentRoomForm((p) => ({ ...p, message: e.target.value }))}
-                    className="w-full bg-[#09090b] border border-zinc-800 rounded p-2.5 text-xs font-mono text-zinc-200 resize-none focus:outline-none focus:border-[#00ffcc]"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2.5 text-xs font-mono text-zinc-200 resize-none focus:outline-none focus:border-[#39ff14]/50"
                   />
                 </div>
               </div>
 
-              <div className="p-4 border-t border-zinc-800 bg-[#09090b] flex items-center gap-2.5">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709] flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setRentRoomVenue(null)}
-                  className="px-4 py-2.5 bg-[#18181b] hover:bg-zinc-800 text-zinc-400 border border-zinc-800 rounded-lg text-xs font-mono font-bold uppercase cursor-pointer"
+                  className="px-4 py-2.5 bg-[#111116] hover:bg-white/[0.06] text-zinc-400 border border-white/[0.08] rounded-lg text-xs font-mono font-bold uppercase cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -6043,7 +6076,7 @@ Representing ${activeBandName}`;
                   type="button"
                   disabled={isSubmittingRentRoom}
                   onClick={handleSubmitRentRoomInquiry}
-                  className="flex-1 py-2.5 bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/60 text-[#00ffcc] rounded-lg text-xs font-mono font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                  className="flex-1 py-2.5 bg-[#39ff14] hover:bg-[#32e612] text-black rounded-lg text-xs font-mono font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50 transition-colors"
                 >
                   {isSubmittingRentRoom ? 'Sending...' : 'Send Room Hold Inquiry'}
                 </button>
@@ -6066,9 +6099,9 @@ Representing ${activeBandName}`;
               initial={{ opacity: 0, y: 40, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#121216] border border-zinc-800 rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-xl mx-auto"
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0a0a0d] border border-white/[0.08] rounded-xl z-50 overflow-hidden shadow-2xl max-h-[88vh] flex flex-col max-w-xl mx-auto"
             >
-              <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-[#09090b]">
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <div>
                   <h3 className="font-display font-bold text-zinc-100 flex items-center gap-2">
                     <Wrench className="w-4 h-4 text-amber-400" /> House & Local Crew Roster
@@ -6082,16 +6115,16 @@ Representing ${activeBandName}`;
                 </button>
               </div>
 
-              <div className="p-5 overflow-y-auto space-y-4 text-left flex-1">
+              <div className="p-5 overflow-y-auto space-y-4 text-left flex-1 bg-[#0a0a0d]">
                 {/* Roster list */}
                 <div className="space-y-2">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 tabular-nums">
                     Registered Techs & Stagehands ({crewRosterMembers.length})
                   </div>
                   {loadingCrewRoster ? (
                     <div className="py-6 text-center text-xs font-mono text-zinc-500">Loading house crew...</div>
                   ) : crewRosterMembers.length === 0 ? (
-                    <div className="p-4 rounded-lg bg-[#18181b] border border-zinc-800 text-xs font-mono text-zinc-400">
+                    <div className="p-4 rounded-lg bg-[#0d0d11] border border-white/[0.08] text-xs font-mono text-zinc-400">
                       No house crew logged for this room yet. Log your sound, lighting, or stagehand availability below.
                     </div>
                   ) : (
@@ -6099,12 +6132,12 @@ Representing ${activeBandName}`;
                       {crewRosterMembers.map((member) => (
                         <div
                           key={member.id}
-                          className="p-3 rounded-lg bg-[#18181b] border border-zinc-800 flex items-start justify-between gap-3"
+                          className="p-3 rounded-lg bg-[#0d0d11] border border-white/[0.08] flex items-start justify-between gap-3"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-bold text-xs text-zinc-100">{member.crew_name}</span>
-                              <span className="px-1.5 py-0.5 rounded bg-[#A855F7]/20 border border-[#A855F7]/40 text-purple-200 text-[9px] font-mono uppercase">
+                              <span className="px-1.5 py-0.5 rounded bg-[#111116] border border-white/[0.08] text-zinc-300 text-[9px] font-mono uppercase">
                                 {member.role}
                               </span>
                             </div>
@@ -6117,7 +6150,7 @@ Representing ${activeBandName}`;
                             )}
                           </div>
                           {member.day_rate != null && (
-                            <span className="text-xs font-mono font-bold text-[#00ffcc] tabular-nums shrink-0">
+                            <span className="text-xs font-mono font-bold text-[#39ff14] tabular-nums shrink-0">
                               ${member.day_rate}/day
                             </span>
                           )}
@@ -6128,7 +6161,7 @@ Representing ${activeBandName}`;
                 </div>
 
                 {/* Add availability form */}
-                <div className="p-3.5 rounded-xl bg-[#09090b] border border-zinc-800 space-y-2.5">
+                <div className="p-3.5 rounded-xl bg-[#0d0d11] border border-white/[0.08] space-y-2.5">
                   <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 font-bold">
                     Log Crew / Tech Availability
                   </div>
@@ -6138,12 +6171,12 @@ Representing ${activeBandName}`;
                       placeholder="Tech / Stagehand Name *"
                       value={crewRosterForm.crew_name}
                       onChange={(e) => setCrewRosterForm((p) => ({ ...p, crew_name: e.target.value }))}
-                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                      className="bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#39ff14]/50"
                     />
                     <select
                       value={crewRosterForm.role}
                       onChange={(e) => setCrewRosterForm((p) => ({ ...p, role: e.target.value }))}
-                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#A855F7]"
+                      className="bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#39ff14]/50"
                     >
                       <option value="FOH Engineer">FOH Engineer</option>
                       <option value="Monitor Engineer">Monitor Engineer</option>
@@ -6158,14 +6191,14 @@ Representing ${activeBandName}`;
                       placeholder="Email"
                       value={crewRosterForm.email}
                       onChange={(e) => setCrewRosterForm((p) => ({ ...p, email: e.target.value }))}
-                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                      className="bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#39ff14]/50"
                     />
                     <input
                       type="tel"
                       placeholder="Phone"
                       value={crewRosterForm.phone}
                       onChange={(e) => setCrewRosterForm((p) => ({ ...p, phone: e.target.value }))}
-                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                      className="bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-100 focus:outline-none focus:border-[#39ff14]/50"
                     />
                     <input
                       type="number"
@@ -6173,7 +6206,7 @@ Representing ${activeBandName}`;
                       placeholder="Day Rate ($)"
                       value={crewRosterForm.day_rate}
                       onChange={(e) => setCrewRosterForm((p) => ({ ...p, day_rate: e.target.value }))}
-                      className="bg-[#18181b] border border-zinc-800 rounded p-2 text-xs font-mono text-zinc-100 tabular-nums focus:outline-none focus:border-[#A855F7]"
+                      className="bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs font-mono text-zinc-100 tabular-nums focus:outline-none focus:border-[#39ff14]/50"
                     />
                   </div>
                   <input
@@ -6181,13 +6214,13 @@ Representing ${activeBandName}`;
                     placeholder="Board experience, local availability windows, or gear..."
                     value={crewRosterForm.availability_notes}
                     onChange={(e) => setCrewRosterForm((p) => ({ ...p, availability_notes: e.target.value }))}
-                    className="w-full bg-[#18181b] border border-zinc-800 rounded p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#A855F7]"
+                    className="w-full bg-[#111116] border border-white/[0.08] rounded-lg p-2 text-xs text-zinc-100 focus:outline-none focus:border-[#39ff14]/50"
                   />
                   <button
                     type="button"
                     disabled={isSavingCrewMember}
                     onClick={handleSubmitCrewMember}
-                    className="w-full py-2.5 rounded-lg bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/60 text-purple-200 font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                    className="w-full py-2.5 rounded-lg bg-[#39ff14] hover:bg-[#32e612] text-black font-mono text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50 transition-colors"
                   >
                     {isSavingCrewMember ? 'Saving...' : 'Submit Availability to Roster'}
                   </button>

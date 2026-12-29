@@ -5,7 +5,7 @@ import { syncPostToSupabase } from '../utils/postSyncUtils';
 import { submitGlobalComment, generateValidUUID } from '../../../services/postInteractionsService';
 import { pushManager } from '../../../lib/pushNotifications';
 import { hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
-
+import { authFetch } from '../../../utils/apiConfig';
 import { getYouTubeId } from '../../../utils/youtubeUtils';
 export { getYouTubeId };
 
@@ -943,6 +943,21 @@ export function useSocialFeedActions({
             await supabase.from('content_reports').insert(payload);
           }
         }
+      } catch (_) {}
+      try {
+        await authFetch('/api/moderation/reports', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: reportId,
+            reportedProfileId: reportData?.reportedProfileId || reportData?.targetId || reportData?.postId || '',
+            reportedProfileName: reportData?.reportedProfileName || reportData?.targetName || 'Reported Account',
+            targetType: reportData?.targetType || 'handle',
+            targetValue: reportData?.targetValue || reportData?.reportedProfileName || '',
+            reason: reportData?.reason || 'Inappropriate content',
+            details: reportData?.details || '',
+          }),
+        });
       } catch (_) {}
       try {
         const key = `nexus_user_reports_${reporterId}`;

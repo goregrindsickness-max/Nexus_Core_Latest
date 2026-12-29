@@ -1,30 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { motion } from 'motion/react';
 import { 
   X, 
   Calendar, 
   MapPin, 
   DollarSign, 
-  Music, 
-  Clock, 
-  Users, 
   CheckCircle, 
   Send, 
-  Building2, 
-  Tag, 
-  AlertCircle, 
-  Bed, 
   Mic2, 
-  Flame, 
-  Ticket, 
-  FileText, 
   ShieldCheck, 
-  Check, 
   Mail, 
-  Phone, 
-  Utensils, 
-  Radio, 
-  Layers
+  Radio
 } from 'lucide-react';
 import { getSupabase, generateUUID } from '../../../supabase';
 import { pushManager } from '../../../lib/pushNotifications';
@@ -35,12 +21,15 @@ import {
   normalizeCurrencyCode,
 } from '../../../utils/localePreferences';
 import { COUNTRIES, normalizeCountryCode } from '../../../constants/location';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+import ObsidianToggleSwitch from '../../ui/ObsidianToggleSwitch';
 
 export interface BandBookingModalProps {
   isOpen: boolean;
   onClose: () => void;
   targetProfile: any; // Band / Artist profile receiving the booking offer
   userProfile: any;   // Current user sending the booking request
+  portalRole?: string;
   triggerNotification?: (msg: string) => void;
   onSuccess?: (bookingData: any) => void;
 }
@@ -91,9 +80,18 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
   onClose,
   targetProfile,
   userProfile,
+  portalRole,
   triggerNotification,
   onSuccess
 }) => {
+  const workspaceTheme = useMemo(
+    () =>
+      resolveObsidianWorkspaceTheme(
+        userProfile?.active_workspace || userProfile?.account_type,
+        portalRole
+      ),
+    [userProfile?.active_workspace, userProfile?.account_type, portalRole]
+  );
   const { prefs: localePrefs } = useLocalePreferences();
   const [activeTab, setActiveTab] = useState<'logistics' | 'financial' | 'hospitality' | 'contact'>('logistics');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -317,8 +315,10 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
     onClose();
   };
 
+  const fieldClass = `w-full px-3 py-2.5 bg-[#0d0d11] border border-white/[0.09] rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none ${workspaceTheme.focusBorder} transition-colors`;
+
   return (
-    <div 
+    <div
       className="fixed inset-0 z-[10000000] flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto"
       onClick={(e) => {
         e.stopPropagation();
@@ -326,42 +326,41 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
       }}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 15 }}
+        initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        transition={{ duration: 0.2 }}
+        exit={{ opacity: 0, scale: 0.96, y: 12 }}
+        transition={{ duration: 0.18 }}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-[#09090b] border border-zinc-800/90 rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col my-auto max-h-[92vh] z-10"
+        className="relative w-full max-w-2xl bg-[#070709] border border-white/[0.08] rounded-2xl shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh] z-10"
       >
-        {/* Top Metallic Neon Glow Strip */}
-        <div className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-cyan-500 to-rose-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]" />
-
         {/* Modal Header */}
-        <div className="p-4 sm:p-5 bg-gradient-to-b from-zinc-900/90 to-zinc-950/80 border-b border-zinc-800/80 flex items-center justify-between gap-3">
+        <div className="p-4 sm:p-5 bg-[#0a0a0d] border-b border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {bandAvatar ? (
-              <img 
-                src={bandAvatar} 
-                alt={bandName} 
-                className="w-11 h-11 rounded-xl object-cover border border-emerald-500/40 shadow-md shrink-0 bg-black" 
+              <img
+                src={bandAvatar}
+                alt={bandName}
+                referrerPolicy="no-referrer"
+                className="w-11 h-11 rounded-xl object-cover border border-white/[0.1] shrink-0 bg-[#111116]"
               />
             ) : (
-              <div className="w-11 h-11 rounded-xl bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-mono font-black text-lg shrink-0">
+              <div className={`w-11 h-11 rounded-xl bg-[#111116] border ${workspaceTheme.border} flex items-center justify-center ${workspaceTheme.text} font-mono font-black text-lg shrink-0`}>
                 {bandName.charAt(0).toUpperCase()}
               </div>
             )}
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-mono font-black uppercase tracking-widest text-emerald-400 px-1.5 py-0.5 bg-emerald-950/60 border border-emerald-500/30 rounded">
-                  EPK Routing Protocol
+              <div className="flex items-center gap-2 text-[10px] font-mono text-zinc-400">
+                <span className={`font-bold uppercase tracking-wider ${workspaceTheme.text}`}>
+                  Booking Offer
                 </span>
-                <span className="text-[10px] font-mono text-zinc-500 uppercase flex items-center gap-1">
-                  <MapPin className="w-3 h-3 text-zinc-400" />
-                  {bandLocation}
+                <span aria-hidden="true">·</span>
+                <span className="flex items-center gap-1 truncate text-zinc-400">
+                  <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
+                  <span className="truncate">{bandLocation}</span>
                 </span>
               </div>
-              <h2 className="text-base sm:text-lg font-mono font-black text-white uppercase tracking-wider truncate mt-0.5">
-                Book <span className="text-emerald-400">{bandName}</span>
+              <h2 className="text-base sm:text-lg font-display font-black text-white uppercase tracking-tight truncate mt-0.5">
+                Book <span className={workspaceTheme.text}>{bandName}</span>
               </h2>
             </div>
           </div>
@@ -369,7 +368,8 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            className="w-8 h-8 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            aria-label="Close booking modal"
+            className="w-8 h-8 rounded-xl bg-[#111116] border border-white/[0.08] hover:bg-[#191922] text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -378,110 +378,122 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
         {isSuccess ? (
           /* Confirmation State */
           <div className="p-6 sm:p-8 flex flex-col items-center text-center overflow-y-auto">
-            <div className="w-16 h-16 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-center text-emerald-400 mb-4 shadow-[0_0_25px_rgba(16,185,129,0.3)] animate-pulse">
-              <CheckCircle className="w-9 h-9" />
+            <div className="w-14 h-14 rounded-2xl bg-[#111116] border border-emerald-500/35 flex items-center justify-center text-emerald-400 mb-4">
+              <CheckCircle className="w-7 h-7" />
             </div>
 
-            <h3 className="text-xl font-mono font-black text-white uppercase tracking-wider mb-1">
+            <h3 className="text-lg font-display font-black text-white uppercase tracking-tight mb-1">
               Booking Offer Transmitted
             </h3>
-            <p className="text-xs font-mono text-zinc-400 max-w-md mb-6">
-              Your formal performance memo has been dispatched to <strong className="text-emerald-400">{bandName}</strong>. They will receive an in-app transmission notification and notification record.
+            <p className="text-xs font-mono text-zinc-400 max-w-md mb-6 leading-relaxed">
+              Your formal performance memo has been dispatched to <strong className={workspaceTheme.text}>{bandName}</strong>. They will receive an in-app notification and booking record.
             </p>
 
             {/* Deal Summary Box */}
-            <div className="w-full max-w-md bg-black/60 border border-zinc-800 rounded-xl p-4 text-left font-mono text-xs space-y-2 mb-6">
-              <div className="flex justify-between border-b border-zinc-800/80 pb-2">
-                <span className="text-zinc-500 uppercase">Event:</span>
-                <span className="text-zinc-200 font-bold">{submittedData?.event_name}</span>
+            <div className="w-full max-w-md bg-[#0d0d11] border border-white/[0.08] rounded-xl p-4 text-left font-mono text-xs space-y-2.5 mb-6">
+              <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
+                <span className="text-zinc-500 uppercase">Event</span>
+                <span className="text-zinc-100 font-bold text-right">{submittedData?.event_name}</span>
               </div>
-              <div className="flex justify-between border-b border-zinc-800/80 pb-2">
-                <span className="text-zinc-500 uppercase">Date & Venue:</span>
-                <span className="text-zinc-200 font-bold">{submittedData?.performance_date} • {submittedData?.venue_name} ({submittedData?.city})</span>
+              <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
+                <span className="text-zinc-500 uppercase">Date &amp; Venue</span>
+                <span className="text-zinc-100 font-bold tabular-nums text-right">{submittedData?.performance_date} · {submittedData?.venue_name} ({submittedData?.city})</span>
               </div>
-              <div className="flex justify-between border-b border-zinc-800/80 pb-2">
-                <span className="text-zinc-500 uppercase">Offer Terms:</span>
-                <span className="text-emerald-400 font-black">{submittedData?.guarantee_amount} {submittedData?.currency} ({submittedData?.deal_structure})</span>
+              <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
+                <span className="text-zinc-500 uppercase">Offer Terms</span>
+                <span className="text-emerald-400 font-black tabular-nums text-right">{submittedData?.guarantee_amount} {submittedData?.currency} ({submittedData?.deal_structure})</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500 uppercase">Booker:</span>
-                <span className="text-zinc-300">{submittedData?.booker_name} ({submittedData?.booker_email})</span>
+              <div className="flex justify-between gap-3">
+                <span className="text-zinc-500 uppercase">Booker</span>
+                <span className="text-zinc-300 text-right">{submittedData?.booker_name} ({submittedData?.booker_email})</span>
               </div>
             </div>
 
             <button
               type="button"
               onClick={handleClose}
-              className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-black text-xs uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(16,185,129,0.4)] cursor-pointer"
+              className={`px-6 py-2.5 rounded-xl ${workspaceTheme.ctaSolid} font-mono font-black text-xs uppercase tracking-wider transition-colors cursor-pointer`}
             >
-              Done & Return
+              Done &amp; Return
             </button>
           </div>
         ) : (
           /* Main Tabbed Form */
           <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
             {/* Navigation Tabs */}
-            <div className="flex border-b border-zinc-800 bg-zinc-950/60 px-3 pt-2 gap-1 overflow-x-auto scrollbar-none">
+            <div
+              role="tablist"
+              aria-label="Booking offer steps"
+              className="flex border-b border-white/[0.08] bg-[#0a0a0d] px-3 gap-1 overflow-x-auto no-scrollbar shrink-0"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'logistics'}
                 onClick={() => setActiveTab('logistics')}
-                className={`px-3.5 py-2 text-xs font-mono font-black uppercase tracking-wider rounded-t-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                className={`px-3 py-2.5 text-xs font-mono font-bold uppercase tracking-wider border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === 'logistics'
-                    ? 'bg-[#09090b] text-emerald-400 border-t border-x border-zinc-800 border-b-transparent -mb-[1px] shadow-sm'
-                    : 'text-zinc-500 hover:text-zinc-300'
+                    ? `${workspaceTheme.text} ${workspaceTheme.borderStrong} bg-white/[0.03]`
+                    : 'text-zinc-500 border-transparent hover:text-zinc-200'
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" />
-                1. Event & Logistics
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                <span>1. Logistics</span>
               </button>
 
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'financial'}
                 onClick={() => setActiveTab('financial')}
-                className={`px-3.5 py-2 text-xs font-mono font-black uppercase tracking-wider rounded-t-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                className={`px-3 py-2.5 text-xs font-mono font-bold uppercase tracking-wider border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === 'financial'
-                    ? 'bg-[#09090b] text-emerald-400 border-t border-x border-zinc-800 border-b-transparent -mb-[1px] shadow-sm'
-                    : 'text-zinc-500 hover:text-zinc-300'
+                    ? `${workspaceTheme.text} ${workspaceTheme.borderStrong} bg-white/[0.03]`
+                    : 'text-zinc-500 border-transparent hover:text-zinc-200'
                 }`}
               >
-                <DollarSign className="w-3.5 h-3.5" />
-                2. Deal Terms
+                <DollarSign className="w-3.5 h-3.5 shrink-0" />
+                <span>2. Deal Terms</span>
               </button>
 
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'hospitality'}
                 onClick={() => setActiveTab('hospitality')}
-                className={`px-3.5 py-2 text-xs font-mono font-black uppercase tracking-wider rounded-t-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                className={`px-3 py-2.5 text-xs font-mono font-bold uppercase tracking-wider border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === 'hospitality'
-                    ? 'bg-[#09090b] text-emerald-400 border-t border-x border-zinc-800 border-b-transparent -mb-[1px] shadow-sm'
-                    : 'text-zinc-500 hover:text-zinc-300'
+                    ? `${workspaceTheme.text} ${workspaceTheme.borderStrong} bg-white/[0.03]`
+                    : 'text-zinc-500 border-transparent hover:text-zinc-200'
                 }`}
               >
-                <Mic2 className="w-3.5 h-3.5" />
-                3. Backline & Rider
+                <Mic2 className="w-3.5 h-3.5 shrink-0" />
+                <span>3. Backline &amp; Rider</span>
               </button>
 
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'contact'}
                 onClick={() => setActiveTab('contact')}
-                className={`px-3.5 py-2 text-xs font-mono font-black uppercase tracking-wider rounded-t-lg transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                className={`px-3 py-2.5 text-xs font-mono font-bold uppercase tracking-wider border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === 'contact'
-                    ? 'bg-[#09090b] text-emerald-400 border-t border-x border-zinc-800 border-b-transparent -mb-[1px] shadow-sm'
-                    : 'text-zinc-500 hover:text-zinc-300'
+                    ? `${workspaceTheme.text} ${workspaceTheme.borderStrong} bg-white/[0.03]`
+                    : 'text-zinc-500 border-transparent hover:text-zinc-200'
                 }`}
               >
-                <Mail className="w-3.5 h-3.5" />
-                4. Booker Info
+                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <span>4. Booker Info</span>
               </button>
             </div>
 
             {/* Scrollable Form Body */}
-            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4 max-h-[60vh]">
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4 max-h-[60vh] custom-scrollbar">
               {/* TAB 1: LOGISTICS */}
               {activeTab === 'logistics' && (
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                       Event / Tour Title *
                     </label>
                     <input
@@ -490,19 +502,19 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                       placeholder="e.g. Midwest Necrosis Tour 2026 / Obscene Extreme Afterparty"
                       value={formData.eventName}
                       onChange={(e) => handleChange('eventName', e.target.value)}
-                      className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50"
+                      className={fieldClass}
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Event Type
                       </label>
                       <select
                         value={formData.eventType}
                         onChange={(e) => handleChange('eventType', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       >
                         <option value="Club Headline Show">Club Headline Show</option>
                         <option value="Direct Support / Tour Package">Direct Support / Tour Package</option>
@@ -513,7 +525,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Proposed Performance Date *
                       </label>
                       <input
@@ -521,14 +533,14 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         required
                         value={formData.performanceDate}
                         onChange={(e) => handleChange('performanceDate', e.target.value)}
-                        className="w-full px-3 py-2 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={`${fieldClass} tabular-nums`}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Venue / Room Name *
                       </label>
                       <input
@@ -537,12 +549,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="e.g. Reggies Rock Club / Subterranean"
                         value={formData.venueName}
                         onChange={(e) => handleChange('venueName', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Capacity
                       </label>
                       <input
@@ -550,14 +562,14 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="e.g. 400"
                         value={formData.venueCapacity}
                         onChange={(e) => handleChange('venueCapacity', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={`${fieldClass} tabular-nums`}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         City *
                       </label>
                       <input
@@ -566,12 +578,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="e.g. Chicago"
                         value={formData.city}
                         onChange={(e) => handleChange('city', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         State / Province / Region
                       </label>
                       <input
@@ -579,18 +591,18 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="Optional (e.g. IL, Bavaria, NSW)"
                         value={formData.stateProvince}
                         onChange={(e) => handleChange('stateProvince', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Country
                       </label>
                       <select
                         value={normalizeCountryCode(formData.country, defaultCountry)}
                         onChange={(e) => handleChange('country', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       >
                         {COUNTRIES.map((c) => (
                           <option key={c.code} value={c.code}>
@@ -603,7 +615,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Door Time
                       </label>
                       <input
@@ -611,12 +623,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="e.g. 19:00 (7:00 PM)"
                         value={formData.doorTime}
                         onChange={(e) => handleChange('doorTime', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={`${fieldClass} tabular-nums`}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Set Duration
                       </label>
                       <input
@@ -624,18 +636,18 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="e.g. 45 Min (9:30 PM)"
                         value={formData.setDuration}
                         onChange={(e) => handleChange('setDuration', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={`${fieldClass} tabular-nums`}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Age Policy
                       </label>
                       <select
                         value={formData.ageRestriction}
                         onChange={(e) => handleChange('ageRestriction', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       >
                         <option value="All Ages">All Ages</option>
                         <option value="14+">14+</option>
@@ -652,22 +664,22 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                           value={customAgePolicy}
                           onChange={(e) => setCustomAgePolicy(e.target.value)}
                           placeholder="e.g. 16+ w/ Guardian"
-                          className="mt-1.5 w-full px-3 py-2 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                          className={`mt-1.5 ${fieldClass}`}
                         />
                       )}
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
-                      Lineup & Support Bands
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Lineup &amp; Support Bands
                     </label>
                     <input
                       type="text"
                       placeholder="e.g. Internal Bleeding, Bodybox, + Local Openers"
                       value={formData.lineup}
                       onChange={(e) => handleChange('lineup', e.target.value)}
-                      className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                      className={fieldClass}
                     />
                   </div>
                 </div>
@@ -678,13 +690,13 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Deal Structure
                       </label>
                       <select
                         value={formData.dealStructure}
                         onChange={(e) => handleChange('dealStructure', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       >
                         <option value="Guaranteed Flat Fee">Guaranteed Flat Fee</option>
                         <option value="Percentage / Door Split">Percentage / Door Split</option>
@@ -694,13 +706,13 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Currency
                       </label>
                       <select
                         value={normalizeCurrencyCode(formData.currency)}
                         onChange={(e) => handleChange('currency', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       >
                         {SUPPORTED_CURRENCIES.map((c) => (
                           <option key={c.code} value={c.code}>
@@ -713,11 +725,11 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Guarantee / Offer Amount ({activeCurrencySymbol}) *
                       </label>
                       <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-emerald-500">
+                        <span className={`absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold ${workspaceTheme.text}`}>
                           {activeCurrencySymbol}
                         </span>
                         <input
@@ -726,13 +738,13 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                           placeholder="e.g. 500"
                           value={formData.guaranteeAmount}
                           onChange={(e) => handleChange('guaranteeAmount', e.target.value)}
-                          className="w-full pl-9 pr-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white font-bold focus:outline-none focus:border-emerald-500"
+                          className={`w-full pl-9 pr-3 py-2.5 bg-[#0d0d11] border border-white/[0.09] rounded-xl text-xs font-mono tabular-nums text-white font-bold focus:outline-none ${workspaceTheme.focusBorder} transition-colors`}
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Door Split Terms
                       </label>
                       <input
@@ -740,20 +752,20 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder={`e.g. 70% after ${activeCurrencySymbol}250 room nut`}
                         value={formData.doorSplitPercentage}
                         onChange={(e) => handleChange('doorSplitPercentage', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={`${fieldClass} tabular-nums`}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Deposit Terms
                       </label>
                       <select
                         value={formData.depositPercentage}
                         onChange={(e) => handleChange('depositPercentage', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       >
                         <option value="50% on signature, 50% day of show">50% on signature, 50% day of show</option>
                         <option value="100% Cash/Wire Day of Show">100% Cash/Wire Day of Show</option>
@@ -762,13 +774,13 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Merchandise Sales Policy
                       </label>
                       <select
                         value={formData.merchCut}
                         onChange={(e) => handleChange('merchCut', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       >
                         <option value="100% Artist Keep (0% Venue Cut)">100% Artist Keep (0% Venue Cut)</option>
                         <option value="85% Artist / 15% Venue Soft Merch">85% Artist / 15% Venue Soft Merch</option>
@@ -777,10 +789,10 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-3 bg-emerald-950/20 border border-emerald-500/30 rounded-xl flex items-start gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <div className="text-[11px] font-mono text-emerald-300">
-                      <strong>Payout & Settlement Guarantee:</strong> Verified promoter deals route through Nexus Tour & Gig protocol with date lock protection.
+                  <div className={`p-3.5 bg-[#0d0d11] border ${workspaceTheme.border} rounded-xl flex items-start gap-2.5`}>
+                    <ShieldCheck className={`w-4 h-4 shrink-0 mt-0.5 ${workspaceTheme.text}`} />
+                    <div className="text-[11px] font-mono text-zinc-300 leading-relaxed">
+                      <strong className="text-white">Payout &amp; Settlement Guarantee:</strong> Verified promoter deals route through Nexus Tour &amp; Gig records with date lock protection.
                     </div>
                   </div>
                 </div>
@@ -790,55 +802,40 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
               {activeTab === 'hospitality' && (
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-2">
-                      Backline & Technical Support Provided
-                    </label>
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-2">
+                      Backline &amp; Technical Support Provided
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-black/60 border border-zinc-800 hover:border-zinc-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formData.backlineDrums}
-                          onChange={(e) => handleChange('backlineDrums', e.target.checked)}
-                          className="w-4 h-4 rounded text-emerald-500 focus:ring-0 bg-zinc-900 border-zinc-700"
-                        />
-                        <span className="text-xs font-mono text-zinc-200">Full Drum Shell Pack</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-black/60 border border-zinc-800 hover:border-zinc-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formData.backlineGuitarCabs}
-                          onChange={(e) => handleChange('backlineGuitarCabs', e.target.checked)}
-                          className="w-4 h-4 rounded text-emerald-500 focus:ring-0 bg-zinc-900 border-zinc-700"
-                        />
-                        <span className="text-xs font-mono text-zinc-200">2x 4x12 Guitar Cabs</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-black/60 border border-zinc-800 hover:border-zinc-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formData.backlineBassRig}
-                          onChange={(e) => handleChange('backlineBassRig', e.target.checked)}
-                          className="w-4 h-4 rounded text-emerald-500 focus:ring-0 bg-zinc-900 border-zinc-700"
-                        />
-                        <span className="text-xs font-mono text-zinc-200">Bass 8x10 / Head</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-black/60 border border-zinc-800 hover:border-zinc-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formData.backlineSoundTech}
-                          onChange={(e) => handleChange('backlineSoundTech', e.target.checked)}
-                          className="w-4 h-4 rounded text-emerald-500 focus:ring-0 bg-zinc-900 border-zinc-700"
-                        />
-                        <span className="text-xs font-mono text-zinc-200">House FOH Sound Engineer</span>
-                      </label>
+                      <ObsidianToggleSwitch
+                        checked={formData.backlineDrums}
+                        onChange={(next) => handleChange('backlineDrums', next)}
+                        label="Full Drum Shell Pack"
+                        trackOnClassName={workspaceTheme.toggleTrackOn}
+                      />
+                      <ObsidianToggleSwitch
+                        checked={formData.backlineGuitarCabs}
+                        onChange={(next) => handleChange('backlineGuitarCabs', next)}
+                        label="2x 4x12 Guitar Cabs"
+                        trackOnClassName={workspaceTheme.toggleTrackOn}
+                      />
+                      <ObsidianToggleSwitch
+                        checked={formData.backlineBassRig}
+                        onChange={(next) => handleChange('backlineBassRig', next)}
+                        label="Bass 8x10 / Head"
+                        trackOnClassName={workspaceTheme.toggleTrackOn}
+                      />
+                      <ObsidianToggleSwitch
+                        checked={formData.backlineSoundTech}
+                        onChange={(next) => handleChange('backlineSoundTech', next)}
+                        label="House FOH Sound Engineer"
+                        trackOnClassName={workspaceTheme.toggleTrackOn}
+                      />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Accommodations / Lodging
                       </label>
                       <input
@@ -846,44 +843,37 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="e.g. Hotel (2 Double Rooms) / Band Crash Pad"
                         value={formData.accommodations}
                         onChange={(e) => handleChange('accommodations', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
-                        Catering & Food Buyout
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                        Catering &amp; Food Buyout
                       </label>
                       <input
                         type="text"
                         placeholder={`e.g. Hot Meal or ${activeCurrencySymbol}25/person Buyout`}
                         value={formData.hospitalityFood}
                         onChange={(e) => handleChange('hospitalityFood', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-4 pt-1">
-                    <label className="flex items-center gap-2 text-xs font-mono text-zinc-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.hospitalityDrinks}
-                        onChange={(e) => handleChange('hospitalityDrinks', e.target.checked)}
-                        className="w-4 h-4 rounded text-emerald-500 focus:ring-0 bg-zinc-900 border-zinc-700"
-                      />
-                      <span>Beverage / Beer Rider Included</span>
-                    </label>
-
-                    <label className="flex items-center gap-2 text-xs font-mono text-zinc-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.hospitalityTowels}
-                        onChange={(e) => handleChange('hospitalityTowels', e.target.checked)}
-                        className="w-4 h-4 rounded text-emerald-500 focus:ring-0 bg-zinc-900 border-zinc-700"
-                      />
-                      <span>Stage Towels & Bottled Water</span>
-                    </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <ObsidianToggleSwitch
+                      checked={formData.hospitalityDrinks}
+                      onChange={(next) => handleChange('hospitalityDrinks', next)}
+                      label="Beverage / Drink Rider Included"
+                      trackOnClassName={workspaceTheme.toggleTrackOn}
+                    />
+                    <ObsidianToggleSwitch
+                      checked={formData.hospitalityTowels}
+                      onChange={(next) => handleChange('hospitalityTowels', next)}
+                      label="Stage Towels & Bottled Water"
+                      trackOnClassName={workspaceTheme.toggleTrackOn}
+                    />
                   </div>
                 </div>
               )}
@@ -893,7 +883,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Booker / Promoter Name *
                       </label>
                       <input
@@ -902,12 +892,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="Your Name / Alias"
                         value={formData.promoterName}
                         onChange={(e) => handleChange('promoterName', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Organization / Production Co.
                       </label>
                       <input
@@ -915,14 +905,14 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="e.g. Abyssal Booking / Deathfest"
                         value={formData.promoterOrg}
                         onChange={(e) => handleChange('promoterOrg', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Primary Email *
                       </label>
                       <input
@@ -931,12 +921,12 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="promoter@booking.com"
                         value={formData.promoterEmail}
                         onChange={(e) => handleChange('promoterEmail', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        className={fieldClass}
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
+                      <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                         Phone / Signal / WhatsApp
                       </label>
                       <input
@@ -944,21 +934,21 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                         placeholder="+1 (555) 000-0000"
                         value={formData.promoterPhone}
                         onChange={(e) => handleChange('promoterPhone', e.target.value)}
-                        className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
+                        className={`${fieldClass} tabular-nums`}
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400 mb-1.5">
-                      Pitch, Routing Notes & Special Instructions
+                    <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                      Pitch, Routing Notes &amp; Special Instructions
                     </label>
                     <textarea
                       rows={3}
                       placeholder="Add any specific details regarding stage schedule, travel radius, ticket presale link, or hotel details..."
                       value={formData.customNotes}
                       onChange={(e) => handleChange('customNotes', e.target.value)}
-                      className="w-full px-3 py-2.5 bg-black/70 border border-zinc-800 rounded-xl text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500 resize-none"
+                      className={`${fieldClass} resize-none`}
                     />
                   </div>
                 </div>
@@ -966,7 +956,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
             </div>
 
             {/* Modal Action Footer */}
-            <div className="p-4 bg-zinc-950 border-t border-zinc-800/80 flex items-center justify-between gap-3">
+            <div className="p-4 bg-[#0a0a0d] border-t border-white/[0.08] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 {activeTab !== 'logistics' && (
                   <button
@@ -976,7 +966,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                       if (activeTab === 'hospitality') setActiveTab('financial');
                       if (activeTab === 'contact') setActiveTab('hospitality');
                     }}
-                    className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white font-mono text-xs font-bold transition-colors cursor-pointer"
+                    className="px-3 py-2 rounded-xl bg-[#111116] hover:bg-[#191922] border border-white/[0.08] text-zinc-300 hover:text-white font-mono text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Back
                   </button>
@@ -989,7 +979,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                       if (activeTab === 'financial') setActiveTab('hospitality');
                       if (activeTab === 'hospitality') setActiveTab('contact');
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono text-xs font-bold transition-colors cursor-pointer"
+                    className="px-3.5 py-2 rounded-xl bg-[#16161f] hover:bg-[#1e1e2a] border border-white/[0.1] text-zinc-100 font-mono text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Next Step
                   </button>
@@ -1000,7 +990,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                 <button
                   type="button"
                   onClick={handleClose}
-                  className="px-3.5 py-2 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 text-zinc-400 hover:text-white font-mono text-xs font-bold transition-colors cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-[#111116] hover:bg-[#191922] border border-white/[0.08] text-zinc-400 hover:text-white font-mono text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Cancel
                 </button>
@@ -1008,7 +998,7 @@ export const BandBookingModal: React.FC<BandBookingModalProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-[0_0_20px_rgba(16,185,129,0.4)] cursor-pointer active:scale-95"
+                  className={`px-4 sm:px-5 py-2 rounded-xl ${workspaceTheme.ctaSolid} disabled:opacity-50 font-mono font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap`}
                 >
                   {isSubmitting ? (
                     <>

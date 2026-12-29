@@ -16,6 +16,7 @@ import { showsRouter } from './routes/shows';
 import { socialRouter } from './routes/social';
 import { paymentsRouter } from './routes/payments';
 import { pushRouter } from './routes/push';
+import { adminRouter } from './routes/admin';
 
 export {
   registerProcessErrorGuards,
@@ -25,6 +26,7 @@ export {
   socialRouter,
   paymentsRouter,
   pushRouter,
+  adminRouter,
 };
 
 const ROUTE_SCOPED_BODY_PARSER_PREFIXES = [
@@ -106,6 +108,7 @@ export async function configureServerApp(
   app.use(socialRouter);
   app.use(paymentsRouter);
   app.use(pushRouter);
+  app.use(adminRouter);
 
   // Centralized API error handler
   app.use(errorHandler);

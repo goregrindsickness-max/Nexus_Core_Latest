@@ -86,6 +86,7 @@ import {
   normalizeCurrencyCode,
   readStoredLocalePreferences,
 } from '../../../utils/localePreferences';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
 export interface EventsDirectoryModalProps {
   isOpen: boolean;
@@ -98,6 +99,7 @@ export interface EventsDirectoryModalProps {
   setMapFilterGenre: (genre: string) => void;
   userProfile: any;
   promoterProfile?: any;
+  portalRole?: string;
   initialViewMode?: 'single' | 'tours' | 'community_archives' | 'list' | 'map';
   triggerNotification?: (msg: string) => void;
   liveEvents?: any[];
@@ -148,77 +150,77 @@ export const isEmbargoedShow = (show: any): boolean => {
   return isShowEmbargoedOrDraft(show, tourPackageManager.getAllTours());
 };
 
-// Color palette themes for distinct show card borders (underground / cyberpunk / scene aesthetic)
+// Obsidian 2.0 matte hairline card accent themes (preserves export contract without neon glow borders)
 export const SHOW_BORDER_THEMES = [
   {
     name: 'cyan',
-    border: 'border-cyan-500/55 hover:border-cyan-400',
-    selectedBorder: 'border-cyan-400 ring-2 ring-cyan-400/80 shadow-[0_0_24px_rgba(6,182,212,0.35)] bg-gradient-to-br from-cyan-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(6,182,212,0.22)]',
-    tagBg: 'bg-cyan-950/60 border-cyan-800/80 text-cyan-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-cyan-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-cyan-300/90',
   },
   {
     name: 'fuchsia',
-    border: 'border-fuchsia-500/55 hover:border-fuchsia-400',
-    selectedBorder: 'border-fuchsia-400 ring-2 ring-fuchsia-400/80 shadow-[0_0_24px_rgba(217,70,239,0.35)] bg-gradient-to-br from-fuchsia-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(217,70,239,0.22)]',
-    tagBg: 'bg-fuchsia-950/60 border-fuchsia-800/80 text-fuchsia-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-pink-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-pink-300/90',
   },
   {
     name: 'lime',
-    border: 'border-lime-500/55 hover:border-lime-400',
-    selectedBorder: 'border-lime-400 ring-2 ring-lime-400/80 shadow-[0_0_24px_rgba(132,204,22,0.35)] bg-gradient-to-br from-lime-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(132,204,22,0.22)]',
-    tagBg: 'bg-lime-950/60 border-lime-800/80 text-lime-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-emerald-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-emerald-300/90',
   },
   {
     name: 'amber',
-    border: 'border-amber-500/55 hover:border-amber-400',
-    selectedBorder: 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_24px_rgba(245,158,11,0.35)] bg-gradient-to-br from-amber-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(245,158,11,0.22)]',
-    tagBg: 'bg-amber-950/60 border-amber-800/80 text-amber-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-amber-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-amber-300/90',
   },
   {
     name: 'rose',
-    border: 'border-rose-500/55 hover:border-rose-400',
-    selectedBorder: 'border-rose-400 ring-2 ring-rose-400/80 shadow-[0_0_24px_rgba(244,63,94,0.35)] bg-gradient-to-br from-rose-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(244,63,94,0.22)]',
-    tagBg: 'bg-rose-950/60 border-rose-800/80 text-rose-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-rose-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-rose-300/90',
   },
   {
     name: 'violet',
-    border: 'border-violet-500/55 hover:border-violet-400',
-    selectedBorder: 'border-violet-400 ring-2 ring-violet-400/80 shadow-[0_0_24px_rgba(139,92,246,0.35)] bg-gradient-to-br from-violet-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(139,92,246,0.22)]',
-    tagBg: 'bg-violet-950/60 border-violet-800/80 text-violet-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-purple-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-purple-300/90',
   },
   {
     name: 'emerald',
-    border: 'border-emerald-500/55 hover:border-emerald-400',
-    selectedBorder: 'border-emerald-400 ring-2 ring-emerald-400/80 shadow-[0_0_24px_rgba(16,185,129,0.35)] bg-gradient-to-br from-emerald-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(16,185,129,0.22)]',
-    tagBg: 'bg-emerald-950/60 border-emerald-800/80 text-emerald-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-emerald-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-emerald-300/90',
   },
   {
     name: 'orange',
-    border: 'border-orange-500/55 hover:border-orange-400',
-    selectedBorder: 'border-orange-400 ring-2 ring-orange-400/80 shadow-[0_0_24px_rgba(249,115,22,0.35)] bg-gradient-to-br from-orange-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(249,115,22,0.22)]',
-    tagBg: 'bg-orange-950/60 border-orange-800/80 text-orange-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-orange-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-orange-300/90',
   },
   {
     name: 'teal',
-    border: 'border-teal-500/55 hover:border-teal-400',
-    selectedBorder: 'border-teal-400 ring-2 ring-teal-400/80 shadow-[0_0_24px_rgba(20,184,166,0.35)] bg-gradient-to-br from-teal-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(20,184,166,0.22)]',
-    tagBg: 'bg-teal-950/60 border-teal-800/80 text-teal-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-teal-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-teal-300/90',
   },
   {
     name: 'indigo',
-    border: 'border-indigo-500/55 hover:border-indigo-400',
-    selectedBorder: 'border-indigo-400 ring-2 ring-indigo-400/80 shadow-[0_0_24px_rgba(99,102,241,0.35)] bg-gradient-to-br from-indigo-950/30 to-[#090b10]',
-    glow: 'hover:shadow-[0_0_18px_rgba(99,102,241,0.22)]',
-    tagBg: 'bg-indigo-950/60 border-indigo-800/80 text-indigo-300',
+    border: 'border-white/[0.08] hover:border-white/[0.18]',
+    selectedBorder: 'border-purple-500/60 bg-[#111116]',
+    glow: '',
+    tagBg: 'text-purple-300/90',
   },
 ];
 
@@ -464,6 +466,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
   setMapFilterGenre,
   userProfile,
   promoterProfile,
+  portalRole,
   initialViewMode,
   triggerNotification,
   liveEvents,
@@ -477,6 +480,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
   onSelectEvent,
   onOpenEventPage
 }) => {
+  const workspaceTheme = useMemo(
+    () =>
+      resolveObsidianWorkspaceTheme(
+        portalRole || (promoterProfile ? 'promoter' : userProfile?.account_type),
+        userProfile?.active_workspace
+      ),
+    [portalRole, promoterProfile, userProfile?.account_type, userProfile?.active_workspace]
+  );
+
   // View mode toggle: Single Shows vs Upcoming Tours vs Extreme Metal Box Office vs My Tickets/Resale vs Share & Earn vs Archives
   const [viewMode, setViewMode] = useState<'single' | 'tours' | 'community_archives' | 'extreme_discovery' | 'tickets_resale' | 'share_earn' | 'street_team'>(() => {
     if (initialViewMode === 'tours' || initialViewMode === 'map') return 'tours';
@@ -1624,207 +1636,126 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     (viewMode === 'community_archives' ? filteredCommunityArchives[0] : (viewMode === 'single' ? (singleShowsList[0] || filteredEvents[0]) : (toursList[0]?.stops[0] || filteredEvents[0]))) ||
     null;
 
+  const headerMeta = useMemo(() => {
+    switch (viewMode) {
+      case 'community_archives':
+        return {
+          title: 'Community & Scene Show Archives',
+          subtitle: 'Concluded community and DIY shows, separate from personal promoter archives',
+          stat: `${filteredCommunityArchives.length} concluded shows`,
+        };
+      case 'tours':
+        return {
+          title: 'Upcoming Tours & Itineraries',
+          subtitle: 'Multi-city tour packages, routing schedules, and supporting lineups',
+          stat: `${toursList.length} tour packages`,
+        };
+      case 'extreme_discovery':
+        return {
+          title: 'Box Office & Live Discovery',
+          subtitle: 'Upcoming shows, direct passes, and featured regional bills',
+          stat: `${filteredEvents.length} upcoming shows`,
+        };
+      case 'tickets_resale':
+        return {
+          title: 'Tickets & Resale Wallet',
+          subtitle: 'Manage your active show passes, QR entries, and verified transfers',
+          stat: 'Active wallet',
+        };
+      case 'share_earn':
+        return {
+          title: 'Share & Earn',
+          subtitle: 'Track referral links and earned show rewards across the scene',
+          stat: 'Referral hub',
+        };
+      case 'street_team':
+        return {
+          title: 'Street Team Operations',
+          subtitle: 'Regional flyer drops, local missions, and promoter support',
+          stat: 'Field missions',
+        };
+      default:
+        return {
+          title: 'Upcoming Single Shows & Festivals',
+          subtitle: 'One-off concerts, club gigs, and standalone festivals',
+          stat: `${singleShowsList.length > 0 ? singleShowsList.length : filteredEvents.length} shows & fests`,
+        };
+    }
+  }, [viewMode, filteredCommunityArchives.length, toursList.length, filteredEvents.length, singleShowsList.length]);
+
+  const showDirectoryToolbar =
+    viewMode === 'extreme_discovery' ||
+    viewMode === 'single' ||
+    viewMode === 'tours' ||
+    viewMode === 'community_archives';
+
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[10050] bg-black/95 flex items-center justify-center p-1.5 sm:p-4 backdrop-blur-2xl animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[10050] bg-black/85 flex items-center justify-center p-1.5 sm:p-4 backdrop-blur-md animate-in fade-in duration-200">
           <motion.div
-            initial={{ scale: 0.96, opacity: 0, y: 12 }}
+            initial={{ scale: 0.97, opacity: 0, y: 10 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.96, opacity: 0, y: 12 }}
-            className="bg-[#0b0c10] border border-cyan-900/50 rounded-2xl w-full max-w-6xl h-[94vh] sm:h-[90vh] max-h-[900px] overflow-hidden flex flex-col relative shadow-[0_0_60px_rgba(6,182,212,0.18)]"
+            exit={{ scale: 0.97, opacity: 0, y: 10 }}
+            className="bg-[#070709] border border-white/[0.08] rounded-2xl w-full max-w-6xl h-[94vh] sm:h-[90vh] max-h-[900px] overflow-hidden flex flex-col relative shadow-2xl"
           >
             {/* TOP HEADER & TITLE BAR */}
-            <div className="p-3.5 sm:p-4 border-b border-zinc-900 bg-black/80 flex flex-wrap items-center justify-between gap-3 shrink-0 relative pr-14 sm:pr-16">
-              <div className="flex items-start gap-3">
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 transition-all ${
-                  viewMode === 'community_archives'
-                    ? 'bg-amber-500/10 border border-amber-500/40 text-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.25)]'
-                    : viewMode === 'tours'
-                    ? 'bg-purple-500/10 border border-purple-500/40 text-purple-400 shadow-[0_0_12px_rgba(168,85,247,0.25)]'
-                    : 'bg-cyan-500/10 border border-cyan-500/40 text-cyan-400 shadow-[0_0_12px_rgba(6,182,212,0.25)]'
-                }`}>
-                  {viewMode === 'community_archives' ? (
-                    <History className="w-5 h-5" />
-                  ) : viewMode === 'tours' ? (
-                    <Radio className="w-5 h-5" />
-                  ) : (
-                    <Calendar className="w-5 h-5" />
-                  )}
-                </div>
-                <div className="flex flex-col gap-1">
-                  {/* Badge placed above the title */}
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 w-fit ${
+            <div className="px-4 py-3.5 sm:px-5 border-b border-white/[0.08] bg-[#0a0a0d] flex flex-col gap-3 shrink-0 relative">
+              <div className="flex items-start justify-between gap-3 pr-10">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
                       viewMode === 'community_archives'
-                        ? 'bg-amber-950 text-amber-300 border border-amber-500/50 shadow-[0_0_10px_rgba(245,158,11,0.2)]'
-                        : viewMode === 'tours'
-                        ? 'bg-purple-950 text-purple-300 border border-purple-500/50 shadow-[0_0_10px_rgba(168,85,247,0.2)]'
-                        : 'bg-cyan-950 text-cyan-300 border border-cyan-500/50 shadow-[0_0_10px_rgba(6,182,212,0.2)]'
-                    }`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${
-                        viewMode === 'community_archives'
-                          ? 'bg-amber-400 animate-pulse'
-                          : viewMode === 'tours'
-                          ? 'bg-purple-400 animate-pulse'
-                          : 'bg-cyan-400 animate-pulse'
-                      }`} />
-                      {viewMode === 'community_archives'
-                        ? `${filteredCommunityArchives.length} Concluded Shows`
-                        : viewMode === 'tours'
-                        ? `${toursList.length} Tour Packages`
-                        : `${singleShowsList.length > 0 ? singleShowsList.length : filteredEvents.length} Single Shows & Fests`}
-                    </span>
+                        ? 'bg-amber-500/10 border-amber-500/35 text-amber-400'
+                        : `${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`
+                    }`}
+                  >
+                    {viewMode === 'community_archives' ? (
+                      <History className="w-4 h-4" />
+                    ) : viewMode === 'tours' ? (
+                      <Radio className="w-4 h-4" />
+                    ) : viewMode === 'tickets_resale' ? (
+                      <Ticket className="w-4 h-4" />
+                    ) : viewMode === 'share_earn' ? (
+                      <Share2 className="w-4 h-4" />
+                    ) : viewMode === 'street_team' ? (
+                      <MapPin className="w-4 h-4" />
+                    ) : (
+                      <Calendar className="w-4 h-4" />
+                    )}
                   </div>
-
-                  <h2 className="text-white font-black uppercase text-sm sm:text-base tracking-widest font-mono flex items-center gap-2">
-                    {viewMode === 'community_archives'
-                      ? 'Community & Scene Show Archives'
-                      : viewMode === 'tours'
-                      ? 'Upcoming Tours & Itineraries'
-                      : 'Upcoming Single Shows & Festivals'}
-                  </h2>
-
-                  <p className="text-[10px] text-zinc-400 font-mono hidden sm:block">
-                    {viewMode === 'community_archives'
-                      ? 'Archived and completed performances submitted by community bands and local scenes — kept separate from your personal promoter archives'
-                      : viewMode === 'tours'
-                      ? 'Full multi-city tour packages, routing itineraries, and supporting lineups — click any tour to open its complete schedule'
-                      : 'One-off concerts, club gigs, and standalone festivals'}
-                  </p>
-                </div>
-              </div>
-
-              {/* View Mode Toggle (Single vs Tours vs Community Archives) & Action Controls */}
-              <div className="flex items-center gap-2 flex-wrap">
-                {/* Single / Tours / Community Archives View Switch */}
-                <div className="flex items-center flex-wrap bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('extreme_discovery');
-                      if (dateFilter === 'archives') setDateFilter('all');
-                      setMobileDetailOpen(false);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      viewMode === 'extreme_discovery'
-                        ? 'bg-emerald-500 text-black shadow-md'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <Flame className="w-3.5 h-3.5" />
-                    <span>Box Office</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('single');
-                      if (dateFilter === 'archives') setDateFilter('all');
-                      setMobileDetailOpen(false);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      viewMode === 'single'
-                        ? 'bg-cyan-500 text-black shadow-md'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5" />
-                    <span>Single Shows</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('tours');
-                      if (dateFilter === 'archives') setDateFilter('all');
-                      setMobileDetailOpen(false);
-                      triggerNotification?.('Viewing Upcoming Tour Itineraries');
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      viewMode === 'tours'
-                        ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow-md shadow-purple-500/25'
-                        : 'text-purple-400/90 hover:text-purple-300 hover:bg-purple-950/30'
-                    }`}
-                  >
-                    <Radio className="w-3.5 h-3.5" />
-                    <span>Tours {toursList.length > 0 ? `(${toursList.length})` : ''}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('tickets_resale');
-                      setMobileDetailOpen(false);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      viewMode === 'tickets_resale'
-                        ? 'bg-[#A855F7] text-white shadow-md'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <Ticket className="w-3.5 h-3.5" />
-                    <span>Tickets & Resale</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('share_earn');
-                      setMobileDetailOpen(false);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      viewMode === 'share_earn'
-                        ? 'bg-[#E11D48] text-white shadow-md'
-                        : 'text-rose-300 hover:text-white'
-                    }`}
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Share & Earn</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('street_team');
-                      setMobileDetailOpen(false);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      viewMode === 'street_team'
-                        ? 'bg-emerald-500 text-black shadow-md'
-                        : 'text-emerald-400/80 hover:text-emerald-300'
-                    }`}
-                  >
-                    <MapPin className="w-3.5 h-3.5" />
-                    <span>Street Team</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('community_archives');
-                      setDateFilter('archives');
-                      setMobileDetailOpen(false);
-                      triggerNotification?.('Viewing Community & Scene Show Archives');
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      viewMode === 'community_archives'
-                        ? 'bg-gradient-to-r from-amber-400 to-yellow-500 text-black shadow-md shadow-amber-500/20'
-                        : 'text-amber-400/80 hover:text-amber-300 hover:bg-amber-950/30'
-                    }`}
-                    title="View archives specifically for community shows not booked personally"
-                  >
-                    <History className="w-3.5 h-3.5" />
-                    <span>Archives</span>
-                  </button>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-white font-black uppercase text-sm sm:text-base tracking-wide font-mono truncate">
+                        {headerMeta.title}
+                      </h2>
+                      <span className="text-zinc-600 text-xs">·</span>
+                      <span
+                        className={`text-[11px] font-mono font-semibold tabular-nums ${
+                          viewMode === 'community_archives' ? 'text-amber-400' : workspaceTheme.text
+                        }`}
+                      >
+                        {headerMeta.stat}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 font-mono hidden sm:block truncate mt-0.5">
+                      {headerMeta.subtitle}
+                    </p>
+                  </div>
                 </div>
 
                 {/* Action Buttons: AI Flyer Auto-Fill & Post Show */}
-                <div className="flex items-center gap-1.5">
+                <div className="hidden sm:flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       setIsAiFlyerModalOpen(true);
-                      triggerNotification?.('✨ AI Flyer & Text Auto-Fill Parser ready');
+                      triggerNotification?.('AI Flyer & Text Auto-Fill Parser ready');
                     }}
-                    className="hidden sm:flex text-xs font-mono font-bold text-cyan-300 bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 px-3 py-1.5 rounded-xl items-center gap-1.5 transition-all shadow cursor-pointer active:scale-95"
-                    title="Upload flyer photo or copy text to auto-fill show details using Gemini AI"
+                    className="text-xs font-mono font-semibold text-zinc-200 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.09] hover:border-white/[0.16] px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    title="Upload flyer photo or copy text to auto-fill show details"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
+                    <Sparkles className={`w-3.5 h-3.5 ${workspaceTheme.text}`} />
                     <span>AI Flyer Auto-Fill</span>
                   </button>
 
@@ -1836,7 +1767,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         onClose();
                         onOpenShowCreator();
                       }}
-                      className="hidden sm:flex text-xs font-mono uppercase font-bold text-white bg-purple-700 hover:bg-purple-600 px-3 py-1.5 rounded-xl items-center gap-1.5 transition-colors shadow cursor-pointer active:scale-95"
+                      className={`text-xs font-mono font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer ${workspaceTheme.ctaSolid}`}
                     >
                       + Post Show
                     </button>
@@ -1844,13 +1775,72 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                 </div>
               </div>
 
+              {/* View Mode Tab Bar */}
+              <div
+                role="tablist"
+                aria-label="Events directory sections"
+                className="flex items-center gap-1 overflow-x-auto no-scrollbar bg-[#070709] border border-white/[0.08] rounded-xl p-1"
+              >
+                {[
+                  { id: 'extreme_discovery' as const, label: 'Box Office', icon: Flame },
+                  { id: 'single' as const, label: 'Single Shows', icon: List },
+                  {
+                    id: 'tours' as const,
+                    label: toursList.length > 0 ? `Tours (${toursList.length})` : 'Tours',
+                    icon: Radio,
+                  },
+                  { id: 'tickets_resale' as const, label: 'Tickets & Resale', icon: Ticket },
+                  { id: 'share_earn' as const, label: 'Share & Earn', icon: Share2 },
+                  { id: 'street_team' as const, label: 'Street Team', icon: MapPin },
+                  { id: 'community_archives' as const, label: 'Archives', icon: History },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = viewMode === tab.id;
+                  const activeClasses =
+                    tab.id === 'community_archives'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                      : `${workspaceTheme.bgTint} ${workspaceTheme.text} ${workspaceTheme.border}`;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setViewMode(tab.id);
+                        if (tab.id === 'community_archives') {
+                          setDateFilter('archives');
+                          triggerNotification?.('Viewing Community & Scene Show Archives');
+                        } else if (dateFilter === 'archives') {
+                          setDateFilter('all');
+                        }
+                        if (tab.id === 'tours') {
+                          triggerNotification?.('Viewing Upcoming Tour Itineraries');
+                        }
+                        setMobileDetailOpen(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border tabular-nums ${
+                        isActive
+                          ? activeClasses
+                          : 'border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Pinned Upper Right Corner Close Button */}
               <button
+                type="button"
                 onClick={() => {
                   setMobileDetailOpen(false);
                   onClose();
                 }}
-                className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 w-8 h-8 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 flex items-center justify-center text-zinc-400 hover:text-white transition-all shadow-md cursor-pointer z-20"
+                aria-label="Close events directory"
+                className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 w-8 h-8 rounded-lg bg-[#111116] hover:bg-white/[0.08] border border-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer z-20"
                 title="Close"
               >
                 <X className="w-4 h-4" />
@@ -1858,164 +1848,194 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
             </div>
 
             {/* INTEGRATED COLLAPSIBLE SEARCH & FILTER BAR */}
-            <div className="bg-[#0c0d12] border-b border-zinc-900 shrink-0">
-              {/* Primary Single-Row Toolbar (Search + Filters Toggle + Year Selector for Archives) */}
-              <div className="p-2 sm:px-4 flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                {/* Search Bar (Band, Venue, City, etc.) */}
-                <div className="flex-1 min-w-[180px] relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={
-                      viewMode === 'community_archives'
-                        ? 'Search archived shows, bands, venues...'
-                        : 'Search by Band (e.g. Incantation), Venue, or City...'
-                    }
-                    className="w-full bg-black/70 border border-zinc-850 rounded-xl pl-8 pr-8 py-1.5 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-cyan-500 transition-colors"
-                  />
-                  {searchQuery && (
+            {showDirectoryToolbar && (
+              <div className="bg-[#0a0a0d] border-b border-white/[0.08] shrink-0">
+                {/* Primary Single-Row Toolbar (Search + Filters Toggle + Year Selector for Archives) */}
+                <div className="px-4 py-2.5 sm:px-5 flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                  {/* Search Bar (Band, Venue, City, etc.) */}
+                  <div className="flex-1 min-w-[180px] relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={
+                        viewMode === 'community_archives'
+                          ? 'Search archived shows, bands, venues...'
+                          : 'Search by band, venue, or city...'
+                      }
+                      className={`w-full bg-[#070709] border border-white/[0.08] rounded-lg pl-8 pr-8 py-1.5 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none ${workspaceTheme.focusBorder} transition-colors`}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
+                        title="Clear search"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Inline Year Filters when in Community Archives mode */}
+                  {viewMode === 'community_archives' && archiveYears.length > 0 && (
+                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setArchiveYearFilter('all')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold transition-colors cursor-pointer border ${
+                          archiveYearFilter === 'all'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                            : 'bg-[#111116] text-zinc-400 hover:text-white border-white/[0.08]'
+                        }`}
+                      >
+                        All Years
+                      </button>
+                      {archiveYears.slice(0, 4).map((yr) => (
+                        <button
+                          key={`yr-pill-${yr}`}
+                          type="button"
+                          onClick={() => setArchiveYearFilter(String(yr))}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold transition-colors cursor-pointer border tabular-nums ${
+                            archiveYearFilter === String(yr)
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                              : 'bg-[#111116] text-zinc-400 hover:text-white border-white/[0.08]'
+                          }`}
+                        >
+                          {yr}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Filters Expand/Collapse Toggle Button */}
+                  <button
+                    type="button"
+                    onClick={() => setIsFiltersExpanded(!isFiltersExpanded)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 border ${
+                      isFiltersExpanded || activeFilterCount > 0
+                        ? viewMode === 'community_archives'
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                          : `${workspaceTheme.bgSoft} ${workspaceTheme.text} ${workspaceTheme.border}`
+                        : 'bg-[#111116] hover:bg-white/[0.06] text-zinc-300 hover:text-white border-white/[0.08]'
+                    }`}
+                    title={isFiltersExpanded ? 'Collapse filters' : 'Expand filters'}
+                  >
+                    <SlidersHorizontal
+                      className={`w-3.5 h-3.5 ${
+                        viewMode === 'community_archives' ? 'text-amber-400' : workspaceTheme.text
+                      }`}
+                    />
+                    <span>Filters</span>
+                    {activeFilterCount > 0 && (
+                      <span className="font-mono text-[10px] font-bold tabular-nums opacity-90">
+                        ({activeFilterCount})
+                      </span>
+                    )}
+                    {isFiltersExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-zinc-400" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                    )}
+                  </button>
+
+                  {/* Quick reset button if any filters active and toolbar collapsed */}
+                  {!isFiltersExpanded && (activeFilterCount > 0 || searchQuery || archiveYearFilter !== 'all') && (
                     <button
                       type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
-                      title="Clear search"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setArchiveSearchQuery('');
+                        setArchiveYearFilter('all');
+                        setSelectedCityFilter('all');
+                        setMapFilterGenre('all');
+                        setDateFilter('all');
+                        setVerifiedOnly(false);
+                        setTicketOnly(false);
+                      }}
+                      className="text-[11px] font-mono text-zinc-400 hover:text-rose-400 transition-colors cursor-pointer shrink-0"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      Reset
                     </button>
                   )}
                 </div>
 
-                {/* Inline Year Filters when in Community Archives mode (eliminates need for bulky banner) */}
-                {viewMode === 'community_archives' && archiveYears.length > 0 && (
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setArchiveYearFilter('all')}
-                      className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
-                        archiveYearFilter === 'all'
-                          ? 'bg-amber-400 text-black shadow-sm font-black'
-                          : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
-                      }`}
-                    >
-                      All Years
-                    </button>
-                    {archiveYears.slice(0, 4).map((yr) => (
+                {/* Active Filter Chips Summary (Visible when collapsed with active filters) */}
+                {!isFiltersExpanded && activeFilterCount > 0 && (
+                  <div className="px-4 pb-2.5 sm:px-5 flex items-center gap-1.5 flex-wrap text-[11px] font-mono">
+                    <span className="text-zinc-500 font-semibold">Active:</span>
+                    {selectedCityFilter !== 'all' && (
                       <button
-                        key={`yr-pill-${yr}`}
                         type="button"
-                        onClick={() => setArchiveYearFilter(String(yr))}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
-                          archiveYearFilter === String(yr)
-                            ? 'bg-amber-400 text-black shadow-sm font-black'
-                            : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
-                        }`}
+                        onClick={() => setSelectedCityFilter('all')}
+                        className="px-2 py-0.5 rounded-md bg-[#111116] border border-white/[0.09] text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer"
                       >
-                        {yr}
+                        <MapPin className="w-3 h-3 text-zinc-400" />
+                        <span>{selectedCityFilter}</span>
+                        <X className="w-2.5 h-2.5 text-zinc-500" />
                       </button>
-                    ))}
+                    )}
+                    {mapFilterGenre !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setMapFilterGenre('all')}
+                        className="px-2 py-0.5 rounded-md bg-[#111116] border border-white/[0.09] text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                      >
+                        <Music className="w-3 h-3 text-zinc-400" />
+                        <span>{mapFilterGenre}</span>
+                        <X className="w-2.5 h-2.5 text-zinc-500" />
+                      </button>
+                    )}
+                    {dateFilter !== 'all' && dateFilter !== 'archives' && (
+                      <button
+                        type="button"
+                        onClick={() => setDateFilter('all')}
+                        className="px-2 py-0.5 rounded-md bg-[#111116] border border-white/[0.09] text-zinc-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                      >
+                        <Clock className="w-3 h-3 text-zinc-400" />
+                        <span>{dateFilter}</span>
+                        <X className="w-2.5 h-2.5 text-zinc-500" />
+                      </button>
+                    )}
+                    {ticketOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setTicketOnly(false)}
+                        className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/35 text-emerald-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Ticket className="w-3 h-3" />
+                        <span>Tickets Only</span>
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                    {verifiedOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setVerifiedOnly(false)}
+                        className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/35 text-amber-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>Verified</span>
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
                   </div>
                 )}
 
-                {/* Filters Expand/Collapse Toggle Button */}
-                <button
-                  type="button"
-                  onClick={() => setIsFiltersExpanded(!isFiltersExpanded)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                    isFiltersExpanded || activeFilterCount > 0
-                      ? viewMode === 'community_archives'
-                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/50 shadow-sm'
-                        : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/50 shadow-sm'
-                      : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800'
-                  }`}
-                  title={isFiltersExpanded ? 'Collapse filters' : 'Expand filters'}
-                >
-                  <SlidersHorizontal className={`w-3.5 h-3.5 ${viewMode === 'community_archives' ? 'text-amber-400' : 'text-cyan-400'}`} />
-                  <span>Filters</span>
-                  {activeFilterCount > 0 && (
-                    <span className={`w-4 h-4 rounded-full ${viewMode === 'community_archives' ? 'bg-amber-400' : 'bg-cyan-400'} text-black text-[9px] font-black flex items-center justify-center`}>
-                      {activeFilterCount}
-                    </span>
-                  )}
-                  {isFiltersExpanded ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-zinc-400" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-                  )}
-                </button>
-
-                {/* Quick reset button if any filters active and toolbar collapsed */}
-                {!isFiltersExpanded && (activeFilterCount > 0 || searchQuery || archiveYearFilter !== 'all') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setArchiveSearchQuery('');
-                      setArchiveYearFilter('all');
-                      setSelectedCityFilter('all');
-                      setMapFilterGenre('all');
-                      setDateFilter('all');
-                      setVerifiedOnly(false);
-                      setTicketOnly(false);
-                    }}
-                    className="text-[10px] font-mono text-zinc-400 hover:text-rose-400 transition-colors cursor-pointer shrink-0 underline"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-
-              {/* Active Filter Chips Summary (Visible when collapsed with active filters) */}
-              {!isFiltersExpanded && activeFilterCount > 0 && (
-                <div className="px-3 pb-2 sm:px-4 flex items-center gap-1.5 flex-wrap text-[10px] font-mono">
-                  <span className="text-zinc-500 font-bold">Active:</span>
-                  {selectedCityFilter !== 'all' && (
-                    <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-zinc-300 flex items-center gap-1">
-                      <MapPin className="w-2.5 h-2.5 text-rose-400" /> {selectedCityFilter}
-                      <button onClick={() => setSelectedCityFilter('all')} className="hover:text-rose-400 ml-0.5">×</button>
-                    </span>
-                  )}
-                  {mapFilterGenre !== 'all' && (
-                    <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-zinc-300 flex items-center gap-1">
-                      <Music className="w-2.5 h-2.5 text-cyan-400" /> {mapFilterGenre}
-                      <button onClick={() => setMapFilterGenre('all')} className="hover:text-rose-400 ml-0.5">×</button>
-                    </span>
-                  )}
-                  {dateFilter !== 'all' && dateFilter !== 'archives' && (
-                    <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-zinc-300 flex items-center gap-1">
-                      <Clock className="w-2.5 h-2.5 text-amber-400" /> {dateFilter}
-                      <button onClick={() => setDateFilter('all')} className="hover:text-rose-400 ml-0.5">×</button>
-                    </span>
-                  )}
-                  {ticketOnly && (
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 flex items-center gap-1">
-                      <Ticket className="w-2.5 h-2.5" /> Tickets Only
-                      <button onClick={() => setTicketOnly(false)} className="hover:text-rose-400 ml-0.5">×</button>
-                    </span>
-                  )}
-                  {verifiedOnly && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-950/60 border border-amber-800/80 text-amber-300 flex items-center gap-1">
-                      <ShieldCheck className="w-2.5 h-2.5" /> Verified
-                      <button onClick={() => setVerifiedOnly(false)} className="hover:text-rose-400 ml-0.5">×</button>
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Collapsible Expanded Filters Panel */}
-              {isFiltersExpanded && (
-                <div className="p-3 sm:px-4 pt-0 space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-200 border-t border-zinc-900/80 mt-1">
-                  {/* Row 1: City & Genre Selectors */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center pt-2">
-                    {/* City Dropdown */}
-                    <div className="sm:col-span-6">
-                      <div className="relative">
-                        <MapPin className="w-3.5 h-3.5 text-rose-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                {/* Collapsible Expanded Filters Panel */}
+                {isFiltersExpanded && (
+                  <div className="px-4 pb-3 sm:px-5 pt-2.5 space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-200 border-t border-white/[0.06]">
+                    {/* Row 1: City & Genre Selectors */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                      {/* City Dropdown */}
+                      <div className="sm:col-span-6 relative">
+                        <MapPin className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <select
                           value={selectedCityFilter}
                           onChange={(e) => setSelectedCityFilter(e.target.value)}
-                          className="w-full bg-black/70 border border-zinc-800 text-xs text-zinc-300 font-mono rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-cyan-500 transition-colors appearance-none cursor-pointer"
+                          className={`w-full bg-[#070709] border border-white/[0.08] text-xs text-zinc-200 font-mono rounded-lg pl-8 pr-3 py-2 focus:outline-none ${workspaceTheme.focusBorder} transition-colors appearance-none cursor-pointer`}
                         >
                           <option value="all">All Locations ({normalizedEvents.length})</option>
                           {uniqueCities.map((city, cIdx) => (
@@ -2025,16 +2045,14 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           ))}
                         </select>
                       </div>
-                    </div>
 
-                    {/* Genre Dropdown */}
-                    <div className="sm:col-span-6">
-                      <div className="relative">
-                        <Music className="w-3.5 h-3.5 text-cyan-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      {/* Genre Dropdown */}
+                      <div className="sm:col-span-6 relative">
+                        <Music className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <select
                           value={mapFilterGenre}
                           onChange={(e) => setMapFilterGenre(e.target.value)}
-                          className="w-full bg-black/70 border border-zinc-800 text-xs text-zinc-300 font-mono rounded-xl pl-8 pr-3 py-2 focus:outline-none focus:border-cyan-500 transition-colors appearance-none cursor-pointer"
+                          className={`w-full bg-[#070709] border border-white/[0.08] text-xs text-zinc-200 font-mono rounded-lg pl-8 pr-3 py-2 focus:outline-none ${workspaceTheme.focusBorder} transition-colors appearance-none cursor-pointer`}
                         >
                           <option value="all">All Genres</option>
                           {uniqueGenres.map((genre, gIdx) => (
@@ -2045,95 +2063,95 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         </select>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Row 2: Date Presets & Quick Filter Chips */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-900/60 text-xs font-mono">
-                    {/* Date presets */}
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                      <span className="text-[10px] text-zinc-500 uppercase font-bold mr-1 flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-cyan-400" /> When:
-                      </span>
-                      {[
-                        { id: 'all', label: 'All Dates' },
-                        { id: 'tonight', label: '🔥 Tonight' },
-                        { id: 'tomorrow', label: 'Tomorrow' },
-                        { id: 'weekend', label: 'This Weekend' },
-                        { id: 'upcoming', label: 'Later Tours' },
-                      ].map((preset) => (
+                    {/* Row 2: Date Presets & Quick Filter Chips */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs font-mono">
+                      {/* Date presets */}
+                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                        <span className="text-[10px] text-zinc-500 uppercase font-semibold mr-1 flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-zinc-500" /> When
+                        </span>
+                        {[
+                          { id: 'all', label: 'All Dates' },
+                          { id: 'tonight', label: 'Tonight' },
+                          { id: 'tomorrow', label: 'Tomorrow' },
+                          { id: 'weekend', label: 'This Weekend' },
+                          { id: 'upcoming', label: 'Later Tours' },
+                        ].map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setDateFilter(preset.id as any);
+                              if (viewMode === 'community_archives') {
+                                setViewMode('single');
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border ${
+                              dateFilter === preset.id
+                                ? `${workspaceTheme.bgSoft} ${workspaceTheme.text} ${workspaceTheme.border}`
+                                : 'bg-[#070709] text-zinc-400 border-white/[0.08] hover:text-zinc-200 hover:border-white/[0.15]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Fast toggles */}
+                      <div className="flex items-center gap-2 flex-wrap">
                         <button
-                          key={preset.id}
                           type="button"
-                          onClick={() => {
-                            setDateFilter(preset.id as any);
-                            if (viewMode === 'community_archives') {
-                              setViewMode('single');
-                            }
-                          }}
-                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
-                            dateFilter === preset.id
-                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/60 shadow-sm'
-                              : 'bg-zinc-950 text-zinc-400 border border-zinc-800/80 hover:text-zinc-200 hover:border-zinc-700'
+                          onClick={() => setTicketOnly(!ticketOnly)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors flex items-center gap-1 cursor-pointer ${
+                            ticketOnly
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                              : 'bg-[#070709] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
                           }`}
                         >
-                          {preset.label}
+                          <Ticket className="w-3 h-3" /> Tickets Available
                         </button>
-                      ))}
-                    </div>
 
-                    {/* Fast toggles */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => setTicketOnly(!ticketOnly)}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
-                          ticketOnly
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                            : 'bg-zinc-950 text-zinc-500 border-zinc-800 hover:text-zinc-300'
-                        }`}
-                      >
-                        <Ticket className="w-3 h-3" /> Tickets Available
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setVerifiedOnly(!verifiedOnly)}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
-                          verifiedOnly
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                            : 'bg-zinc-950 text-zinc-500 border-zinc-800 hover:text-zinc-300'
-                        }`}
-                      >
-                        <ShieldCheck className="w-3 h-3" /> Verified Gigs
-                      </button>
-
-                      {(searchQuery || selectedCityFilter !== 'all' || mapFilterGenre !== 'all' || dateFilter !== 'all' || verifiedOnly || ticketOnly || archiveYearFilter !== 'all') && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setSearchQuery('');
-                            setArchiveSearchQuery('');
-                            setArchiveYearFilter('all');
-                            setSelectedCityFilter('all');
-                            setMapFilterGenre('all');
-                            setDateFilter('all');
-                            setVerifiedOnly(false);
-                            setTicketOnly(false);
-                          }}
-                          className="text-[10px] text-zinc-500 hover:text-rose-400 underline cursor-pointer ml-1"
+                          onClick={() => setVerifiedOnly(!verifiedOnly)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors flex items-center gap-1 cursor-pointer ${
+                            verifiedOnly
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                              : 'bg-[#070709] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
+                          }`}
                         >
-                          Reset all
+                          <ShieldCheck className="w-3 h-3" /> Verified Gigs
                         </button>
-                      )}
+
+                        {(searchQuery || selectedCityFilter !== 'all' || mapFilterGenre !== 'all' || dateFilter !== 'all' || verifiedOnly || ticketOnly || archiveYearFilter !== 'all') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchQuery('');
+                              setArchiveSearchQuery('');
+                              setArchiveYearFilter('all');
+                              setSelectedCityFilter('all');
+                              setMapFilterGenre('all');
+                              setDateFilter('all');
+                              setVerifiedOnly(false);
+                              setTicketOnly(false);
+                            }}
+                            className="text-[11px] text-zinc-400 hover:text-rose-400 cursor-pointer ml-1"
+                          >
+                            Reset all
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* EXPLICIT LOAD ERROR BANNER */}
             {showsLoadError && (
-              <div className="mx-3 mt-2 mb-1 px-3 py-2 rounded-xl bg-rose-950/50 border border-rose-500/40 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-rose-200 shrink-0">
+              <div className="mx-4 mt-2.5 mb-1 px-3 py-2 rounded-lg bg-rose-950/35 border border-rose-500/35 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-rose-200 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                   <span className="truncate">
@@ -2144,7 +2162,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                   type="button"
                   disabled={isImporting}
                   onClick={() => handleImportShowsFromTable(true)}
-                  className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/50 text-rose-100 text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50 shrink-0"
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-100 text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   {isImporting ? 'Retrying...' : 'Retry'}
                 </button>
@@ -2154,7 +2172,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
             {/* MAIN CONTENT AREA: BOX OFFICE DISCOVERY, RESALE, SHARE & EARN, SINGLE SHOWS, TOURS, OR ARCHIVES */}
             <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col md:flex-row relative">
               {viewMode === 'extreme_discovery' ? (
-                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#070709]">
                   <ExtremeMetalDiscoveryFeed
                     shows={filteredEvents}
                     onNotify={triggerNotification}
@@ -2166,7 +2184,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                   />
                 </div>
               ) : viewMode === 'tickets_resale' ? (
-                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#070709]">
                   <div className="max-w-2xl mx-auto">
                     <NativeTicketsWallet
                       currentUserId={userProfile?.id}
@@ -2175,13 +2193,13 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                   </div>
                 </div>
               ) : viewMode === 'share_earn' ? (
-                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#070709]">
                   <div className="max-w-2xl mx-auto">
                     <ShareEarnDashboard onNotify={triggerNotification} />
                   </div>
                 </div>
               ) : viewMode === 'street_team' ? (
-                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#09090b]">
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#070709]">
                   <div className="max-w-4xl mx-auto">
                     <StreetTeamHub
                       mode="fan"
@@ -2194,11 +2212,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                 /* ======================== 1. UPCOMING SINGLE SHOWS & FESTIVALS VIEW ======================== */
                 <div className="flex-1 min-h-0 min-w-0 flex flex-col md:flex-row overflow-hidden w-full h-full">
                   {/* Left Column: Events Grid / List (Hidden on mobile when detailed view is open) */}
-                  <div className={`${mobileDetailOpen ? 'hidden md:block' : 'block'} flex-1 min-h-0 min-w-0 h-full overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3.5 bg-black/40 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+                  <div className={`${mobileDetailOpen ? 'hidden md:block' : 'block'} flex-1 min-h-0 min-w-0 h-full overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-3.5 bg-[#070709] scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
                     {singleShowsList.length === 0 ? (
                       <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
-                        <div className="w-12 h-12 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500">
-                          <Filter className="w-6 h-6" />
+                        <div className="w-12 h-12 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center text-zinc-500">
+                          <Filter className="w-5 h-5" />
                         </div>
                         <div>
                           <h4 className="text-white font-mono font-bold text-sm">No Events Match Your Filters</h4>
@@ -2216,7 +2234,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                             setVerifiedOnly(false);
                             setTicketOnly(false);
                           }}
-                          className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-mono font-bold text-cyan-400 border border-cyan-900/60 cursor-pointer"
+                          className={`px-3.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-xs font-mono font-semibold border cursor-pointer ${workspaceTheme.text} ${workspaceTheme.border}`}
                         >
                           Clear All Filters
                         </button>
@@ -2227,8 +2245,6 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           const isSelected = selectedMapEvent?.id === evt.id;
                           const isTonight = evt.date.toLowerCase().includes('tonight');
                           const isTomorrow = evt.date.toLowerCase().includes('tomorrow');
-                          const theme = getShowBorderTheme(evt.id || idx);
-
                           const cardFlyerUrl = evt.flyerUrl || evt.flyer_url || '';
 
                           return (
@@ -2239,10 +2255,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                 onSelectEvent?.(evt);
                                 setMobileDetailOpen(true);
                               }}
-                              className={`group bg-[#090b10] border-2 rounded-2xl p-4 transition-all cursor-pointer relative overflow-hidden flex flex-col justify-between ${
+                              className={`group rounded-xl p-4 transition-colors cursor-pointer relative overflow-hidden flex flex-col justify-between border ${
                                 isSelected
-                                  ? theme.selectedBorder
-                                  : `${theme.border} ${theme.glow} bg-[#090b10]`
+                                  ? `bg-[#111116] ${workspaceTheme.borderStrong}`
+                                  : 'bg-[#0d0d11] border-white/[0.08] hover:border-white/[0.16]'
                               }`}
                             >
                               {cardFlyerUrl && (
@@ -2255,63 +2271,77 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     alt=""
                                     aria-hidden="true"
                                     referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover object-center opacity-[0.23] group-hover:opacity-[0.28] group-hover:scale-[1.03] transition-all duration-500"
+                                    className="w-full h-full object-cover object-center opacity-[0.18] group-hover:opacity-[0.24] group-hover:scale-[1.02] transition-all duration-500"
                                   />
-                                  <div className="absolute inset-0 bg-gradient-to-t from-[#090b10]/85 via-[#090b10]/35 to-[#090b10]/55" />
+                                  <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d11]/95 via-[#0d0d11]/60 to-[#0d0d11]/70" />
                                 </div>
                               )}
 
-                              {/* Top Banner Tag & Verification Badges */}
-                              <div className="relative z-10 flex items-start justify-between gap-2 mb-2">
-                                <div className="flex items-center gap-1.5 flex-wrap">
+                              {/* Top Scannable Metadata Row */}
+                              <div className="relative z-10 flex items-start justify-between gap-2 mb-2.5">
+                                <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-mono min-w-0">
                                   {isTonight ? (
-                                    <span className="bg-rose-950/80 border border-rose-500/60 text-rose-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1 animate-pulse">
-                                      <Flame className="w-3 h-3 text-rose-400 fill-rose-400" /> TONIGHT
+                                    <span className="text-rose-400 font-bold inline-flex items-center gap-1 uppercase">
+                                      <Flame className="w-3 h-3" /> Tonight
                                     </span>
                                   ) : isTomorrow ? (
-                                    <span className="bg-amber-950/80 border border-amber-500/60 text-amber-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded">
-                                      TOMORROW
-                                    </span>
+                                    <span className="text-amber-300 font-bold uppercase">Tomorrow</span>
                                   ) : (
-                                    <span className="bg-zinc-900 text-zinc-300 border border-zinc-800 font-mono font-bold text-[9px] px-2 py-0.5 rounded">
-                                      {evt.date}
-                                    </span>
+                                    <span className="text-zinc-200 font-semibold tabular-nums">{evt.date}</span>
                                   )}
 
-                                  {/* Multi-Day Festival vs Tour Stop Indicator */}
                                   {isMultiDayFestivalShow(evt) && !(evt.totalTourDates && evt.totalTourDates > 1) ? (
-                                    <span className="bg-amber-950/80 border border-amber-500/60 text-amber-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1" title="Multi-day festival">
-                                      <Sparkles className="w-3 h-3 text-amber-400" /> Festival
-                                    </span>
+                                    <>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-amber-300 font-semibold" title="Multi-day festival">
+                                        Festival
+                                      </span>
+                                    </>
                                   ) : evt.isTourStop || evt.tour_name ? (
-                                    <span className="bg-purple-950/80 border border-purple-500/60 text-purple-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1" title={evt.totalTourDates && evt.totalTourDates > 1 ? `Part of ${evt.totalTourDates}-city tour: "${evt.tourName || evt.tour_name}". Showing nearest date.` : 'Tour stop'}>
-                                      <Radio className="w-3 h-3 text-purple-400" /> Tour Stop
-                                    </span>
+                                    <>
+                                      <span className="text-zinc-600">·</span>
+                                      <span
+                                        className="text-purple-300 font-semibold"
+                                        title={
+                                          evt.totalTourDates && evt.totalTourDates > 1
+                                            ? `Part of ${evt.totalTourDates}-city tour: "${evt.tourName || evt.tour_name}". Showing nearest date.`
+                                            : 'Tour stop'
+                                        }
+                                      >
+                                        Tour Stop
+                                        {evt.isClosestTourStop && evt.totalTourDates && evt.totalTourDates > 1
+                                          ? ' (Nearest)'
+                                          : ''}
+                                      </span>
+                                    </>
                                   ) : null}
 
-                                  {evt.isClosestTourStop && evt.totalTourDates && evt.totalTourDates > 1 ? (
-                                    <span className="bg-cyan-950/80 border border-cyan-500/50 text-cyan-300 font-mono text-[9px] px-1.5 py-0.5 rounded flex items-center gap-1">
-                                      📍 Nearest Date
-                                    </span>
-                                  ) : null}
-
-                                  {/* Official Verified Promoter vs Community Submitted Badge */}
+                                  <span className="text-zinc-600">·</span>
                                   {evt.isPersonallyBooked || evt.verified ? (
-                                    <span className="bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1" title="Verified show booked by official promoter/venue">
-                                      <ShieldCheck className="w-3 h-3 text-emerald-400" /> Official
+                                    <span
+                                      className="text-emerald-400 inline-flex items-center gap-1"
+                                      title="Verified show booked by official promoter/venue"
+                                    >
+                                      <ShieldCheck className="w-3 h-3" /> Official
                                     </span>
                                   ) : (
-                                    <span className="bg-amber-950/80 border border-amber-500/60 text-amber-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1" title="Community submitted show by fan/band contributor">
+                                    <span
+                                      className="text-zinc-400 inline-flex items-center gap-1"
+                                      title="Community submitted show by fan/band contributor"
+                                    >
                                       <Award className="w-3 h-3 text-amber-400" /> Community
                                     </span>
                                   )}
 
-                                  <span className={`text-[9px] font-mono px-2 py-0.5 rounded truncate max-w-[150px] ${theme.tagBg}`}>
-                                    {evt.genre}
-                                  </span>
+                                  {evt.genre && (
+                                    <>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-zinc-400 truncate max-w-[140px]">{evt.genre}</span>
+                                    </>
+                                  )}
                                 </div>
 
-                                <span className="text-emerald-400 font-mono font-black text-xs shrink-0">
+                                <span className="text-emerald-400 font-mono font-bold text-xs shrink-0 tabular-nums">
                                   {evt.price}
                                 </span>
                               </div>
@@ -2322,36 +2352,36 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                 const cardDisplayTitle = getCommunityShowDisplayTitle(evt, evt.headliner);
                                 const cleanHeadliner = getCleanHeadlinerForShow(evt) || evt.headliner;
                                 return (
-                                  <div className="relative z-10 space-y-1 mb-2">
-                                    <h3 className="text-sm sm:text-base font-black text-white group-hover:text-cyan-300 transition-colors font-mono tracking-tight leading-snug flex items-center flex-wrap gap-1.5">
-                                      <span>{cardDisplayTitle}</span>
-                                      {isMultiDayFestCard && cleanHeadliner && cleanHeadliner.toLowerCase() !== cardDisplayTitle.toLowerCase() ? (
-                                        <span className="text-[10px] font-semibold text-amber-300 font-mono px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/40">
-                                          Headlining: {cleanHeadliner}
-                                        </span>
-                                      ) : !isMultiDayFestCard && evt.tour_name && !evt.headliner.toLowerCase().includes(evt.tour_name.toLowerCase()) && evt.tour_name.toLowerCase() !== 'tour show' ? (
-                                        <span className="text-[10px] font-semibold text-cyan-400 font-mono px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40">
-                                          Tour: {evt.tour_name}
-                                        </span>
-                                      ) : null}
+                                  <div className="relative z-10 space-y-1 mb-2.5">
+                                    <h3 className={`text-sm sm:text-base font-black text-white transition-colors font-mono tracking-tight leading-snug ${workspaceTheme.hoverText}`}>
+                                      {cardDisplayTitle}
                                     </h3>
+                                    {isMultiDayFestCard && cleanHeadliner && cleanHeadliner.toLowerCase() !== cardDisplayTitle.toLowerCase() ? (
+                                      <p className="text-[11px] font-mono text-amber-300/90 font-semibold truncate">
+                                        Headlining: {cleanHeadliner}
+                                      </p>
+                                    ) : !isMultiDayFestCard && evt.tour_name && !evt.headliner.toLowerCase().includes(evt.tour_name.toLowerCase()) && evt.tour_name.toLowerCase() !== 'tour show' ? (
+                                      <p className={`text-[11px] font-mono font-semibold truncate ${workspaceTheme.textMuted}`}>
+                                        Tour: {evt.tour_name}
+                                      </p>
+                                    ) : null}
                                     <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
                                       <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                                      <span className="text-zinc-300 font-bold">{evt.venue}</span>
-                                      <span className="text-zinc-600">•</span>
-                                      <span className="text-zinc-400">{evt.city}</span>
+                                      <span className="text-zinc-200 font-semibold truncate">{evt.venue}</span>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-zinc-400 truncate">{evt.city}</span>
                                     </div>
                                   </div>
                                 );
                               })()}
 
-                              {/* Support Bands Lineup Chips */}
+                              {/* Support Bands Lineup */}
                               {evt.support && evt.support.length > 0 && (
-                                <div className="relative z-10 mb-2.5">
-                                  <span className="text-[9px] font-mono text-zinc-500 uppercase font-bold block mb-1">
-                                    Lineup Support:
-                                  </span>
-                                  <div className="flex flex-wrap gap-1">
+                                <div className="relative z-10 mb-3">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold">
+                                      w/
+                                    </span>
                                     {evt.support.map((band: string, bIdx: number) => (
                                       <button
                                         key={`supp-${band}-${bIdx}`}
@@ -2361,10 +2391,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                           setSearchQuery(band);
                                           triggerNotification?.(`Filtered by lineup band: "${band}"`);
                                         }}
-                                        className="text-[9.5px] font-mono px-2 py-0.5 rounded bg-black/60 border border-zinc-800 text-zinc-300 hover:text-cyan-300 hover:border-cyan-500/50 transition-colors"
+                                        className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-[#111116] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/[0.2] transition-colors cursor-pointer"
                                         title={`Filter shows with ${band}`}
                                       >
-                                        +{band}
+                                        {band}
                                       </button>
                                     ))}
                                   </div>
@@ -2373,7 +2403,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
                               {/* Quick Jump to Full Tour Itinerary if part of a tour package */}
                               {evt.isTourStop && evt.totalTourDates && evt.totalTourDates > 1 && (
-                                <div className="relative z-10 mb-2">
+                                <div className="relative z-10 mb-2.5">
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -2384,24 +2414,24 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                       }
                                       triggerNotification?.(`Opened tour itinerary for "${evt.tourName || evt.headliner}" (${evt.totalTourDates} dates)`);
                                     }}
-                                    className="w-full py-1.5 px-2.5 rounded-lg bg-purple-950/40 hover:bg-purple-900/60 text-purple-300 border border-purple-500/40 text-[10px] font-mono font-bold flex items-center justify-between transition-all cursor-pointer shadow-[0_0_10px_rgba(168,85,247,0.15)] group/tourbtn"
+                                    className="w-full py-1.5 px-2.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-purple-300 border border-purple-500/30 text-[10.5px] font-mono font-semibold flex items-center justify-between transition-colors cursor-pointer"
                                     title="Switch to Upcoming Tours tab and drop down the full itinerary"
                                   >
-                                    <span className="flex items-center gap-1.5">
-                                      <Radio className="w-3.5 h-3.5 text-purple-400 animate-pulse" />
+                                    <span className="flex items-center gap-1.5 tabular-nums">
+                                      <Radio className="w-3.5 h-3.5 text-purple-400" />
                                       <span>Tour Route ({evt.totalTourDates} Dates)</span>
                                     </span>
-                                    <span className="text-[9.5px] text-purple-400 group-hover/tourbtn:translate-x-0.5 transition-transform">
-                                      View All Dates ➔
+                                    <span className="text-[10px] text-purple-400 inline-flex items-center gap-0.5">
+                                      View All Dates <ChevronRight className="w-3 h-3" />
                                     </span>
                                   </button>
                                 </div>
                               )}
 
                               {/* Card Bottom: Doors, RSVP Pit, Google Cal & Action CTA */}
-                              <div className="relative z-10 pt-2 border-t border-zinc-900/80 flex items-center justify-between mt-auto flex-wrap gap-1.5">
-                                <span className="text-[10px] font-mono text-zinc-500 flex items-center gap-1">
-                                  <Clock className="w-3 h-3 text-zinc-600" /> {evt.time}
+                              <div className="relative z-10 pt-2.5 border-t border-white/[0.06] flex items-center justify-between mt-auto flex-wrap gap-1.5">
+                                <span className="text-[10.5px] font-mono text-zinc-400 flex items-center gap-1 tabular-nums">
+                                  <Clock className="w-3 h-3 text-zinc-500" /> {evt.time}
                                 </span>
 
                                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -2412,15 +2442,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                       e.stopPropagation();
                                       toggleShowRsvp(evt.id, getCommunityShowDisplayTitle(evt, evt.headliner));
                                     }}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer ${
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors flex items-center gap-1 cursor-pointer border ${
                                       rsvpedShowIds.has(evt.id)
-                                        ? 'bg-rose-950/90 text-rose-300 border border-rose-500/70 shadow-[0_0_10px_rgba(244,63,94,0.3)] animate-pulse'
-                                        : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800'
+                                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                                        : 'bg-[#111116] hover:bg-white/[0.06] text-zinc-400 hover:text-white border-white/[0.08]'
                                     }`}
-                                    title={rsvpedShowIds.has(evt.id) ? 'You are in the pit list!' : 'RSVP and join pit list'}
+                                    title={rsvpedShowIds.has(evt.id) ? 'You are in the pit list' : 'RSVP and join pit list'}
                                   >
-                                    <Flame className={`w-3 h-3 ${rsvpedShowIds.has(evt.id) ? 'text-rose-400 fill-rose-400' : 'text-zinc-500'}`} />
-                                    <span>{rsvpedShowIds.has(evt.id) ? 'In Pit 🔥' : 'Pit RSVP'}</span>
+                                    <Flame className={`w-3 h-3 ${rsvpedShowIds.has(evt.id) ? 'text-rose-400' : 'text-zinc-500'}`} />
+                                    <span>{rsvpedShowIds.has(evt.id) ? 'In Pit' : 'Pit RSVP'}</span>
                                   </button>
 
                                   {/* Add to Google Calendar Link */}
@@ -2429,7 +2459,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     onClick={(e) => e.stopPropagation()}
-                                    className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-amber-300 border border-zinc-800 transition-colors"
+                                    className="p-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 border border-white/[0.08] transition-colors"
                                     title="Add show date to Google Calendar"
                                   >
                                     <Calendar className="w-3.5 h-3.5" />
@@ -2441,7 +2471,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       onClick={(e) => e.stopPropagation()}
-                                      className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-[10px] font-mono font-bold uppercase transition-all shadow flex items-center gap-1"
+                                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition-colors flex items-center gap-1 ${workspaceTheme.ctaSolid}`}
                                     >
                                       <Ticket className="w-3 h-3" /> Tickets
                                     </a>
@@ -2454,12 +2484,12 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                         onSelectEvent?.(evt);
                                         setMobileDetailOpen(true);
                                       }}
-                                      className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 rounded-lg text-[10px] font-mono font-bold uppercase transition-colors"
+                                      className="px-2.5 py-1 bg-[#111116] hover:bg-white/[0.06] text-zinc-200 border border-white/[0.08] rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors cursor-pointer"
                                     >
                                       Details
                                     </button>
                                   )}
-                                  
+
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -2468,10 +2498,9 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                       onSelectEvent?.(evt);
                                       setMobileDetailOpen(true);
                                     }}
-                                    className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 flex items-center gap-1 font-mono text-[10px]"
+                                    className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] flex items-center gap-0.5 font-mono text-[10px] cursor-pointer"
                                     title="View Full Show Dossier"
                                   >
-                                    <span className="hidden sm:inline">Details</span>
                                     <ChevronRight className="w-4 h-4" />
                                   </button>
                                 </div>
@@ -2483,36 +2512,35 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                     )}
                   </div>
 
-                  {/* Right Column: Selected Show Detail Panel (Rich Dossier - Hidden on mobile unless show is tapped) */}
-                  <div className={`${mobileDetailOpen ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-[#08090d] border-t md:border-t-0 md:border-l border-zinc-900 p-4 sm:p-5 flex-col justify-between overflow-y-auto overscroll-contain shrink-0 min-h-0 h-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+                  {/* Right Column: Selected Show Detail Panel (Rich Dossier) */}
+                  <div className={`${mobileDetailOpen ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-[#0a0a0d] border-t md:border-t-0 md:border-l border-white/[0.08] p-4 sm:p-5 flex-col justify-between overflow-y-auto overscroll-contain shrink-0 min-h-0 h-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
                     {/* Mobile Back Button */}
-                    <div className="flex items-center justify-between pb-3 mb-2 border-b border-zinc-900 md:hidden shrink-0">
+                    <div className="flex items-center justify-between pb-3 mb-2 border-b border-white/[0.08] md:hidden shrink-0">
                       <button
                         type="button"
                         onClick={() => setMobileDetailOpen(false)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/80 border border-cyan-500/50 text-cyan-300 font-mono text-xs font-bold cursor-pointer hover:bg-cyan-900 transition-colors"
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold cursor-pointer transition-colors ${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`}
                       >
                         <ArrowLeft className="w-4 h-4" /> Back to All Shows
                       </button>
-                      <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold">Show Dossier</span>
+                      <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold">Show Dossier</span>
                     </div>
 
                     {activeEvent ? (
                       <div className="space-y-4 pb-8 sm:pb-0">
                         {/* Event Flyer / Photo Banner */}
                         {activeEvent.flyerUrl && (
-                          <div className="w-full h-36 rounded-xl overflow-hidden bg-black border border-zinc-800 relative group">
+                          <div className="w-full h-36 rounded-xl overflow-hidden bg-[#070709] border border-white/[0.08] relative group">
                             <img
                               src={activeEvent.flyerUrl}
                               alt={activeEvent.title}
+                              referrerPolicy="no-referrer"
                               className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-                            <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] font-mono font-bold text-white">
-                              <span className="bg-black/70 px-2 py-0.5 rounded border border-zinc-800">
-                                {activeEvent.city}
-                              </span>
-                              <span className="bg-cyan-500 text-black px-2 py-0.5 rounded font-black">
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#070709]/95 via-[#070709]/30 to-transparent" />
+                            <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[11px] font-mono font-semibold text-white">
+                              <span className="truncate">{activeEvent.city}</span>
+                              <span className="text-emerald-400 font-bold tabular-nums shrink-0 ml-2">
                                 {activeEvent.price}
                               </span>
                             </div>
@@ -2520,7 +2548,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         )}
 
                         <div>
-                          <div className="flex items-center gap-1.5 text-cyan-400 text-[10px] font-mono uppercase tracking-wider font-bold mb-1 flex-wrap">
+                          <div className={`flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider font-semibold mb-1 flex-wrap ${workspaceTheme.text}`}>
                             {activeEvent.verified && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />}
                             <span>{activeEvent.genre}</span>
                           </div>
@@ -2534,14 +2562,14 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         {/* Tour Date Banner if part of a multi-city tour */}
                         {(activeEvent.isTourStop || activeEvent.tour_name || activeEvent.tourName) &&
                           !(isMultiDayFestivalShow(activeEvent) && !(activeEvent.totalTourDates && activeEvent.totalTourDates > 1)) && (
-                          <div className="bg-gradient-to-r from-purple-950/70 to-indigo-950/60 border border-purple-500/40 p-3 rounded-xl flex items-center justify-between gap-2 shadow-[0_0_15px_rgba(168,85,247,0.15)]">
+                          <div className="bg-[#111116] border border-purple-500/35 p-3 rounded-xl flex items-center justify-between gap-2">
                             <div className="space-y-0.5 min-w-0">
-                              <div className="flex items-center gap-1.5 text-purple-300 font-mono font-bold text-[10px] uppercase">
+                              <div className="flex items-center gap-1.5 text-purple-300 font-mono font-semibold text-[10.5px] uppercase">
                                 <Radio className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                                 <span className="truncate">Official Tour Package</span>
                               </div>
                               <p className="text-[11px] font-mono text-zinc-300 truncate">
-                                Part of <strong>{activeEvent.tourName || activeEvent.tour_name}</strong>
+                                Part of <strong className="text-white">{activeEvent.tourName || activeEvent.tour_name}</strong>
                                 {activeEvent.totalTourDates ? ` (${activeEvent.totalTourDates} Dates)` : ''}
                               </p>
                             </div>
@@ -2554,42 +2582,42 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                 }
                                 triggerNotification?.(`Opened tour route for "${activeEvent.tourName || activeEvent.headliner}"`);
                               }}
-                              className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-mono font-bold text-[10px] uppercase shrink-0 cursor-pointer shadow transition-all"
+                              className="px-2.5 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-600 text-white font-mono font-bold text-[10px] uppercase shrink-0 cursor-pointer transition-colors"
                             >
-                              Tour Route ➔
+                              Tour Route
                             </button>
                           </div>
                         )}
 
                         {/* Quick Spec Box */}
-                        <div className="space-y-2 bg-black/60 p-3 rounded-xl border border-zinc-900 text-xs font-mono">
-                          <div className="flex items-center gap-2 text-zinc-300">
-                            <Building className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <div className="space-y-2 bg-[#111116] p-3.5 rounded-xl border border-white/[0.08] text-xs font-mono">
+                          <div className="flex items-center gap-2 text-zinc-200">
+                            <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                             <span>
-                              {activeEvent.venue} ({activeEvent.city})
+                              {activeEvent.venue} · {activeEvent.city}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 text-zinc-300">
-                            <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
+                            <Calendar className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                             <span>{activeEvent.date}</span>
                           </div>
-                          <div className="flex items-center gap-2 text-zinc-300">
-                            <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
+                            <Clock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                             <span>{activeEvent.time}</span>
                           </div>
-                          <div className="flex items-center gap-2 text-zinc-300">
+                          <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
                             <Ticket className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span>Door Price: <strong className="text-emerald-400">{activeEvent.price}</strong></span>
+                            <span>Admission: <strong className="text-emerald-400">{activeEvent.price}</strong></span>
                           </div>
                         </div>
 
                         {/* Description */}
                         {activeEvent.description && (
-                          <div className="bg-zinc-950/60 p-3 rounded-xl border border-zinc-900/80">
-                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold block mb-1">
+                          <div className="bg-[#0d0d11] p-3.5 rounded-xl border border-white/[0.06]">
+                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1">
                               Show Details
                             </span>
-                            <p className="text-xs text-zinc-400 font-mono leading-relaxed">
+                            <p className="text-xs text-zinc-300 font-mono leading-relaxed">
                               {activeEvent.description}
                             </p>
                           </div>
@@ -2598,11 +2626,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         {/* Full Lineup */}
                         {activeEvent.support && activeEvent.support.length > 0 && (
                           <div>
-                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold block mb-1.5">
+                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1.5">
                               Lineup & Support
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              <span className="px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-800/80 text-cyan-300 text-xs font-mono font-bold">
+                              <span className={`px-2 py-0.5 rounded-md border text-xs font-mono font-bold ${workspaceTheme.badge}`}>
                                 {activeEvent.headliner} (Headliner)
                               </span>
                               {activeEvent.support.map((act: string, i: number) => (
@@ -2613,7 +2641,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     setSearchQuery(act);
                                     triggerNotification?.(`Filtered shows by "${act}"`);
                                   }}
-                                  className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 text-xs font-mono border border-zinc-800 hover:border-cyan-500/50 hover:text-white transition-colors cursor-pointer"
+                                  className="px-2 py-0.5 rounded-md bg-[#111116] text-zinc-300 text-xs font-mono border border-white/[0.08] hover:border-white/[0.2] hover:text-white transition-colors cursor-pointer"
                                 >
                                   {act}
                                 </button>
@@ -2627,17 +2655,17 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenFullEventPage(activeEvent, 'info')}
-                            className="w-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:via-orange-400 hover:to-amber-400 text-black font-mono uppercase font-black text-xs py-3 rounded-xl transition-all shadow-[0_0_20px_rgba(245,158,11,0.35)] flex items-center justify-center gap-2 cursor-pointer border border-amber-300/80 active:scale-[0.98]"
+                            className={`w-full font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer ${workspaceTheme.ctaSolid}`}
                           >
-                            <Sparkles className="w-4 h-4 text-black animate-pulse" /> Open Full Event Page
+                            <Sparkles className="w-4 h-4" /> Open Full Event Page
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handleOpenFullEventPage(activeEvent, 'chat')}
-                            className="w-full bg-rose-600/90 hover:bg-rose-500 text-white font-mono uppercase font-black text-xs py-2.5 rounded-xl transition-all shadow-[0_0_15px_rgba(244,63,94,0.3)] flex items-center justify-center gap-2 cursor-pointer border border-rose-400/50 active:scale-[0.98]"
+                            className="w-full bg-[#111116] hover:bg-white/[0.06] text-rose-300 hover:text-rose-200 font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer border border-rose-500/35"
                           >
-                            <MessageSquare className="w-4 h-4" /> Enter Venue Pit Wall (Live Chat)
+                            <MessageSquare className="w-4 h-4 text-rose-400" /> Enter Venue Pit Wall (Live Chat)
                           </button>
 
                           {(() => {
@@ -2646,7 +2674,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                             if (externalUrl) {
                               return (
                                 <div className="space-y-2 pt-1">
-                                  <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/40 flex items-start gap-2 text-[10px] font-mono text-amber-200/90 leading-snug">
+                                  <div className="p-2.5 rounded-xl bg-amber-950/25 border border-amber-500/30 flex items-start gap-2 text-[10.5px] font-mono text-amber-200/90 leading-snug">
                                     <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                                     <span>
                                       Tickets sold off-platform via <strong className="text-white">{externalProvider}</strong>. Nexus Core does not track external purchases or issue scannable QR entry codes for them.
@@ -2656,7 +2684,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     href={externalUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="w-full bg-amber-500 hover:bg-amber-400 text-black font-mono uppercase font-black text-xs py-3 rounded-xl transition-all shadow-[0_0_15px_rgba(245,158,11,0.3)] flex items-center justify-center gap-2"
+                                    className="w-full bg-[#111116] hover:bg-white/[0.06] text-amber-300 border border-amber-500/35 font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2"
                                   >
                                     <ExternalLink className="w-3.5 h-3.5" />
                                     <span>Buy Tickets on {externalProvider}</span>
@@ -2668,7 +2696,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleOpenFullEventPage(activeEvent, 'info')}
-                                className="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-mono uppercase font-black text-xs py-3 rounded-xl transition-all shadow-[0_0_15px_rgba(6,182,212,0.3)] flex items-center justify-center gap-2 cursor-pointer"
+                                className="w-full bg-[#111116] hover:bg-white/[0.06] text-zinc-200 hover:text-white border border-white/[0.09] font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
                               >
                                 <Ticket className="w-4 h-4" /> View Box Office & Passes
                               </button>
@@ -2690,21 +2718,27 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                 /* ======================== COMMUNITY ARCHIVES VIEW (2-TAB SPLIT) ======================== */
                 <div className="flex-1 min-h-0 min-w-0 flex flex-col md:flex-row overflow-hidden w-full h-full">
                   {/* Left Column: Archive Content */}
-                  <div className={`${mobileDetailOpen ? 'hidden md:block' : 'block'} flex-1 min-h-0 min-w-0 h-full overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3.5 bg-black/50 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
-                    
+                  <div className={`${mobileDetailOpen ? 'hidden md:block' : 'block'} flex-1 min-h-0 min-w-0 h-full overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-3.5 bg-[#070709] scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+
                     {/* Sub-tab Navigation Bar for Community Archives */}
-                    <div className="flex items-center justify-between pb-3 border-b border-zinc-850 gap-2 flex-wrap sticky top-0 bg-[#08090d]/95 backdrop-blur-md z-10 pt-0.5">
-                      <div className="flex items-center bg-zinc-950 border border-amber-500/30 rounded-xl p-1 shadow-inner">
+                    <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] gap-2 flex-wrap sticky top-0 bg-[#070709]/95 backdrop-blur-md z-10 pt-0.5">
+                      <div
+                        role="tablist"
+                        aria-label="Community archives categories"
+                        className="flex items-center bg-[#0a0a0d] border border-white/[0.08] rounded-xl p-1 gap-1"
+                      >
                         <button
                           type="button"
+                          role="tab"
+                          aria-selected={archiveSubTab === 'single'}
                           onClick={() => {
                             setArchiveSubTab('single');
                             setMobileDetailOpen(false);
                           }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border tabular-nums ${
                             archiveSubTab === 'single'
-                              ? 'bg-amber-400 text-black shadow-md font-black'
-                              : 'text-amber-400/70 hover:text-amber-300 hover:bg-amber-950/40'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                              : 'border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
                           }`}
                         >
                           <List className="w-3.5 h-3.5" />
@@ -2712,14 +2746,16 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         </button>
                         <button
                           type="button"
+                          role="tab"
+                          aria-selected={archiveSubTab === 'tours'}
                           onClick={() => {
                             setArchiveSubTab('tours');
                             setMobileDetailOpen(false);
                           }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border tabular-nums ${
                             archiveSubTab === 'tours'
-                              ? 'bg-gradient-to-r from-amber-400 to-yellow-500 text-black shadow-md font-black'
-                              : 'text-amber-400/70 hover:text-amber-300 hover:bg-amber-950/40'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                              : 'border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
                           }`}
                         >
                           <Radio className="w-3.5 h-3.5" />
@@ -2727,10 +2763,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         </button>
                       </div>
 
-                      <span className="text-[10px] font-mono text-amber-400/90 bg-amber-950/40 border border-amber-500/30 px-2.5 py-1 rounded-lg">
+                      <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
                         {archiveSubTab === 'single'
-                          ? `${archiveSingleShowsList.length} Archived Single Gigs`
-                          : `${archiveToursList.length} Concluded Multi-City Tours`}
+                          ? `${archiveSingleShowsList.length} archived single gigs`
+                          : `${archiveToursList.length} concluded multi-city tours`}
                       </span>
                     </div>
 
@@ -2739,8 +2775,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                       <>
                         {archiveSingleShowsList.length === 0 ? (
                           <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
-                            <div className="w-12 h-12 rounded-full bg-amber-950/40 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                              <History className="w-6 h-6" />
+                            <div className="w-12 h-12 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center text-amber-400">
+                              <History className="w-5 h-5" />
                             </div>
                             <div>
                               <h4 className="text-white font-mono font-bold text-sm">No Archived Single Shows Found</h4>
@@ -2757,7 +2793,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                 setSelectedCityFilter('all');
                                 setMapFilterGenre('all');
                               }}
-                              className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-mono font-bold text-amber-400 border border-amber-500/40 cursor-pointer"
+                              className="px-3.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-xs font-mono font-semibold text-amber-300 border border-amber-500/35 cursor-pointer"
                             >
                               Reset Archive Filters
                             </button>
@@ -2766,7 +2802,6 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 pb-8 sm:pb-0">
                             {archiveSingleShowsList.map((evt, idx) => {
                               const isSelected = selectedMapEvent?.id === evt.id;
-                              const theme = getShowBorderTheme(evt.id || `arch-${idx}`);
                               const archFlyerUrl = evt.flyerUrl || evt.flyer_url || '';
                               return (
                                 <div
@@ -2776,10 +2811,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     onSelectEvent?.(evt);
                                     setMobileDetailOpen(true);
                                   }}
-                                  className={`group bg-[#0c0d12] border-2 rounded-2xl p-4 transition-all cursor-pointer relative overflow-hidden flex flex-col justify-between ${
+                                  className={`group rounded-xl p-4 transition-colors cursor-pointer relative overflow-hidden flex flex-col justify-between border ${
                                     isSelected
-                                      ? theme.selectedBorder
-                                      : `${theme.border} ${theme.glow} bg-[#0c0d12]`
+                                      ? 'bg-[#111116] border-amber-500/55'
+                                      : 'bg-[#0d0d11] border-white/[0.08] hover:border-white/[0.16]'
                                   }`}
                                 >
                                   {archFlyerUrl && (
@@ -2792,23 +2827,22 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                         alt=""
                                         aria-hidden="true"
                                         referrerPolicy="no-referrer"
-                                        className="w-full h-full object-cover object-center opacity-[0.23] group-hover:opacity-[0.28] group-hover:scale-[1.03] transition-all duration-500"
+                                        className="w-full h-full object-cover object-center opacity-[0.18] group-hover:opacity-[0.24] group-hover:scale-[1.02] transition-all duration-500"
                                       />
-                                      <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d12]/85 via-[#0c0d12]/35 to-[#0c0d12]/55" />
+                                      <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d11]/95 via-[#0d0d11]/60 to-[#0d0d11]/70" />
                                     </div>
                                   )}
 
-                                  {/* Top Banner Tag */}
-                                  <div className="relative z-10 flex items-start justify-between gap-2 mb-2">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className="bg-amber-950/80 border border-amber-500/60 text-amber-300 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1">
-                                        <CheckCircle2 className="w-3 h-3 text-amber-400" /> CONCLUDED • {evt.date}
+                                  {/* Top Scannable Metadata Row */}
+                                  <div className="relative z-10 flex items-center justify-between gap-2 mb-2 text-[10.5px] font-mono">
+                                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                      <span className="text-amber-300 font-semibold inline-flex items-center gap-1 tabular-nums">
+                                        <CheckCircle2 className="w-3 h-3 text-amber-400" /> Concluded · {evt.date}
                                       </span>
-                                      <span className="bg-zinc-900 text-zinc-400 border border-zinc-800 font-mono font-bold text-[9px] px-2 py-0.5 rounded flex items-center gap-1">
-                                        <Tag className="w-3 h-3 text-zinc-400" /> Community Gig
-                                      </span>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-zinc-400">Community Gig</span>
                                     </div>
-                                    <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest px-1.5 py-0.5 rounded bg-black/60 border border-zinc-850">
+                                    <span className="text-[10px] text-zinc-500 uppercase tracking-wider shrink-0">
                                       Archived
                                     </span>
                                   </div>
@@ -2824,19 +2858,19 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                           {archiveTitle}
                                         </h3>
                                         {archiveIsFest && archiveHeadliner && archiveHeadliner.toLowerCase() !== archiveTitle.toLowerCase() ? (
-                                          <p className="text-xs font-mono text-amber-400/80 font-bold truncate">
+                                          <p className="text-xs font-mono text-amber-400/85 font-semibold truncate">
                                             Headlining: {archiveHeadliner}
                                           </p>
                                         ) : evt.show_name && evt.show_name !== archiveTitle && evt.show_name !== evt.headliner ? (
-                                          <p className="text-xs font-mono text-amber-400/80 font-bold truncate">
+                                          <p className="text-xs font-mono text-amber-400/85 font-semibold truncate">
                                             {evt.show_name}
                                           </p>
                                         ) : null}
                                         <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
-                                          <Building className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                                          <span className="text-zinc-300 font-bold">{evt.venue}</span>
-                                          <span className="text-zinc-600">•</span>
-                                          <span className="text-zinc-400">{evt.city}</span>
+                                          <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                                          <span className="text-zinc-200 font-semibold truncate">{evt.venue}</span>
+                                          <span className="text-zinc-600">·</span>
+                                          <span className="text-zinc-400 truncate">{evt.city}</span>
                                         </div>
                                       </div>
                                     );
@@ -2844,35 +2878,24 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
                                   {/* Description / Archive notes */}
                                   {evt.description && (
-                                    <p className="relative z-10 text-[11px] font-mono text-zinc-400 bg-black/40 border border-zinc-900 rounded-xl p-2.5 mb-3 line-clamp-2 leading-relaxed">
+                                    <p className="relative z-10 text-[11px] font-mono text-zinc-400 bg-[#070709]/80 border border-white/[0.06] rounded-lg p-2.5 mb-3 line-clamp-2 leading-relaxed">
                                       {evt.description}
                                     </p>
                                   )}
 
-                                  {/* Support Bands Lineup Chips */}
+                                  {/* Support Bands Lineup */}
                                   {evt.support && evt.support.length > 0 && (
-                                    <div className="relative z-10 mb-3">
-                                      <span className="text-[9px] font-mono text-zinc-500 uppercase font-bold block mb-1">
-                                        Bands on Bill:
-                                      </span>
-                                      <div className="flex flex-wrap gap-1">
-                                        <span className="text-[9.5px] font-mono px-2 py-0.5 rounded bg-amber-950/30 border border-amber-500/40 text-amber-300">
-                                          {evt.headliner}
-                                        </span>
-                                        {evt.support.map((band: string, bIdx: number) => (
-                                          <span
-                                            key={`comm-supp-${band}-${bIdx}`}
-                                            className="text-[9.5px] font-mono px-2 py-0.5 rounded bg-black/60 border border-zinc-800 text-zinc-400"
-                                          >
-                                            +{band}
-                                          </span>
-                                        ))}
-                                      </div>
+                                    <div className="relative z-10 mb-3 text-[11px] font-mono text-zinc-400 truncate">
+                                      <span className="text-zinc-500 uppercase text-[10px] font-semibold mr-1.5">Bill:</span>
+                                      <span className="text-amber-300 font-semibold">{evt.headliner}</span>
+                                      {evt.support.map((band: string, bIdx: number) => (
+                                        <span key={`comm-supp-${band}-${bIdx}`}> · {band}</span>
+                                      ))}
                                     </div>
                                   )}
 
                                   {/* Card Bottom: Archive Status & Actions */}
-                                  <div className="relative z-10 pt-2 border-t border-zinc-900 flex items-center justify-between mt-auto">
+                                  <div className="relative z-10 pt-2.5 border-t border-white/[0.06] flex items-center justify-between mt-auto gap-1.5 flex-wrap">
                                     <span className="text-[10px] font-mono text-zinc-500 flex items-center gap-1">
                                       <Clock className="w-3 h-3 text-zinc-600" /> Preserved Record
                                     </span>
@@ -2884,7 +2907,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                           e.stopPropagation();
                                           handleOpenFullEventPage(evt);
                                         }}
-                                        className="px-2 py-1 bg-amber-950/80 hover:bg-amber-400 text-amber-300 hover:text-black border border-amber-500/60 rounded-lg text-[10px] font-mono font-bold uppercase transition-all shadow-sm flex items-center gap-1 cursor-pointer"
+                                        className="px-2 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors flex items-center gap-1 cursor-pointer"
                                       >
                                         <Sparkles className="w-3 h-3" /> Event Page
                                       </button>
@@ -2895,10 +2918,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                           e.stopPropagation();
                                           handleEditArchiveShow(evt);
                                         }}
-                                        className="px-2 py-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-cyan-300 border border-zinc-700/80 rounded-lg text-[10px] font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer"
+                                        className="px-2 py-1 bg-[#111116] hover:bg-white/[0.06] text-zinc-300 hover:text-white border border-white/[0.08] rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors flex items-center gap-1 cursor-pointer"
                                         title="Edit show details in community archive"
                                       >
-                                        <Edit3 className="w-3 h-3 text-cyan-400" /> Edit
+                                        <Edit3 className="w-3 h-3 text-zinc-400" /> Edit
                                       </button>
 
                                       {deleteConfirmId === evt.id ? (
@@ -2909,7 +2932,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                               e.stopPropagation();
                                               handleDeleteArchiveShow(evt, true);
                                             }}
-                                            className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white font-mono text-[9.5px] font-bold uppercase rounded flex items-center gap-1 animate-pulse cursor-pointer shadow-lg"
+                                            className="px-2 py-1 bg-rose-600 hover:bg-rose-500 text-white font-mono text-[10px] font-bold uppercase rounded-lg flex items-center gap-1 cursor-pointer"
                                             title="Click to confirm permanent deletion"
                                           >
                                             <Trash2 className="w-3 h-3" /> Confirm Delete
@@ -2920,7 +2943,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                               e.stopPropagation();
                                               setDeleteConfirmId(null);
                                             }}
-                                            className="px-1.5 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono text-[9.5px] font-bold rounded cursor-pointer"
+                                            className="px-1.5 py-1 bg-[#111116] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.08] font-mono text-[10px] font-semibold rounded-lg cursor-pointer"
                                           >
                                             Cancel
                                           </button>
@@ -2932,7 +2955,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                             e.stopPropagation();
                                             handleDeleteArchiveShow(evt);
                                           }}
-                                          className="px-2 py-1 bg-rose-950/40 hover:bg-rose-900/80 text-rose-300 border border-rose-500/50 rounded-lg text-[10px] font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer"
+                                          className="px-2 py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/35 rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors flex items-center gap-1 cursor-pointer"
                                           title="Permanently delete this show from archives"
                                         >
                                           <Trash2 className="w-3 h-3 text-rose-400" /> Delete
@@ -2947,10 +2970,9 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                           onSelectEvent?.(evt);
                                           setMobileDetailOpen(true);
                                         }}
-                                        className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 flex items-center gap-1 font-mono text-[10px] cursor-pointer"
+                                        className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] flex items-center gap-0.5 font-mono text-[10px] cursor-pointer"
                                         title="View Archive Dossier"
                                       >
-                                        <span>Dossier</span>
                                         <ChevronRight className="w-4 h-4" />
                                       </button>
                                     </div>
@@ -2968,8 +2990,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                       <>
                         {archiveToursList.length === 0 ? (
                           <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
-                            <div className="w-12 h-12 rounded-full bg-amber-950/40 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                              <Radio className="w-6 h-6" />
+                            <div className="w-12 h-12 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center text-amber-400">
+                              <Radio className="w-5 h-5" />
                             </div>
                             <div>
                               <h4 className="text-white font-mono font-bold text-sm">No Concluded Tours Found</h4>
@@ -2986,28 +3008,27 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                 setSelectedCityFilter('all');
                                 setMapFilterGenre('all');
                               }}
-                              className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-mono font-bold text-amber-400 border border-amber-500/40 cursor-pointer"
+                              className="px-3.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-xs font-mono font-semibold text-amber-300 border border-amber-500/35 cursor-pointer"
                             >
                               Reset Archive Filters
                             </button>
                           </div>
                         ) : (
-                          <div className="space-y-4 pb-8 sm:pb-0">
+                          <div className="space-y-3.5 pb-8 sm:pb-0">
                             {archiveToursList.map((tour, tIdx) => {
                               const isExpanded = expandedTourIds.has(tour.id);
                               const uniqueCities = Array.from(new Set(tour.stops.map((s: any) => s.city).filter(Boolean)));
-                              const citiesPreview = uniqueCities.slice(0, 5).join(' • ') + (uniqueCities.length > 5 ? ` +${uniqueCities.length - 5} more` : '');
+                              const citiesPreview = uniqueCities.slice(0, 5).join(' · ') + (uniqueCities.length > 5 ? ` +${uniqueCities.length - 5} more` : '');
                               const isSelected = selectedMapEvent && tour.stops.some((s: any) => s.id === selectedMapEvent.id);
-
                               const archTourFlyer = tour.flyerUrl || tour.stops.find((s: any) => s.flyerUrl || s.flyer_url)?.flyerUrl || '';
 
                               return (
                                 <div
                                   key={`arch-tour-card-${tour.id || 'tour'}-${tIdx}`}
-                                  className={`group bg-[#0c0d14] border-2 rounded-2xl p-4 sm:p-5 transition-all relative overflow-hidden ${
+                                  className={`group rounded-xl p-4 sm:p-5 transition-colors relative overflow-hidden border ${
                                     isSelected
-                                      ? 'border-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.35)]'
-                                      : 'border-amber-900/50 hover:border-amber-500/60 shadow-lg'
+                                      ? 'bg-[#111116] border-amber-500/55'
+                                      : 'bg-[#0d0d11] border-white/[0.08] hover:border-white/[0.16]'
                                   }`}
                                 >
                                   {archTourFlyer && (
@@ -3020,36 +3041,42 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                         alt=""
                                         aria-hidden="true"
                                         referrerPolicy="no-referrer"
-                                        className="w-full h-full object-cover object-center opacity-[0.23] group-hover:opacity-[0.28] group-hover:scale-[1.03] transition-all duration-500"
+                                        className="w-full h-full object-cover object-center opacity-[0.18] group-hover:opacity-[0.24] group-hover:scale-[1.02] transition-all duration-500"
                                       />
-                                      <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d14]/85 via-[#0c0d14]/35 to-[#0c0d14]/55" />
+                                      <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d11]/95 via-[#0d0d11]/60 to-[#0d0d11]/70" />
                                     </div>
                                   )}
 
-                                  {/* Top Banner Badges */}
-                                  <div className="relative z-10 flex items-start justify-between gap-2 mb-3">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <span className="bg-gradient-to-r from-amber-950 to-yellow-950 border border-amber-500/60 text-amber-300 font-mono font-bold text-[9.5px] px-2.5 py-0.5 rounded flex items-center gap-1.5 shadow-sm">
-                                        <History className="w-3 h-3 text-amber-400" /> CONCLUDED TOUR
+                                  {/* Top Metadata & Schedule Toggle */}
+                                  <div className="relative z-10 flex items-start justify-between gap-2 mb-2.5">
+                                    <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-mono tabular-nums">
+                                      <span className="text-amber-300 font-semibold inline-flex items-center gap-1">
+                                        <History className="w-3 h-3 text-amber-400" /> Concluded Tour
                                       </span>
-                                      <span className="bg-amber-950/80 border border-amber-700/60 text-amber-200 font-mono font-black text-[9.5px] px-2 py-0.5 rounded flex items-center gap-1">
-                                        {tour.stops.length} {tour.stops.length === 1 ? 'DATE' : 'DATES'}
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-zinc-200 font-semibold">
+                                        {tour.stops.length} {tour.stops.length === 1 ? 'Date' : 'Dates'}
                                       </span>
                                       {(tour.startDate || tour.endDate) && (
-                                        <span className="bg-black/60 border border-zinc-800 text-zinc-300 font-mono text-[9px] px-2 py-0.5 rounded flex items-center gap-1">
-                                          <Calendar className="w-3 h-3 text-amber-400" />
-                                          {tour.startDate}{tour.endDate && tour.endDate !== tour.startDate ? ` — ${tour.endDate}` : ''}
-                                        </span>
+                                        <>
+                                          <span className="text-zinc-600">·</span>
+                                          <span className="text-zinc-400">
+                                            {tour.startDate}{tour.endDate && tour.endDate !== tour.startDate ? ` — ${tour.endDate}` : ''}
+                                          </span>
+                                        </>
                                       )}
-                                      <span className="bg-zinc-900 text-zinc-400 border border-zinc-800 font-mono text-[9px] px-2 py-0.5 rounded">
-                                        {tour.genre}
-                                      </span>
+                                      {tour.genre && (
+                                        <>
+                                          <span className="text-zinc-600">·</span>
+                                          <span className="text-zinc-400">{tour.genre}</span>
+                                        </>
+                                      )}
                                     </div>
 
                                     <button
                                       type="button"
                                       onClick={() => toggleTourExpand(tour.id)}
-                                      className="px-2.5 py-1 bg-amber-950/60 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-xs font-mono font-bold rounded-lg transition-colors flex items-center gap-1 cursor-pointer shrink-0"
+                                      className="px-2.5 py-1 bg-[#111116] hover:bg-white/[0.06] border border-amber-500/35 text-amber-300 text-xs font-mono font-semibold rounded-lg transition-colors flex items-center gap-1 cursor-pointer shrink-0 tabular-nums"
                                     >
                                       <span>{isExpanded ? 'Hide Schedule' : `View Schedule (${tour.stops.length})`}</span>
                                       {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -3062,7 +3089,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                       {tour.tourName}
                                     </h3>
                                     <div className="flex items-center gap-2 text-xs font-mono">
-                                      <span className="text-amber-400 font-bold flex items-center gap-1">
+                                      <span className="text-amber-400 font-semibold flex items-center gap-1">
                                         <Music className="w-3.5 h-3.5" /> Headliner: {tour.headliner}
                                       </span>
                                     </div>
@@ -3070,26 +3097,17 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
                                   {/* Cities Visited Summary */}
                                   <div className="relative z-10 flex items-center gap-1.5 text-zinc-400 text-xs font-mono mb-3">
-                                    <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                    <MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                                     <span className="truncate">{citiesPreview}</span>
                                   </div>
 
-                                  {/* Lineup Chips */}
+                                  {/* Lineup */}
                                   {tour.supportBands.length > 0 && (
-                                    <div className="relative z-10 mb-3">
-                                      <span className="text-[9.5px] font-mono text-zinc-500 uppercase font-bold block mb-1">
+                                    <div className="relative z-10 mb-2 text-[11px] font-mono text-zinc-400">
+                                      <span className="text-zinc-500 uppercase text-[10px] font-semibold mr-1.5">
                                         Touring Support:
                                       </span>
-                                      <div className="flex flex-wrap gap-1">
-                                        {tour.supportBands.map((band: string, sIdx: number) => (
-                                          <span
-                                            key={`arch-tour-supp-${tour.id}-${band}-${sIdx}`}
-                                            className="text-[9.5px] font-mono px-2 py-0.5 rounded bg-black/60 border border-zinc-800 text-zinc-300"
-                                          >
-                                            {band}
-                                          </span>
-                                        ))}
-                                      </div>
+                                      <span>{tour.supportBands.join(' · ')}</span>
                                     </div>
                                   )}
 
@@ -3100,11 +3118,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                         initial={{ opacity: 0, height: 0 }}
                                         animate={{ opacity: 1, height: 'auto' }}
                                         exit={{ opacity: 0, height: 0 }}
-                                        className="relative z-10 pt-3 border-t border-zinc-800/80 space-y-2 mt-3"
+                                        className="relative z-10 pt-3 border-t border-white/[0.08] space-y-2 mt-3"
                                       >
-                                        <div className="flex items-center justify-between text-[10px] font-mono text-amber-400 uppercase font-bold px-1">
+                                        <div className="flex items-center justify-between text-[10.5px] font-mono text-amber-400 uppercase font-semibold px-1 tabular-nums">
                                           <span>Complete Concluded Itinerary ({tour.stops.length} Dates)</span>
-                                          <span className="text-zinc-500">Tap date to view archive dossier</span>
+                                          <span className="text-zinc-500 normal-case font-normal">Tap date to view archive dossier</span>
                                         </div>
 
                                         <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
@@ -3118,17 +3136,17 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                                   onSelectEvent?.(stop);
                                                   setMobileDetailOpen(true);
                                                 }}
-                                                className={`p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 cursor-pointer font-mono ${
+                                                className={`p-2.5 rounded-lg border transition-colors flex items-center justify-between gap-2 cursor-pointer font-mono ${
                                                   isStopSelected
-                                                    ? 'bg-amber-950/50 border-amber-400 text-white shadow-md'
-                                                    : 'bg-black/60 border-zinc-850 hover:border-zinc-700 text-zinc-300 hover:bg-zinc-900/60'
+                                                    ? 'bg-amber-500/10 border-amber-500/50 text-white'
+                                                    : 'bg-[#070709] border-white/[0.07] hover:border-white/[0.16] text-zinc-300'
                                                 }`}
                                               >
-                                                <div className="flex items-center gap-2.5 min-w-0">
-                                                  <span className="text-[10px] text-amber-500/80 font-bold shrink-0 w-6">
+                                                <div className="flex items-center gap-2.5 min-w-0 tabular-nums">
+                                                  <span className="text-[10px] text-amber-400/80 font-bold shrink-0 w-6">
                                                     #{sIdx + 1}
                                                   </span>
-                                                  <span className="text-amber-300 font-bold text-xs shrink-0">
+                                                  <span className="text-amber-300 font-semibold text-xs shrink-0">
                                                     {formatShowDate(stop.date)}
                                                   </span>
                                                   <span className="text-white text-xs truncate">
@@ -3146,7 +3164,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                                       e.stopPropagation();
                                                       handleOpenFullEventPage(stop);
                                                     }}
-                                                    className="px-2 py-0.5 bg-amber-950/80 hover:bg-amber-400 text-amber-300 hover:text-black border border-amber-500/50 rounded text-[9.5px] font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer"
+                                                    className="px-2 py-0.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 rounded-md text-[10px] font-mono font-semibold uppercase transition-colors flex items-center gap-1 cursor-pointer"
                                                   >
                                                     <Sparkles className="w-2.5 h-2.5" /> Event Page
                                                   </button>
@@ -3169,46 +3187,45 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                   </div>
 
                   {/* Right Column: Selected Community Archive Detail Panel */}
-                  <div className={`${mobileDetailOpen ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-[#08090d] border-t md:border-t-0 md:border-l border-zinc-900 p-4 sm:p-5 flex-col justify-between overflow-y-auto overscroll-contain shrink-0 min-h-0 h-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+                  <div className={`${mobileDetailOpen ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-[#0a0a0d] border-t md:border-t-0 md:border-l border-white/[0.08] p-4 sm:p-5 flex-col justify-between overflow-y-auto overscroll-contain shrink-0 min-h-0 h-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
                     {/* Mobile Back Button */}
-                    <div className="flex items-center justify-between pb-3 mb-2 border-b border-zinc-900 md:hidden shrink-0">
+                    <div className="flex items-center justify-between pb-3 mb-2 border-b border-white/[0.08] md:hidden shrink-0">
                       <button
                         type="button"
                         onClick={() => setMobileDetailOpen(false)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-950/80 border border-amber-500/50 text-amber-300 font-mono text-xs font-bold cursor-pointer hover:bg-amber-900 transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-xs font-semibold cursor-pointer hover:bg-amber-500/25 transition-colors"
                       >
                         <ArrowLeft className="w-4 h-4" /> Back to Community Archives
                       </button>
-                      <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold">Archive Dossier</span>
+                      <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold">Archive Dossier</span>
                     </div>
 
                     {activeEvent ? (
                       <div className="space-y-4 pb-8 sm:pb-0">
                         {/* Event Flyer / Photo Banner */}
                         {activeEvent.flyerUrl && (
-                          <div className="w-full h-36 rounded-xl overflow-hidden bg-black border border-zinc-800 relative group">
+                          <div className="w-full h-36 rounded-xl overflow-hidden bg-[#070709] border border-white/[0.08] relative group">
                             <img
                               src={activeEvent.flyerUrl}
                               alt={activeEvent.title}
+                              referrerPolicy="no-referrer"
                               className="w-full h-full object-cover grayscale-[30%] group-hover:grayscale-0 transition-all duration-500"
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-                            <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] font-mono font-bold text-white">
-                              <span className="bg-black/80 px-2 py-0.5 rounded border border-zinc-800">
-                                {activeEvent.city}
-                              </span>
-                              <span className="bg-amber-500 text-black px-2 py-0.5 rounded font-black">
-                                CONCLUDED
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#070709]/95 via-[#070709]/30 to-transparent" />
+                            <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[11px] font-mono font-semibold text-white">
+                              <span className="truncate">{activeEvent.city}</span>
+                              <span className="text-amber-300 font-bold uppercase text-[10px] shrink-0 ml-2">
+                                Concluded
                               </span>
                             </div>
                           </div>
                         )}
 
                         <div>
-                          <div className="flex items-center gap-1.5 text-amber-400 text-[10px] font-mono uppercase tracking-wider font-bold mb-1 flex-wrap">
+                          <div className="flex items-center gap-1.5 text-amber-400 text-[10.5px] font-mono uppercase tracking-wider font-semibold mb-1 flex-wrap">
                             <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
                             <span>Community Show Archive</span>
-                            <span className="text-zinc-600">•</span>
+                            <span className="text-zinc-600">·</span>
                             <span className="text-zinc-400">{activeEvent.genre}</span>
                           </div>
                           <h3 className="text-base font-black text-white font-mono leading-tight">
@@ -3217,25 +3234,25 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         </div>
 
                         {/* Quick Spec Box */}
-                        <div className="space-y-2 bg-black/60 p-3 rounded-xl border border-zinc-900 text-xs font-mono">
-                          <div className="flex items-center gap-2 text-zinc-300">
-                            <Building className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <div className="space-y-2 bg-[#111116] p-3.5 rounded-xl border border-white/[0.08] text-xs font-mono">
+                          <div className="flex items-center gap-2 text-zinc-200">
+                            <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                             <span>
-                              {activeEvent.venue} ({activeEvent.city})
+                              {activeEvent.venue} · {activeEvent.city}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 text-zinc-300">
+                          <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
                             <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             <span>Concluded on {activeEvent.date}</span>
                           </div>
-                          <div className="flex items-center gap-2 text-zinc-300">
-                            <Tag className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <div className="flex items-center gap-2 text-zinc-400">
+                            <Tag className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                             <span>Community Booking (Not on promoter roster)</span>
                           </div>
                         </div>
 
                         {/* Distinction note */}
-                        <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-3 text-[11px] font-mono text-amber-300/90 leading-relaxed flex items-start gap-2">
+                        <div className="bg-amber-950/20 border border-amber-500/25 rounded-xl p-3 text-[11px] font-mono text-amber-200/85 leading-relaxed flex items-start gap-2">
                           <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                           <span>
                             This show was submitted by the community and is filed here in the Scene Directory archives rather than your promoter festival archives.
@@ -3244,11 +3261,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
                         {/* Description */}
                         {activeEvent.description && (
-                          <div className="bg-zinc-950/60 p-3 rounded-xl border border-zinc-900/80">
-                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold block mb-1">
+                          <div className="bg-[#0d0d11] p-3.5 rounded-xl border border-white/[0.06]">
+                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1">
                               Archive Notes
                             </span>
-                            <p className="text-xs text-zinc-400 font-mono leading-relaxed">
+                            <p className="text-xs text-zinc-300 font-mono leading-relaxed">
                               {activeEvent.description}
                             </p>
                           </div>
@@ -3257,17 +3274,17 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         {/* Full Lineup */}
                         {activeEvent.support && activeEvent.support.length > 0 && (
                           <div>
-                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold block mb-1.5">
+                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1.5">
                               Lineup on Bill
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              <span className="px-2 py-0.5 rounded bg-amber-950/60 border border-amber-800/80 text-amber-300 text-xs font-mono font-bold">
+                              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-mono font-bold">
                                 {activeEvent.headliner} (Headliner)
                               </span>
                               {activeEvent.support.map((act: string, i: number) => (
                                 <span
                                   key={`arch-act-${act}-${i}`}
-                                  className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 text-xs font-mono border border-zinc-800"
+                                  className="px-2 py-0.5 rounded-md bg-[#111116] text-zinc-300 text-xs font-mono border border-white/[0.08]"
                                 >
                                   {act}
                                 </span>
@@ -3281,25 +3298,25 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenFullEventPage(activeEvent)}
-                            className="w-full bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:via-orange-400 hover:to-amber-400 text-black font-mono uppercase font-black text-xs py-3 rounded-xl transition-all shadow-[0_0_20px_rgba(245,158,11,0.35)] flex items-center justify-center gap-2 cursor-pointer border border-amber-300/80 active:scale-[0.98]"
+                            className="w-full bg-amber-600 hover:bg-amber-500 text-black font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
                           >
-                            <Sparkles className="w-4 h-4 text-black animate-pulse" /> Open Full Event Page
+                            <Sparkles className="w-4 h-4" /> Open Full Event Page
                           </button>
 
                           <div className="grid grid-cols-2 gap-2">
                             <button
                               type="button"
                               onClick={() => handleEditArchiveShow(activeEvent)}
-                              className="bg-zinc-900 hover:bg-zinc-800 text-cyan-300 hover:text-cyan-200 font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-cyan-500/50 cursor-pointer"
+                              className="bg-[#111116] hover:bg-white/[0.06] text-zinc-200 hover:text-white font-mono uppercase font-semibold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-white/[0.09] cursor-pointer"
                             >
-                              <Edit3 className="w-3.5 h-3.5 text-cyan-400" /> Edit
+                              <Edit3 className="w-3.5 h-3.5 text-zinc-400" /> Edit
                             </button>
 
                             {deleteConfirmId === activeEvent.id ? (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteArchiveShow(activeEvent, true)}
-                                className="bg-rose-600 hover:bg-rose-500 text-white font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-lg animate-pulse"
+                                className="bg-rose-600 hover:bg-rose-500 text-white font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" /> Confirm Delete
                               </button>
@@ -3307,7 +3324,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteArchiveShow(activeEvent)}
-                                className="bg-rose-950/60 hover:bg-rose-900 text-rose-300 font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-rose-500/60 cursor-pointer"
+                                className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-mono uppercase font-semibold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-rose-500/35 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5 text-rose-400" /> Delete
                               </button>
@@ -3317,9 +3334,9 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              triggerNotification?.(`📋 Archived link ready for ${activeEvent.title}`);
+                              triggerNotification?.(`Archived link ready for ${activeEvent.title}`);
                             }}
-                            className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-zinc-800 cursor-pointer"
+                            className="w-full bg-[#111116] hover:bg-white/[0.06] text-zinc-300 hover:text-white font-mono uppercase font-semibold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-white/[0.08] cursor-pointer"
                           >
                             <Share2 className="w-3.5 h-3.5" /> Share Scene Archive
                           </button>
@@ -3339,11 +3356,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                 /* ======================== 2. UPCOMING TOURS & ITINERARIES VIEW ======================== */
                 <div className="flex-1 min-h-0 min-w-0 flex flex-col md:flex-row overflow-hidden w-full h-full">
                   {/* Left Column: Tour Packages List (Collapsed by default with expandable dropdowns) */}
-                  <div className={`${mobileDetailOpen ? 'hidden md:block' : 'block'} flex-1 min-h-0 min-w-0 h-full overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3.5 bg-black/40 scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+                  <div className={`${mobileDetailOpen ? 'hidden md:block' : 'block'} flex-1 min-h-0 min-w-0 h-full overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-3.5 bg-[#070709] scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
                     {toursList.length === 0 ? (
                       <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
-                        <div className="w-12 h-12 rounded-full bg-purple-950/40 border border-purple-500/40 flex items-center justify-center text-purple-400">
-                          <Radio className="w-6 h-6" />
+                        <div className="w-12 h-12 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center text-zinc-400">
+                          <Radio className="w-5 h-5" />
                         </div>
                         <div>
                           <h4 className="text-white font-mono font-bold text-sm">No Upcoming Tours Found</h4>
@@ -3361,28 +3378,27 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                             setVerifiedOnly(false);
                             setTicketOnly(false);
                           }}
-                          className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-mono font-bold text-purple-400 border border-purple-500/40 cursor-pointer"
+                          className={`px-3.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-xs font-mono font-semibold border cursor-pointer ${workspaceTheme.text} ${workspaceTheme.border}`}
                         >
                           Clear Tour Filters
                         </button>
                       </div>
                     ) : (
-                      <div className="space-y-4 pb-8 sm:pb-0">
+                      <div className="space-y-3.5 pb-8 sm:pb-0">
                         {toursList.map((tour, tIdx) => {
                           const isExpanded = expandedTourIds.has(tour.id);
                           const uniqueCities = Array.from(new Set(tour.stops.map((s: any) => s.city).filter(Boolean)));
-                          const citiesPreview = uniqueCities.slice(0, 5).join(' • ') + (uniqueCities.length > 5 ? ` +${uniqueCities.length - 5} more` : '');
+                          const citiesPreview = uniqueCities.slice(0, 5).join(' · ') + (uniqueCities.length > 5 ? ` +${uniqueCities.length - 5} more` : '');
                           const isSelected = selectedMapEvent && tour.stops.some((s: any) => s.id === selectedMapEvent.id);
-
                           const tourCardFlyerUrl = tour.flyerUrl || tour.stops.find((s: any) => s.flyerUrl || s.flyer_url)?.flyerUrl || '';
 
                           return (
                             <div
                               key={`tour-card-${tour.id || 'tour'}-${tIdx}`}
-                              className={`group bg-[#0c0d14] border-2 rounded-2xl p-4 sm:p-5 transition-all relative overflow-hidden ${
+                              className={`group rounded-xl p-4 sm:p-5 transition-colors relative overflow-hidden border ${
                                 isSelected
-                                  ? 'border-purple-400 shadow-[0_0_30px_rgba(168,85,247,0.35)]'
-                                  : 'border-purple-900/50 hover:border-purple-500/60 shadow-lg'
+                                  ? `bg-[#111116] ${workspaceTheme.borderStrong}`
+                                  : 'bg-[#0d0d11] border-white/[0.08] hover:border-white/[0.16]'
                               }`}
                             >
                               {tourCardFlyerUrl && (
@@ -3395,86 +3411,83 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     alt=""
                                     aria-hidden="true"
                                     referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover object-center opacity-[0.23] group-hover:opacity-[0.28] group-hover:scale-[1.03] transition-all duration-500"
+                                    className="w-full h-full object-cover object-center opacity-[0.18] group-hover:opacity-[0.24] group-hover:scale-[1.02] transition-all duration-500"
                                   />
-                                  <div className="absolute inset-0 bg-gradient-to-t from-[#0c0d14]/85 via-[#0c0d14]/35 to-[#0c0d14]/55" />
+                                  <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d11]/95 via-[#0d0d11]/60 to-[#0d0d11]/70" />
                                 </div>
                               )}
 
-                              {/* Top Banner Badges */}
-                              <div className="relative z-10 flex items-start justify-between gap-2 mb-3">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="bg-gradient-to-r from-purple-950 to-indigo-950 border border-purple-500/60 text-purple-300 font-mono font-bold text-[9.5px] px-2.5 py-0.5 rounded flex items-center gap-1.5 shadow-sm">
-                                    <Radio className="w-3 h-3 text-purple-400 animate-pulse" /> MULTI-CITY TOUR
+                              {/* Top Metadata & Schedule Toggle */}
+                              <div className="relative z-10 flex items-start justify-between gap-2 mb-2.5">
+                                <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-mono tabular-nums">
+                                  <span className={`font-semibold inline-flex items-center gap-1 ${workspaceTheme.text}`}>
+                                    <Radio className="w-3 h-3" /> Multi-City Tour
                                   </span>
-                                  <span className="bg-purple-950/80 border border-purple-700/60 text-purple-200 font-mono font-black text-[9.5px] px-2 py-0.5 rounded flex items-center gap-1">
-                                    {tour.stops.length} {tour.stops.length === 1 ? 'DATE' : 'DATES'}
+                                  <span className="text-zinc-600">·</span>
+                                  <span className="text-zinc-200 font-semibold">
+                                    {tour.stops.length} {tour.stops.length === 1 ? 'Date' : 'Dates'}
                                   </span>
                                   {(tour.startDate || tour.endDate) && (
-                                    <span className="bg-black/60 border border-zinc-800 text-zinc-300 font-mono text-[9px] px-2 py-0.5 rounded flex items-center gap-1">
-                                      <Calendar className="w-3 h-3 text-purple-400" />
-                                      {tour.startDate}{tour.endDate && tour.endDate !== tour.startDate ? ` — ${tour.endDate}` : ''}
-                                    </span>
+                                    <>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-zinc-400">
+                                        {tour.startDate}{tour.endDate && tour.endDate !== tour.startDate ? ` — ${tour.endDate}` : ''}
+                                      </span>
+                                    </>
                                   )}
-                                  <span className="bg-zinc-900 text-zinc-400 border border-zinc-800 font-mono text-[9px] px-2 py-0.5 rounded">
-                                    {tour.genre}
-                                  </span>
+                                  {tour.genre && (
+                                    <>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-zinc-400">{tour.genre}</span>
+                                    </>
+                                  )}
                                 </div>
 
                                 <button
                                   type="button"
                                   onClick={() => toggleTourExpand(tour.id)}
-                                  className="px-2.5 py-1 rounded-lg bg-purple-950/90 hover:bg-purple-900 border border-purple-500/60 text-purple-300 hover:text-white font-mono text-[10px] font-black uppercase flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95 shrink-0"
+                                  className={`px-2.5 py-1 rounded-lg bg-[#111116] hover:bg-white/[0.06] border font-mono text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0 tabular-nums ${workspaceTheme.border} ${workspaceTheme.text}`}
                                 >
                                   {isExpanded ? (
                                     <>
-                                      <ChevronUp className="w-3.5 h-3.5 text-purple-300" /> Hide Schedule
+                                      <ChevronUp className="w-3.5 h-3.5" /> Hide Schedule
                                     </>
                                   ) : (
                                     <>
-                                      <ChevronDown className="w-3.5 h-3.5 text-purple-300" /> View Schedule ({tour.stops.length})
+                                      <ChevronDown className="w-3.5 h-3.5" /> View Schedule ({tour.stops.length})
                                     </>
                                   )}
                                 </button>
                               </div>
 
                               {/* Tour Title & Headliner Info */}
-                              <div className="relative z-10 space-y-1.5 mb-3">
-                                <h3 className="text-base sm:text-lg font-black text-white font-mono tracking-tight leading-snug flex items-center gap-2 flex-wrap">
-                                  <span>{tour.tourName}</span>
+                              <div className="relative z-10 space-y-1.5 mb-2.5">
+                                <h3 className="text-base sm:text-lg font-black text-white font-mono tracking-tight leading-snug">
+                                  {tour.tourName}
                                 </h3>
                                 {tour.headliner && tour.headliner.toLowerCase() !== tour.tourName.toLowerCase() && (
-                                  <p className="text-xs sm:text-sm font-mono text-purple-400 font-bold flex items-center gap-1.5">
-                                    <Music className="w-3.5 h-3.5 text-purple-400" /> Headliner: {tour.headliner}
+                                  <p className={`text-xs sm:text-sm font-mono font-semibold flex items-center gap-1.5 ${workspaceTheme.textMuted}`}>
+                                    <Music className="w-3.5 h-3.5" /> Headliner: {tour.headliner}
                                   </p>
                                 )}
                                 {citiesPreview && (
                                   <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
-                                    <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                                    <span className="text-zinc-300">{citiesPreview}</span>
+                                    <MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                                    <span className="text-zinc-300 truncate">{citiesPreview}</span>
                                   </div>
                                 )}
                               </div>
 
-                              {/* Tour Package Lineup Chips */}
+                              {/* Tour Package Lineup */}
                               {tour.supportBands && tour.supportBands.length > 0 && (
-                                <div className="relative z-10 mb-3">
-                                  <span className="text-[9px] font-mono text-zinc-500 uppercase font-bold block mb-1">
-                                    Tour Package Lineup:
+                                <div className="relative z-10 mb-2 text-[11px] font-mono text-zinc-400">
+                                  <span className="text-zinc-500 uppercase text-[10px] font-semibold mr-1.5">
+                                    Package Lineup:
                                   </span>
-                                  <div className="flex flex-wrap gap-1">
-                                    <span className="text-[9.5px] font-mono px-2 py-0.5 rounded bg-purple-950/60 border border-purple-500/50 text-purple-300 font-bold">
-                                      {tour.headliner}
-                                    </span>
-                                    {tour.supportBands.map((band: string, bIdx: number) => (
-                                      <span
-                                        key={`tour-supp-${band}-${bIdx}`}
-                                        className="text-[9.5px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300"
-                                      >
-                                        +{band}
-                                      </span>
-                                    ))}
-                                  </div>
+                                  <span className="text-zinc-200 font-semibold">{tour.headliner}</span>
+                                  {tour.supportBands.map((band: string, bIdx: number) => (
+                                    <span key={`tour-supp-${band}-${bIdx}`}> · {band}</span>
+                                  ))}
                                 </div>
                               )}
 
@@ -3486,13 +3499,13 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     animate={{ opacity: 1, height: 'auto' }}
                                     exit={{ opacity: 0, height: 0 }}
                                     transition={{ duration: 0.2 }}
-                                    className="relative z-10 overflow-hidden mt-3 pt-3 border-t border-purple-900/40"
+                                    className="relative z-10 overflow-hidden mt-3 pt-3 border-t border-white/[0.08]"
                                   >
                                     <div className="flex items-center justify-between mb-2.5">
-                                      <span className="text-[10px] font-mono font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Calendar className="w-3.5 h-3.5 text-purple-400" /> Complete Tour Routing Itinerary ({tour.stops.length} Shows)
+                                      <span className={`text-[10.5px] font-mono font-semibold uppercase tracking-wider flex items-center gap-1.5 tabular-nums ${workspaceTheme.text}`}>
+                                        <Calendar className="w-3.5 h-3.5" /> Complete Tour Routing Itinerary ({tour.stops.length} Shows)
                                       </span>
-                                      <span className="text-[9px] font-mono text-zinc-500 hidden sm:inline">
+                                      <span className="text-[10px] font-mono text-zinc-500 hidden sm:inline">
                                         Click any stop to inspect dossier & ticket links
                                       </span>
                                     </div>
@@ -3512,44 +3525,44 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                               onSelectEvent?.(stop);
                                               setMobileDetailOpen(true);
                                             }}
-                                            className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                            className={`p-3 rounded-lg border transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                                               isStopSelected
-                                                ? 'bg-purple-950/40 border-purple-400 shadow-[0_0_15px_rgba(168,85,247,0.3)]'
-                                                : 'bg-black/50 border-zinc-800/80 hover:border-purple-500/50 hover:bg-black/70'
+                                                ? `bg-[#111116] ${workspaceTheme.borderStrong}`
+                                                : 'bg-[#070709] border-white/[0.07] hover:border-white/[0.16]'
                                             }`}
                                           >
                                             {/* Stop Number, Date & Venue */}
                                             <div className="flex items-start gap-2.5 min-w-0">
-                                              <span className="bg-zinc-900 border border-purple-500/40 text-purple-300 text-[10px] font-mono font-black px-2 py-1 rounded shrink-0">
+                                              <span className="text-zinc-500 text-[11px] font-mono font-bold pt-0.5 shrink-0 w-6 tabular-nums">
                                                 #{sIdx + 1}
                                               </span>
                                               <div className="min-w-0">
-                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                <div className="flex items-center gap-1.5 flex-wrap tabular-nums">
                                                   {isTonight ? (
-                                                    <span className="bg-rose-950 text-rose-300 border border-rose-500/50 text-[9px] font-mono font-bold px-1.5 py-0.2 rounded animate-pulse">
-                                                      TONIGHT
+                                                    <span className="text-rose-400 text-[11px] font-mono font-bold uppercase">
+                                                      Tonight
                                                     </span>
                                                   ) : isTomorrow ? (
-                                                    <span className="bg-amber-950 text-amber-300 border border-amber-500/50 text-[9px] font-mono font-bold px-1.5 py-0.2 rounded">
-                                                      TOMORROW
+                                                    <span className="text-amber-300 text-[11px] font-mono font-bold uppercase">
+                                                      Tomorrow
                                                     </span>
                                                   ) : (
-                                                    <span className="text-zinc-200 font-mono font-bold text-xs">
+                                                    <span className="text-zinc-200 font-mono font-semibold text-xs">
                                                       {stop.date}
                                                     </span>
                                                   )}
-                                                  <span className="text-zinc-600 font-mono">•</span>
-                                                  <span className="text-cyan-400 font-mono font-bold text-xs truncate">
+                                                  <span className="text-zinc-600 font-mono">·</span>
+                                                  <span className={`font-mono font-semibold text-xs truncate ${workspaceTheme.text}`}>
                                                     {stop.city}
                                                   </span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 mt-0.5 truncate">
-                                                  <Building className="w-3 h-3 text-rose-400 shrink-0" />
-                                                  <span className="text-zinc-300 font-bold truncate">{stop.venue}</span>
+                                                  <Building className="w-3 h-3 text-zinc-500 shrink-0" />
+                                                  <span className="text-zinc-300 font-semibold truncate">{stop.venue}</span>
                                                   {stop.price && (
                                                     <>
-                                                      <span className="text-zinc-600">•</span>
-                                                      <span className="text-emerald-400 font-bold">{stop.price}</span>
+                                                      <span className="text-zinc-600">·</span>
+                                                      <span className="text-emerald-400 font-semibold tabular-nums">{stop.price}</span>
                                                     </>
                                                   )}
                                                 </div>
@@ -3561,23 +3574,23 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() => toggleShowRsvp(stop.id, stop.headliner)}
-                                                className={`px-2 py-1 rounded text-[10px] font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer ${
+                                                className={`px-2 py-1 rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors flex items-center gap-1 cursor-pointer border ${
                                                   isRsvped
-                                                    ? 'bg-rose-600 text-white shadow-sm'
-                                                    : 'bg-zinc-900 text-zinc-400 hover:text-rose-400 border border-zinc-800'
+                                                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                                                    : 'bg-[#111116] text-zinc-400 hover:text-white border-white/[0.08]'
                                                 }`}
                                                 title="RSVP / In the Pit"
                                               >
-                                                <Flame className={`w-3 h-3 ${isRsvped ? 'fill-white text-white' : 'text-zinc-500'}`} />
+                                                <Flame className={`w-3 h-3 ${isRsvped ? 'text-rose-400' : 'text-zinc-500'}`} />
                                                 <span>{isRsvped ? 'In Pit' : 'RSVP'}</span>
                                               </button>
 
                                               <button
                                                 type="button"
                                                 onClick={() => handleOpenFullEventPage(stop)}
-                                                className="px-2 py-1 rounded bg-purple-950/80 hover:bg-purple-900 text-purple-300 hover:text-white border border-purple-500/50 text-[10px] font-mono font-bold uppercase flex items-center gap-1 cursor-pointer transition-all"
+                                                className={`px-2 py-1 rounded-lg border text-[10px] font-mono font-semibold uppercase flex items-center gap-1 cursor-pointer transition-colors ${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`}
                                               >
-                                                <Sparkles className="w-3 h-3 text-purple-400" /> Event Page
+                                                <Sparkles className="w-3 h-3" /> Event Page
                                               </button>
 
                                               {stop.ticketUrl && (
@@ -3585,7 +3598,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                                   href={stop.ticketUrl}
                                                   target="_blank"
                                                   rel="noopener noreferrer"
-                                                  className="px-2 py-1 rounded bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 hover:text-white border border-emerald-500/50 text-[10px] font-mono font-bold uppercase flex items-center gap-1"
+                                                  className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[10px] font-mono font-semibold uppercase flex items-center gap-1"
                                                 >
                                                   <Ticket className="w-3 h-3" /> Tickets
                                                 </a>
@@ -3594,19 +3607,19 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() => handleEditArchiveShow(stop)}
-                                                className="px-1.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-cyan-300 border border-zinc-800 text-[10px] font-mono cursor-pointer"
+                                                className="px-1.5 py-1 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-zinc-400 hover:text-white border border-white/[0.08] text-[10px] font-mono cursor-pointer"
                                                 title="Edit this tour stop"
                                               >
-                                                <Edit3 className="w-3 h-3 text-cyan-400" />
+                                                <Edit3 className="w-3 h-3" />
                                               </button>
 
                                               <button
                                                 type="button"
                                                 onClick={() => handleDeleteArchiveShow(stop)}
-                                                className="px-1.5 py-1 rounded bg-zinc-900 hover:bg-rose-950/80 text-zinc-400 hover:text-rose-400 border border-zinc-800 text-[10px] font-mono cursor-pointer"
+                                                className="px-1.5 py-1 rounded-lg bg-[#111116] hover:bg-rose-500/15 text-zinc-400 hover:text-rose-400 border border-white/[0.08] text-[10px] font-mono cursor-pointer"
                                                 title="Delete this tour stop"
                                               >
-                                                <Trash2 className="w-3 h-3 text-rose-400" />
+                                                <Trash2 className="w-3 h-3" />
                                               </button>
 
                                               <button
@@ -3616,7 +3629,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                                   onSelectEvent?.(stop);
                                                   setMobileDetailOpen(true);
                                                 }}
-                                                className="p-1 rounded text-zinc-500 hover:text-white"
+                                                className="p-1 rounded-lg text-zinc-500 hover:text-white cursor-pointer"
                                                 title="View Stop Details"
                                               >
                                                 <ChevronRight className="w-4 h-4" />
@@ -3637,46 +3650,45 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                   </div>
 
                   {/* Right Column: Selected Tour / Stop Detail Panel */}
-                  <div className={`${mobileDetailOpen ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-[#08090d] border-t md:border-t-0 md:border-l border-zinc-900 p-4 sm:p-5 flex-col justify-between overflow-y-auto overscroll-contain shrink-0 min-h-0 h-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+                  <div className={`${mobileDetailOpen ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-[#0a0a0d] border-t md:border-t-0 md:border-l border-white/[0.08] p-4 sm:p-5 flex-col justify-between overflow-y-auto overscroll-contain shrink-0 min-h-0 h-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
                     {/* Mobile Back Button */}
-                    <div className="flex items-center justify-between pb-3 mb-2 border-b border-zinc-900 md:hidden shrink-0">
+                    <div className="flex items-center justify-between pb-3 mb-2 border-b border-white/[0.08] md:hidden shrink-0">
                       <button
                         type="button"
                         onClick={() => setMobileDetailOpen(false)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-950/80 border border-purple-500/50 text-purple-300 font-mono text-xs font-bold cursor-pointer hover:bg-purple-900 transition-colors"
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold cursor-pointer transition-colors ${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`}
                       >
                         <ArrowLeft className="w-4 h-4" /> Back to Tours List
                       </button>
-                      <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold">Tour Dossier</span>
+                      <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold">Tour Dossier</span>
                     </div>
 
                     {activeEvent ? (
                       <div className="space-y-4 pb-8 sm:pb-0">
                         {/* Event Flyer / Photo Banner */}
                         {activeEvent.flyerUrl && (
-                          <div className="w-full h-36 rounded-xl overflow-hidden bg-black border border-zinc-800 relative group">
+                          <div className="w-full h-36 rounded-xl overflow-hidden bg-[#070709] border border-white/[0.08] relative group">
                             <img
                               src={activeEvent.flyerUrl}
                               alt={activeEvent.title}
-                              className="w-full h-full object-cover grayscale-[30%] group-hover:grayscale-0 transition-all duration-500"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-                            <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] font-mono font-bold text-white">
-                              <span className="bg-black/80 px-2 py-0.5 rounded border border-zinc-800">
-                                {activeEvent.city}
-                              </span>
-                              <span className="text-purple-300 bg-purple-950/90 border border-purple-500/40 px-2 py-0.5 rounded font-bold">
-                                TOUR STOP
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#070709]/95 via-[#070709]/30 to-transparent" />
+                            <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[11px] font-mono font-semibold text-white">
+                              <span className="truncate">{activeEvent.city}</span>
+                              <span className={`text-[10px] uppercase font-bold shrink-0 ml-2 ${workspaceTheme.text}`}>
+                                Tour Stop
                               </span>
                             </div>
                           </div>
                         )}
 
                         <div>
-                          <div className="flex items-center gap-1.5 text-purple-400 text-[10px] font-mono uppercase tracking-wider font-bold mb-1 flex-wrap">
-                            <Radio className="w-3.5 h-3.5 text-purple-400" />
+                          <div className={`flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider font-semibold mb-1 flex-wrap ${workspaceTheme.text}`}>
+                            <Radio className="w-3.5 h-3.5" />
                             <span>Tour Itinerary Dossier</span>
-                            <span className="text-zinc-600">•</span>
+                            <span className="text-zinc-600">·</span>
                             <span className="text-zinc-400">{activeEvent.genre}</span>
                           </div>
                           <h3 className="text-base font-black text-white font-mono leading-tight">
@@ -3685,19 +3697,19 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         </div>
 
                         {/* Quick Spec Box */}
-                        <div className="space-y-2 bg-black/60 p-3 rounded-xl border border-zinc-900 text-xs font-mono">
-                          <div className="flex items-center gap-2 text-zinc-300">
-                            <Building className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <div className="space-y-2 bg-[#111116] p-3.5 rounded-xl border border-white/[0.08] text-xs font-mono">
+                          <div className="flex items-center gap-2 text-zinc-200">
+                            <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                             <span>
-                              {activeEvent.venue} ({activeEvent.city})
+                              {activeEvent.venue} · {activeEvent.city}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 text-zinc-300">
-                            <Calendar className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                          <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
+                            <Calendar className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                             <span>Scheduled for {activeEvent.date}</span>
                           </div>
                           {activeEvent.price && (
-                            <div className="flex items-center gap-2 text-zinc-300">
+                            <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
                               <Ticket className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                               <span>Admission: <strong className="text-emerald-400">{activeEvent.price}</strong></span>
                             </div>
@@ -3706,11 +3718,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
                         {/* Description */}
                         {activeEvent.description && (
-                          <div className="bg-zinc-950/60 p-3 rounded-xl border border-zinc-900/80">
-                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold block mb-1">
+                          <div className="bg-[#0d0d11] p-3.5 rounded-xl border border-white/[0.06]">
+                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1">
                               Tour Stop Notes
                             </span>
-                            <p className="text-xs text-zinc-400 font-mono leading-relaxed">
+                            <p className="text-xs text-zinc-300 font-mono leading-relaxed">
                               {activeEvent.description}
                             </p>
                           </div>
@@ -3719,17 +3731,17 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         {/* Full Lineup */}
                         {activeEvent.support && activeEvent.support.length > 0 && (
                           <div>
-                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-bold block mb-1.5">
+                            <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1.5">
                               Lineup on Tour Stop
                             </span>
                             <div className="flex flex-wrap gap-1.5">
-                              <span className="px-2 py-0.5 rounded bg-purple-950/60 border border-purple-800/80 text-purple-300 text-xs font-mono font-bold">
+                              <span className={`px-2 py-0.5 rounded-md border text-xs font-mono font-bold ${workspaceTheme.badge}`}>
                                 {activeEvent.headliner} (Headliner)
                               </span>
                               {activeEvent.support.map((act: string, i: number) => (
                                 <span
                                   key={`tour-lineup-act-${act}-${i}`}
-                                  className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 text-xs font-mono border border-zinc-800"
+                                  className="px-2 py-0.5 rounded-md bg-[#111116] text-zinc-300 text-xs font-mono border border-white/[0.08]"
                                 >
                                   {act}
                                 </span>
@@ -3743,21 +3755,21 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenFullEventPage(activeEvent)}
-                            className="w-full bg-gradient-to-r from-purple-500 via-indigo-500 to-purple-500 hover:from-purple-400 hover:via-indigo-400 hover:to-purple-400 text-white font-mono uppercase font-black text-xs py-3 rounded-xl transition-all shadow-[0_0_20px_rgba(168,85,247,0.35)] flex items-center justify-center gap-2 cursor-pointer border border-purple-300/60 active:scale-[0.98]"
+                            className={`w-full font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer ${workspaceTheme.ctaSolid}`}
                           >
-                            <Sparkles className="w-4 h-4 text-white animate-pulse" /> Open Event Page
+                            <Sparkles className="w-4 h-4" /> Open Event Page
                           </button>
 
                           <button
                             type="button"
                             onClick={() => toggleShowRsvp(activeEvent.id, activeEvent.headliner)}
-                            className={`w-full font-mono uppercase font-black text-xs py-2.5 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer border ${
+                            className={`w-full font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer border ${
                               rsvpedShowIds.has(activeEvent.id)
-                                ? 'bg-rose-600 text-white border-rose-400 shadow-[0_0_15px_rgba(244,63,94,0.4)]'
-                                : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700'
+                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/45'
+                                : 'bg-[#111116] hover:bg-white/[0.06] text-zinc-200 border-white/[0.09]'
                             }`}
                           >
-                            <Flame className={`w-4 h-4 ${rsvpedShowIds.has(activeEvent.id) ? 'fill-white text-white' : 'text-rose-500'}`} />
+                            <Flame className={`w-4 h-4 ${rsvpedShowIds.has(activeEvent.id) ? 'text-rose-400' : 'text-zinc-500'}`} />
                             <span>{rsvpedShowIds.has(activeEvent.id) ? 'In Pit (RSVP Confirmed)' : 'RSVP to Pit List'}</span>
                           </button>
 
@@ -3766,7 +3778,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                               href={activeEvent.ticketUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="w-full bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 hover:text-white font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-emerald-500/50"
+                              className="w-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 border border-emerald-500/35"
                             >
                               <Ticket className="w-3.5 h-3.5" /> Official Ticket Link
                             </a>
@@ -3793,32 +3805,33 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       {isAiFlyerModalOpen && (
         <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[110] flex items-center justify-center p-4">
           <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
+            initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            className="w-full max-w-lg bg-[#0c0d12] border-2 border-cyan-500/60 rounded-2xl p-5 sm:p-6 shadow-[0_0_40px_rgba(6,182,212,0.3)] relative overflow-hidden font-mono space-y-4"
+            exit={{ opacity: 0, scale: 0.96 }}
+            className="w-full max-w-lg bg-[#0a0a0d] border border-white/[0.10] rounded-2xl p-5 sm:p-6 shadow-2xl relative overflow-hidden font-mono space-y-4"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
-              <div className="flex items-center gap-2 text-cyan-400 font-bold text-sm">
-                <Sparkles className="w-5 h-5 text-cyan-400 animate-pulse" />
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+              <div className={`flex items-center gap-2 font-bold text-sm ${workspaceTheme.text}`}>
+                <Sparkles className="w-4 h-4" />
                 <span>AI Flyer & Announcement Parser</span>
               </div>
               <button
                 type="button"
                 onClick={() => setIsAiFlyerModalOpen(false)}
-                className="w-7 h-7 rounded-full bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                aria-label="Close AI flyer parser"
+                className="w-7 h-7 rounded-lg bg-[#111116] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Upload a concert flyer image or paste raw show announcement copy (e.g. from an Instagram or Facebook post). Gemini AI will extract all details (headliner, support, venue, date, doors time, ticket price, ticket URL) and pre-fill the show creator automatically!
+              Upload a concert flyer image or paste raw show announcement copy (e.g. from an Instagram or Facebook post) to extract headliner, support, venue, date, doors time, ticket price, and ticket URL automatically.
             </p>
 
             {/* Image Upload Input */}
             <div className="space-y-1.5">
-              <label className="text-[11px] text-zinc-400 font-bold block">Option 1: Upload Flyer Photo</label>
+              <label className="text-[11px] text-zinc-300 font-semibold block">Option 1: Upload Flyer Photo</label>
               <input
                 type="file"
                 accept="image/*"
@@ -3828,20 +3841,21 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                     const reader = new FileReader();
                     reader.onload = () => {
                       setAiFlyerImage(reader.result as string);
-                      triggerNotification?.('Flyer image uploaded ready for AI parsing!');
+                      triggerNotification?.('Flyer image uploaded ready for parsing');
                     };
                     reader.readAsDataURL(file);
                   }
                 }}
-                className="w-full text-xs text-zinc-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-mono file:font-bold file:bg-cyan-950 file:text-cyan-300 hover:file:bg-cyan-900 cursor-pointer"
+                className="w-full text-xs text-zinc-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-white/[0.09] file:text-xs file:font-mono file:font-semibold file:bg-[#111116] file:text-zinc-200 hover:file:bg-white/[0.08] cursor-pointer"
               />
               {aiFlyerImage && (
-                <div className="w-full h-28 rounded-xl border border-cyan-500/40 overflow-hidden relative mt-2 bg-black">
+                <div className="w-full h-28 rounded-xl border border-white/[0.09] overflow-hidden relative mt-2 bg-[#070709]">
                   <img src={aiFlyerImage} alt="Flyer Preview" className="w-full h-full object-contain" />
                   <button
                     type="button"
                     onClick={() => setAiFlyerImage(null)}
-                    className="absolute top-1.5 right-1.5 bg-black/80 text-rose-400 p-1 rounded-full text-xs hover:bg-black"
+                    aria-label="Remove flyer preview"
+                    className="absolute top-1.5 right-1.5 bg-[#111116] border border-white/[0.1] text-rose-400 p-1 rounded-lg hover:bg-black cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -3851,13 +3865,13 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
             {/* Text Paste Input */}
             <div className="space-y-1.5">
-              <label className="text-[11px] text-zinc-400 font-bold block">Option 2: Paste Show Copy / Text</label>
+              <label className="text-[11px] text-zinc-300 font-semibold block">Option 2: Paste Show Copy / Text</label>
               <textarea
                 value={aiFlyerText}
                 onChange={(e) => setAiFlyerText(e.target.value)}
                 placeholder="Paste Instagram/Facebook show post copy here (e.g., 'DYING FETUS live at The Bomb Factory Oct 18 w/ Incantation & Fulci. Doors 7pm, $35 presale...')"
                 rows={4}
-                className="w-full bg-black/80 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-cyan-500 resize-none font-mono"
+                className={`w-full bg-[#070709] border border-white/[0.08] rounded-xl p-3 text-xs text-white placeholder-zinc-600 focus:outline-none ${workspaceTheme.focusBorder} resize-none font-mono`}
               />
             </div>
 
@@ -3866,7 +3880,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
               <button
                 type="button"
                 onClick={() => setIsAiFlyerModalOpen(false)}
-                className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                className="px-4 py-2 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] text-zinc-300 hover:text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -3875,16 +3889,16 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                 type="button"
                 disabled={isAiParsing || (!aiFlyerText.trim() && !aiFlyerImage)}
                 onClick={handleParseFlyerWithAi}
-                className="px-5 py-2 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 disabled:opacity-50 text-black font-black text-xs uppercase rounded-xl transition-all shadow-lg shadow-cyan-500/20 flex items-center gap-2 cursor-pointer"
+                className={`px-5 py-2 disabled:opacity-50 font-bold text-xs uppercase rounded-lg transition-colors flex items-center gap-2 cursor-pointer ${workspaceTheme.ctaSolid}`}
               >
                 {isAiParsing ? (
                   <>
-                    <RefreshCw className="w-4 h-4 animate-spin text-black" />
+                    <RefreshCw className="w-4 h-4 animate-spin" />
                     <span>Parsing Flyer...</span>
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4 text-black" />
+                    <Sparkles className="w-4 h-4" />
                     <span>Auto-Fill Show Details</span>
                   </>
                 )}

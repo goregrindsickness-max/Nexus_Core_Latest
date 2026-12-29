@@ -49,15 +49,14 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
     }
   }, [audioUrl]);
 
+  const hasPlayableStream = Boolean(audioUrl && audioUrl.trim() && !hasAudioError);
+
   const togglePlay = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!interactive) return;
 
-    if (!audioUrl || hasAudioError) {
-      // If no valid audio preview, open the Bandcamp page directly
-      if (bandcampUrl) {
-        window.open(bandcampUrl, '_blank', 'noopener,noreferrer');
-      }
+    if (!hasPlayableStream) {
+      setHasAudioError(true);
       return;
     }
 
@@ -158,10 +157,23 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
             <button
               type="button"
               onClick={togglePlay}
-              title={isPlaying ? 'Pause Preview' : 'Play Preview'}
-              className="absolute inset-0 bg-black/50 hover:bg-black/40 flex items-center justify-center transition-colors cursor-pointer"
+              disabled={!hasPlayableStream}
+              title={
+                !hasPlayableStream
+                  ? 'Preview unavailable offline'
+                  : isPlaying
+                  ? 'Pause Preview'
+                  : 'Play Preview'
+              }
+              className={`absolute inset-0 flex items-center justify-center transition-colors ${
+                hasPlayableStream
+                  ? 'bg-black/50 hover:bg-black/40 cursor-pointer'
+                  : 'bg-black/65 cursor-default'
+              }`}
             >
-              {isLoadingAudio ? (
+              {!hasPlayableStream ? (
+                <Music className="w-4 h-4 text-zinc-400" />
+              ) : isLoadingAudio ? (
                 <Loader2 className="w-5 h-5 text-cyan-400 animate-spin" />
               ) : isPlaying ? (
                 <div className="relative">
@@ -191,7 +203,7 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
                 <Disc className={`w-2.5 h-2.5 text-cyan-400 ${isPlaying ? 'animate-spin' : ''}`} style={{ animationDuration: '3s' }} />
                 BANDCAMP
               </span>
-              {isPlaying && (
+              {isPlaying && hasPlayableStream && (
                 <span className="flex items-center gap-0.5 h-2">
                   <span className="w-0.5 h-full bg-cyan-400 animate-pulse" />
                   <span className="w-0.5 h-2/3 bg-cyan-300 animate-pulse delay-75" />
@@ -206,6 +218,11 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
             <p className="text-[9px] font-medium text-cyan-300/80 truncate leading-tight">
               {artistName}
             </p>
+            {!hasPlayableStream && (
+              <p className="text-[8px] font-mono text-zinc-400 truncate leading-tight mt-0.5">
+                Preview unavailable offline
+              </p>
+            )}
           </div>
 
           {/* Right: External Link to Bandcamp */}
@@ -243,9 +260,15 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
             <button
               type="button"
               onClick={togglePlay}
-              className="absolute inset-0 bg-black/40 hover:bg-black/20 flex items-center justify-center transition-colors cursor-pointer"
+              disabled={!hasPlayableStream}
+              title={!hasPlayableStream ? 'Preview unavailable offline' : isPlaying ? 'Pause Preview' : 'Play Preview'}
+              className={`absolute inset-0 flex items-center justify-center transition-colors ${
+                hasPlayableStream ? 'bg-black/40 hover:bg-black/20 cursor-pointer' : 'bg-black/60 cursor-default'
+              }`}
             >
-              {isPlaying ? (
+              {!hasPlayableStream ? (
+                <Music className="w-3.5 h-3.5 text-zinc-400" />
+              ) : isPlaying ? (
                 <Pause className="w-4 h-4 text-cyan-300 fill-cyan-300 drop-shadow" />
               ) : (
                 <Play className="w-4 h-4 text-cyan-300 fill-cyan-300 ml-0.5 drop-shadow" />
@@ -266,6 +289,11 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
             <p className="text-[9px] text-zinc-300 truncate">
               {artistName}
             </p>
+            {!hasPlayableStream && (
+              <p className="text-[8px] font-mono text-zinc-400 truncate mt-0.5">
+                Preview unavailable offline
+              </p>
+            )}
           </div>
 
           {/* External Link */}
@@ -304,9 +332,15 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
               <button
                 type="button"
                 onClick={togglePlay}
-                className="absolute inset-0 bg-black/50 hover:bg-black/30 flex items-center justify-center transition-colors cursor-pointer"
+                disabled={!hasPlayableStream}
+                title={!hasPlayableStream ? 'Preview unavailable offline' : isPlaying ? 'Pause Preview' : 'Play Preview'}
+                className={`absolute inset-0 flex items-center justify-center transition-colors ${
+                  hasPlayableStream ? 'bg-black/50 hover:bg-black/30 cursor-pointer' : 'bg-black/65 cursor-default'
+                }`}
               >
-                {isPlaying ? (
+                {!hasPlayableStream ? (
+                  <Music className="w-3.5 h-3.5 text-zinc-400" />
+                ) : isPlaying ? (
                   <Pause className="w-4 h-4 text-cyan-300 fill-cyan-300" />
                 ) : (
                   <Play className="w-4 h-4 text-cyan-300 fill-cyan-300 ml-0.5" />
@@ -321,13 +355,20 @@ export const StickerPlayer: React.FC<BandcampStickerProps> = ({
               <p className="text-[9px] text-cyan-300/80 truncate font-mono">
                 {artistName}
               </p>
+              {!hasPlayableStream && (
+                <p className="text-[8px] font-mono text-zinc-400 truncate mt-0.5">
+                  Preview unavailable offline
+                </p>
+              )}
             </div>
           </div>
 
           {/* Bottom Action Bar */}
           {bandcampUrl && (
             <div className="mt-2 pt-1.5 border-t border-cyan-500/20 flex items-center justify-between">
-              <span className="text-[8px] font-mono text-zinc-400">TAP TO STREAM FULL</span>
+              <span className="text-[8px] font-mono text-zinc-400">
+                {hasPlayableStream ? 'TAP TO STREAM FULL' : 'OPEN ON BANDCAMP'}
+              </span>
               <a
                 href={bandcampUrl}
                 target="_blank"

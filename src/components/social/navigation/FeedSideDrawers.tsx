@@ -82,6 +82,7 @@ export interface FeedSideDrawersProps {
   setShowReportModal: (val: boolean) => void;
   showAdminPINModal: boolean;
   setShowAdminPINModal: (val: boolean) => void;
+  onOpenAdminConsole?: () => void;
   showLabelEpkModal: boolean;
   setShowLabelEpkModal: (val: boolean) => void;
   showViewEpksModal: boolean;
@@ -189,6 +190,7 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
   setShowReportModal,
   showAdminPINModal,
   setShowAdminPINModal,
+  onOpenAdminConsole,
   showLabelEpkModal,
   setShowLabelEpkModal,
   showViewEpksModal,
@@ -297,6 +299,7 @@ export const FeedSideDrawers: React.FC<FeedSideDrawersProps> = ({
         setShowReportModal={setShowReportModal}
         showAdminPINModal={showAdminPINModal}
         setShowAdminPINModal={setShowAdminPINModal}
+        onOpenAdminConsole={onOpenAdminConsole}
         showLabelEpkModal={showLabelEpkModal}
         setShowLabelEpkModal={setShowLabelEpkModal}
         showViewEpksModal={showViewEpksModal}

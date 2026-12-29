@@ -112,6 +112,7 @@ import {
   triggerSafeFileDownload,
 } from '../../../utils/financeExport';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
 const concertBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
 const darkMapAsset = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Dark%20World%20Map.png";
@@ -211,11 +212,11 @@ const getShowTypeDetails = (stop: Show) => {
     case 'festival':
       return {
         label: 'Festival',
-        borderColor: 'border-teal-500/25',
-        activeBorderColor: 'border-teal-400',
-        bgColor: 'bg-teal-950/10',
-        textColor: 'text-teal-400',
-        badgeBg: 'bg-teal-450/10 text-[#00ffcc] border-teal-500/30'
+        borderColor: 'border-[#39ff14]/25',
+        activeBorderColor: 'border-[#39ff14]',
+        bgColor: 'bg-[#39ff14]/5',
+        textColor: 'text-[#39ff14]',
+        badgeBg: 'bg-[#39ff14]/10 text-[#39ff14] border-[#39ff14]/30'
       };
     case 'headliner':
       return {
@@ -224,35 +225,35 @@ const getShowTypeDetails = (stop: Show) => {
         activeBorderColor: 'border-rose-500',
         bgColor: 'bg-rose-950/10',
         textColor: 'text-rose-400',
-        badgeBg: 'bg-rose-450/10 text-rose-300 border-rose-500/30'
+        badgeBg: 'bg-rose-500/10 text-rose-300 border-rose-500/30'
       };
     case 'support':
       return {
         label: 'Support Set',
         borderColor: 'border-indigo-500/25',
-        activeBorderColor: 'border-indigo-550',
+        activeBorderColor: 'border-indigo-500',
         bgColor: 'bg-indigo-950/10',
         textColor: 'text-indigo-400',
-        badgeBg: 'bg-indigo-455/10 text-indigo-300 border-indigo-500/30'
+        badgeBg: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30'
       };
     case 'tour date':
       return {
         label: 'Tour Stop',
         borderColor: 'border-amber-500/25',
         activeBorderColor: 'border-amber-500',
-        bgColor: 'bg-amber-950/5',
-        textColor: 'text-amber-450',
-        badgeBg: 'bg-amber-455/10 text-amber-300 border-amber-550/30'
+        bgColor: 'bg-amber-950/10',
+        textColor: 'text-amber-400',
+        badgeBg: 'bg-amber-500/10 text-amber-300 border-amber-500/30'
       };
     case 'one-off':
     default:
       return {
         label: 'One-off Special',
-        borderColor: 'border-zinc-700/30',
+        borderColor: 'border-white/[0.10]',
         activeBorderColor: 'border-zinc-200',
-        bgColor: 'bg-zinc-950/10',
+        bgColor: 'bg-[#0d0d11]',
         textColor: 'text-zinc-300',
-        badgeBg: 'bg-zinc-700/20 text-zinc-300 border-zinc-650/30'
+        badgeBg: 'bg-white/[0.05] text-zinc-300 border-white/[0.12]'
       };
   }
 };
@@ -319,6 +320,10 @@ export default function ShowsView({
   const { preferences: localePrefs } = useLocalePreferences();
   const isMetric = localePrefs.distanceUnit === 'km';
   const defaultCurrency = localePrefs.currency || 'USD';
+  const workspaceTheme = useMemo(
+    () => resolveObsidianWorkspaceTheme(userProfile?.portal_role || userProfile?.role || 'band', 'band'),
+    [userProfile]
+  );
   const [stagePlotModalShow, setStagePlotModalShow] = useState<Show | null>(null);
   const [activeBorderLeg, setActiveBorderLeg] = useState<BorderCrossingLeg | null>(null);
 
@@ -999,38 +1004,31 @@ export default function ShowsView({
       showsWithGeoCoords.forEach(show => {
         const isSelected = selectedShowId === show.id;
         const isClosed = show.status === 'Closed';
-        const colorClass = isClosed ? '#c084fc' : '#00ffcc';
+        const colorClass = isClosed ? '#c084fc' : '#39ff14';
 
         if (markersRef.current[show.id]) {
           const markerElement = markersRef.current[show.id].getElement();
           if (markerElement) {
             markerElement.style.border = isSelected ? '3px solid #ffffff' : `2px solid ${colorClass}`;
-            markerElement.style.boxShadow = isSelected ? '0 0 16px #00ffcc, 0 0 30px rgba(0,255,204,0.4)' : `0 0 10px ${colorClass}`;
+            markerElement.style.boxShadow = isSelected ? '0 2px 10px rgba(0,0,0,0.65)' : '0 1px 6px rgba(0,0,0,0.55)';
             markerElement.style.transform = isSelected ? 'scale(1.25)' : 'scale(1)';
             markerElement.style.zIndex = isSelected ? '30' : '15';
           }
         } else {
           const el = document.createElement('div');
           el.className = 'custom-mapbox-marker group cursor-pointer relative';
-          el.style.width = '16px';
-          el.style.height = '16px';
+          el.style.width = '15px';
+          el.style.height = '15px';
           el.style.borderRadius = '50%';
           el.style.backgroundColor = colorClass;
-          el.style.border = isSelected ? '3px solid #ffffff' : `2px solid ${colorClass}`;
-          el.style.transition = 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)';
-          el.style.boxShadow = isSelected ? '0 0 16px #00ffcc, 0 0 30px rgba(0,255,204,0.4)' : `0 0 10px ${colorClass}`;
+          el.style.border = isSelected ? '3px solid #ffffff' : '2px solid #070709';
+          el.style.transition = 'transform 0.2s ease, border-color 0.2s ease';
+          el.style.boxShadow = '0 2px 8px rgba(0,0,0,0.65)';
           el.style.cursor = 'pointer';
           el.style.zIndex = isSelected ? '30' : '15';
 
-          if (!isClosed) {
-            const pulse = document.createElement('div');
-            pulse.className = 'absolute -inset-1.5 rounded-full bg-[#00ffcc] opacity-40 animate-ping';
-            pulse.style.pointerEvents = 'none';
-            el.appendChild(pulse);
-          }
-
           const tooltip = document.createElement('div');
-          tooltip.className = 'absolute bottom-6 left-1/2 -translate-x-1/2 bg-black/90 text-[9.5px] font-mono text-white px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap border border-zinc-750 pointer-events-none uppercase tracking-wider font-semibold z-50 shadow-2xl';
+          tooltip.className = 'absolute bottom-6 left-1/2 -translate-x-1/2 bg-[#0a0a0d]/95 text-[9.5px] font-mono text-white px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap border border-white/[0.12] pointer-events-none uppercase tracking-wider font-semibold z-50 shadow-xl';
           tooltip.innerText = `[Personal] ${show.city ? `${show.city}${show.state_province ? `, ${show.state_province}` : ''}${show.country ? ` (${show.country})` : ''}` : show.name.split(',')[0]}`;
           el.appendChild(tooltip);
 
@@ -1089,8 +1087,8 @@ export default function ShowsView({
                 'line-cap': 'round'
               },
               paint: {
-                'line-color': '#00ffcc',
-                'line-width': 3,
+                'line-color': '#39ff14',
+                'line-width': 2.5,
                 'line-opacity': 0.85,
                 'line-dasharray': [2, 2]
               }
@@ -1147,30 +1145,23 @@ export default function ShowsView({
           const el = tourMarkersRef.current[markerKey].getElement();
           if (el) {
             el.style.backgroundColor = tourColor.hex;
-            el.style.boxShadow = `0 0 12px ${tourColor.hex}`;
+            el.style.boxShadow = '0 2px 8px rgba(0,0,0,0.65)';
           }
         } else {
           const el = document.createElement('div');
           el.className = 'custom-tour-mapbox-marker group cursor-pointer relative';
-          el.style.width = '15px';
-          el.style.height = '15px';
+          el.style.width = '14px';
+          el.style.height = '14px';
           el.style.borderRadius = '50%';
           el.style.backgroundColor = tourColor.hex;
-          el.style.border = '2.5px solid #ffffff';
-          el.style.boxShadow = `0 0 12px ${tourColor.hex}, 0 0 20px rgba(0,0,0,0.9)`;
-          el.style.transition = 'all 0.25s ease';
+          el.style.border = '2px solid #ffffff';
+          el.style.boxShadow = '0 2px 8px rgba(0,0,0,0.75)';
+          el.style.transition = 'transform 0.2s ease';
           el.style.cursor = 'pointer';
           el.style.zIndex = '20';
 
-          const pulse = document.createElement('div');
-          pulse.className = 'absolute -inset-1 rounded-full animate-ping';
-          pulse.style.backgroundColor = tourColor.hex;
-          pulse.style.opacity = '0.4';
-          pulse.style.pointerEvents = 'none';
-          el.appendChild(pulse);
-
           const tooltip = document.createElement('div');
-          tooltip.className = 'absolute bottom-6 left-1/2 -translate-x-1/2 bg-black/95 text-[9.5px] font-mono text-white px-2.5 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap border border-zinc-700 pointer-events-none z-50 shadow-2xl';
+          tooltip.className = 'absolute bottom-6 left-1/2 -translate-x-1/2 bg-[#0a0a0d]/95 text-[9.5px] font-mono text-white px-2.5 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap border border-white/[0.12] pointer-events-none z-50 shadow-xl';
           const titleSpan = document.createElement('span');
           titleSpan.style.color = tourColor.hex;
           titleSpan.style.fontWeight = 'bold';
@@ -1766,11 +1757,11 @@ export default function ShowsView({
 
   // Mapbox Live / Vector status badge in the upper-left corner of the map canvas
   const renderMapCornerStatusBadge = () => (
-    <div className="absolute top-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1 bg-[#0b0d14]/90 backdrop-blur-md rounded-lg border border-zinc-800 text-[8.5px] font-mono text-zinc-300 shadow-xl pointer-events-auto">
-      <span className={`w-2 h-2 rounded-full ${activeMapboxToken && !mapError ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'}`} />
-      <span className="font-bold text-zinc-200">{activeMapboxToken && !mapError ? 'MAPBOX GL' : 'VECTOR MAP'}</span>
+    <div className="absolute top-3 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1 bg-[#0a0a0d]/95 rounded-lg border border-white/[0.08] text-[9px] font-mono text-zinc-300 shadow-lg pointer-events-auto">
+      <Globe className={`w-3 h-3 shrink-0 ${activeMapboxToken && !mapError ? workspaceTheme.text : 'text-amber-400'}`} />
+      <span className="font-bold text-zinc-200">{activeMapboxToken && !mapError ? 'Mapbox GL' : 'Vector Map'}</span>
       {activeMapboxToken && !mapError && (
-        <span className="text-[7.5px] font-mono text-emerald-400 bg-emerald-950/80 px-1.5 py-0.5 rounded border border-emerald-800 font-black">LIVE</span>
+        <span className="text-[8px] font-mono text-[#39ff14] font-bold uppercase tracking-wider">Live</span>
       )}
       <button
         type="button"
@@ -1779,7 +1770,7 @@ export default function ShowsView({
           setShowTokenConfigModal(true);
         }}
         title="Configure Mapbox Token"
-        className="ml-0.5 text-zinc-500 hover:text-[#00ffcc] transition cursor-pointer p-0.5"
+        className={`ml-0.5 text-zinc-500 ${workspaceTheme.hoverText} transition cursor-pointer p-0.5`}
       >
         <Key className="w-3 h-3" />
       </button>
@@ -1789,11 +1780,11 @@ export default function ShowsView({
   // Simplified map header banner placed directly above the map (Centered tour title + Lock/Unlock button)
   const renderMapHeaderTile = () => {
     return (
-      <div className="w-full max-w-lg mx-auto bg-[#0b0d14]/95 border border-zinc-800 backdrop-blur-md rounded-2xl px-5 py-3 flex flex-col items-center justify-center text-center gap-2.5 shadow-xl mb-3">
+      <div className="w-full max-w-lg mx-auto bg-[#0a0a0d] border border-white/[0.08] rounded-xl px-5 py-3 flex flex-col items-center justify-center text-center gap-2.5 mb-3">
         {/* Centered Large Tour Title */}
         <div className="flex items-center justify-center gap-2 min-w-0">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#00ffcc] animate-pulse shrink-0 shadow-[0_0_10px_#00ffcc]" />
-          <span className="text-base sm:text-lg md:text-xl font-display font-black uppercase text-white tracking-wider text-center">
+          <Route className={`w-4 h-4 shrink-0 ${workspaceTheme.text}`} />
+          <span className="text-base sm:text-lg font-display font-black uppercase text-white tracking-wide text-center">
             {displayedTourHeaderTitle}
           </span>
         </div>
@@ -1802,13 +1793,14 @@ export default function ShowsView({
         <button 
           type="button"
           onClick={() => setIsMapLocked(!isMapLocked)}
-          className={`font-mono text-[9px] sm:text-[10px] uppercase tracking-widest font-black transition-all cursor-pointer px-4 py-1.5 rounded-lg border flex items-center justify-center gap-1.5 shadow-sm ${
+          className={`font-mono text-[10px] uppercase tracking-wider font-bold transition-colors cursor-pointer px-3.5 py-1.5 rounded-lg border flex items-center justify-center gap-1.5 whitespace-nowrap ${
             isMapLocked 
-              ? 'bg-zinc-900/90 text-zinc-300 hover:text-white border-zinc-700' 
-              : 'bg-emerald-950/60 text-emerald-300 hover:text-emerald-200 border-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.3)]'
+              ? 'bg-[#111116] text-zinc-300 hover:text-white border-white/[0.10]' 
+              : `${workspaceTheme.bgSoft} ${workspaceTheme.text} ${workspaceTheme.borderStrong}`
           }`}
         >
-          {isMapLocked ? '🔒 UNLOCK MAP' : '🔓 LOCK MAP'}
+          <Lock className="w-3 h-3 shrink-0" />
+          <span>{isMapLocked ? 'Unlock Map' : 'Lock Map'}</span>
         </button>
       </div>
     );
@@ -1817,15 +1809,15 @@ export default function ShowsView({
   // Tour Layers Control Bar placed directly underneath the map in the center
   const renderTourLayersBottomPanel = () => {
     return (
-      <div className="w-full bg-[#0b0d14]/95 border border-zinc-800/90 backdrop-blur-md rounded-xl p-3 shadow-xl mt-2.5">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pb-2.5 border-b border-zinc-800/80">
+      <div className="w-full bg-[#0a0a0d] border border-white/[0.08] rounded-xl p-3 mt-2.5">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pb-2.5 border-b border-white/[0.06]">
           <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-amber-400" />
-            <span className="text-xs font-display font-black uppercase text-white tracking-wider">
+            <Layers className={`w-4 h-4 ${workspaceTheme.text}`} />
+            <span className="text-xs font-display font-bold uppercase text-white tracking-wider">
               Tour Layers &amp; Routing
             </span>
-            <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-300">
-              {(showPersonalShowsLayer ? 1 : 0) + activeTourLayerIds.size} Active Layers
+            <span className="text-[10px] font-mono tabular-nums text-zinc-400">
+              · {(showPersonalShowsLayer ? 1 : 0) + activeTourLayerIds.size} active
             </span>
           </div>
 
@@ -1837,7 +1829,7 @@ export default function ShowsView({
                 setShowPersonalShowsLayer(true);
                 setActiveTourLayerIds(new Set(allTourPackages.map(t => t.id)));
               }}
-              className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[8.5px] font-mono uppercase font-bold border border-zinc-700 transition cursor-pointer"
+              className="px-2.5 py-1 rounded-md bg-[#111116] hover:bg-[#191922] text-zinc-300 text-[9px] font-mono uppercase font-bold border border-white/[0.08] transition cursor-pointer whitespace-nowrap"
             >
               Show All
             </button>
@@ -1847,7 +1839,7 @@ export default function ShowsView({
                 setShowPersonalShowsLayer(false);
                 setActiveTourLayerIds(new Set());
               }}
-              className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 text-[8.5px] font-mono uppercase font-bold border border-zinc-800 transition cursor-pointer"
+              className="px-2.5 py-1 rounded-md bg-[#111116] hover:bg-[#191922] text-zinc-400 text-[9px] font-mono uppercase font-bold border border-white/[0.08] transition cursor-pointer whitespace-nowrap"
             >
               Hide All
             </button>
@@ -1859,25 +1851,25 @@ export default function ShowsView({
                 setSelectedTourId(null);
                 handleFocusPersonalShows();
               }}
-              className="px-2 py-0.5 rounded bg-amber-950/50 hover:bg-amber-900/60 text-amber-300 text-[8.5px] font-mono uppercase font-bold border border-amber-500/30 transition cursor-pointer"
+              className="px-2.5 py-1 rounded-md bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[9px] font-mono uppercase font-bold border border-amber-500/30 transition cursor-pointer whitespace-nowrap"
             >
               Reset View
             </button>
           </div>
         </div>
 
-        {/* Horizontal Centered Tour Layer Pills */}
+        {/* Horizontal Centered Tour Layer Controls */}
         <div className="flex flex-wrap items-center justify-center gap-2 pt-2.5">
-          {/* Personal Band Dates Layer Pill */}
+          {/* Personal Band Dates Layer */}
           <div
             onClick={() => {
               setSelectedTourId(null);
               handleFocusPersonalShows();
             }}
-            className={`px-3 py-1.5 rounded-lg border transition-all flex items-center gap-2.5 cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-2.5 cursor-pointer ${
               showPersonalShowsLayer
-                ? (!selectedTourId ? 'bg-cyan-950/50 border-[#00ffcc] shadow-[0_0_10px_rgba(0,255,204,0.25)]' : 'bg-zinc-900/90 border-zinc-700')
-                : 'bg-zinc-950/60 border-zinc-850 opacity-50 hover:opacity-80'
+                ? (!selectedTourId ? `${workspaceTheme.bgSoft} ${workspaceTheme.borderStrong}` : 'bg-[#111116] border-white/[0.10]')
+                : 'bg-[#070709] border-white/[0.06] opacity-55 hover:opacity-85'
             }`}
           >
             <input
@@ -1887,15 +1879,15 @@ export default function ShowsView({
                 e.stopPropagation();
                 setShowPersonalShowsLayer(e.target.checked);
               }}
-              className="w-3.5 h-3.5 rounded border-cyan-500 bg-zinc-950 text-cyan-400 accent-[#00ffcc] cursor-pointer"
+              className="w-3.5 h-3.5 rounded border-white/20 bg-[#070709] accent-[#39ff14] cursor-pointer"
             />
             <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#00ffcc] inline-block shadow-[0_0_6px_#00ffcc]" />
+              <span className="w-2 h-2 rounded-full bg-[#39ff14] inline-block shrink-0" />
               <span className="text-xs font-mono font-bold text-white">
                 Personal Shows
               </span>
-              <span className="text-[9px] font-mono text-cyan-300 bg-cyan-950 px-1.5 py-0.2 rounded border border-cyan-800">
-                {personalShows.length} {personalShows.length === 1 ? 'stop' : 'stops'}
+              <span className="text-[10px] font-mono tabular-nums text-zinc-400">
+                · {personalShows.length} {personalShows.length === 1 ? 'stop' : 'stops'}
               </span>
             </div>
           </div>
@@ -1916,10 +1908,10 @@ export default function ShowsView({
                   }
                   handleFocusTour(tour);
                 }}
-                className={`px-3 py-1.5 rounded-lg border transition-all flex items-center gap-2.5 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-2.5 cursor-pointer ${
                   isChecked
-                    ? (isFocused ? 'bg-zinc-900 border-white shadow-[0_0_12px_rgba(255,255,255,0.3)]' : 'bg-zinc-900/90 border-zinc-700')
-                    : 'bg-zinc-950/60 border-zinc-850 opacity-50 hover:opacity-80'
+                    ? (isFocused ? 'bg-[#16161f] border-white/40' : 'bg-[#111116] border-white/[0.10]')
+                    : 'bg-[#070709] border-white/[0.06] opacity-55 hover:opacity-85'
                 }`}
               >
                 <input
@@ -1934,28 +1926,18 @@ export default function ShowsView({
                       return next;
                     });
                   }}
-                  className="w-3.5 h-3.5 rounded border-zinc-600 bg-zinc-950 cursor-pointer accent-amber-500"
+                  className="w-3.5 h-3.5 rounded border-white/20 bg-[#070709] cursor-pointer accent-amber-500"
                 />
                 <div className="flex items-center gap-1.5">
                   <span
-                    className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
-                    style={{
-                      backgroundColor: tourColor.hex,
-                      boxShadow: isChecked ? `0 0 8px ${tourColor.hex}` : 'none'
-                    }}
+                    className="w-2 h-2 rounded-full inline-block shrink-0"
+                    style={{ backgroundColor: tourColor.hex }}
                   />
                   <span className="text-xs font-mono font-bold text-white truncate max-w-[140px] sm:max-w-[200px]">
                     {tour.title}
                   </span>
-                  <span
-                    className="text-[9px] font-mono px-1.5 py-0.2 rounded font-bold"
-                    style={{
-                      backgroundColor: `${tourColor.hex}22`,
-                      color: tourColor.hex,
-                      border: `1px solid ${tourColor.hex}44`
-                    }}
-                  >
-                    {tour.stops?.length || 0} {(tour.stops?.length || 0) === 1 ? 'stop' : 'stops'}
+                  <span className="text-[10px] font-mono tabular-nums text-zinc-400">
+                    · {tour.stops?.length || 0} {(tour.stops?.length || 0) === 1 ? 'stop' : 'stops'}
                   </span>
                 </div>
               </div>
@@ -2123,7 +2105,7 @@ export default function ShowsView({
         {renderMapHeaderTile()}
 
         <div 
-          className="bg-[#0b0d13] border-2 border-[#1f2330] rounded-xl overflow-hidden relative shadow-lg w-full" 
+          className="bg-[#070709] border border-white/[0.08] rounded-xl overflow-hidden relative w-full" 
           style={{ height: '380px', minHeight: '380px' }}
           id="shows-coordinate-map"
         >
@@ -2145,13 +2127,13 @@ export default function ShowsView({
           ) : (
             // Falling back to vector layout with background Dark Map overlay if Mapbox token is absent
             <>
-              <div className="absolute inset-0 bg-[radial-gradient(#1f242e_1px,transparent_1px)] [background-size:16px_16px] opacity-25 pointer-events-none" />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/60 pointer-events-none" />
+              <div className="absolute inset-0 bg-[radial-gradient(#1f242e_1px,transparent_1px)] [background-size:16px_16px] opacity-20 pointer-events-none" />
+              <div className="absolute inset-0 bg-black/45 pointer-events-none" />
               
               {/* Embedded SVG coordinates map overlay inside container */}
               <svg 
                 viewBox={`0 0 ${svgWidth} ${svgHeight}`} 
-                className="absolute inset-0 w-full h-full drop-shadow-2xl select-none z-10"
+                className="absolute inset-0 w-full h-full select-none z-10"
                 preserveAspectRatio="xMidYMid slice"
               >
                 <image 
@@ -2161,22 +2143,22 @@ export default function ShowsView({
                   preserveAspectRatio="xMidYMid slice"
                   className="opacity-75 mix-blend-lighten select-none pointer-events-none" 
                 />
-                  {/* Glowing neon paths mapping personal chronological stops connection (Isolated personal layer) */}
+                  {/* Route path mapping personal chronological stops connection */}
                   {showPersonalShowsLayer && chronologicalShowCoords.length > 1 && (
                     <polyline
                       points={chronologicalShowCoords.map(coord => `${coord.x},${coord.y}`).join(' ')}
                       fill="none"
-                      className="stroke-[#00ffcc]/35 stroke-[1.5px]"
+                      className="stroke-[#39ff14]/40 stroke-[1.5px]"
                       strokeDasharray="2 4"
                     />
                   )}
 
-                  {/* Glowing animated path overlay connecting personal dots */}
+                  {/* Animated path overlay connecting personal dots */}
                   {showPersonalShowsLayer && chronologicalShowCoords.length > 1 && (
                     <polyline
                       points={chronologicalShowCoords.map(coord => `${coord.x},${coord.y}`).join(' ')}
                       fill="none"
-                      className="stroke-[#00ffcc] stroke-[1px] opacity-60"
+                      className="stroke-[#39ff14] stroke-[1px] opacity-60"
                       strokeDasharray="180"
                       strokeDashoffset="180"
                       style={{
@@ -2191,7 +2173,7 @@ export default function ShowsView({
                   {showPersonalShowsLayer && showsWithCoords.map((show, swcIdx) => {
                     const isActive = selectedShowId === show.id;
                     const isClosed = show.status === 'Closed';
-                    const colorClass = isClosed ? '#c084fc' : '#00ffcc'; // Purple for closed, teal for active
+                    const colorClass = isClosed ? '#c084fc' : '#39ff14';
                     
                     return (
                       <g 
@@ -2211,19 +2193,6 @@ export default function ShowsView({
                           strokeWidth="1.5"
                           className="group-hover:scale-125 transition-transform duration-300"
                         />
-                        
-                        {/* Glowing pulsing dot for active stops */}
-                        {!isClosed && (
-                          <circle
-                            cx={show.x}
-                            cy={show.y}
-                            r="12"
-                            fill="transparent"
-                            stroke="#00ffcc"
-                            strokeWidth="1"
-                            className="animate-ping opacity-25"
-                          />
-                        )}
 
                         <circle
                           cx={show.x}
@@ -2238,7 +2207,7 @@ export default function ShowsView({
                           x={show.x}
                           y={show.y - (isActive ? 14 : 10)}
                           textAnchor="middle"
-                          fill={isActive ? "#00ffcc" : "#9ca3af"}
+                          fill={isActive ? "#39ff14" : "#9ca3af"}
                           fontSize={isActive ? "11px" : "8px"}
                           fontWeight={isActive ? "bold" : "600"}
                           fontFamily="monospace"
@@ -2317,17 +2286,17 @@ export default function ShowsView({
 
           {/* Active tour detail readout footer */}
           {selectedShowId && !selectedTourStopPopup && (
-            <div className="absolute bottom-4 left-2 right-2 md:left-4 md:right-4 z-20 bg-black/85 backdrop-blur-md px-3 py-1.5 border border-zinc-800 rounded-lg flex justify-between items-center text-[10px] md:text-xs shadow-xl animate-fade-in">
+            <div className="absolute bottom-4 left-2 right-2 md:left-4 md:right-4 z-20 bg-[#0a0a0d]/95 px-3 py-1.5 border border-white/[0.10] rounded-lg flex justify-between items-center text-[10px] md:text-xs shadow-xl">
               {(() => {
                 const selectedShow = shows.find(s => s.id === selectedShowId);
                 if (!selectedShow) return null;
                 return (
                   <>
-                    <div className="flex items-center gap-2">
-                      <MapPin className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
-                      <span className="font-mono text-zinc-200 font-bold truncate max-w-[140px] sm:max-w-xs">{selectedShow.festival_name ? `${selectedShow.festival_name} • ` : ''}{selectedShow.name}</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <MapPin className={`w-3.5 h-3.5 shrink-0 ${workspaceTheme.text}`} />
+                      <span className="font-mono text-zinc-200 font-bold truncate max-w-[140px] sm:max-w-xs">{selectedShow.festival_name ? `${selectedShow.festival_name} · ` : ''}{selectedShow.name}</span>
                     </div>
-                    <div className="flex gap-2 md:gap-3 font-mono text-[9px] md:text-[10px] text-zinc-400 font-bold ml-2 shrink-0">
+                    <div className="flex gap-2 md:gap-3 font-mono tabular-nums text-[9px] md:text-[10px] text-zinc-400 font-bold ml-2 shrink-0">
                       <span>Date: <span className="text-white">{selectedShow.date}</span></span>
                       {selectedShow.revenue && <span>Gross: <span className="text-emerald-400">{formatCurrency(selectedShow.revenue, selectedShow.settlement_currency || selectedShow.currency || defaultCurrency)}</span></span>}
                     </div>
@@ -2406,40 +2375,45 @@ export default function ShowsView({
 
       {/* DIRECT BOOKING PROPOSALS & OFFERS BANNER */}
       {offers && offers.length > 0 && (
-        <div className="border border-purple-500/50 rounded-xl bg-purple-950/5 overflow-hidden shadow-lg shadow-purple-950/10" id="band-direct-proposals-widget">
-          {/* Pulsing Toggle Header */}
+        <div className="border border-white/[0.08] rounded-xl bg-[#0d0d11] overflow-hidden" id="band-direct-proposals-widget">
+          {/* Toggle Header */}
           <button
+            type="button"
+            aria-expanded={isOffersPanelExpanded}
             onClick={() => setIsOffersPanelExpanded(!isOffersPanelExpanded)}
-            className="w-full flex items-center justify-between p-3.5 bg-gradient-to-r from-purple-950/30 via-purple-900/10 to-transparent text-left focus:outline-none hover:bg-purple-950/20 transition-all font-mono"
+            className="w-full flex items-center justify-between p-3.5 bg-[#0a0a0d] text-left focus:outline-none hover:bg-[#111116] transition-colors font-mono cursor-pointer"
           >
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-purple-400 animate-pulse" />
-              <div>
-                <span className="text-xs font-display font-black uppercase tracking-wider text-white">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-purple-500/10 border border-purple-500/25 flex items-center justify-center shrink-0">
+                <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-display font-bold uppercase tracking-wider text-white">
                   Direct Promoter Booking Offers
                 </span>
-                <span className="ml-2.5 bg-purple-600 text-white font-mono font-bold text-[9px] px-1.5 py-0.5 rounded">
-                  {offers.filter(o => o.status === 'pending' || o.status === 'renegotiating').length} proposals
+                <span className="text-[10px] font-mono tabular-nums text-purple-300">
+                  · {offers.filter(o => o.status === 'pending' || o.status === 'renegotiating').length} active
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-2 text-purple-300 font-mono text-[9px] uppercase tracking-widest font-extrabold">
-              <span>{isOffersPanelExpanded ? '[ CLOSE REVIEW ]' : '[ REVIEW OFFERS ]'}</span>
-              <span className="text-xs">{isOffersPanelExpanded ? '▲' : '▼'}</span>
+            <div className="flex items-center gap-1.5 text-zinc-400 font-mono text-[10px] uppercase tracking-wider font-bold">
+              <span>{isOffersPanelExpanded ? 'Close' : 'Review Offers'}</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isOffersPanelExpanded ? 'rotate-180' : ''}`} />
             </div>
           </button>
 
           {isOffersPanelExpanded && (
-            <div className="p-4 border-t border-purple-900/40 bg-zinc-950/50 space-y-3.5 text-left font-mono">
+            <div className="p-4 border-t border-white/[0.06] bg-[#070709] space-y-3.5 text-left font-mono">
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 hide-scrollbar mb-3">
                 {['all', 'pending', 'accepted', 'renegotiating'].map((filter, idx) => (
                   <button
                     key={`${filter}-${idx}`}
+                    type="button"
                     onClick={() => setOfferFilter(filter as any)}
-                    className={`px-2.5 py-1 rounded text-[9px] font-mono font-bold tracking-widest uppercase transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold tracking-wider uppercase transition-colors whitespace-nowrap cursor-pointer ${
                       offerFilter === filter 
-                        ? 'bg-amber-500 text-black shadow-[0_0_8px_rgba(245,158,11,0.4)]' 
-                        : 'bg-zinc-900 text-zinc-500 border border-zinc-800 hover:border-amber-500/50 hover:text-amber-400'
+                        ? 'bg-amber-500 text-black' 
+                        : 'bg-[#111116] text-zinc-400 border border-white/[0.08] hover:border-amber-500/40 hover:text-amber-300'
                     }`}
                   >
                     {filter === 'accepted' ? 'Confirmed' : filter === 'renegotiating' ? 'Countered' : filter}
@@ -2448,7 +2422,7 @@ export default function ShowsView({
               </div>
               
               {offers.filter(o => offerFilter === 'all' || o.status === offerFilter).length === 0 ? (
-                <p className="text-xs text-zinc-500 font-mono italic text-center py-4">All booking offers are cleared, accepted or locked!</p>
+                <p className="text-xs text-zinc-500 font-mono text-center py-4">All booking offers are cleared, accepted, or locked.</p>
               ) : (
                 <div className="space-y-3">
                   {offers.filter(o => offerFilter === 'all' || o.status === offerFilter).map((offer, idx) => {
@@ -2462,21 +2436,21 @@ export default function ShowsView({
                     const isConfirmed = offer.status === 'accepted';
 
                     if (offer.status === 'pending') {
-                      badgeText = '[ PENDING ]';
-                      badgeStyle = 'text-[#00ffff]/80';
-                      borderStyle = 'border-[#00ffff]/60 shadow-[0_0_8px_rgba(0,255,255,0.15)]';
+                      badgeText = 'Pending';
+                      badgeStyle = 'text-cyan-300';
+                      borderStyle = 'border-cyan-500/35';
                     } else if (offer.status === 'accepted') {
-                      badgeText = '[ CONFIRMED ]';
-                      badgeStyle = 'text-[#00ff66] font-bold';
-                      borderStyle = 'border-[#00ff66] shadow-[0_0_8px_rgba(0,255,102,0.15)] bg-emerald-950/10';
+                      badgeText = 'Confirmed';
+                      badgeStyle = 'text-[#39ff14] font-bold';
+                      borderStyle = 'border-[#39ff14]/40';
                     } else if (offer.status === 'declined') {
-                      badgeText = '[ REJECTED ]';
-                      badgeStyle = 'text-[#ff3838]';
-                      borderStyle = 'border-zinc-800';
+                      badgeText = 'Declined';
+                      badgeStyle = 'text-rose-400';
+                      borderStyle = 'border-white/[0.08]';
                     } else {
-                      badgeText = '[ COUNTERED ]';
-                      badgeStyle = 'text-amber-500';
-                      borderStyle = 'border-amber-500/60 shadow-[0_0_8px_rgba(245,158,11,0.15)]';
+                      badgeText = 'Countered';
+                      badgeStyle = 'text-amber-400';
+                      borderStyle = 'border-amber-500/40';
                     }
 
                     const missingFields: string[] = [];
@@ -2494,42 +2468,41 @@ export default function ShowsView({
                     return (
                       <div 
                         key={offer.id ? `offer-${offer.id}-${idx}` : `offer-${idx}`} 
-                        className={`font-mono bg-zinc-950/70 border rounded-lg hover:border-opacity-100 transition-all text-xs overflow-hidden ${idx === 0 ? '' : borderStyle}`}
-                        style={idx === 0 ? { borderColor: '#f9f90b', borderWidth: '1.834783px', backgroundColor: '#0b0c0e' } : undefined}
+                        className={`font-mono bg-[#0d0d11] border rounded-xl transition-colors text-xs overflow-hidden ${borderStyle}`}
                       >
                         <div 
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 cursor-pointer select-none"
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 cursor-pointer select-none hover:bg-[#111116] transition-colors"
                           onClick={toggleExpand}
                         >
                           {/* Date & Venue Info */}
                           <div className="flex items-center gap-3 text-left">
-                            <div className="text-[10px] font-bold text-zinc-500 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.5 shrink-0 select-none">
+                            <div className="text-[10px] font-bold tabular-nums text-zinc-300 bg-[#111116] border border-white/[0.08] rounded-md px-2 py-0.5 shrink-0 select-none">
                               {offer.date || 'TBD'}
                             </div>
                             <div className="min-w-0">
-                              <div className="text-sm font-bold text-zinc-200 select-all truncate uppercase">
+                              <div className="text-sm font-bold text-white select-all truncate uppercase">
                                 {offer.venue_name}
                               </div>
-                              <div className="text-[9px] text-zinc-500 mt-1 flex items-center gap-1.5 flex-wrap">
-                                <span className="text-zinc-600 font-bold uppercase">PROMOTER:</span>
-                                <span className="text-zinc-400 font-sans font-medium">{offer.promoter_name}</span>
+                              <div className="text-[10px] text-zinc-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                <span className="uppercase">Promoter:</span>
+                                <span className="text-zinc-300 font-sans font-medium">{offer.promoter_name}</span>
                               </div>
                             </div>
                           </div>
 
                           {/* Guarantee Amount, Badge & Actions */}
-                          <div className="flex items-center justify-between sm:justify-end gap-5 border-t border-zinc-900/40 sm:border-0 pt-2 sm:pt-0 shrink-0">
+                          <div className="flex items-center justify-between sm:justify-end gap-5 border-t border-white/[0.06] sm:border-0 pt-2 sm:pt-0 shrink-0">
                             <div className="text-left sm:text-right shrink-0">
-                              <span className="text-[8px] text-zinc-600 block leading-none font-bold uppercase tracking-widest mb-0.5">GUARANTEE</span>
-                              <span className="text-white text-xs font-black">{formatCurrency(offer.guarantee_amount || 0, (offer as any).currency || defaultCurrency)}</span>
+                              <span className="text-[9px] text-zinc-500 block leading-none font-bold uppercase tracking-wider mb-0.5">Guarantee</span>
+                              <span className="text-white text-xs font-black tabular-nums">{formatCurrency(offer.guarantee_amount || 0, (offer as any).currency || defaultCurrency)}</span>
                             </div>
 
                             <div className="flex items-center gap-3 shrink-0">
-                              <span className={`text-[10px] ${badgeStyle} tracking-wider font-extrabold select-none shrink-0`}>
+                              <span className={`text-[10px] ${badgeStyle} uppercase tracking-wider font-bold select-none shrink-0`}>
                                 {badgeText}
                               </span>
-                              <div className="w-5 h-5 flex items-center justify-center rounded-full border border-zinc-700 bg-black/40 shrink-0">
-                                <ChevronDown className={`w-3 h-3 text-zinc-500 transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`} />
+                              <div className="w-6 h-6 flex items-center justify-center rounded-md border border-white/[0.08] bg-[#0a0a0d] shrink-0">
+                                <ChevronDown className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
                               </div>
                             </div>
                           </div>
@@ -2537,22 +2510,18 @@ export default function ShowsView({
 
                         {/* Accordion Expansion Panel */}
                         {isExpanded && (
-                          <div className="border-t border-zinc-900 bg-zinc-950/90 p-4 text-left">
+                          <div className="border-t border-white/[0.06] bg-[#0a0a0d] p-4 text-left">
                             {/* Inline Additional Details */}
                             <div className="text-white font-semibold font-display text-xs mb-2">
                               {[offer.city, offer.state_province, (offer as any).country].filter(Boolean).join(', ') || 'Location TBD'}
                             </div>
-                            <div className="flex flex-wrap gap-1.5 mb-2">
-                              <span className={`text-[8.5px] px-1.5 py-0.5 rounded-md font-mono font-black tracking-wider uppercase border inline-flex items-center gap-1 leading-none ${
-                                offer.show_type === 'festival' 
-                                  ? 'bg-[#00ffcc]/10 border-[#00ffcc]/30 text-[#00ffcc]' 
-                                  : 'bg-purple-950/40 border-purple-800 text-purple-350'
-                              }`}>
-                                {offer.show_type === 'festival' ? '🎪 Festival format' : '🎸 Standard Show'}
+                            <div className="flex flex-wrap gap-2 mb-2 text-[10px] font-mono">
+                              <span className={offer.show_type === 'festival' ? 'text-[#39ff14] font-bold uppercase tracking-wider' : 'text-purple-300 font-bold uppercase tracking-wider'}>
+                                {offer.show_type === 'festival' ? 'Festival Format' : 'Standard Show'}
                               </span>
                             </div>
                             {offer.notes && (
-                              <p className="text-[10px] bg-black/40 p-2 rounded border border-purple-950 text-zinc-400 leading-normal italic font-mono mt-1.5 mb-3">
+                              <p className="text-[11px] bg-[#111116] p-2.5 rounded-lg border border-white/[0.06] text-zinc-300 leading-normal font-sans mt-1.5 mb-3">
                                 "{offer.notes}"
                               </p>
                             )}
@@ -2770,21 +2739,23 @@ export default function ShowsView({
                             )}
 
                             {isConfirmed && (
-                              <div className="mb-4 flex flex-col gap-2 border border-zinc-800 bg-black/40 rounded-lg p-3">
+                              <div className="mb-4 flex flex-col gap-2 border border-white/[0.08] bg-[#0d0d11] rounded-xl p-3">
                                 <button
+                                  type="button"
                                   onClick={(e) => { e.stopPropagation(); triggerNotification("Advance request ping sent to Promoter."); }}
-                                  className="w-full bg-emerald-950 border border-emerald-500/50 hover:bg-emerald-900/80 text-emerald-400 py-2.5 rounded flex items-center justify-center font-black tracking-widest uppercase text-[10px] transition-colors cursor-pointer shadow-[0_0_10px_rgba(16,185,129,0.15)]"
+                                  className="w-full bg-[#39ff14]/10 border border-[#39ff14]/35 hover:bg-[#39ff14]/20 text-[#39ff14] py-2.5 rounded-lg flex items-center justify-center font-bold tracking-wider uppercase text-[10px] transition-colors cursor-pointer"
                                 >
-                                  [ ⚡ ASK FOR SHOW DETAILS ADVANCE ]
+                                  Request Show Details Advance
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setPendingOfferConfirm({ mode: 'request_cancel', offer });
                                   }}
-                                  className="w-full bg-red-950 border border-red-500/40 hover:bg-red-900/60 text-red-400 py-2.5 rounded flex items-center justify-center font-black tracking-widest uppercase text-[10px] transition-colors cursor-pointer"
+                                  className="w-full bg-rose-500/10 border border-rose-500/35 hover:bg-rose-500/20 text-rose-300 py-2.5 rounded-lg flex items-center justify-center font-bold tracking-wider uppercase text-[10px] transition-colors cursor-pointer"
                                 >
-                                  [ CANCEL CONFIRMED SHOW ]
+                                  Cancel Confirmed Show
                                 </button>
                               </div>
                             )}
@@ -2807,7 +2778,7 @@ export default function ShowsView({
           {renderMapHeaderTile()}
 
           <div 
-            className="bg-[#0b0d13] border-2 border-[#1f2330] rounded-xl overflow-hidden relative shadow-lg w-full" 
+            className="bg-[#070709] border border-white/[0.08] rounded-xl overflow-hidden relative w-full" 
             style={{ height: '380px', minHeight: '380px' }}
             id="shows-coordinate-map"
           >
@@ -2829,13 +2800,13 @@ export default function ShowsView({
             ) : (
               // Falling back to vector layout with background Dark Map overlay if Mapbox token is absent
               <>
-                <div className="absolute inset-0 bg-[radial-gradient(#1f242e_1px,transparent_1px)] [background-size:16px_16px] opacity-25 pointer-events-none" />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/60 pointer-events-none" />
+                <div className="absolute inset-0 bg-[radial-gradient(#1f242e_1px,transparent_1px)] [background-size:16px_16px] opacity-20 pointer-events-none" />
+                <div className="absolute inset-0 bg-black/45 pointer-events-none" />
                 
                 {/* Embedded SVG coordinates map overlay inside container */}
                 <svg 
                   viewBox={`0 0 ${svgWidth} ${svgHeight}`} 
-                  className="absolute inset-0 w-full h-full drop-shadow-2xl select-none z-10"
+                  className="absolute inset-0 w-full h-full select-none z-10"
                   preserveAspectRatio="xMidYMid slice"
                 >
                   <image 
@@ -2845,22 +2816,22 @@ export default function ShowsView({
                     preserveAspectRatio="xMidYMid slice"
                     className="opacity-75 mix-blend-lighten select-none pointer-events-none" 
                   />
-                    {/* Glowing neon paths mapping personal chronological stops connection (Isolated personal layer) */}
+                    {/* Route path mapping personal chronological stops connection */}
                     {showPersonalShowsLayer && chronologicalShowCoords.length > 1 && (
                       <polyline
                         points={chronologicalShowCoords.map(coord => `${coord.x},${coord.y}`).join(' ')}
                         fill="none"
-                        className="stroke-[#00ffcc]/35 stroke-[1.5px]"
+                        className="stroke-[#39ff14]/40 stroke-[1.5px]"
                         strokeDasharray="2 4"
                       />
                     )}
 
-                    {/* Glowing animated path overlay connecting personal dots */}
+                    {/* Animated path overlay connecting personal dots */}
                     {showPersonalShowsLayer && chronologicalShowCoords.length > 1 && (
                       <polyline
                         points={chronologicalShowCoords.map(coord => `${coord.x},${coord.y}`).join(' ')}
                         fill="none"
-                        className="stroke-[#00ffcc] stroke-[1px] opacity-60"
+                        className="stroke-[#39ff14] stroke-[1px] opacity-60"
                         strokeDasharray="180"
                         strokeDashoffset="180"
                         style={{
@@ -2875,7 +2846,7 @@ export default function ShowsView({
                     {showPersonalShowsLayer && showsWithCoords.map((show, swcIdx) => {
                       const isActive = selectedShowId === show.id;
                       const isClosed = show.status === 'Closed';
-                      const colorClass = isClosed ? '#c084fc' : '#00ffcc'; // Purple for closed, teal for active
+                      const colorClass = isClosed ? '#c084fc' : '#39ff14';
                       
                       return (
                         <g 
@@ -2895,19 +2866,6 @@ export default function ShowsView({
                             strokeWidth="1.5"
                             className="group-hover:scale-125 transition-transform duration-300"
                           />
-                          
-                          {/* Glowing pulsing dot for active stops */}
-                          {!isClosed && (
-                            <circle
-                              cx={show.x}
-                              cy={show.y}
-                              r="12"
-                              fill="transparent"
-                              stroke="#00ffcc"
-                              strokeWidth="1"
-                              className="animate-ping opacity-25"
-                            />
-                          )}
 
                           <circle
                             cx={show.x}
@@ -2922,7 +2880,7 @@ export default function ShowsView({
                             x={show.x}
                             y={show.y - (isActive ? 14 : 10)}
                             textAnchor="middle"
-                            fill={isActive ? "#00ffcc" : "#9ca3af"}
+                            fill={isActive ? "#39ff14" : "#9ca3af"}
                             fontSize={isActive ? "11px" : "8px"}
                             fontWeight={isActive ? "bold" : "600"}
                             fontFamily="monospace"
@@ -2999,17 +2957,17 @@ export default function ShowsView({
 
             {/* Active tour detail readout footer */}
             {selectedShowId && !selectedTourStopPopup && (
-              <div className="absolute bottom-4 left-2 right-2 md:left-4 md:right-4 z-20 bg-black/85 backdrop-blur-md px-3 py-1.5 border border-zinc-800 rounded-lg flex justify-between items-center text-[10px] md:text-xs shadow-xl animate-fade-in">
+              <div className="absolute bottom-4 left-2 right-2 md:left-4 md:right-4 z-20 bg-[#0a0a0d]/95 px-3 py-1.5 border border-white/[0.10] rounded-lg flex justify-between items-center text-[10px] md:text-xs shadow-xl">
                 {(() => {
                   const selectedShow = shows.find(s => s.id === selectedShowId);
                   if (!selectedShow) return null;
                   return (
                     <>
-                      <div className="flex items-center gap-2">
-                        <MapPin className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" />
-                        <span className="font-mono text-zinc-200 font-bold truncate max-w-[140px] sm:max-w-xs">{selectedShow.festival_name ? `${selectedShow.festival_name} • ` : ''}{selectedShow.name}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <MapPin className={`w-3.5 h-3.5 shrink-0 ${workspaceTheme.text}`} />
+                        <span className="font-mono text-zinc-200 font-bold truncate max-w-[140px] sm:max-w-xs">{selectedShow.festival_name ? `${selectedShow.festival_name} · ` : ''}{selectedShow.name}</span>
                       </div>
-                      <div className="flex gap-2 md:gap-3 font-mono text-[9px] md:text-[10px] text-zinc-400 font-bold ml-2 shrink-0">
+                      <div className="flex gap-2 md:gap-3 font-mono tabular-nums text-[9px] md:text-[10px] text-zinc-400 font-bold ml-2 shrink-0">
                         <span>Date: <span className="text-white">{selectedShow.date}</span></span>
                         {selectedShow.revenue && <span>Gross: <span className="text-emerald-400">{formatCurrency(selectedShow.revenue, selectedShow.settlement_currency || selectedShow.currency || defaultCurrency)}</span></span>}
                       </div>
@@ -3030,15 +2988,15 @@ export default function ShowsView({
 
         {/* NEXT 3 UPCOMING STOPS QUICK-GLANCE STRIP (AUTO-HIDDEN WHEN 0 UPCOMING SHOWS) */}
         {nextThreeUpcomingShows.length > 0 && (
-          <div className="bg-[#0e1014] border border-emerald-500/30 rounded-xl p-3.5 space-y-2.5 shadow-lg">
-            <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
+          <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2">
               <div className="flex items-center gap-2 min-w-0">
-                <CalendarIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="text-[10px] font-mono font-black uppercase tracking-widest text-white truncate">
+                <CalendarIcon className={`w-3.5 h-3.5 shrink-0 ${workspaceTheme.text}`} />
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-white truncate">
                   Next {nextThreeUpcomingShows.length} Upcoming {nextThreeUpcomingShows.length === 1 ? 'Stop' : 'Stops'}
                 </span>
               </div>
-              <span className="text-[9px] font-mono uppercase tracking-wider text-emerald-400 shrink-0">
+              <span className={`text-[10px] font-mono shrink-0 ${workspaceTheme.textMuted}`}>
                 Tap for Day-Sheet
               </span>
             </div>
@@ -3054,7 +3012,7 @@ export default function ShowsView({
                   ? parsedDate.getDate()
                   : '--';
                 const locationLabel = [stop.city, stop.state_province].filter(Boolean).join(', ') || 'Location TBD';
-                const venueLabel = stop.festival_name ? `${stop.festival_name} • ${stop.name}` : (stop.name || 'Venue TBD');
+                const venueLabel = stop.festival_name ? `${stop.festival_name} · ${stop.name}` : (stop.name || 'Venue TBD');
                 const loadInLabel = stop.load_in_time || 'TBD';
                 const setLabel = stop.set_time || 'TBD';
 
@@ -3066,28 +3024,28 @@ export default function ShowsView({
                       handleSelectShow(stop.id);
                       setDaySheetShow(stop);
                     }}
-                    className="w-full text-left bg-black/70 hover:bg-zinc-900/90 border border-zinc-800 hover:border-emerald-500/50 rounded-lg p-2.5 flex items-center gap-3 transition-all cursor-pointer group"
+                    className="w-full text-left bg-[#0a0a0d] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.16] rounded-lg p-2.5 flex items-center gap-3 transition-colors cursor-pointer group"
                   >
-                    <div className="w-11 h-11 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex flex-col items-center justify-center shrink-0">
-                      <span className="text-[9px] font-mono font-black text-emerald-400 leading-none">{monthShort}</span>
+                    <div className={`w-11 h-11 rounded-lg ${workspaceTheme.bgSoft} border ${workspaceTheme.border} flex flex-col items-center justify-center shrink-0 tabular-nums`}>
+                      <span className={`text-[9px] font-mono font-bold leading-none ${workspaceTheme.text}`}>{monthShort}</span>
                       <span className="text-sm font-display font-black text-white leading-tight">{dayNum}</span>
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-white truncate group-hover:text-emerald-300 transition-colors">
+                        <p className="text-xs font-bold text-white truncate group-hover:text-[#39ff14] transition-colors">
                           {venueLabel}
                         </p>
-                        <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-emerald-400 shrink-0 transition-colors" />
+                        <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-white shrink-0 transition-colors" />
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono text-zinc-400">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums text-zinc-400">
                         <span className="inline-flex items-center gap-1 truncate">
-                          <MapPin className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                          <MapPin className={`w-2.5 h-2.5 shrink-0 ${workspaceTheme.text}`} />
                           <span className="truncate">{locationLabel}</span>
                         </span>
                         <span className="inline-flex items-center gap-1 text-zinc-500 shrink-0">
                           <Clock className="w-2.5 h-2.5 text-zinc-500 shrink-0" />
-                          Load-In {loadInLabel} • Set {setLabel}
+                          Load-In {loadInLabel} · Set {setLabel}
                         </span>
                       </div>
                     </div>
@@ -3107,17 +3065,17 @@ export default function ShowsView({
               setIsFormModalOpen(true);
               triggerNotification('Opening form to schedule a new show or tour date...');
             }}
-            className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 text-black font-extrabold text-[11px] font-mono uppercase tracking-widest rounded-xl hover:brightness-110 active:scale-[0.985] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_16px_rgba(16,185,129,0.28)] border border-emerald-300/50"
+            className="w-full py-3.5 px-4 bg-[#39ff14] hover:bg-[#32e010] text-black font-black text-xs font-mono uppercase tracking-wider rounded-xl active:scale-[0.99] transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[3] text-black shrink-0" />
-            <span>ADD SHOW / TOUR DATE</span>
+            <span>Add Show / Tour Date</span>
           </button>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <button
               type="button"
               onClick={() => setIsImporterOpen(true)}
-              className="flex-1 py-2.5 px-3 bg-[#121216] hover:bg-[#18181b] text-emerald-400 border border-emerald-500/35 hover:border-emerald-400 font-mono font-extrabold text-[10px] uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 py-2.5 px-3 bg-[#0d0d11] hover:bg-[#111116] text-[#39ff14] border border-[#39ff14]/30 hover:border-[#39ff14]/60 font-mono font-bold text-[10px] uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
               <span>Import Dates from Text or Flyer</span>
@@ -3125,7 +3083,7 @@ export default function ShowsView({
             <button
               type="button"
               onClick={() => setIsCoOpStagingActive(true)}
-              className="py-2.5 px-3.5 bg-transparent hover:bg-purple-950/20 text-purple-300 hover:text-purple-200 border border-purple-500/30 hover:border-purple-400/60 font-mono font-bold text-[10px] uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="py-2.5 px-3.5 bg-[#0d0d11] hover:bg-[#111116] text-purple-300 hover:text-purple-200 border border-purple-500/30 hover:border-purple-400/60 font-mono font-bold text-[10px] uppercase tracking-wider rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Route className="w-3.5 h-3.5 shrink-0" />
               <span>Tour Package Router &amp; Co-Op Staging</span>
@@ -3133,26 +3091,30 @@ export default function ShowsView({
           </div>
         </div>
         
-        {/* Core Calendar grid component - Full Width breakout with Pulsing Border */}
-        <div className="w-[calc(100%+2rem)] -mx-4 rounded-none border-x-0 border-y sm:w-full sm:mx-0 sm:rounded-xl sm:border bg-[#0e1014] p-4 sm:p-5 flex flex-col justify-between calendar-pulse-border transition-all duration-300">
+        {/* Core Calendar grid component */}
+        <div className="w-[calc(100%+2rem)] -mx-4 rounded-none border-x-0 border-y sm:w-full sm:mx-0 sm:rounded-xl sm:border border-white/[0.08] bg-[#0d0d11] p-4 sm:p-5 flex flex-col justify-between transition-colors">
           <div className="flex items-center justify-between mb-4 px-1 sm:px-0">
             <div className="flex items-center gap-2">
-              <CalendarIcon className="w-4 h-4 text-[#00ffcc]" />
-              <span className="text-sm sm:text-xs uppercase font-mono tracking-wider font-bold text-zinc-300 sm:text-zinc-400">
+              <CalendarIcon className={`w-4 h-4 ${workspaceTheme.text}`} />
+              <span className="text-sm sm:text-xs uppercase font-mono tracking-wider font-bold text-zinc-200 tabular-nums">
                 {monthNames[currentDate.getMonth()]} {currentDate.getFullYear()}
               </span>
             </div>
             
             <div className="flex items-center gap-1.5">
               <button 
+                type="button"
+                aria-label="Previous month"
                 onClick={previousMonth}
-                className="p-2 px-3 sm:p-1.5 sm:px-2 rounded border border-zinc-800 hover:border-zinc-500 hover:bg-zinc-900 transition-colors text-zinc-400 hover:text-white cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
+                className="p-2 px-3 sm:p-1.5 sm:px-2 rounded-lg border border-white/[0.08] bg-[#111116] hover:bg-[#191922] transition-colors text-zinc-400 hover:text-white cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
               >
                 <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
               <button 
+                type="button"
+                aria-label="Next month"
                 onClick={nextMonth}
-                className="p-2 px-3 sm:p-1.5 sm:px-2 rounded border border-zinc-800 hover:border-zinc-500 hover:bg-zinc-900 transition-colors text-zinc-400 hover:text-white cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
+                className="p-2 px-3 sm:p-1.5 sm:px-2 rounded-lg border border-white/[0.08] bg-[#111116] hover:bg-[#191922] transition-colors text-zinc-400 hover:text-white cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
               >
                 <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
@@ -3178,26 +3140,25 @@ export default function ShowsView({
               const isSelected = selectedDate && day.date.toDateString() === selectedDate.toDateString();
               const dayStr = day.date.getDate();
               
-              // Custom neon outline and status highlights
-              let statusBorder = 'border-zinc-800/40 text-zinc-400 hover:bg-zinc-800/30';
+              let statusBorder = 'border-white/[0.06] bg-[#0a0a0d] text-zinc-400 hover:bg-[#111116] hover:text-zinc-200';
               if (day.hasShow) {
-                // Booked shows are filled in green with high-contrast text and a subtle drop shadow
-                statusBorder = 'bg-emerald-600 text-white border-emerald-500 font-bold shadow-[0_0_12px_rgba(16,185,129,0.3)] hover:bg-emerald-500';
+                statusBorder = 'bg-emerald-600 text-white border-emerald-500 font-bold hover:bg-emerald-500';
               }
               if (isSelected) {
-                statusBorder += ' ring-2 ring-amber-400 ring-offset-2 ring-offset-black scale-102 z-10';
+                statusBorder += ' ring-2 ring-amber-400 ring-offset-1 ring-offset-[#0d0d11] z-10';
               }
 
               return (
                 <button
                   key={`day-${idx}`}
+                  type="button"
                   onClick={() => setSelectedDate(day.date)}
-                  className={`min-h-[46px] sm:min-h-0 sm:aspect-square hover:scale-[1.03] transition-all flex flex-col justify-between p-1.5 sm:p-1 text-xs rounded border cursor-pointer ${statusBorder}`}
+                  className={`min-h-[46px] sm:min-h-0 sm:aspect-square transition-colors flex flex-col justify-between p-1.5 sm:p-1 text-xs rounded-lg border cursor-pointer ${statusBorder}`}
                   style={{ touchAction: 'manipulation' }}
                 >
-                  <span className="leading-none text-[11px] sm:text-[10px] font-mono tracking-tighter">{dayStr}</span>
+                  <span className="leading-none text-[11px] sm:text-[10px] font-mono tabular-nums">{dayStr}</span>
                   {day.hasShow && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-current self-end animate-pulse mt-1" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-current self-end mt-1" />
                   )}
                 </button>
               );
@@ -3209,14 +3170,14 @@ export default function ShowsView({
         {personalShows.length > 0 && (
         <div className="w-full flex flex-col space-y-3">
           
-          <div className="bg-[#0e1014] border border-zinc-800 rounded-xl p-4 flex-grow flex flex-col justify-between">
+          <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-4 flex-grow flex flex-col justify-between">
             <div>
-              <div className="flex justify-between items-baseline border-b border-zinc-800 pb-2 mb-3">
-                <span className="text-[10px] font-mono font-bold tracking-widest text-[#00ffcc] uppercase uppercase-label">
-                  📅 TARGET DATE SET
+              <div className="flex justify-between items-baseline border-b border-white/[0.06] pb-2 mb-3">
+                <span className={`text-[10px] font-mono font-bold tracking-wider uppercase flex items-center gap-1.5 ${workspaceTheme.text}`}>
+                  <CalendarIcon className="w-3 h-3" /> Target Date
                 </span>
-                <span className="text-xs font-mono font-bold text-zinc-300">
-                  {selectedDate ? selectedDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'NoneSelected'}
+                <span className="text-xs font-mono tabular-nums font-bold text-zinc-200">
+                  {selectedDate ? selectedDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'None Selected'}
                 </span>
               </div>
 
@@ -3235,43 +3196,46 @@ export default function ShowsView({
                     return (
                       <div 
                         key={show.id ? `sondate-${show.id}-${sdIdx}` : `sondate-${sdIdx}`} 
-                        className={`border rounded-lg p-3 space-y-3 bg-zinc-900/40 relative overflow-hidden ${
-                          isClosed ? 'border-purple-900/30 opacity-80' : 'border-[#00ffcc]/30 shadow-[0_0_10px_rgba(0,255,204,0.02)]'
+                        className={`border rounded-xl p-3.5 space-y-3 bg-[#0a0a0d] relative overflow-hidden ${
+                          isClosed ? 'border-purple-500/25 opacity-85' : 'border-white/[0.08]'
                         }`}
                       >
                         {/* Status bar label */}
-                        <div className="flex justify-between items-center text-[9px] font-mono">
-                          <span className={`px-1.5 py-0.5 rounded leading-none ${
-                            isClosed ? 'bg-purple-900/20 text-purple-400' : 'bg-teal-500/10 text-teal-300'
+                        <div className="flex justify-between items-center text-[10px] font-mono">
+                          <span className={`font-bold uppercase tracking-wider ${
+                            isClosed ? 'text-purple-400' : workspaceTheme.text
                           }`}>
-                            ● {show.status}
+                            {show.status}
                           </span>
                           
-                          <span className="text-zinc-500">ID: {show.id}</span>
+                          <span className="text-zinc-500 tabular-nums">ID: {show.id}</span>
                         </div>
 
                         <div className="text-left">
                           {show.festival_name && (
-                            <span className="text-[10px] uppercase font-mono font-bold text-teal-400 block tracking-widest leading-none mb-1">
+                            <span className={`text-[10px] uppercase font-mono font-bold block tracking-wider leading-none mb-1 ${workspaceTheme.text}`}>
                               {show.festival_name}
                             </span>
                           )}
-                          <h4 className="text-xs font-semibold text-white tracking-wide">{show.name}</h4>
+                          <h4 className="text-xs font-bold text-white tracking-wide">{show.name}</h4>
                           {show.city && (
-                            <span className="text-[10px] text-zinc-400 font-mono block mt-1">📍 {show.city}{show.state_province ? `, ${show.state_province}` : ''}{show.country ? `, ${show.country}` : ''}</span>
+                            <span className="text-[10px] text-zinc-400 font-mono flex items-center gap-1 mt-1">
+                              <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
+                              {show.city}{show.state_province ? `, ${show.state_province}` : ''}{show.country ? `, ${show.country}` : ''}
+                            </span>
                           )}
                         </div>
 
                         {show.revenue !== undefined && (
-                          <div className="flex justify-between items-baseline py-1 border-t border-b border-zinc-800/40 font-mono">
-                            <span className="text-[8px] text-zinc-500 uppercase">Gross Settlement</span>
-                            <span className="text-xs text-emerald-400 font-bold">
+                          <div className="flex justify-between items-baseline py-1.5 border-y border-white/[0.06] font-mono">
+                            <span className="text-[9px] text-zinc-500 uppercase">Gross Settlement</span>
+                            <span className="text-xs text-emerald-400 font-bold tabular-nums">
                               {formatCurrency(show.guarantee_amount || show.revenue || 0, show.settlement_currency || show.currency || defaultCurrency)}
                             </span>
                           </div>
                         )}
 
-                        {/* IDEAS 2 & 3: Transit + Weather Widget & Show Day Milestones Checklist */}
+                        {/* Transit + Weather Widget & Show Day Milestones Checklist */}
                         {(() => {
                           const transit = getRouteTransitInfo(show);
                           const weatherData = getShowWeatherAndWarnings(show);
@@ -3282,60 +3246,62 @@ export default function ShowsView({
                           const pct = milestones.length > 0 ? Math.round((activeChecked.length / milestones.length) * 100) : 0;
 
                           return (
-                            <div className="space-y-2.5 pt-2 pb-1 border-t border-zinc-800/20 font-sans text-left">
+                            <div className="space-y-2.5 pt-2 pb-1 border-t border-white/[0.06] font-sans text-left">
                               {/* Transit & Weather Row */}
                               <div className="grid grid-cols-2 gap-2 text-[10px]">
-                                <div className="bg-zinc-950/50 rounded-lg p-2 border border-zinc-850/50 flex flex-col justify-between">
-                                  <div className="flex items-center gap-1 text-[#00ffcc] font-mono font-bold uppercase text-[8px]">
-                                    <Milestone className="w-2.5 h-2.5" />
+                                <div className="bg-[#111116] rounded-lg p-2.5 border border-white/[0.06] flex flex-col justify-between">
+                                  <div className={`flex items-center gap-1 font-mono font-bold uppercase text-[9px] ${workspaceTheme.text}`}>
+                                    <Milestone className="w-3 h-3" />
                                     <span>Transit Status</span>
                                   </div>
                                   {transit ? (
-                                    <div className="mt-1 leading-normal font-medium text-zinc-350 text-[9.5px]">
+                                    <div className="mt-1 leading-normal font-medium text-zinc-200 text-[10px] tabular-nums">
                                       {formatDistanceWithUnit(transit.distance, localePrefs.distanceUnit)} ({transit.driveHours}h drive)<br/>
-                                      <span className="text-[8px] text-zinc-500">From {transit.prevCity}</span>
+                                      <span className="text-[9px] text-zinc-500">From {transit.prevCity}</span>
                                     </div>
                                   ) : (
-                                    <span className="mt-1 text-zinc-500 font-mono text-[9px] italic">First tour stop</span>
+                                    <span className="mt-1 text-zinc-500 font-mono text-[9px]">First tour stop</span>
                                   )}
                                 </div>
                                 
-                                <div className="bg-zinc-950/50 rounded-lg p-2 border border-zinc-850/50 flex flex-col justify-between">
-                                  <div className="flex items-center gap-1 text-[#00ffcc] font-mono font-semibold uppercase text-[8px]">
-                                    <Sun className="w-2.5 h-2.5 animate-pulse" />
+                                <div className="bg-[#111116] rounded-lg p-2.5 border border-white/[0.06] flex flex-col justify-between">
+                                  <div className={`flex items-center gap-1 font-mono font-bold uppercase text-[9px] ${workspaceTheme.text}`}>
+                                    <Sun className="w-3 h-3" />
                                     <span>Venue Weather</span>
                                   </div>
-                                  <div className="mt-1 leading-normal font-medium text-zinc-350 text-[9.5px] flex items-center justify-between">
-                                    <span>{displayTemp}°{isMetric ? 'C' : 'F'} • {weatherData.conditions}</span>
-                                    <span className="text-[8px] text-zinc-500 font-mono">💨 {displayWind}{isMetric ? 'km/h' : 'mph'}</span>
+                                  <div className="mt-1 leading-normal font-medium text-zinc-200 text-[10px] flex items-center justify-between tabular-nums">
+                                    <span>{displayTemp}°{isMetric ? 'C' : 'F'} · {weatherData.conditions}</span>
+                                    <span className="text-[9px] text-zinc-400 font-mono inline-flex items-center gap-0.5">
+                                      <Wind className="w-2.5 h-2.5" /> {displayWind}{isMetric ? 'km/h' : 'mph'}
+                                    </span>
                                   </div>
                                 </div>
                               </div>
 
-                              {/* Dynamic and Colorful Weather Warnings */}
+                              {/* Dynamic Weather Warnings */}
                               {weatherData.warnings.map((warn, wIdx) => (
                                 <div 
                                   key={`show-warn-${show.id}-${wIdx}`} 
-                                  className={`p-2 rounded-lg border text-[9.5px] leading-relaxed flex items-start gap-1.5 ${warn.color}`}
+                                  className={`p-2 rounded-lg border text-[10px] leading-relaxed flex items-start gap-1.5 ${warn.color}`}
                                 >
                                   <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-inherit" />
                                   <div>
-                                    <p className="font-bold tracking-wide uppercase text-[9.5px]">{warn.title}</p>
+                                    <p className="font-bold tracking-wide uppercase text-[10px]">{warn.title}</p>
                                     <p className="opacity-90">{warn.description}</p>
                                   </div>
                                 </div>
                               ))}
 
                               {/* Show Day Milestones Checklist */}
-                              <div className="bg-zinc-950/50 rounded-xl p-3 border border-zinc-800 shadow-md space-y-2 mt-2">
-                                <div className="flex justify-between items-center text-[10px] font-mono text-zinc-300 uppercase tracking-widest border-b border-zinc-800/80 pb-2">
-                                  <span className="font-bold">📋 Show-Day Milestones</span>
-                                  <span className="text-[#00ffcc] font-black tracking-widest">{activeChecked.length} / {milestones.length} DONE</span>
+                              <div className="bg-[#111116] rounded-xl p-3 border border-white/[0.08] space-y-2 mt-2">
+                                <div className="flex justify-between items-center text-[10px] font-mono text-zinc-300 uppercase tracking-wider border-b border-white/[0.06] pb-2">
+                                  <span className="font-bold">Show-Day Milestones</span>
+                                  <span className={`font-bold tabular-nums ${workspaceTheme.text}`}>{activeChecked.length} / {milestones.length} Done</span>
                                 </div>
-                                <div className="w-full bg-black h-1.5 rounded-full overflow-hidden shadow-inner">
+                                <div className="w-full bg-[#070709] h-1.5 rounded-full overflow-hidden">
                                   <div 
                                     style={{ width: `${pct}%` }} 
-                                    className="bg-gradient-to-r from-emerald-500 to-[#00ffcc] h-full rounded-full transition-all duration-300"
+                                    className="bg-[#39ff14] h-full rounded-full transition-all duration-300"
                                   />
                                 </div>
                                 <div className="grid grid-cols-1 gap-1.5 pt-1.5">
@@ -3346,14 +3312,14 @@ export default function ShowsView({
                                         key={`${m}-${mIdx}`}
                                         type="button"
                                         onClick={() => toggleMilestone(show.id, m)}
-                                        className={`flex items-center gap-2.5 text-[11px] font-mono tracking-tight p-2.5 rounded-lg text-left border cursor-pointer select-none transition-all active:scale-[0.98] ${
+                                        className={`flex items-center gap-2.5 text-[11px] font-mono tracking-tight p-2.5 rounded-lg text-left border cursor-pointer select-none transition-colors ${
                                           isDone 
-                                            ? 'bg-emerald-950/40 border-emerald-900/60 text-emerald-300 font-bold shadow-[inset_0_1px_4px_rgba(0,0,0,0.5)]' 
-                                            : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:text-white hover:border-zinc-500 font-medium hover:bg-zinc-800'
+                                            ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 font-bold' 
+                                            : 'bg-[#0a0a0d] border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/[0.16] font-medium'
                                         }`}
                                       >
-                                        <div className={`w-4 h-4 rounded-full shrink-0 flex items-center justify-center border-2 transition-colors ${
-                                          isDone ? 'bg-emerald-500 border-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-black border-zinc-600'
+                                        <div className={`w-4 h-4 rounded-full shrink-0 flex items-center justify-center border transition-colors ${
+                                          isDone ? 'bg-[#39ff14] border-[#39ff14]' : 'bg-[#070709] border-white/25'
                                         }`}>
                                           {isDone && <CheckCircle className="w-2.5 h-2.5 text-black stroke-[3]" />}
                                         </div>
@@ -3378,35 +3344,41 @@ export default function ShowsView({
       </div>
 
       {/* 5-STAGE BOOKING-TO-SETTLEMENT PIPELINE TABS */}
-      <div className="bg-[#121216] border border-zinc-800 rounded-xl p-3 space-y-2.5" id="booking-pipeline-tabs">
+      <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 space-y-2.5" id="booking-pipeline-tabs">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-mono font-black uppercase tracking-widest text-zinc-400">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
             5-Stage Booking-to-Settlement Pipeline
           </span>
           {pipelineStage !== 'all' && (
             <button
               type="button"
               onClick={() => setPipelineStage('all')}
-              className="text-[9px] font-mono font-bold uppercase text-[#00ffcc] hover:underline cursor-pointer"
+              className={`text-[10px] font-mono font-bold uppercase hover:underline cursor-pointer ${workspaceTheme.text}`}
             >
               Reset Filter
             </button>
           )}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 font-mono text-[10px] font-black uppercase tracking-wider">
+        <div
+          role="tablist"
+          aria-label="Booking pipeline stages"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider"
+        >
           {[
-            { id: 'all', label: 'All Dates', count: personalShows.length, accent: 'border-[#00ffcc] bg-[#00ffcc]/15 text-[#00ffcc]' },
-            { id: 'offers', label: '1. Offers', count: pipelineCounts.offers, accent: 'border-purple-500 bg-purple-500/20 text-purple-300' },
-            { id: 'counter', label: '2. Counter', count: pipelineCounts.counter, accent: 'border-amber-500 bg-amber-500/20 text-amber-300' },
-            { id: 'confirmed', label: '3. Confirmed', count: pipelineCounts.confirmed, accent: 'border-[#00ffcc] bg-[#00ffcc]/15 text-[#00ffcc]' },
-            { id: 'show_day', label: '4. Show Day', count: pipelineCounts.show_day, accent: 'border-rose-500 bg-rose-500/20 text-rose-300' },
-            { id: 'settled', label: '5. Settled', count: pipelineCounts.settled, accent: 'border-emerald-500 bg-emerald-500/20 text-emerald-300' },
+            { id: 'all', label: 'All Dates', count: personalShows.length, accent: `${workspaceTheme.borderStrong} ${workspaceTheme.bgSoft} ${workspaceTheme.text}` },
+            { id: 'offers', label: '1. Offers', count: pipelineCounts.offers, accent: 'border-purple-500/60 bg-purple-500/15 text-purple-300' },
+            { id: 'counter', label: '2. Counter', count: pipelineCounts.counter, accent: 'border-amber-500/60 bg-amber-500/15 text-amber-300' },
+            { id: 'confirmed', label: '3. Confirmed', count: pipelineCounts.confirmed, accent: `${workspaceTheme.borderStrong} ${workspaceTheme.bgSoft} ${workspaceTheme.text}` },
+            { id: 'show_day', label: '4. Show Day', count: pipelineCounts.show_day, accent: 'border-rose-500/60 bg-rose-500/15 text-rose-300' },
+            { id: 'settled', label: '5. Settled', count: pipelineCounts.settled, accent: 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300' },
           ].map(tab => {
             const isActive = pipelineStage === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => {
                   const next = tab.id as 'all' | PipelineStage;
                   setPipelineStage(next);
@@ -3415,14 +3387,14 @@ export default function ShowsView({
                     setOfferFilter(next === 'offers' ? 'pending' : 'renegotiating');
                   }
                 }}
-                className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
                   isActive
                     ? tab.accent
-                    : 'border-zinc-800 bg-[#09090b] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    : 'border-white/[0.08] bg-[#0a0a0d] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-200'
                 }`}
               >
                 <span className="truncate">{tab.label}</span>
-                <span className="px-1.5 py-0.5 rounded bg-black/70 border border-zinc-800 text-[9px] font-black">
+                <span className="px-1.5 py-0.5 rounded bg-[#070709] border border-white/[0.08] text-[9px] font-bold tabular-nums">
                   {tab.count}
                 </span>
               </button>
@@ -3433,12 +3405,12 @@ export default function ShowsView({
 
       {/* INLINE PIPELINE OFFERS / COUNTER WORKSPACE WHEN STAGE 1 OR 2 IS ACTIVE */}
       {(pipelineStage === 'offers' || pipelineStage === 'counter') && (
-        <div className="bg-[#121216] border border-zinc-800 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-            <h3 className="text-xs font-mono font-black uppercase tracking-wider text-white">
+        <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
+            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-white">
               {pipelineStage === 'offers' ? 'Stage 1: Inbound & Outbound Pending Offers' : 'Stage 2: Active Counter-Offers & Renegotiations'}
             </h3>
-            <span className="text-[10px] font-mono text-zinc-400">
+            <span className="text-[10px] font-mono tabular-nums text-zinc-400">
               {(offers || []).filter(o => o.status === (pipelineStage === 'offers' ? 'pending' : 'renegotiating')).length} items
             </span>
           </div>
@@ -3456,14 +3428,14 @@ export default function ShowsView({
             return (
               <div className="space-y-3">
                 {stageOffers.map((offer: Offer) => (
-                  <div key={`pipe-offer-${offer.id}`} className="bg-[#09090b] border border-zinc-800 rounded-xl p-3.5 space-y-2.5">
+                  <div key={`pipe-offer-${offer.id}`} className="bg-[#0a0a0d] border border-white/[0.08] rounded-xl p-3.5 space-y-2.5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[#00ffcc] font-bold">
+                          <span className={`text-[10px] font-mono tabular-nums px-2 py-0.5 rounded bg-[#111116] border border-white/[0.08] font-bold ${workspaceTheme.text}`}>
                             {offer.show_date || offer.date || 'TBD'}
                           </span>
-                          <span className="text-xs font-black uppercase text-white">
+                          <span className="text-xs font-bold uppercase text-white">
                             {offer.venue_name}
                           </span>
                           <span className="text-[10px] font-mono text-zinc-400">
@@ -3620,25 +3592,25 @@ export default function ShowsView({
             const type = stop.show_type || (stop.festival_name ? 'festival' : 'headliner');
             let borderClass = '';
             if (stop.id === selectedShowId) {
-              borderClass = 'border-[#00ffcc] shadow-[#00ffcc]/10 shadow-xl ring-1 ring-[#00ffcc]/30';
+              borderClass = 'border-[#39ff14]/60 ring-1 ring-[#39ff14]/25';
             } else if (isClosed) {
-              borderClass = 'border-purple-600/50 hover:border-purple-400';
+              borderClass = 'border-purple-500/35 hover:border-purple-400/60';
             } else {
               switch (type) {
                 case 'festival':
-                  borderClass = 'border-teal-500/50 hover:border-teal-400';
+                  borderClass = 'border-[#39ff14]/30 hover:border-[#39ff14]/55';
                   break;
                 case 'headliner':
-                  borderClass = 'border-rose-500/50 hover:border-rose-400';
+                  borderClass = 'border-rose-500/35 hover:border-rose-400/60';
                   break;
                 case 'support':
-                  borderClass = 'border-indigo-500/50 hover:border-indigo-400';
+                  borderClass = 'border-indigo-500/35 hover:border-indigo-400/60';
                   break;
                 case 'tour date':
-                  borderClass = 'border-amber-550/50 hover:border-amber-400';
+                  borderClass = 'border-amber-500/35 hover:border-amber-400/60';
                   break;
                 default:
-                  borderClass = 'border-zinc-700/60 hover:border-zinc-500';
+                  borderClass = 'border-white/[0.08] hover:border-white/[0.18]';
               }
             }
 
@@ -3665,8 +3637,7 @@ export default function ShowsView({
                   />
                 )}
                 <div 
-                  className={`bg-[#0c0f12] border-2 rounded-2xl flex flex-col overflow-hidden shadow-lg transition-all ${borderClass}`}
-                  style={stopIdx === 0 ? { borderWidth: '3.1px', borderColor: '#000090' } : undefined}
+                  className={`bg-[#0d0d11] border rounded-2xl flex flex-col overflow-hidden transition-colors ${borderClass}`}
                 >
                 {/* TOP SECTION (HEADER) */}
                 <div 
@@ -3674,53 +3645,53 @@ export default function ShowsView({
                     setSelectedShowId(stop.id);
                     toggleShowCardExpanded(stop.id);
                   }}
-                  className="p-4 flex flex-col gap-3.5 relative cursor-pointer hover:bg-zinc-900/10 transition-colors group"
+                  className="p-4 flex flex-col gap-3.5 relative cursor-pointer hover:bg-white/[0.02] transition-colors group"
                 >
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setEditingFormShow(stop);
                     }}
-                    className="absolute top-4 right-4 text-[#00ffcc] hover:text-[#00ffcc] bg-[#0c0e12]/95 hover:bg-zinc-900 border border-[#00ffcc]/30 hover:border-[#00ffcc] p-2 rounded-full transition-all duration-200 z-10 shadow-[0_0_12px_rgba(0,255,204,0.25)] hover:shadow-[0_0_20px_rgba(0,255,204,0.6)] cursor-pointer"
+                    className="absolute top-4 right-4 text-[#39ff14] hover:text-black bg-[#111116] hover:bg-[#39ff14] border border-[#39ff14]/35 hover:border-[#39ff14] p-2 rounded-lg transition-colors z-10 cursor-pointer"
                     title="Edit Show"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
                   <div className="flex gap-4 items-start min-w-0 pr-8">
                     {/* Left side: Date Badge */}
-                    <div className="flex flex-col items-center justify-center pt-1.5 pb-1 min-w-[55px] shrink-0 bg-zinc-950/40 border border-zinc-800/80 rounded-xl text-center shadow-inner">
+                    <div className="flex flex-col items-center justify-center pt-1.5 pb-1 min-w-[55px] shrink-0 bg-[#0a0a0d] border border-white/[0.08] rounded-xl text-center">
                       <span className="text-[9px] font-mono font-bold text-zinc-400 uppercase tracking-widest">{new Date(stop.date).toLocaleDateString(undefined, { month: 'short' })}</span>
-                      <span className="text-2xl font-display font-black text-[#00ffcc] leading-none mt-1">{new Date(stop.date).getDate()}</span>
+                      <span className="text-2xl font-display font-black text-[#39ff14] tabular-nums leading-none mt-1">{new Date(stop.date).getDate()}</span>
                     </div>
                     
                     {/* Right side: Title & Venue Info */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${typeDetails.badgeBg}`}>
+                        <span className={`text-[9px] font-bold px-2 py-0.5 rounded-md border ${typeDetails.badgeBg}`}>
                           {typeDetails.label}
                         </span>
                         {isShowEmbargoed(stop) ? (
-                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center gap-1 shadow-sm">
+                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/35 flex items-center gap-1">
                             <Lock className="w-2.5 h-2.5 text-rose-400" /> EMBARGOED
                           </span>
                         ) : (
-                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 shadow-sm">
-                            <Megaphone className="w-2.5 h-2.5 text-emerald-400" /> PUBLIC
+                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-md bg-[#39ff14]/10 text-[#39ff14] border border-[#39ff14]/30 flex items-center gap-1">
+                            <Megaphone className="w-2.5 h-2.5 text-[#39ff14]" /> PUBLIC
                           </span>
                         )}
                         {isTopPerformer && (
-                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center gap-1">
+                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 flex items-center gap-1">
                             <Sparkles className="w-2.5 h-2.5" /> Top Performer
                           </span>
                         )}
                         {stop.is_synced === false ? (
-                          <span className="text-[9px] font-mono font-bold text-amber-500 tracking-tight block animate-pulse">[ ▰ OFFLINE CACHED ]</span>
+                          <span className="text-[9px] font-mono font-bold text-amber-400 tracking-tight block">Offline Cached</span>
                         ) : (
-                          <span className="text-[9px] font-mono font-bold text-emerald-500/80 tracking-tight block transition-all">[ ✓ SYNCED ]</span>
+                          <span className="text-[9px] font-mono font-bold text-zinc-500 tracking-tight block">Synced</span>
                         )}
                         {stop.is_community_submitted && (
-                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center gap-1">
-                            🌍 Community Show
+                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 inline-flex items-center gap-1">
+                            <Globe className="w-2.5 h-2.5" /> Community Show
                           </span>
                         )}
                         {stop.external_ticket_url && (
@@ -3729,9 +3700,9 @@ export default function ShowsView({
                             target="_blank" 
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="text-[9px] font-mono font-bold text-[#00ffcc] hover:text-black hover:bg-[#00ffcc] bg-black/60 border border-[#00ffcc]/50 px-2 py-0.5 rounded transition-all inline-flex items-center gap-1"
+                            className="text-[9px] font-mono font-bold text-[#39ff14] hover:text-black hover:bg-[#39ff14] bg-[#0a0a0d] border border-[#39ff14]/40 px-2 py-0.5 rounded-md transition-colors inline-flex items-center gap-1"
                           >
-                            🎟️ External Tickets ↗
+                            External Tickets <ExternalLink className="w-2.5 h-2.5" />
                           </a>
                         )}
                         <button
@@ -3741,28 +3712,28 @@ export default function ShowsView({
                             triggerNotification?.(`Collaboration handshake initialized for event "${stop.name}". Representatives on Nexus Core can co-manage details and prevent duplicates.`);
                             addLog(`Collaborate/Claim request initiated for show: ${stop.name} (${stop.date})`);
                           }}
-                          className="text-[9px] font-mono font-bold text-purple-300 hover:text-white bg-purple-950/40 hover:bg-purple-900 border border-purple-500/40 px-2 py-0.5 rounded transition-all inline-flex items-center gap-1"
+                          className="text-[9px] font-mono font-bold text-purple-300 hover:text-white bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/35 px-2 py-0.5 rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
                           title="Collaborate or claim representation on this event page"
                         >
-                          🤝 Collaborate / Claim
+                          <Users className="w-2.5 h-2.5" /> Collaborate / Claim
                         </button>
                       </div>
                       
-                      <h3 className="text-base font-bold text-white leading-snug font-display tracking-tight hover:text-[#00ffcc] transition-colors">
+                      <h3 className="text-base font-bold text-white leading-snug font-display tracking-tight group-hover:text-[#39ff14] transition-colors">
                         {stop.name}
                       </h3>
                       
                       <div className="mt-1 space-y-1 text-xs text-zinc-400">
                         <p className="flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-[#00ffcc] shrink-0" /> 
+                          <MapPin className="w-3.5 h-3.5 text-[#39ff14] shrink-0" /> 
                           <span className="truncate text-zinc-300">
                             {stop.venue_address ? `${stop.venue_address}, ` : ''}{stop.city}{stop.state_province ? `, ${stop.state_province}` : ''}
                           </span>
                         </p>
 
                         {distanceDisplay && (
-                          <p className="flex items-center gap-1.5 text-[10px] text-zinc-500 font-mono">
-                            <span className="text-[#00ffcc] font-bold">➔</span> Next Stop: <span className="text-zinc-300 font-bold">{distanceDisplay}</span>{travelTimeDisplay ? ` (${travelTimeDisplay})` : ''}
+                          <p className="flex items-center gap-1.5 text-[10px] text-zinc-500 font-mono tabular-nums">
+                            <span className="text-[#39ff14] font-bold">→</span> Next Stop: <span className="text-zinc-300 font-bold">{distanceDisplay}</span>{travelTimeDisplay ? ` (${travelTimeDisplay})` : ''}
                           </p>
                         )}
                         
@@ -3776,10 +3747,10 @@ export default function ShowsView({
                               )}`}
                               target="_blank" 
                               referrerPolicy="no-referrer"
-                              className="text-[9px] font-mono font-bold text-[#00ffcc] hover:text-[#00ffd0] bg-[#00ffcc]/5 hover:bg-[#00ffcc]/15 border border-[#00ffd0]/20 px-1.5 py-0.5 rounded transition-all no-underline inline-flex items-center gap-0.5"
+                              className="text-[9px] font-mono font-bold text-[#39ff14] hover:text-black hover:bg-[#39ff14] bg-[#39ff14]/10 border border-[#39ff14]/30 px-1.5 py-0.5 rounded transition-colors no-underline inline-flex items-center gap-0.5"
                             >
                               <span>Google</span>
-                              <ExternalLink className="w-2 h-2 text-[#00ffcc]" />
+                              <ExternalLink className="w-2.5 h-2.5" />
                             </a>
                             <a 
                               href={`https://maps.apple.com/?daddr=${encodeURIComponent(
@@ -3787,10 +3758,10 @@ export default function ShowsView({
                               )}`}
                               target="_blank" 
                               referrerPolicy="no-referrer"
-                              className="text-[9px] font-mono font-bold text-purple-300 hover:text-purple-200 bg-purple-500/5 hover:bg-purple-500/15 border border-purple-500/20 px-1.5 py-0.5 rounded transition-all no-underline inline-flex items-center gap-0.5"
+                              className="text-[9px] font-mono font-bold text-purple-300 hover:text-purple-200 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/25 px-1.5 py-0.5 rounded transition-colors no-underline inline-flex items-center gap-0.5"
                             >
                               <span>Apple</span>
-                              <ExternalLink className="w-2 h-2 text-purple-300" />
+                              <ExternalLink className="w-2.5 h-2.5 text-purple-300" />
                             </a>
                           </div>
                         )}
@@ -3814,14 +3785,14 @@ export default function ShowsView({
                             onClick={() => setAdvanceSheetShow(stop)}
                             className={`px-2 py-1 rounded-md border text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 ${
                               missingAdv.length > 0
-                                ? 'bg-rose-950/30 border-rose-500/40 text-rose-300 hover:border-rose-400'
-                                : 'bg-amber-950/20 border-amber-500/30 text-amber-300 hover:border-amber-400'
+                                ? 'bg-rose-500/10 border-rose-500/35 text-rose-300 hover:border-rose-400'
+                                : 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:border-amber-400'
                             }`}
                           >
                             <SlidersHorizontal className="w-2.5 h-2.5" />
                             <span>Advance Sheet</span>
                             {missingAdv.length > 0 && (
-                              <span className="px-1 rounded bg-rose-500/20 text-rose-200 font-black">
+                              <span className="px-1 rounded bg-rose-500/20 text-rose-200 font-black tabular-nums">
                                 {missingAdv.length} missing
                               </span>
                             )}
@@ -3833,7 +3804,7 @@ export default function ShowsView({
                               <button
                                 type="button"
                                 onClick={() => onOpenPosForShow(stop.id)}
-                                className="px-2 py-1 rounded-md border border-[#00ffcc]/40 bg-[#00ffcc]/10 text-[#00ffcc] text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-[#00ffcc]/20"
+                                className="px-2 py-1 rounded-md border border-[#39ff14]/35 bg-[#39ff14]/10 text-[#39ff14] text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-[#39ff14]/20"
                               >
                                 <ShoppingCart className="w-2.5 h-2.5" /> POS Merch
                               </button>
@@ -3842,7 +3813,7 @@ export default function ShowsView({
                               <button
                                 type="button"
                                 onClick={() => onOpenGuestlistForShow(stop.id)}
-                                className="px-2 py-1 rounded-md border border-purple-500/40 bg-purple-500/10 text-purple-300 text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-purple-500/20"
+                                className="px-2 py-1 rounded-md border border-purple-500/35 bg-purple-500/10 text-purple-300 text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-purple-500/20"
                               >
                                 <Users className="w-2.5 h-2.5" /> Guestlist
                               </button>
@@ -3853,7 +3824,7 @@ export default function ShowsView({
                                 setSettlementShow(stop);
                                 setSettlementMode('final');
                               }}
-                              className="px-2 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-emerald-500/20"
+                              className="px-2 py-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 text-emerald-300 text-[9px] font-mono font-bold uppercase tracking-wider cursor-pointer inline-flex items-center gap-1 hover:bg-emerald-500/20"
                             >
                               <CheckCircle className="w-2.5 h-2.5" /> Settle Night
                             </button>
@@ -3863,8 +3834,8 @@ export default function ShowsView({
                     );
                   })()}
 
-                  {/* BOTTOM METRICS MINI-BAR (Perfect horizontal strip with dividers) */}
-                  <div className="mt-0.5 pt-2 border-t border-zinc-900/60 flex items-center justify-between text-[11px] font-mono select-none">
+                  {/* BOTTOM METRICS MINI-BAR */}
+                  <div className="mt-0.5 pt-2.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono tabular-nums select-none">
                     {/* Gross */}
                     <div 
                       className="flex items-center gap-1 cursor-pointer group/sales shrink-0" 
@@ -3874,21 +3845,21 @@ export default function ShowsView({
                       }}
                     >
                       <span className="text-zinc-500 uppercase text-[9px] tracking-wider shrink-0">Gross:</span>
-                      <span className="font-display font-black text-white group-hover/sales:text-[#00ffcc] transition-colors shrink-0">
+                      <span className="font-display font-black text-white group-hover/sales:text-[#39ff14] transition-colors shrink-0">
                         {formatCurrency(showTotal, stop.settlement_currency || stop.currency || defaultCurrency)}
                       </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-[#00ffcc] group-hover/sales:translate-x-0.5 transition-transform shrink-0" />
+                      <ChevronRight className="w-3.5 h-3.5 text-[#39ff14] group-hover/sales:translate-x-0.5 transition-transform shrink-0" />
                     </div>
 
-                    <span className="text-zinc-800 shrink-0">|</span>
+                    <span className="text-white/10 shrink-0">|</span>
 
                     {/* Items Sold */}
                     <div className="shrink-0">
                       <span className="text-zinc-500 text-[9px] uppercase tracking-wider mr-1">Sold:</span>
-                      <span className="text-zinc-300 font-bold">{itemsSold} <span className="text-[9px] text-zinc-500">pcs</span></span>
+                      <span className="text-zinc-200 font-bold">{itemsSold} <span className="text-[9px] text-zinc-500">pcs</span></span>
                     </div>
 
-                    <span className="text-zinc-800 shrink-0">|</span>
+                    <span className="text-white/10 shrink-0">|</span>
 
                     {/* Guarantee */}
                     <div className="text-emerald-400 flex items-center gap-1 shrink-0">
@@ -3896,13 +3867,13 @@ export default function ShowsView({
                       <span className="text-emerald-300 font-bold shrink-0">{formatCurrency(stop.guarantee_amount || 0, stop.settlement_currency || stop.currency || defaultCurrency)}</span>
                     </div>
 
-                    <span className="text-zinc-800 shrink-0">|</span>
+                    <span className="text-white/10 shrink-0">|</span>
 
                     {/* Toggle Button */}
                     <div className="shrink-0">
                       <button 
                         type="button"
-                        className="text-[#00ffcc] hover:text-[#00ffd0] transition-colors cursor-pointer flex items-center gap-0.5 text-[9px] font-mono font-bold uppercase tracking-wider py-0.5 shrink-0"
+                        className="text-[#39ff14] hover:text-white transition-colors cursor-pointer flex items-center gap-0.5 text-[9px] font-mono font-bold uppercase tracking-wider py-0.5 shrink-0"
                         onClick={(e) => { 
                           e.stopPropagation(); 
                           toggleShowCardExpanded(stop.id); 
@@ -3921,13 +3892,13 @@ export default function ShowsView({
                     {/* ACTION BUTTON GRID */}
                     <div className="px-4 pb-4 animate-slideDown">
                       <div className="grid grid-cols-2 gap-2 text-[10px] sm:text-[11px] font-bold tracking-wide">
-                        {/* Row 1: Detail View, Open Day Sheet */}
+                        {/* Row 1: Detail View, Pit Wall, Open Day Sheet */}
                         <button 
                            onClick={(e) => {
                             e.stopPropagation();
                             setExpandedShowId(stop.id);
                           }}
-                          className="py-2.5 rounded-lg border border-[#1b3b2d] text-[#00ffcc] bg-[#00ffcc]/5 flex items-center justify-center gap-1.5 hover:bg-[#00ffcc]/10 transition-colors cursor-pointer group"
+                          className="py-2.5 rounded-lg border border-[#39ff14]/35 text-[#39ff14] bg-[#39ff14]/10 flex items-center justify-center gap-1.5 hover:bg-[#39ff14]/20 transition-colors cursor-pointer group"
                         >
                           <MapPin className="w-3.5 h-3.5" /> Detail View
                         </button>
@@ -3937,9 +3908,9 @@ export default function ShowsView({
                             e.stopPropagation();
                             setShowPitWallId(stop.id);
                           }}
-                          className="py-2.5 rounded-lg border border-rose-900/50 text-rose-400 bg-rose-500/5 flex items-center justify-center gap-1.5 hover:bg-rose-900/20 transition-colors cursor-pointer"
+                          className="py-2.5 rounded-lg border border-rose-500/35 text-rose-300 bg-rose-500/10 flex items-center justify-center gap-1.5 hover:bg-rose-500/20 transition-colors cursor-pointer"
                         >
-                          <MessageSquare className="w-3.5 h-3.5 text-rose-450 animate-pulse" /> Enter Pit Wall
+                          <MessageSquare className="w-3.5 h-3.5 text-rose-400" /> Enter Pit Wall
                         </button>
                         
                         <button 
@@ -3947,9 +3918,9 @@ export default function ShowsView({
                             e.stopPropagation();
                             setDaySheetShow(stop);
                           }}
-                          className="py-2.5 rounded-lg border border-purple-900/50 text-purple-400 bg-purple-500/5 flex items-center justify-center gap-1.5 hover:bg-purple-900/20 transition-colors cursor-pointer"
+                          className="py-2.5 rounded-lg border border-purple-500/35 text-purple-300 bg-purple-500/10 flex items-center justify-center gap-1.5 hover:bg-purple-500/20 transition-colors cursor-pointer"
                         >
-                          <FileText className="w-3.5 h-3.5 text-purple-450" /> Open Day Sheet
+                          <FileText className="w-3.5 h-3.5 text-purple-400" /> Open Day Sheet
                         </button>
                         
                         {/* Row 2: Advance Sheet, Stage Plot, POS Merch / Guestlist, Duplicate, Delete */}
@@ -3959,7 +3930,7 @@ export default function ShowsView({
                             e.stopPropagation();
                             setAdvanceSheetShow(stop);
                           }}
-                          className="py-2.5 rounded-lg border border-amber-500/40 text-amber-300 bg-amber-500/10 flex items-center justify-center gap-1.5 hover:bg-amber-500/20 transition-colors cursor-pointer"
+                          className="py-2.5 rounded-lg border border-amber-500/35 text-amber-300 bg-amber-500/10 flex items-center justify-center gap-1.5 hover:bg-amber-500/20 transition-colors cursor-pointer"
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5" /> Advance Sheet
                         </button>
@@ -3970,7 +3941,7 @@ export default function ShowsView({
                             e.stopPropagation();
                             setStagePlotModalShow(stop);
                           }}
-                          className="py-2.5 rounded-lg border border-violet-500/45 text-violet-200 bg-violet-500/10 flex items-center justify-center gap-1.5 hover:bg-violet-500/20 transition-colors cursor-pointer"
+                          className="py-2.5 rounded-lg border border-violet-500/35 text-violet-200 bg-violet-500/10 flex items-center justify-center gap-1.5 hover:bg-violet-500/20 transition-colors cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5" /> Stage Plot
                         </button>
@@ -3982,7 +3953,7 @@ export default function ShowsView({
                               e.stopPropagation();
                               onOpenPosForShow(stop.id);
                             }}
-                            className="py-2.5 rounded-lg border border-[#00ffcc]/40 text-[#00ffcc] bg-[#00ffcc]/10 flex items-center justify-center gap-1.5 hover:bg-[#00ffcc]/20 transition-colors cursor-pointer"
+                            className="py-2.5 rounded-lg border border-[#39ff14]/35 text-[#39ff14] bg-[#39ff14]/10 flex items-center justify-center gap-1.5 hover:bg-[#39ff14]/20 transition-colors cursor-pointer"
                           >
                             <ShoppingCart className="w-3.5 h-3.5" /> POS Merch
                           </button>
@@ -3995,21 +3966,21 @@ export default function ShowsView({
                               e.stopPropagation();
                               onOpenGuestlistForShow(stop.id);
                             }}
-                            className="py-2.5 rounded-lg border border-purple-500/40 text-purple-300 bg-purple-500/10 flex items-center justify-center gap-1.5 hover:bg-purple-500/20 transition-colors cursor-pointer"
+                            className="py-2.5 rounded-lg border border-purple-500/35 text-purple-300 bg-purple-500/10 flex items-center justify-center gap-1.5 hover:bg-purple-500/20 transition-colors cursor-pointer"
                           >
                             <Users className="w-3.5 h-3.5" /> Guestlist
                           </button>
                         )}
 
                         {/* Zero-Friction Door Crew Scanner Link Controls */}
-                        <div className="col-span-2 bg-[#121216] border border-zinc-800 rounded-xl p-2.5 space-y-2">
+                        <div className="col-span-2 bg-[#0a0a0d] border border-white/[0.08] rounded-xl p-2.5 space-y-2">
                           <div className="flex items-center justify-between text-[9px] font-mono uppercase tracking-wider text-zinc-400">
-                            <span className="flex items-center gap-1.5 text-[#00ffcc] font-bold">
+                            <span className="flex items-center gap-1.5 text-[#39ff14] font-bold">
                               <QrCode className="w-3.5 h-3.5" /> Door Crew Scanner (No Login Required)
                             </span>
                             {(stop as any).share_earn_enabled && (
-                              <span className="text-purple-300 font-bold">
-                                Share & Earn: {Number((stop as any).share_earn_commission_pct) || 5}%
+                              <span className="text-purple-300 font-bold tabular-nums">
+                                Share &amp; Earn: {Number((stop as any).share_earn_commission_pct) || 5}%
                               </span>
                             )}
                           </div>
@@ -4038,7 +4009,7 @@ export default function ShowsView({
                                   setDoorTokenBusyShowId(null);
                                 }
                               }}
-                              className="py-2 px-2 rounded-lg border border-[#00ffcc]/40 bg-[#00ffcc]/10 hover:bg-[#00ffcc]/20 text-[#00ffcc] text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                              className="py-2 px-2 rounded-lg border border-[#39ff14]/35 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 text-[#39ff14] text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                             >
                               <Copy className="w-3 h-3" /> Copy Link
                             </button>
@@ -4065,7 +4036,7 @@ export default function ShowsView({
                                   setDoorTokenBusyShowId(null);
                                 }
                               }}
-                              className="py-2 px-2 rounded-lg border border-[#A855F7]/50 bg-[#A855F7]/15 hover:bg-[#A855F7]/25 text-purple-200 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                              className="py-2 px-2 rounded-lg border border-[#A855F7]/40 bg-[#A855F7]/15 hover:bg-[#A855F7]/25 text-purple-200 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                             >
                               <QrCode className="w-3 h-3" /> Open Scanner
                             </button>
@@ -4094,7 +4065,7 @@ export default function ShowsView({
                                   setDoorTokenBusyShowId(null);
                                 }
                               }}
-                              className="py-2 px-2 rounded-lg border border-[#E11D48]/40 bg-[#E11D48]/10 hover:bg-[#E11D48]/20 text-rose-300 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                              className="py-2 px-2 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                             >
                               <RotateCw className="w-3 h-3" /> Rotate Link
                             </button>
@@ -4106,7 +4077,7 @@ export default function ShowsView({
                             e.stopPropagation();
                             handleDuplicateShow(stop);
                           }}
-                          className="py-2.5 rounded-lg border border-[#2d204a] text-[#c084fc] bg-[#c084fc]/5 flex items-center justify-center gap-1.5 hover:bg-[#c084fc]/10 transition-colors cursor-pointer"
+                          className="py-2.5 rounded-lg border border-purple-500/30 text-purple-300 bg-purple-500/10 flex items-center justify-center gap-1.5 hover:bg-purple-500/20 transition-colors cursor-pointer"
                         >
                           <Copy className="w-3.5 h-3.5" /> Duplicate
                         </button>
@@ -4119,7 +4090,7 @@ export default function ShowsView({
                               show: stop
                             });
                           }}
-                          className="py-2.5 rounded-lg border border-[#4a1c1d] text-red-400 bg-red-400/5 flex items-center justify-center gap-2 hover:bg-red-400/10 transition-colors cursor-pointer"
+                          className="py-2.5 rounded-lg border border-rose-500/30 text-rose-400 bg-rose-500/10 flex items-center justify-center gap-2 hover:bg-rose-500/20 transition-colors cursor-pointer"
                           title="Remove from Band Workspace or Delete"
                         >
                           <Trash2 className="w-3.5 h-3.5" /> Remove / Delete
@@ -4134,9 +4105,9 @@ export default function ShowsView({
                                 setSettlementShow(stop);
                                 setSettlementMode('audit');
                               }}
-                              className="py-2.5 rounded-lg border border-amber-900/50 text-amber-400 bg-amber-500/5 flex items-center justify-center gap-1.5 hover:bg-amber-900/20 transition-colors cursor-pointer"
+                              className="py-2.5 rounded-lg border border-amber-500/35 text-amber-300 bg-amber-500/10 flex items-center justify-center gap-1.5 hover:bg-amber-500/20 transition-colors cursor-pointer"
                             >
-                              <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Spot Check
+                              <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Spot Check
                             </button>
                             <button 
                               onClick={(e) => {
@@ -4144,9 +4115,9 @@ export default function ShowsView({
                                 setSettlementShow(stop);
                                 setSettlementMode('final');
                               }}
-                              className="py-2.5 rounded-lg border border-emerald-900/50 text-emerald-400 bg-emerald-500/5 flex items-center justify-center gap-1.5 hover:bg-emerald-900/20 transition-colors cursor-pointer"
+                              className="py-2.5 rounded-lg border border-[#39ff14]/40 text-[#39ff14] bg-[#39ff14]/10 flex items-center justify-center gap-1.5 hover:bg-[#39ff14]/20 transition-colors cursor-pointer"
                             >
-                              <CheckCircle className="w-3.5 h-3.5 text-emerald-400" /> Settle Show
+                              <CheckCircle className="w-3.5 h-3.5 text-[#39ff14]" /> Settle Show
                             </button>
                           </>
                         ) : (
@@ -4160,8 +4131,8 @@ export default function ShowsView({
                     </div>
                     
                     {/* BOTTOM METRICS */}
-                    <div className="px-4 py-3 bg-[#080a0c] border-t border-zinc-900 flex justify-between items-center">
-                      <div className="text-[11px] text-zinc-500 font-mono tracking-wider flex items-center gap-1.5 w-full">
+                    <div className="px-4 py-3 bg-[#0a0a0d] border-t border-white/[0.06] flex justify-between items-center">
+                      <div className="text-[11px] text-zinc-500 font-mono tracking-wider flex items-center gap-1.5 w-full tabular-nums">
                         {(() => {
                           const stopGeo = showsWithGeoCoords.find(s => s.id === stop.id);
                           const currentStopDate = new Date(stop.date);
@@ -4192,7 +4163,7 @@ export default function ShowsView({
                             <>
                               <span>{distanceDisplay}</span>
                               {timeDisplay && (
-                                <span className="text-[11px] text-zinc-600 font-mono ml-auto">
+                                <span className="text-[11px] text-zinc-500 font-mono ml-auto">
                                   {timeDisplay}
                                 </span>
                               )}
@@ -4207,23 +4178,23 @@ export default function ShowsView({
               </div>
 
               {isLongDrive && nextShow && (
-                <div className="bg-[#0e1014] border border-amber-500/30 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4 shadow-[0_0_15px_rgba(245,158,11,0.04)] animate-fadeIn my-2">
+                <div className="bg-[#0d0d11] border border-amber-500/35 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4 my-2">
                   <div className="flex items-center gap-3.5 text-left">
                     <div className="p-3 bg-amber-500/10 rounded-xl border border-amber-500/25 text-amber-400 shrink-0">
-                      <AlertTriangle className="w-5 h-5 text-amber-400 animate-pulse" />
+                      <AlertTriangle className="w-5 h-5 text-amber-400" />
                     </div>
                     <div className="space-y-1">
-                      <span className="text-[10px] font-mono font-black text-amber-400 uppercase tracking-widest block leading-none">OVERNIGHT SAFETY ALERT</span>
-                      <h4 className="text-sm font-bold text-white tracking-tight leading-snug">
-                        Excessive Drive Distance: {stop.city || 'Current Stop'} ➔ {nextShow.city || 'Next Stop'} ({formatDistanceWithUnit(distanceMiles, localePrefs.distanceUnit)})
+                      <span className="text-[10px] font-mono font-black text-amber-400 uppercase tracking-widest block leading-none">Overnight Safety Alert</span>
+                      <h4 className="text-sm font-bold text-white tracking-tight leading-snug tabular-nums">
+                        Excessive Drive Distance: {stop.city || 'Current Stop'} → {nextShow.city || 'Next Stop'} ({formatDistanceWithUnit(distanceMiles, localePrefs.distanceUnit)})
                       </h4>
                       <p className="text-xs text-zinc-400 font-sans leading-relaxed">
-                        This trip requires <span className="text-zinc-200 font-semibold">~{Math.round(hours)} hours</span> of continuous driving. Overnight travel of this length is unsafe for a single driver.
+                        This trip requires <span className="text-zinc-200 font-semibold tabular-nums">~{Math.round(hours)} hours</span> of continuous driving. Overnight travel of this length is unsafe for a single driver.
                       </p>
                     </div>
                   </div>
-                  <div className="bg-zinc-900/40 border border-zinc-850 p-3 rounded-xl text-left font-mono text-[10px] space-y-1.5 shrink-0 max-w-sm w-full md:w-auto">
-                    <span className="text-amber-400 font-bold uppercase tracking-wider block text-[9px]">💡 Recommended Protocols</span>
+                  <div className="bg-[#0a0a0d] border border-white/[0.08] p-3 rounded-xl text-left font-mono text-[10px] space-y-1.5 shrink-0 max-w-sm w-full md:w-auto">
+                    <span className="text-amber-400 font-bold uppercase tracking-wider block text-[9px]">Recommended Protocols</span>
                     <p className="text-zinc-400 leading-normal font-sans">
                       • Multi-driver shift rotate (every {formatDistanceWithUnit(150, localePrefs.distanceUnit)}).<br />
                       • Secure midway resting stop / overnight motel.<br />
@@ -4247,23 +4218,25 @@ export default function ShowsView({
                 const matchedMatchPercentage = 98;
 
                 return (
-                  <div className="my-3 p-4 bg-[#0a0518] border border-purple-900/40 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between text-xs font-mono shadow-[0_0_15px_rgba(168,85,247,0.1)] gap-3 animate-fadeIn">
+                  <div className="my-3 p-4 bg-[#0d0d11] border border-purple-500/30 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between text-xs font-mono gap-3">
                     <div className="flex items-center gap-2.5 text-zinc-300 text-left">
-                      <span className="text-purple-400 font-bold text-lg animate-pulse">⚡</span>
+                      <div className="w-8 h-8 rounded-lg bg-purple-500/15 border border-purple-500/30 flex items-center justify-center shrink-0">
+                        <Sparkles className="w-4 h-4 text-purple-300" />
+                      </div>
                       <p className="font-sans text-zinc-300 leading-relaxed">
-                        <span className="font-mono text-purple-400 font-bold uppercase tracking-wider block text-[10px] mb-0.5">ROUTING RADAR COOP</span>
-                        ⚡ High Scene Fit Suggestion: <span className="text-[#00ffcc] font-black font-display">{matchedVenueName}</span> ({matchedMatchPercentage}% Match) is within your active transit corridor vector.
+                        <span className="font-mono text-purple-300 font-bold uppercase tracking-wider block text-[10px] mb-0.5">Routing Radar Coop</span>
+                        High Scene Fit Suggestion: <span className="text-[#39ff14] font-black font-display">{matchedVenueName}</span> (<span className="tabular-nums">{matchedMatchPercentage}%</span> Match) is within your active transit corridor vector.
                       </p>
                     </div>
                     <button 
                       onClick={() => {
                         if (triggerNotification) {
-                          triggerNotification(`📍 Routing assistant pre-loaded ${matchedVenueName} profile in Black Book directory.`);
+                          triggerNotification(`Routing assistant pre-loaded ${matchedVenueName} profile in Black Book directory.`);
                         }
                       }}
-                      className="text-purple-400 hover:text-purple-300 underline font-bold cursor-pointer shrink-0 ml-2 whitespace-nowrap text-xs font-mono select-none"
+                      className="text-purple-300 hover:text-white underline font-bold cursor-pointer shrink-0 ml-2 whitespace-nowrap text-xs font-mono select-none"
                     >
-                      Tap to open profile
+                      Open Venue Profile
                     </button>
                   </div>
                 );
@@ -4280,7 +4253,7 @@ export default function ShowsView({
         <button
           type="button"
           onClick={() => setProgressExpandedWhenEmpty(true)}
-          className="w-full bg-[#13161d]/85 border border-zinc-800 hover:border-emerald-500/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer my-1"
+          className="w-full bg-[#0d0d11] border border-white/[0.08] hover:border-[#39ff14]/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer my-1"
         >
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-2 w-2 rounded-full bg-zinc-600 shrink-0" />
@@ -4289,26 +4262,21 @@ export default function ShowsView({
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[10px] font-mono font-bold text-zinc-500">
+            <span className="text-[10px] font-mono font-bold text-zinc-500 tabular-nums">
               0 Stops • <span className="text-zinc-300">No Stops</span>
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
           </div>
         </button>
       ) : (
-        <div className="bg-[#13161d]/85 border border-[#2e3444] rounded-xl p-4 space-y-3 shadow-lg backdrop-blur-sm select-none my-2">
+        <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-4 space-y-3 select-none my-2">
           <div className="flex justify-between items-center gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="flex h-2 w-2 relative shrink-0">
-                {tourProgression.total > 0 && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                )}
-                <span className={`relative inline-flex rounded-full h-2 w-2 ${tourProgression.total > 0 ? 'bg-emerald-400' : 'bg-zinc-600'}`}></span>
-              </span>
+              <span className={`inline-flex rounded-full h-2 w-2 shrink-0 ${tourProgression.total > 0 ? 'bg-[#39ff14]' : 'bg-zinc-600'}`} />
               <span className="text-[10px] uppercase font-mono font-bold tracking-widest text-zinc-400 truncate">Tour Campaign Progress</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[11px] font-mono font-bold text-emerald-400">
+              <span className="text-[11px] font-mono font-bold text-[#39ff14] tabular-nums">
                 {tourProgression.completed} of {tourProgression.total} Stops
               </span>
               {personalShows.length === 0 && (
@@ -4325,46 +4293,46 @@ export default function ShowsView({
           </div>
 
           {/* Graphical Progression Bar */}
-          <div className="w-full bg-zinc-900 h-2 rounded-full overflow-hidden border border-zinc-800 p-[1.5px]">
+          <div className="w-full bg-[#070709] h-2 rounded-full overflow-hidden border border-white/[0.08] p-[1.5px]">
             <div 
               style={{ width: `${tourProgression.progressPercent}%` }} 
-              className="bg-gradient-to-r from-emerald-500 to-[#00ffcc] h-full rounded-full transition-all duration-500 shadow-[0_0_8px_rgba(16,185,129,0.4)]"
+              className="bg-[#39ff14] h-full rounded-full transition-all duration-500"
             />
           </div>
 
           <div className="grid grid-cols-3 gap-2 pt-1 font-sans">
-            <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
+            <div className="bg-[#0a0a0d] p-2.5 rounded-lg border border-white/[0.06] text-left min-w-0">
               <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Completion</span>
-              <span className="text-sm font-bold text-white tracking-tight">{tourProgression.progressPercent}%</span>
+              <span className="text-sm font-bold text-white tracking-tight tabular-nums">{tourProgression.progressPercent}%</span>
             </div>
-            <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
+            <div className="bg-[#0a0a0d] p-2.5 rounded-lg border border-white/[0.06] text-left min-w-0">
               <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Projected Rev</span>
-              <span className="text-sm font-bold text-emerald-400 tracking-tight truncate block">{formatCurrency(tourProgression.totalProjectedRevenue, defaultCurrency, { maximumFractionDigits: 0 })}</span>
+              <span className="text-sm font-bold text-[#39ff14] tracking-tight truncate block tabular-nums">{formatCurrency(tourProgression.totalProjectedRevenue, defaultCurrency, { maximumFractionDigits: 0 })}</span>
             </div>
-            <div className="bg-zinc-950/40 p-2 rounded-lg border border-zinc-900 text-left min-w-0">
+            <div className="bg-[#0a0a0d] p-2.5 rounded-lg border border-white/[0.06] text-left min-w-0">
               <span className="text-[8px] font-mono font-bold text-zinc-500 block uppercase truncate">Next Active</span>
-              <span className="text-[11px] font-bold text-[#c084fc] tracking-tight truncate block">
+              <span className="text-[11px] font-bold text-purple-300 tracking-tight truncate block tabular-nums">
                 {tourProgression.nextShow
                   ? new Date(tourProgression.nextShow.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
                   : tourProgression.total === 0
                   ? 'No Stops'
-                  : 'Tour Done!'}
+                  : 'Tour Complete'}
               </span>
             </div>
           </div>
         </div>
       )}
 
-      {/* RESPONSIVE 3-COLUMN KPI GRID (NO HORIZONTAL CLIPPING ON MOBILE) */}
+      {/* RESPONSIVE 3-COLUMN KPI GRID */}
       <div className="w-full space-y-2 pt-1" id="bottom-metric-tiles">
         <div className="grid grid-cols-3 gap-2">
           {/* SHOW GUARANTEES */}
-          <div className="bg-[#13161d] border border-emerald-500/25 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center hover:border-emerald-400/50 transition-all shadow-md">
+          <div className="bg-[#0d0d11] border border-white/[0.08] hover:border-[#39ff14]/40 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center transition-colors">
             <div className="flex items-center gap-1 justify-center w-full min-w-0">
               <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Show Guarantees</span>
-              <DollarSign className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" />
+              <DollarSign className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#39ff14] shrink-0" />
             </div>
-            <span className="mt-1 text-sm sm:text-lg font-display font-black text-emerald-400 truncate max-w-full">
+            <span className="mt-1 text-sm sm:text-lg font-display font-black text-[#39ff14] tabular-nums truncate max-w-full">
               {formatCurrency(stats.totalGuarantees, defaultCurrency, { maximumFractionDigits: 0 })}
             </span>
             <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
@@ -4373,12 +4341,12 @@ export default function ShowsView({
           </div>
 
           {/* TOTAL SALES */}
-          <div className="bg-[#13161d] border border-emerald-500/20 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center hover:border-emerald-500/40 transition-all shadow-md">
+          <div className="bg-[#0d0d11] border border-white/[0.08] hover:border-emerald-500/40 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center transition-colors">
             <div className="flex items-center gap-1 justify-center w-full min-w-0">
               <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Total Sales</span>
               <DollarSign className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-400 shrink-0" />
             </div>
-            <span className="mt-1 text-sm sm:text-lg font-display font-black text-emerald-400 truncate max-w-full">
+            <span className="mt-1 text-sm sm:text-lg font-display font-black text-emerald-400 tabular-nums truncate max-w-full">
               {formatCurrency(stats.totalSales, defaultCurrency)}
             </span>
             <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
@@ -4387,12 +4355,12 @@ export default function ShowsView({
           </div>
 
           {/* MERCH UNITS */}
-          <div className="bg-[#13161d] border border-purple-500/20 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center hover:border-purple-500/40 transition-all shadow-md">
+          <div className="bg-[#0d0d11] border border-white/[0.08] hover:border-purple-500/40 rounded-xl p-2.5 min-w-0 flex flex-col items-center justify-center text-center transition-colors">
             <div className="flex items-center gap-1 justify-center w-full min-w-0">
               <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Merch Units</span>
               <TrendingUp className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-purple-400 shrink-0" />
             </div>
-            <span className="mt-1 text-sm sm:text-lg font-display font-black text-purple-400 truncate max-w-full">
+            <span className="mt-1 text-sm sm:text-lg font-display font-black text-purple-300 tabular-nums truncate max-w-full">
               {stats.itemsSold}
             </span>
             <span className="text-[8px] text-zinc-500 font-mono mt-0.5 truncate max-w-full">
@@ -4404,15 +4372,15 @@ export default function ShowsView({
         {/* Secondary metrics shown neatly when stops exist */}
         {personalShows.length > 0 && (
           <div className="grid grid-cols-2 gap-2">
-            <div className="bg-[#13161d] border border-amber-500/20 rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
+            <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
               <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Avg / Show</span>
-              <span className="text-xs sm:text-sm font-display font-black text-amber-400 shrink-0">
+              <span className="text-xs sm:text-sm font-display font-black text-amber-400 tabular-nums shrink-0">
                 {formatCurrency(stats.avgPerShow, defaultCurrency)}
               </span>
             </div>
-            <div className="bg-[#13161d] border border-pink-500/20 rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
+            <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl px-3 py-2 min-w-0 flex items-center justify-between gap-2">
               <span className="text-[9px] uppercase font-mono tracking-wider text-zinc-400 truncate">Cities Routed</span>
-              <span className="text-xs sm:text-sm font-display font-black text-pink-400 shrink-0">
+              <span className="text-xs sm:text-sm font-display font-black text-rose-400 tabular-nums shrink-0">
                 {stats.citiesCount}
               </span>
             </div>
@@ -4435,11 +4403,11 @@ export default function ShowsView({
       />
 
       {showActionModal && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-[#0e1117] border border-zinc-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-zinc-800 flex items-center justify-between bg-black/50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[#0a0a0d] border border-white/[0.08] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+                <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400">
                   <Unlink className="w-4 h-4" />
                 </div>
                 <div>
@@ -4449,7 +4417,7 @@ export default function ShowsView({
               </div>
               <button 
                 onClick={() => setShowActionModal(null)}
-                className="p-1.5 hover:bg-zinc-800 rounded-full text-zinc-400 hover:text-white transition-colors"
+                className="p-1.5 hover:bg-white/[0.06] rounded-lg text-zinc-400 hover:text-white transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -4461,13 +4429,13 @@ export default function ShowsView({
               </p>
 
               {/* Option 1: Remove from Band Workspace (Keep in Community Shows) */}
-              <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 hover:bg-emerald-950/30 transition-all">
+              <div className="p-4 rounded-xl border border-[#39ff14]/30 bg-[#0d0d11] transition-colors">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#39ff14]">
                       <Globe className="w-4 h-4" />
                       <span>Remove from Band Workspace Only</span>
-                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 uppercase">Recommended</span>
+                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#39ff14]/15 text-[#39ff14] border border-[#39ff14]/30 uppercase">Recommended</span>
                     </div>
                     <p className="text-[11px] text-zinc-300 leading-normal">
                       Removes this show from your active band calendar, day sheets, and settlements, but <strong>preserves it live in the Community Shows Hub</strong> for fans, attendees, and promoters.
@@ -4477,16 +4445,16 @@ export default function ShowsView({
                 <button
                   type="button"
                   onClick={() => handleRemoveFromBandWorkspace(showActionModal.show.id, showActionModal.show.name)}
-                  className="mt-3 w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs flex items-center justify-center gap-2 shadow-lg transition-colors cursor-pointer"
+                  className="mt-3 w-full py-2 px-3 rounded-lg bg-[#39ff14] hover:bg-[#32e010] text-black font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <Unlink className="w-3.5 h-3.5" /> Remove from Band (Keep in Community Hub)
                 </button>
               </div>
 
               {/* Option 2: Delete Permanently Everywhere */}
-              <div className="p-4 rounded-xl border border-red-500/20 bg-red-950/15 hover:bg-red-950/25 transition-all">
+              <div className="p-4 rounded-xl border border-rose-500/25 bg-[#0d0d11] transition-colors">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-red-400">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-rose-400">
                     <Trash2 className="w-4 h-4" />
                     <span>Delete Permanently Everywhere</span>
                   </div>
@@ -4497,18 +4465,18 @@ export default function ShowsView({
                 <button
                   type="button"
                   onClick={() => handleDeleteShow(showActionModal.show.id, showActionModal.show.name)}
-                  className="mt-3 w-full py-2 px-3 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="mt-3 w-full py-2 px-3 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Delete Permanently
                 </button>
               </div>
             </div>
 
-            <div className="p-3 bg-black/40 border-t border-zinc-800 flex justify-end">
+            <div className="p-3 bg-[#070709] border-t border-white/[0.08] flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowActionModal(null)}
-                className="px-4 py-1.5 rounded-lg text-xs font-mono text-zinc-400 hover:text-white hover:bg-zinc-800/60 transition-colors"
+                className="px-4 py-1.5 rounded-lg text-xs font-mono text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -4519,15 +4487,15 @@ export default function ShowsView({
 
       {transactionsShowId && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-[#0b0e14] border border-[#1b3b2d] rounded-2xl w-full max-w-md max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="p-4 border-b border-zinc-800/80 flex items-center justify-between bg-black/40">
+          <div className="bg-[#0a0a0d] border border-white/[0.08] rounded-2xl w-full max-w-md max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
               <h2 className="text-white font-bold tracking-wide">Transactions</h2>
               <button 
                 onClick={() => setTransactionsShowId(null)}
-                className="p-2 hover:bg-zinc-800/60 rounded-full text-zinc-400 hover:text-white transition-colors"
+                className="p-2 hover:bg-white/[0.06] rounded-lg text-zinc-400 hover:text-white transition-colors cursor-pointer"
                 title="Close"
               >
-                <Plus className="w-5 h-5 rotate-45" />
+                <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-4 overflow-y-auto space-y-2 flex-1 scrollbar-none">
@@ -4537,17 +4505,17 @@ export default function ShowsView({
                   return <div className="text-center py-8 text-zinc-500 font-mono text-xs">No transactions recorded for this show.</div>;
                 }
                 return showSales.map((sale, sIdx) => (
-                  <div key={sale.id ? `sale-${sale.id}-${sIdx}` : `sale-${sIdx}`} className="bg-zinc-900/50 border border-zinc-800/60 rounded-xl p-3 flex items-center justify-between">
+                  <div key={sale.id ? `sale-${sale.id}-${sIdx}` : `sale-${sIdx}`} className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 flex items-center justify-between">
                     <div>
                       <h4 className="text-sm font-bold text-white">
                         {sale.quantity}x {sale.item_name || 'Item'}
                       </h4>
-                      <p className="text-[10px] text-zinc-500 mt-0.5">
+                      <p className="text-[10px] text-zinc-500 mt-0.5 font-mono tabular-nums">
                         {new Date(sale.created_at).toLocaleString()}
                       </p>
                     </div>
-                    <div className="text-right">
-                      <span className="block text-[15px] font-bold text-[#00ffcc] tracking-wide">
+                    <div className="text-right tabular-nums">
+                      <span className="block text-[15px] font-bold text-[#39ff14] tracking-wide">
                         {formatCurrency(sale.amount * (sale.quantity || 1), sale.currency || defaultCurrency)}
                       </span>
                       <span className="block text-[9px] text-zinc-500 font-mono uppercase mt-1">
@@ -4563,23 +4531,23 @@ export default function ShowsView({
       )}
 
       {showTokenConfigModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#0e1118] border border-zinc-700 rounded-xl p-5 max-w-md w-full shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-[#0a0a0d] border border-white/[0.08] rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Key className="w-4 h-4 text-[#00ffcc]" />
+                <Key className="w-4 h-4 text-[#39ff14]" />
                 <h3 className="font-display text-white text-sm font-bold tracking-wide">Mapbox Token Configuration</h3>
               </div>
               <button 
                 onClick={() => setShowTokenConfigModal(false)}
-                className="text-zinc-400 hover:text-white p-1 rounded hover:bg-zinc-800 transition-colors"
+                className="text-zinc-400 hover:text-white p-1.5 rounded-lg hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Enter your Mapbox public access token (<code className="text-[#00ffcc] font-mono text-[11px]">pk.eyJ...</code>) to activate high-performance live 3D routing & fly-to navigation on this device or APK installation.
+              Enter your Mapbox public access token (<code className="text-[#39ff14] font-mono text-[11px]">pk.eyJ...</code>) to activate high-performance live 3D routing &amp; fly-to navigation on this device or APK installation.
             </p>
 
             <div>
@@ -4589,7 +4557,7 @@ export default function ShowsView({
                 value={tokenInputVal}
                 onChange={(e) => setTokenInputVal(e.target.value)}
                 placeholder="Paste your Mapbox access token..."
-                className="w-full bg-[#161a24] border border-zinc-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-[#00ffcc]"
+                className="w-full bg-[#111116] border border-white/[0.1] rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-[#39ff14]"
               />
             </div>
 
@@ -4598,7 +4566,7 @@ export default function ShowsView({
                 <button
                   type="button"
                   onClick={() => handleSaveMapboxToken('')}
-                  className="text-[11px] text-red-400 hover:text-red-300 font-mono transition-colors underline cursor-pointer"
+                  className="text-[11px] text-rose-400 hover:text-rose-300 font-mono transition-colors underline cursor-pointer"
                 >
                   Clear Token
                 </button>
@@ -4607,16 +4575,16 @@ export default function ShowsView({
                 <button
                   type="button"
                   onClick={() => setShowTokenConfigModal(false)}
-                  className="px-3 py-1.5 rounded-lg border border-zinc-700 text-xs text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-white/[0.1] text-xs text-zinc-300 hover:text-white transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSaveMapboxToken(tokenInputVal)}
-                  className="px-4 py-1.5 rounded-lg bg-[#00ffcc] text-black font-bold text-xs hover:bg-[#00ffcc]/80 transition-colors cursor-pointer shadow-md shadow-[#00ffcc]/20"
+                  className="px-4 py-1.5 rounded-lg bg-[#39ff14] text-black font-bold text-xs hover:bg-[#32e010] transition-colors cursor-pointer"
                 >
-                  Save & Activate
+                  Save &amp; Activate
                 </button>
               </div>
             </div>
@@ -4706,14 +4674,14 @@ export default function ShowsView({
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed top-0 right-0 h-[100dvh] w-full sm:w-[400px] bg-[#0c0f12] border-l border-rose-900/40 z-[10080] flex flex-col shadow-2xl"
+              className="fixed top-0 right-0 h-[100dvh] w-full sm:w-[400px] bg-[#0a0a0d] border-l border-white/[0.08] z-[10080] flex flex-col shadow-2xl"
             >
               {/* Header */}
-              <div className="p-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-950/80">
+              <div className="p-4 border-b border-white/[0.08] flex items-center justify-between bg-[#070709]">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
-                    <MessageSquare className="w-4 h-4 text-rose-500 animate-pulse" />
-                    <h3 className="font-display font-black text-rose-500 uppercase tracking-widest text-sm">
+                    <MessageSquare className="w-4 h-4 text-rose-500" />
+                    <h3 className="font-display font-black text-rose-400 uppercase tracking-widest text-sm">
                       The Pit Wall
                     </h3>
                   </div>
@@ -4721,17 +4689,17 @@ export default function ShowsView({
                 </div>
                 <button
                   onClick={() => setShowPitWallId(null)}
-                  className="p-2 hover:bg-zinc-900 rounded-full text-zinc-500 hover:text-white transition-colors"
+                  className="p-2 hover:bg-white/[0.06] rounded-lg text-zinc-500 hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
               {/* System Notice */}
-              <div className="px-4 py-3 bg-rose-950/20 border-b border-rose-900/30 text-center">
+              <div className="px-4 py-3 bg-[#0d0d11] border-b border-white/[0.06] text-center">
                 <p className="text-[9px] font-mono uppercase text-rose-400 font-bold tracking-wider">
-                  📍 Live Venue & Tour Pit Wall<br/>
-                  <span className="text-zinc-400 font-normal">Synced in real-time with attendees & tour crew</span>
+                  Live Venue &amp; Tour Pit Wall<br/>
+                  <span className="text-zinc-400 font-normal">Synced in real-time with attendees &amp; tour crew</span>
                 </p>
               </div>
 
@@ -4743,27 +4711,27 @@ export default function ShowsView({
                     <div key={msg.id ? `msg-${msg.id}-${mIdx}` : `msg-${mIdx}`} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       <div className="flex items-baseline gap-2 mb-1">
                         <span className="text-[10px] font-bold text-zinc-300">{msg.user}</span>
-                        <span className="text-[8px] font-mono text-zinc-600">{msg.time}</span>
+                        <span className="text-[8px] font-mono text-zinc-500 tabular-nums">{msg.time}</span>
                       </div>
-                      <div className={`px-3 py-2 rounded-xl max-w-[85%] text-sm ${isMe ? 'bg-rose-600 text-white rounded-br-sm' : 'bg-zinc-900 text-zinc-200 border border-zinc-800 rounded-bl-sm'}`}>
+                      <div className={`px-3 py-2 rounded-xl max-w-[85%] text-sm ${isMe ? 'bg-rose-600 text-white rounded-br-sm' : 'bg-[#111116] text-zinc-200 border border-white/[0.08] rounded-bl-sm'}`}>
                         {msg.text}
                       </div>
                     </div>
                   );
                 })}
                 
-                <div className="flex flex-col items-start opacity-70">
+                <div className="flex flex-col items-start opacity-80">
                   <div className="flex items-baseline gap-2 mb-1">
                     <span className="text-[10px] font-bold text-rose-400">VENUE CHANNEL</span>
                   </div>
-                  <div className="px-3 py-2 rounded-xl bg-transparent border border-rose-900/30 text-zinc-400 text-xs italic font-mono">
+                  <div className="px-3 py-2 rounded-xl bg-[#0d0d11] border border-white/[0.08] text-zinc-400 text-xs italic font-mono">
                     Live Pit Wall active for {show.city}. Drop updates, set times, or merch notes below.
                   </div>
                 </div>
               </div>
 
               {/* Input Area */}
-              <div className="p-4 border-t border-zinc-800 bg-zinc-950">
+              <div className="p-4 border-t border-white/[0.08] bg-[#070709]">
                 <form 
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -4810,7 +4778,7 @@ export default function ShowsView({
                     value={newPitWallMessage}
                     onChange={(e) => setNewPitWallMessage(e.target.value)}
                     placeholder="Message the Venue Pit Wall..."
-                    className="flex-1 bg-zinc-900 border border-zinc-800 focus:border-rose-500/50 rounded-lg px-3 py-2 text-sm text-white placeholder-zinc-500 focus:outline-none transition-colors"
+                    className="flex-1 bg-[#111116] border border-white/[0.1] focus:border-rose-500/50 rounded-lg px-3 py-2 text-sm text-white placeholder-zinc-500 focus:outline-none transition-colors"
                   />
                   <button
                     type="submit"
@@ -4885,12 +4853,12 @@ const SignaturePad: React.FC<SignaturePadProps> = ({ label, onClear, canvasRef }
     if (!context) return;
     context.scale(2, 2);
     context.lineCap = 'round';
-    context.strokeStyle = '#00ffcc'; // Custom neon accent signature colour
+    context.strokeStyle = '#39ff14';
     context.lineWidth = 2.5;
     contextRef.current = context;
 
     // Background of signature square
-    context.fillStyle = '#080a0c';
+    context.fillStyle = '#070709';
     context.fillRect(0, 0, rect.width, rect.height);
   }, [canvasRef]);
 
@@ -4956,15 +4924,15 @@ const SignaturePad: React.FC<SignaturePadProps> = ({ label, onClear, canvasRef }
     if (!context) return;
     
     const rect = canvas.getBoundingClientRect();
-    context.fillStyle = '#080a0c';
+    context.fillStyle = '#070709';
     context.fillRect(0, 0, rect.width, rect.height);
     onClear();
   };
 
   return (
     <div className="flex flex-col gap-1 sm:gap-2">
-      <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-500 font-bold text-left">{label}</span>
-      <div className="relative border border-zinc-800/80 rounded-xl overflow-hidden bg-[#080a0c]">
+      <span className="text-[8px] sm:text-[9px] uppercase font-mono tracking-wider text-zinc-400 font-bold text-left">{label}</span>
+      <div className="relative border border-white/[0.08] rounded-xl overflow-hidden bg-[#070709]">
         <canvas
           ref={canvasRef}
           onMouseDown={startDrawing}
@@ -4979,7 +4947,7 @@ const SignaturePad: React.FC<SignaturePadProps> = ({ label, onClear, canvasRef }
         <button
           type="button"
           onClick={clearCanvas}
-          className="absolute bottom-1 right-1 p-1 px-1.5 text-[8px] font-mono rounded bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white transition-all cursor-pointer uppercase font-bold"
+          className="absolute bottom-1.5 right-1.5 px-2 py-0.5 text-[8px] font-mono rounded bg-[#111116] border border-white/[0.1] text-zinc-400 hover:text-white transition-colors cursor-pointer uppercase font-bold"
         >
           Clear
         </button>
@@ -5320,19 +5288,19 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-[#0c0e12] z-[60] overflow-y-auto w-full h-full scrollbar-none">
-      <div className="w-full max-w-5xl mx-auto min-h-screen bg-[#0c0e12] md:border-x md:border-zinc-800 flex flex-col shadow-2xl">
+    <div className="fixed inset-0 bg-[#070709] z-[60] overflow-y-auto w-full h-full scrollbar-none">
+      <div className="w-full max-w-5xl mx-auto min-h-screen bg-[#0a0a0d] md:border-x md:border-white/[0.08] flex flex-col">
         
         {/* Header Ribbon */}
-        <div className="p-4 sm:p-6 border-b border-zinc-805 bg-zinc-950/45 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div className="p-4 sm:p-6 border-b border-white/[0.08] bg-[#070709] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <span className={`text-[9px] font-mono uppercase font-black tracking-widest px-2.5 py-0.5 rounded-full ${
-                mode === 'audit' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/25' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25'
+              <span className={`text-[9px] font-mono uppercase font-black tracking-widest px-2.5 py-0.5 rounded-md border ${
+                mode === 'audit' ? 'bg-amber-500/10 text-amber-300 border-amber-500/30' : 'bg-[#39ff14]/10 text-[#39ff14] border-[#39ff14]/30'
               }`}>
-                {mode === 'audit' ? 'LIVE SPOT CHECK (AUDIT)' : 'FINAL END-OF-NIGHT CLOSE'}
+                {mode === 'audit' ? 'Live Spot Check (Audit)' : 'Final End-of-Night Close'}
               </span>
-              <span className="text-[10px] text-zinc-500 font-mono">
+              <span className="text-[10px] text-zinc-500 font-mono tabular-nums">
                 {show.date ? new Date(show.date).toLocaleDateString() : ''}
               </span>
             </div>
@@ -5345,7 +5313,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
             <button
               type="button"
               onClick={handleExportSettlementPdf}
-              className="px-3 py-2 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-500/45 rounded-xl text-fuchsia-200 font-mono text-[10px] uppercase font-bold tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-3 py-2 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 rounded-xl text-purple-200 font-mono text-[10px] uppercase font-bold tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
               title="Export 1-Page Printable Settlement PDF"
             >
               <Download className="w-3.5 h-3.5" />
@@ -5354,10 +5322,10 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
             <button 
               type="button"
               onClick={onClose}
-              className="p-1.5 sm:p-2 bg-zinc-900 border border-zinc-800 rounded-full text-zinc-400 hover:text-white transition-all cursor-pointer hover:rotate-90 text-[10px] uppercase font-bold"
+              className="p-2 bg-[#111116] border border-white/[0.1] rounded-lg text-zinc-400 hover:text-white transition-colors cursor-pointer"
               title="Exit"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -5367,7 +5335,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
           
           {/* LEFT COLUMN: Inventory Verification Grid */}
           <div className="space-y-4 flex flex-col">
-            <div className="flex justify-between items-center border-b border-zinc-800/50 pb-2">
+            <div className="flex justify-between items-center border-b border-white/[0.08] pb-2">
               <div>
                 <h3 className="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-sans text-left flex items-center">
                   1. Shift Inventory Out-Counts
@@ -5375,7 +5343,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                 </h3>
                 <p className="text-[10px] text-zinc-500 font-mono text-left">Set expected starting stock, verify sales, out-count remainder</p>
               </div>
-              <span className="text-[10px] font-mono text-zinc-400 font-bold bg-zinc-900 px-2 py-1 rounded">
+              <span className="text-[10px] font-mono text-zinc-300 font-bold bg-[#111116] border border-white/[0.08] px-2 py-1 rounded-md tabular-nums">
                 Items: {gridData.length}
               </span>
             </div>
@@ -5383,28 +5351,28 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
             {/* Inventory scroll box */}
             <div className="space-y-2.5 overflow-y-auto max-h-[380px] pr-1.5 scrollbar-thin scrollbar-thumb-zinc-800">
               {gridData.length === 0 ? (
-                <div className="p-5 text-left border-2 border-dashed border-zinc-800 bg-black/40 rounded-xl font-mono text-zinc-400 space-y-3">
-                  <p className="text-[10px] uppercase font-bold text-[#8b5cf6]">● RECONCILIATION PROCEDURES: SETTLEMENT WORKBENCH</p>
+                <div className="p-5 text-left border border-dashed border-white/[0.12] bg-[#0d0d11] rounded-xl font-mono text-zinc-400 space-y-3">
+                  <p className="text-[10px] uppercase font-bold text-[#39ff14]">Reconciliation Procedures: Settlement Workbench</p>
                   <ul className="space-y-2 text-[9.5px] leading-relaxed tracking-wide uppercase">
-                    <li className="flex items-start gap-2 text-zinc-500 hover:text-zinc-300 transition-colors">
-                      <span className="text-[#8b5cf6] font-bold">1.</span>
+                    <li className="flex items-start gap-2 text-zinc-400">
+                      <span className="text-[#39ff14] font-bold">1.</span>
                       <span>Load starting inventory levels and compare with final physical item out-counts at the end of the show.</span>
                     </li>
-                    <li className="flex items-start gap-2 text-zinc-500 hover:text-zinc-300 transition-colors">
-                      <span className="text-[#8b5cf6] font-bold">2.</span>
-                      <span>Configure venue splits for apparel and group media to calculate the venue's cut dynamically in real-time.</span>
+                    <li className="flex items-start gap-2 text-zinc-400">
+                      <span className="text-[#39ff14] font-bold">2.</span>
+                      <span>Configure venue splits for apparel and group media to calculate the venue&apos;s cut dynamically in real-time.</span>
                     </li>
-                    <li className="flex items-start gap-2 text-zinc-500 hover:text-zinc-300 transition-colors">
-                      <span className="text-[#8b5cf6] font-bold">3.</span>
+                    <li className="flex items-start gap-2 text-zinc-400">
+                      <span className="text-[#39ff14] font-bold">3.</span>
                       <span>Verify and commit the final financial snapshot to reconcile variance penalties and lock the tour stop.</span>
                     </li>
                   </ul>
                 </div>
               ) : (
                 gridData.map((item, gdIdx) => (
-                  <div key={item.id ? `gd-${item.id}-${gdIdx}` : `gd-${gdIdx}`} className="bg-zinc-900/30 border border-zinc-800/60 rounded-xl p-3 flex flex-col gap-2 hover:bg-zinc-900/40 transition-colors">
+                  <div key={item.id ? `gd-${item.id}-${gdIdx}` : `gd-${gdIdx}`} className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 flex flex-col gap-2 hover:border-white/[0.14] transition-colors">
                     <div className="flex gap-3 items-center">
-                      <div className="w-9 h-9 bg-zinc-950 rounded border border-zinc-800/50 shrink-0 flex items-center justify-center text-zinc-600 font-bold text-xs overflow-hidden">
+                      <div className="w-9 h-9 bg-[#070709] rounded-lg border border-white/[0.08] shrink-0 flex items-center justify-center text-zinc-500 font-bold text-xs overflow-hidden">
                         {item.image_url ? (
                           <img
                             src={item.image_url}
@@ -5415,20 +5383,20 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          '👕'
+                          <ShoppingCart className="w-4 h-4 text-zinc-500" />
                         )}
                       </div>
-                      <div className="flex-grow text-left">
-                        <span className="text-[8px] font-mono text-[#00ffcc] uppercase tracking-widest font-bold">{item.item_type || 'Merchandise'}</span>
+                      <div className="flex-grow text-left min-w-0">
+                        <span className="text-[8px] font-mono text-[#39ff14] uppercase tracking-widest font-bold">{item.item_type || 'Merchandise'}</span>
                         <h4 className="text-xs font-bold text-white tracking-wide truncate">{item?.name}</h4>
-                        <div className="flex justify-between mt-0.5 font-mono text-[9px] text-zinc-500">
+                        <div className="flex justify-between mt-0.5 font-mono text-[9px] text-zinc-500 tabular-nums">
                           <span>Price: {formatCurrency(item.price || 0, item.currency || showCurrency)} retail</span>
                           {item.sku && <span>SKU: {item.sku}</span>}
                         </div>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-2 items-center text-center font-mono">
+                    <div className="grid grid-cols-4 gap-2 items-center text-center font-mono tabular-nums">
                       {/* Expected / Allocation Input */}
                       <div className="flex flex-col text-left">
                         <span className="text-[8px] text-zinc-500 uppercase font-black tracking-wider">Starting</span>
@@ -5440,14 +5408,14 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                             const val = Math.max(0, parseInt(e.target.value) || 0);
                             setExpectedCounts(prev => ({ ...prev, [item.id]: val }));
                           }}
-                          className="w-full text-center bg-zinc-950 text-xs text-zinc-300 rounded border border-zinc-800 py-1 focus:border-[#00ffcc] focus:outline-none"
+                          className="w-full text-center bg-[#070709] text-xs text-zinc-200 rounded-md border border-white/[0.1] py-1 focus:border-[#39ff14] focus:outline-none"
                         />
                       </div>
 
                       {/* Sold (Read-Only) */}
-                      <div className="flex flex-col text-left bg-zinc-950/20 p-1 rounded border border-zinc-900">
+                      <div className="flex flex-col text-left bg-[#0a0a0d] p-1 rounded-md border border-white/[0.06]">
                         <span className="text-[8px] text-zinc-500 uppercase font-black tracking-wider text-center">App Sold</span>
-                        <span className="text-xs text-center font-bold text-[#00ffcc] py-0.5">{item.sold}</span>
+                        <span className="text-xs text-center font-bold text-[#39ff14] py-0.5">{item.sold}</span>
                       </div>
 
                       {/* Counted Input */}
@@ -5461,17 +5429,17 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                             const val = Math.max(0, parseInt(e.target.value) || 0);
                             setCurrentCounts(prev => ({ ...prev, [item.id]: val }));
                           }}
-                          className="w-full text-center bg-zinc-950 font-bold text-xs text-emerald-400 rounded border-2 border-emerald-900/60 focus:border-[#00ffcc] focus:ring-1 focus:ring-[#00ffcc]/30 py-0.5 focus:outline-none"
+                          className="w-full text-center bg-[#070709] font-bold text-xs text-[#39ff14] rounded-md border border-[#39ff14]/45 focus:border-[#39ff14] py-1 focus:outline-none"
                         />
                       </div>
                     </div>
 
                     {/* Variance warning flag with details */}
                     {item.variance !== 0 && (
-                      <div className={`p-2 rounded text-[10px] font-mono flex items-center justify-between ${
+                      <div className={`p-2 rounded-lg text-[10px] font-mono tabular-nums flex items-center justify-between ${
                         item.variance > 0 
-                          ? 'bg-rose-950/20 border border-rose-900/30 text-rose-400' 
-                          : 'bg-teal-950/20 border border-teal-900/30 text-teal-400'
+                          ? 'bg-rose-500/10 border border-rose-500/30 text-rose-300' 
+                          : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
                       }`}>
                         <span className="flex items-center gap-1.5 text-left">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -5499,21 +5467,21 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                 onClick={handleSaveSnapshot}
                 className={`w-full py-3 ${
                   !navigator.onLine
-                    ? 'bg-amber-600/20 hover:bg-amber-600/30 border-amber-600/50 text-white shadow-amber-600/15'
-                    : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/40 text-amber-400'
-                } border rounded-xl font-bold uppercase text-xs tracking-wider font-mono flex justify-center items-center gap-2 transition-all cursor-pointer`}
+                    ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/45 text-amber-200'
+                    : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/35 text-amber-300'
+                } border rounded-xl font-bold uppercase text-xs tracking-wider font-mono flex justify-center items-center gap-2 transition-colors cursor-pointer`}
               >
                 <Save className="w-4 h-4" />
-                {isSaving ? 'Preserving snapshot...' : !navigator.onLine ? (isSavedAudit ? '✓ AUDIT DRAFT SAVED TO DEVICE!' : '[ SAVE TO DEVICE PROGRESS ]') : (isSavedAudit ? '✓ AUDIT DRAFT PRESERVED!' : '[ SAVE PROGRESS ]')}
+                {isSaving ? 'Preserving snapshot...' : !navigator.onLine ? (isSavedAudit ? 'Audit Draft Saved to Device' : 'Save Progress to Device') : (isSavedAudit ? 'Audit Draft Preserved' : 'Save Audit Progress')}
               </button>
-              <p className="text-[9px] text-zinc-500 font-mono text-center mt-1">
-                Saves physical snapshot counts into Supabase table "show_audit_snapshots_v1". Safe to exit and return.
+              <p className="text-[9px] text-zinc-500 font-mono text-center mt-1.5">
+                Saves physical snapshot counts to your show audit log. Safe to exit and return.
               </p>
             </div>
           </div>
 
           {/* RIGHT COLUMN: Financial Split & Reconciliation Form */}
-          <div className="space-y-4 flex flex-col justify-between bg-zinc-950/20 p-4 border border-zinc-900 rounded-2xl">
+          <div className="space-y-4 flex flex-col justify-between bg-[#0d0d11] p-4 border border-white/[0.08] rounded-2xl">
             <div className="space-y-4">
               <div className="text-left">
                 <h3 className="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-sans">2. Financial Split Reconciliation</h3>
@@ -5521,16 +5489,16 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
               </div>
 
               {/* Dynamic math form */}
-              <div className="space-y-3 font-mono text-xs">
+              <div className="space-y-3 font-mono text-xs tabular-nums">
                 
                 {/* Gross Merch pre-filled */}
-                <div className="flex justify-between items-center bg-zinc-950 p-2.5 border border-zinc-900 rounded-xl">
-                  <span className="text-zinc-500 uppercase tracking-widest text-[9px] font-bold">Gross Merch Sales</span>
-                  <span className="text-sm font-black text-[#00ffcc]">{formatCurrency(grossMerchSales, showCurrency)}</span>
+                <div className="flex justify-between items-center bg-[#070709] p-3 border border-white/[0.08] rounded-xl">
+                  <span className="text-zinc-400 uppercase tracking-widest text-[9px] font-bold">Gross Merch Sales</span>
+                  <span className="text-sm font-black text-[#39ff14]">{formatCurrency(grossMerchSales, showCurrency)}</span>
                 </div>
 
                 {/* Splits detail */}
-                <div className="bg-black/40 border border-zinc-900 rounded-xl p-3 space-y-2.5 text-left">
+                <div className="bg-[#0a0a0d] border border-white/[0.08] rounded-xl p-3 space-y-2.5 text-left">
                   <span className="text-[9px] uppercase font-black text-zinc-500 block">Cut Split Adjustments</span>
                   
                   {/* Apparel split % */}
@@ -5546,7 +5514,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                         max="100"
                         value={venueApparelCutPct}
                         onChange={(e) => setVenueApparelCutPct(Math.min(100, Math.max(0, parseInt(e.target.value) || 0)))}
-                        className="w-12 bg-zinc-950 text-center border border-zinc-800 rounded py-0.5 text-xs text-white"
+                        className="w-12 bg-[#070709] text-center border border-white/[0.1] rounded py-0.5 text-xs text-white focus:outline-none focus:border-[#39ff14]"
                       />
                       <span className="text-zinc-400">%</span>
                     </div>
@@ -5565,14 +5533,14 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                         max="100"
                         value={venueMediaCutPct}
                         onChange={(e) => setVenueMediaCutPct(Math.min(100, Math.max(0, parseInt(e.target.value) || 0)))}
-                        className="w-12 bg-zinc-950 text-center border border-zinc-800 rounded py-0.5 text-xs text-white"
+                        className="w-12 bg-[#070709] text-center border border-white/[0.1] rounded py-0.5 text-xs text-white focus:outline-none focus:border-[#39ff14]"
                       />
                       <span className="text-zinc-400">%</span>
                     </div>
                   </div>
 
                   {/* Contracted guarantee input */}
-                  <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-zinc-900">
+                  <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-white/[0.06]">
                     <span className="text-zinc-400 flex items-center">
                       Show Guarantee
                       <FieldIntel content="Minimum base flat-rate currency fee promised to the artists by venue promoters before accounting retail items sales." />
@@ -5584,14 +5552,14 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                         min="0"
                         value={guaranteeAmount}
                         onChange={(e) => setGuaranteeAmount(Math.max(0, parseInt(e.target.value) || 0))}
-                        className="w-16 bg-zinc-950 text-center border border-zinc-800 rounded py-0.5 text-xs text-white"
+                        className="w-16 bg-[#070709] text-center border border-white/[0.1] rounded py-0.5 text-xs text-white focus:outline-none focus:border-[#39ff14]"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* Automated Math flow summary */}
-                <div className="bg-zinc-950/80 p-3 border border-zinc-900 rounded-xl space-y-1.5 text-[11px] leading-relaxed text-left">
+                <div className="bg-[#070709] p-3 border border-white/[0.08] rounded-xl space-y-1.5 text-[11px] leading-relaxed text-left">
                   <span className="text-[8px] uppercase font-bold text-zinc-500 block">Calculation Summary ({showCurrency})</span>
                   
                   <div className="flex justify-between">
@@ -5604,7 +5572,7 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                     <span className="text-zinc-300">{formatCurrency(mediaGross, showCurrency)}</span>
                   </div>
                   
-                  <div className="flex justify-between font-bold border-t border-zinc-900 text-zinc-400 pt-1">
+                  <div className="flex justify-between font-bold border-t border-white/[0.06] text-zinc-400 pt-1">
                     <span>Venue Raw Cut</span>
                     <span>{formatCurrency(venueRawCut, showCurrency)}</span>
                   </div>
@@ -5619,12 +5587,12 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                     </span>
                   </div>
                   
-                  <div className="flex justify-between border-t border-zinc-900 pt-1 font-bold text-zinc-300">
+                  <div className="flex justify-between border-t border-white/[0.06] pt-1 font-bold text-zinc-300">
                     <span>Net Venue Cut Owed</span>
                     <span>{formatCurrency(netVenueCut, showCurrency)}</span>
                   </div>
                   
-                  <div className="flex justify-between text-[#00ffcc] font-black text-xs sm:text-[13px] border-t border-dashed border-zinc-800 pt-1.5">
+                  <div className="flex justify-between text-[#39ff14] font-black text-xs sm:text-[13px] border-t border-dashed border-white/[0.12] pt-1.5">
                     <span>BAND NET PAYOUT</span>
                     <span>{formatCurrency(bandNetPayout, showCurrency)}</span>
                   </div>
@@ -5633,17 +5601,17 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
             </div>
 
             {/* Signature & Submit Block */}
-            <div className="space-y-4 pt-3 border-t border-zinc-900/80 mt-4">
+            <div className="space-y-4 pt-3 border-t border-white/[0.08] mt-4">
               
               {/* HTML5 Drawpads side-by-side inside Final mode */}
               <div className="grid grid-cols-2 gap-3">
                 <SignaturePad
-                  label="[ ARTIST / TM SIGNATURE ]"
+                  label="Artist / TM Signature"
                   onClear={() => {}}
                   canvasRef={artistCanvasRef}
                 />
                 <SignaturePad
-                  label="[ VENUE REPRESENTATIVE ]"
+                  label="Venue Representative"
                   onClear={() => {}}
                   canvasRef={venueCanvasRef}
                 />
@@ -5654,9 +5622,9 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                 <button
                   type="button"
                   onClick={handleExportSettlementPdf}
-                  className="sm:w-auto px-4 py-3.5 bg-[#090a0f] hover:bg-zinc-900 border border-fuchsia-500/50 text-fuchsia-200 font-mono font-bold uppercase text-[11px] tracking-wider rounded-xl transition-all cursor-pointer flex justify-center items-center gap-2 shrink-0"
+                  className="sm:w-auto px-4 py-3.5 bg-[#111116] hover:bg-purple-500/15 border border-purple-500/40 text-purple-200 font-mono font-bold uppercase text-[11px] tracking-wider rounded-xl transition-colors cursor-pointer flex justify-center items-center gap-2 shrink-0"
                 >
-                  <Download className="w-4 h-4 text-fuchsia-400" />
+                  <Download className="w-4 h-4 text-purple-300" />
                   <span>Export 1-Page PDF</span>
                 </button>
                 {mode === 'final' ? (
@@ -5664,13 +5632,13 @@ const SettlementWorkbench: React.FC<SettlementWorkbenchProps> = ({
                     type="button"
                     disabled={isSaving}
                     onClick={handleCommitFinalClose}
-                    className="flex-1 py-3.5 bg-emerald-500 hover:brightness-110 text-black font-black uppercase text-xs tracking-widest rounded-xl transition-all shadow-lg shadow-emerald-500/20 active:scale-95 cursor-pointer flex justify-center items-center"
+                    className="flex-1 py-3.5 bg-[#39ff14] hover:bg-[#32e010] text-black font-black uppercase text-xs tracking-widest rounded-xl transition-colors active:scale-[0.99] cursor-pointer flex justify-center items-center"
                   >
-                    {isSaving ? 'Synching Final Settlement...' : '[ COMMIT SETTLEMENT & CLOSE SHOW ]'}
+                    {isSaving ? 'Syncing Final Settlement...' : 'Commit Settlement & Close Show'}
                   </button>
                 ) : (
-                  <div className="flex-1 p-3 text-center bg-amber-500/5 border border-amber-500/15 rounded-xl">
-                    <p className="text-[9px] text-amber-500 font-mono tracking-wide leading-relaxed uppercase">
+                  <div className="flex-1 p-3 text-center bg-amber-500/10 border border-amber-500/25 rounded-xl">
+                    <p className="text-[9px] text-amber-300 font-mono tracking-wide leading-relaxed uppercase">
                       Audit (Spot Check) Mode Active. Exit or Save Draft counts above. Sign-off signatures and full end-of-night close require entering closing mode.
                     </p>
                   </div>

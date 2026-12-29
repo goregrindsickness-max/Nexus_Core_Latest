@@ -61,6 +61,131 @@ export interface UserContext {
   activeBandName?: string;
   activeBandId?: string;
   routeOrTab?: string;
+  isOfflineMode?: boolean;
+}
+
+export interface DiagnosticNoiseCandidate {
+  title?: string;
+  message?: string;
+  stack?: string;
+  endpoint?: string;
+  httpMethod?: string;
+  httpStatus?: number;
+  httpResponseBody?: string;
+  category?: BugCategory;
+}
+
+export function isExpectedDiagnosticNoise(
+  entry: DiagnosticNoiseCandidate,
+  options?: { isOfflineMode?: boolean }
+): boolean {
+  const title = entry.title || '';
+  const message = entry.message || '';
+  const stack = entry.stack || '';
+  const endpoint = entry.endpoint || '';
+  const responseBody = entry.httpResponseBody || '';
+  const combined = `${title}\n${message}\n${responseBody}`;
+  const status = entry.httpStatus;
+
+  // 1. Vite / HMR / WebSocket / DevTools / favicon benign dev noise
+  if (
+    combined.includes('WebSocket closed without opened') ||
+    combined.includes('failed to connect to websocket') ||
+    combined.includes('WebSocket connection to') ||
+    title.includes('WebSocket') ||
+    message.includes('@vite/client') ||
+    stack.includes('@vite/client') ||
+    message.includes('createWebSocketModuleRunnerTransport') ||
+    stack.includes('createWebSocketModuleRunnerTransport') ||
+    message.includes('Download the React DevTools') ||
+    message.includes('[HMR]') ||
+    message.includes('[vite]') ||
+    message.includes('favicon.ico')
+  ) {
+    return true;
+  }
+
+  // 2. Supabase egress blackout & circuit breaker warnings
+  if (
+    combined.includes('exceed_cached_egress_quota') ||
+    combined.includes('EGRESS_QUOTA_RESTRICTED') ||
+    combined.includes('EGRESS_CIRCUIT_BREAKER') ||
+    combined.includes('Supabase egress quota exceeded') ||
+    combined.includes('High API traffic detected — background sync paused')
+  ) {
+    return true;
+  }
+
+  // 3. oEmbed HTTP 403/404 for deleted, private, or non-embeddable external videos
+  const isOembed = endpoint.includes('/api/oembed') || combined.includes('/api/oembed');
+  if (
+    isOembed &&
+    (status === 403 ||
+      status === 404 ||
+      combined.includes('status 403') ||
+      combined.includes('status 404') ||
+      title.includes('API Error 403') ||
+      title.includes('API Error 404'))
+  ) {
+    return true;
+  }
+
+  // 4. Transient 502 Bad Gateway nginx proxy errors during dev server restarts
+  if (
+    status === 502 ||
+    title.includes('API Error 502') ||
+    combined.includes('502 Bad Gateway')
+  ) {
+    return true;
+  }
+
+  // 5. Best-effort third-party lookups (iTunes artwork, Open-Meteo weather) failing offline/blocked
+  const isThirdPartyBestEffort =
+    endpoint.includes('itunes.apple.com') ||
+    endpoint.includes('api.open-meteo.com') ||
+    combined.includes('itunes.apple.com') ||
+    combined.includes('api.open-meteo.com');
+  if (
+    isThirdPartyBestEffort &&
+    (combined.includes('Failed to fetch') ||
+      combined.includes('NetworkError') ||
+      combined.includes('Connection failed') ||
+      !status)
+  ) {
+    return true;
+  }
+
+  // 6. Expected 401 unauthenticated responses when offline or on background admin/playlist polling
+  const is401 =
+    status === 401 ||
+    title.includes('API Error 401') ||
+    combined.includes('status 401');
+  const isBackgroundAuthPoll =
+    endpoint.includes('/api/emails/dispatch-logs') ||
+    endpoint.includes('/api/emails/test-connectivity') ||
+    endpoint.includes('/api/bands/claims/pending') ||
+    endpoint.includes('/api/bands/claims/summary') ||
+    endpoint.includes('/api/playlist/') ||
+    combined.includes('/api/emails/dispatch-logs') ||
+    combined.includes('/api/emails/test-connectivity') ||
+    combined.includes('/api/bands/claims/pending') ||
+    combined.includes('/api/bands/claims/summary') ||
+    combined.includes('/api/playlist/');
+
+  if (is401 && (options?.isOfflineMode || isBackgroundAuthPoll)) {
+    return true;
+  }
+
+  // 7. Transient dev restart fetch hiccups on background band claims summary
+  if (
+    (endpoint.includes('/api/bands/claims/summary') ||
+      combined.includes('/api/bands/claims/summary')) &&
+    (combined.includes('Failed to fetch') || combined.includes('Connection failed'))
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 const LOCAL_STORAGE_KEY = 'nexus_bug_reports_cache';
@@ -396,13 +521,21 @@ class BugMonitorService {
       const endpoint = params.endpoint || '';
       const category = params.category || 'runtime_exception';
 
-      // Global safety filter for benign Vite dev environment noise
+      // Smart filter for expected blackout, oEmbed, offline, and dev-restart noise
       if (
-        messageClean.includes('WebSocket closed without opened') ||
-        messageClean.includes('failed to connect to websocket') ||
-        messageClean.includes('@vite/client') ||
-        (params.title && params.title.includes('WebSocket')) ||
-        (params.stack && params.stack.includes('@vite/client'))
+        isExpectedDiagnosticNoise(
+          {
+            title: params.title,
+            message: messageClean,
+            stack: params.stack,
+            endpoint,
+            httpMethod: params.httpMethod,
+            httpStatus: params.httpStatus,
+            httpResponseBody: params.httpResponseBody,
+            category
+          },
+          { isOfflineMode: this.userContext.isOfflineMode }
+        )
       ) {
         return;
       }
@@ -479,8 +612,10 @@ class BugMonitorService {
 
   // Send single report to backend
   private async syncReportToServer(report: BugReport) {
-    if (!this.originalFetch) return;
+    if (!this.originalFetch || this.userContext.isOfflineMode) return;
     try {
+      const token = await getSupabaseAccessToken();
+      if (!token) return;
       const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
       await this.originalFetch(getApiEndpoint('/api/bug-reports'), {
         method: 'POST',
@@ -497,12 +632,14 @@ class BugMonitorService {
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.filter(r => 
-          !r.message?.includes('WebSocket closed without opened') &&
-          !r.message?.includes('failed to connect to websocket') &&
-          !r.title?.includes('WebSocket') &&
-          !r.stack?.includes('@vite/client')
+        const cleaned = parsed.filter(
+          (r: BugReport) =>
+            !isExpectedDiagnosticNoise(r, { isOfflineMode: this.userContext.isOfflineMode })
         );
+        if (cleaned.length !== parsed.length) {
+          this.saveCachedReports(cleaned);
+        }
+        return cleaned;
       }
       return [];
     } catch {
@@ -518,6 +655,9 @@ class BugMonitorService {
 
   // Fetch reports from backend (with local fallback)
   public async fetchReports(): Promise<BugReport[]> {
+    if (this.userContext.isOfflineMode) {
+      return this.getCachedReports();
+    }
     try {
       const token = await getSupabaseAccessToken();
       if (!token) {
@@ -528,11 +668,9 @@ class BugMonitorService {
       if (res.ok) {
         const data = await res.json();
         if (data && Array.isArray(data.reports)) {
-          const filtered = data.reports.filter((r: BugReport) =>
-            !r.message?.includes('WebSocket closed without opened') &&
-            !r.message?.includes('failed to connect to websocket') &&
-            !r.title?.includes('WebSocket') &&
-            !r.stack?.includes('@vite/client')
+          const filtered = data.reports.filter(
+            (r: BugReport) =>
+              !isExpectedDiagnosticNoise(r, { isOfflineMode: this.userContext.isOfflineMode })
           );
           this.saveCachedReports(filtered);
           return filtered;

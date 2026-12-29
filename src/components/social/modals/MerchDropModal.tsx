@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, ShoppingCart, Tag, Flame, Clock, Shirt, Plus, Check, Layers, Package, Handshake, AlertCircle, Trash2, Image as ImageIcon, Star, Upload, Link as LinkIcon, Sparkles, Loader2, Users } from 'lucide-react';
+import { X, ShoppingCart, Tag, Flame, Clock, Plus, Check, Layers, Package, Trash2, Image as ImageIcon, Star, Upload, Link as LinkIcon, Sparkles, Loader2, Users } from 'lucide-react';
 import { compressImageInSocialFeed } from '../../../utils/socialFeedUtils';
 import { getCurrencySymbol, isZeroDecimalCurrency, useLocalePreferences } from '../../../utils/localePreferences';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 import ObsidianToggleSwitch from '../../ui/ObsidianToggleSwitch';
 
 export interface MerchDropModalProps {
@@ -41,6 +42,8 @@ export interface MerchDropModalProps {
   setMerchDropBandName?: (val: string) => void;
   merchDropInventoryId?: string;
   setMerchDropInventoryId?: (val: string) => void;
+  portalRole?: string;
+  userProfile?: any;
   triggerNotification?: (msg: string) => void;
 }
 
@@ -89,8 +92,18 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
   setMerchDropBandName,
   merchDropInventoryId = '',
   setMerchDropInventoryId,
+  portalRole,
+  userProfile,
   triggerNotification,
 }) => {
+  const workspaceTheme = useMemo(
+    () =>
+      resolveObsidianWorkspaceTheme(
+        userProfile?.active_workspace || userProfile?.account_type,
+        portalRole
+      ),
+    [userProfile?.active_workspace, userProfile?.account_type, portalRole]
+  );
   const { preferences: localePrefs } = useLocalePreferences();
   const activeCurrency = localePrefs.currency;
   const currencySymbol = getCurrencySymbol(activeCurrency);
@@ -262,25 +275,26 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[120] bg-black/85 flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[120] bg-black/85 flex items-center justify-center p-3 sm:p-4 backdrop-blur-md">
           <motion.div
-            initial={{ scale: 0.95, opacity: 0, y: 10 }}
+            initial={{ scale: 0.96, opacity: 0, y: 10 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.95, opacity: 0, y: 10 }}
-            className="bg-[#090a0f] border border-white/10 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative"
+            exit={{ scale: 0.96, opacity: 0, y: 10 }}
+            transition={{ duration: 0.18 }}
+            className="bg-[#070709] border border-white/[0.08] rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative"
           >
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between shrink-0 bg-[#0d0f17]">
+            <div className="p-4 sm:p-5 border-b border-white/[0.08] flex items-center justify-between shrink-0 bg-[#0a0a0d]">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="p-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 shrink-0">
+                <div className={`p-2 rounded-xl bg-[#111116] border border-white/[0.08] ${workspaceTheme.text} shrink-0`}>
                   <ShoppingCart className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-sm font-black text-white uppercase tracking-wider font-display truncate">
+                  <h3 className="text-sm font-black text-white uppercase tracking-tight font-display truncate">
                     Attach Merch Drop
                   </h3>
                   <p className="text-[10px] text-zinc-400 font-mono truncate">
-                    Pricing, inventory, variants & drop duration
+                    Pricing, inventory, variants &amp; drop duration
                   </p>
                 </div>
               </div>
@@ -288,18 +302,18 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close merch modal"
-                className="bg-white/[0.04] hover:bg-white/[0.1] text-zinc-400 hover:text-white p-1.5 rounded-full border border-white/10 transition-colors cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-xl bg-[#111116] hover:bg-[#191922] text-zinc-400 hover:text-white flex items-center justify-center border border-white/[0.08] transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Scrollable Content Body */}
-            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 custom-scrollbar">
               {/* Item Name & Price */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-black uppercase text-zinc-400 tracking-wide mb-1 font-mono">
+                  <label className="block text-[10px] font-bold uppercase text-zinc-400 tracking-wider mb-1.5 font-mono">
                     Item Name <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -307,11 +321,11 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                     value={merchDropName}
                     onChange={(e) => setMerchDropName(e.target.value)}
                     placeholder="e.g., Blood & Chrome Tour Tee, 12'' Vinyl LP"
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-rose-500/60 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-all font-sans"
+                    className={`w-full bg-[#0d0d11] border border-white/[0.09] ${workspaceTheme.focusBorder} rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-colors font-sans`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black uppercase text-zinc-400 tracking-wide mb-1 font-mono">
+                  <label className="block text-[10px] font-bold uppercase text-zinc-400 tracking-wider mb-1.5 font-mono">
                     Price ({activeCurrency}) <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
@@ -323,21 +337,21 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       value={merchDropPrice}
                       onChange={(e) => setMerchDropPrice(e.target.value)}
                       placeholder={isZeroDecimalCurrency(activeCurrency) ? '3500' : '25'}
-                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-rose-500/60 rounded-xl pl-7 pr-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-all font-mono"
+                      className={`w-full bg-[#0d0d11] border border-white/[0.09] ${workspaceTheme.focusBorder} rounded-xl pl-7 pr-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-colors font-mono tabular-nums`}
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Band Attribution & Inventory SKU Sync (useful when posting from Industry Pro / Personal profile) */}
+              {/* Band Attribution & Inventory SKU Sync */}
               {(bandOptions.length > 0 || masterInventory.length > 0) && (
-                <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3.5 space-y-2.5">
+                <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-[10px] font-black uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
-                      <Users className="w-3.5 h-3.5 text-purple-400" /> Credit Band & Sync Inventory (Optional)
+                    <label className="text-[10px] font-bold uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
+                      <Users className={`w-3.5 h-3.5 ${workspaceTheme.text}`} /> Credit Band &amp; Sync Inventory (Optional)
                     </label>
                     {merchDropInventoryId && (
-                      <span className="text-[9px] font-mono text-emerald-400 font-bold">SKU Linked</span>
+                      <span className="text-[10px] font-mono text-emerald-400 font-semibold">SKU Linked</span>
                     )}
                   </div>
 
@@ -354,7 +368,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                           setMerchDropBandName?.(chosenName);
                           setMerchDropBandId?.(matched?.id || '');
                         }}
-                        className="w-full bg-black border border-zinc-800 focus:border-purple-500/60 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none cursor-pointer"
+                        className={`w-full bg-[#070709] border border-white/[0.09] ${workspaceTheme.focusBorder} rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none cursor-pointer`}
                       >
                         <option value="">Use Posting Profile (Default)</option>
                         {bandOptions.map((b) => (
@@ -410,7 +424,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                             triggerNotification?.(`Linked "${skuName}" inventory SKU.`);
                           }
                         }}
-                        className="w-full bg-black border border-zinc-800 focus:border-purple-500/60 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none cursor-pointer"
+                        className={`w-full bg-[#070709] border border-white/[0.09] ${workspaceTheme.focusBorder} rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none cursor-pointer`}
                       >
                         <option value="">Standalone Drop (No SKU Link)</option>
                         {filteredInventorySkus.map((inv: any) => {
@@ -427,7 +441,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       </select>
                     </div>
                   </div>
-                  <p className="text-[9px] text-zinc-500 font-mono leading-relaxed">
+                  <p className="text-[10px] text-zinc-500 font-mono leading-relaxed">
                     Linking a Band Inventory SKU merges this drop with your band&apos;s Storefront card and decrements Band Inventory on every sale.
                   </p>
                 </div>
@@ -435,7 +449,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
 
               {/* Category Selector */}
               <div>
-                <label className="block text-[10px] font-black uppercase text-zinc-400 tracking-wide mb-1 font-mono">
+                <label className="block text-[10px] font-bold uppercase text-zinc-400 tracking-wider mb-1.5 font-mono">
                   Merch Category
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
@@ -444,10 +458,10 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       key={cat}
                       type="button"
                       onClick={() => setMerchDropCategory?.(cat)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold transition-all border text-left cursor-pointer truncate ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold transition-colors border text-left cursor-pointer truncate ${
                         merchDropCategory === cat
-                          ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 shadow-sm'
-                          : 'bg-zinc-950 text-zinc-400 border-zinc-800/80 hover:text-zinc-200'
+                          ? `${workspaceTheme.bgTint} ${workspaceTheme.text} ${workspaceTheme.borderStrong}`
+                          : 'bg-[#0d0d11] text-zinc-400 border-white/[0.08] hover:text-zinc-200 hover:bg-[#111116]'
                       }`}
                     >
                       {cat}
@@ -457,13 +471,13 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
               </div>
 
               {/* Variants / Sizes / Formats Section */}
-              <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3.5 space-y-2.5">
+              <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-[10px] font-black uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
+                  <label className="text-[10px] font-bold uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
                     <Layers className="w-3.5 h-3.5 text-orange-400" /> Sizes / Formats / Variants
                   </label>
-                  <span className="text-[9px] font-mono text-zinc-500">
-                    {merchDropVariants.length} option{merchDropVariants.length === 1 ? '' : 's'} available
+                  <span className="text-[10px] font-mono tabular-nums text-zinc-500">
+                    {merchDropVariants.length} option{merchDropVariants.length === 1 ? '' : 's'}
                   </span>
                 </div>
 
@@ -477,25 +491,26 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       key={preset.label}
                       type="button"
                       onClick={() => handleApplyPreset(preset.variants)}
-                      className="px-2 py-0.5 rounded text-[9px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700 transition-colors cursor-pointer"
+                      className="px-2 py-0.5 rounded-md text-[9px] font-mono bg-[#111116] border border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/[0.16] transition-colors cursor-pointer"
                     >
                       {preset.label}
                     </button>
                   ))}
                 </div>
 
-                {/* Current Active Variants Pills */}
-                <div className="flex flex-wrap gap-1.5 min-h-[32px] p-2 bg-black/60 rounded-lg border border-zinc-800/80">
+                {/* Current Active Variants */}
+                <div className="flex flex-wrap gap-1.5 min-h-[34px] p-2 bg-[#070709] rounded-lg border border-white/[0.08]">
                   {merchDropVariants.map((v) => (
                     <span
                       key={v}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-zinc-900 border border-zinc-700/80 text-orange-300 shadow-sm"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-[#111116] border border-white/[0.1] text-zinc-200"
                     >
                       <span>{v}</span>
                       <button
                         type="button"
                         onClick={() => handleRemoveVariant(v)}
-                        className="text-zinc-500 hover:text-red-400 ml-0.5 cursor-pointer transition-colors"
+                        aria-label={`Remove variant ${v}`}
+                        className="text-zinc-500 hover:text-rose-400 ml-0.5 cursor-pointer transition-colors"
                         title="Remove variant"
                       >
                         <X className="w-3 h-3" />
@@ -517,12 +532,12 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       }
                     }}
                     placeholder="Add custom size or variant (e.g. 3XL, Blood Red Vinyl, Signed)..."
-                    className="flex-1 bg-black border border-zinc-800 focus:border-orange-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 font-mono focus:outline-none"
+                    className={`flex-1 bg-[#070709] border border-white/[0.09] ${workspaceTheme.focusBorder} rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 font-mono focus:outline-none`}
                   />
                   <button
                     type="button"
                     onClick={() => handleAddVariant()}
-                    className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-white rounded-lg text-xs font-mono font-bold flex items-center gap-1 border border-zinc-700 cursor-pointer transition-colors shrink-0"
+                    className="px-3 py-1.5 bg-[#16161f] hover:bg-[#1e1e2a] text-white rounded-lg text-xs font-mono font-bold flex items-center gap-1 border border-white/[0.1] cursor-pointer transition-colors shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add
                   </button>
@@ -530,46 +545,46 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
               </div>
 
               {/* Stock & Quantity Control Section */}
-              <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3.5 space-y-3">
+              <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="text-[10px] font-black uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
-                    <Package className="w-3.5 h-3.5 text-emerald-400" /> Inventory Stock & Quantity
+                  <label className="text-[10px] font-bold uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
+                    <Package className="w-3.5 h-3.5 text-emerald-400" /> Inventory Stock &amp; Quantity
                   </label>
-                  <span className="text-[9px] font-mono text-zinc-500">
+                  <span className="text-[10px] font-mono tabular-nums text-zinc-500">
                     {merchDropIsUnlimited ? 'Unlimited Run' : `${merchDropStock || 50} Total Units`}
                   </span>
                 </div>
 
                 {/* Stock Mode Switch */}
-                <div className="grid grid-cols-2 gap-2 bg-black/60 p-1 rounded-xl border border-zinc-800/80">
+                <div className="grid grid-cols-2 gap-1.5 bg-[#070709] p-1 rounded-xl border border-white/[0.08]">
                   <button
                     type="button"
                     onClick={() => setMerchDropIsUnlimited?.(false)}
-                    className={`py-1.5 px-2.5 rounded-lg text-xs font-mono font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-1.5 px-2.5 rounded-lg text-xs font-mono font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       !merchDropIsUnlimited
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
-                        : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/45'
+                        : 'text-zinc-500 hover:text-zinc-200 border border-transparent'
                     }`}
                   >
-                    <Package className="w-3.5 h-3.5" /> Limited Pressing
+                    <Package className="w-3.5 h-3.5 shrink-0" /> Limited Pressing
                   </button>
                   <button
                     type="button"
                     onClick={() => setMerchDropIsUnlimited?.(true)}
-                    className={`py-1.5 px-2.5 rounded-lg text-xs font-mono font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-1.5 px-2.5 rounded-lg text-xs font-mono font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       merchDropIsUnlimited
-                        ? 'bg-zinc-800 text-white border border-zinc-700 shadow-sm'
-                        : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                        ? 'bg-[#16161f] text-white border border-white/[0.12]'
+                        : 'text-zinc-500 hover:text-zinc-200 border border-transparent'
                     }`}
                   >
-                    <Check className="w-3.5 h-3.5 text-emerald-400" /> Unlimited / Open Run
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Unlimited / Open Run
                   </button>
                 </div>
 
                 {/* Limited Stock Quantity Input & Presets */}
                 {!merchDropIsUnlimited && (
-                  <div className="space-y-2 pt-1 animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-[10px] text-zinc-400 font-mono">Total Units in Stock:</span>
                       <div className="flex gap-1">
                         {['15', '25', '50', '100', '250', '500'].map((presetQty) => (
@@ -577,10 +592,10 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                             key={presetQty}
                             type="button"
                             onClick={() => setMerchDropStock?.(presetQty)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer ${
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-mono tabular-nums border cursor-pointer transition-colors ${
                               merchDropStock === presetQty
-                                ? 'bg-emerald-500 text-black border-emerald-400 font-bold'
-                                : 'bg-black/60 text-zinc-400 border-zinc-800 hover:text-white'
+                                ? 'bg-emerald-600 text-white border-emerald-500 font-bold'
+                                : 'bg-[#070709] text-zinc-400 border-white/[0.08] hover:text-white'
                             }`}
                           >
                             {presetQty}
@@ -594,76 +609,76 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       value={merchDropStock}
                       onChange={(e) => setMerchDropStock?.(e.target.value)}
                       placeholder="50"
-                      className="w-full bg-black border border-zinc-800 focus:border-emerald-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none"
+                      className="w-full bg-[#070709] border border-white/[0.09] focus:border-emerald-500/60 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono tabular-nums focus:outline-none"
                     />
-                    <p className="text-[9px] text-zinc-500 font-mono">
+                    <p className="text-[10px] text-zinc-500 font-mono">
                       Displays a live remaining inventory indicator and claimed progress bar on the post.
                     </p>
                   </div>
                 )}
                 {merchDropIsUnlimited && (
-                  <p className="text-[10px] text-zinc-400 font-mono bg-black/40 p-2 rounded-lg border border-zinc-800/60">
-                    📦 Open Inventory: Post will show &ldquo;In Stock / Ready to Ship&rdquo; without sold-out countdowns or artificial limits.
+                  <p className="text-[10px] text-zinc-400 font-mono bg-[#070709] p-2.5 rounded-lg border border-white/[0.06]">
+                    Open Inventory: Post will show &ldquo;In Stock / Ready to Ship&rdquo; without sold-out countdowns or artificial limits.
                   </p>
                 )}
               </div>
 
               {/* Drop Type Selection: Regular Drop vs Timed Drop */}
-              <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3.5 space-y-3">
+              <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="text-[10px] font-black uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
+                  <label className="text-[10px] font-bold uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
                     <Clock className="w-3.5 h-3.5 text-amber-400" /> Drop Expiration / Timer Mode
                   </label>
-                  <span className={`text-[9px] font-mono font-bold ${merchDropIsTimed ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    {merchDropIsTimed ? 'Timed Flash Release' : 'Regular Drop (No Timer)'}
+                  <span className={`text-[10px] font-mono font-semibold ${merchDropIsTimed ? 'text-amber-400' : 'text-emerald-400'}`}>
+                    {merchDropIsTimed ? 'Timed Flash Release' : 'Regular Drop'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 bg-black/60 p-1 rounded-xl border border-zinc-800/80">
+                <div className="grid grid-cols-2 gap-1.5 bg-[#070709] p-1 rounded-xl border border-white/[0.08]">
                   <button
                     type="button"
                     onClick={() => setMerchDropIsTimed(false)}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition-all flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer ${
                       !merchDropIsTimed
-                        ? 'bg-zinc-800 text-white border border-zinc-700 shadow-sm'
-                        : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                        ? 'bg-[#16161f] text-white border border-white/[0.12]'
+                        : 'text-zinc-500 hover:text-zinc-200 border border-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
                       <Tag className="w-3.5 h-3.5 text-emerald-400" />
                       <span>Regular Drop</span>
                     </div>
-                    <span className="text-[8px] font-mono text-zinc-400 font-normal">
-                      Permanent • No timer attached
+                    <span className="text-[9px] font-mono text-zinc-400 font-normal normal-case tracking-normal">
+                      Permanent · No timer
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setMerchDropIsTimed(true)}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition-all flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer ${
                       merchDropIsTimed
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                        : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/45'
+                        : 'text-zinc-500 hover:text-zinc-200 border border-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
                       <Flame className="w-3.5 h-3.5 text-amber-400" />
                       <span>Timed Drop</span>
                     </div>
-                    <span className="text-[8px] font-mono text-amber-400/80 font-normal">
-                      Flash release • Live countdown
+                    <span className="text-[9px] font-mono text-amber-400/80 font-normal normal-case tracking-normal">
+                      Flash release · Live countdown
                     </span>
                   </button>
                 </div>
 
                 {/* Custom Timer Options (ONLY active when Timed Drop is selected) */}
                 {merchDropIsTimed && (
-                  <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-3 space-y-3 animate-in fade-in duration-200">
+                  <div className="bg-[#0a0a0d] border border-amber-500/30 rounded-xl p-3 space-y-3">
                     <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-black uppercase text-amber-400 tracking-wider flex items-center gap-1.5 font-mono">
+                      <label className="text-[10px] font-bold uppercase text-amber-400 tracking-wider flex items-center gap-1.5 font-mono">
                         <Clock className="w-3.5 h-3.5 text-amber-400" /> Flash Window Duration
                       </label>
-                      <span className="text-[9px] font-mono text-zinc-400">
+                      <span className="text-[10px] font-mono tabular-nums text-zinc-400">
                         Total: {merchDropTimerHours || 0}h {merchDropTimerMinutes || 0}m
                       </span>
                     </div>
@@ -686,10 +701,10 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                               setMerchDropTimerHours(preset.h);
                               setMerchDropTimerMinutes(preset.m);
                             }}
-                            className={`px-2 py-1 rounded text-[10px] font-mono font-bold transition-all border cursor-pointer ${
+                            className={`px-2 py-1 rounded-md text-[10px] font-mono tabular-nums font-bold transition-colors border cursor-pointer ${
                               merchDropTimerHours === preset.h && merchDropTimerMinutes === preset.m
                                 ? 'bg-amber-500 text-black border-amber-400 font-black'
-                                : 'bg-black/60 text-zinc-400 border-zinc-800 hover:text-white'
+                                : 'bg-[#070709] text-zinc-400 border-white/[0.08] hover:text-white'
                             }`}
                           >
                             {preset.label}
@@ -698,7 +713,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-amber-900/30">
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.06]">
                       <div>
                         <label className="block text-[9px] font-bold uppercase text-zinc-400 font-mono mb-1">Hours</label>
                         <input
@@ -708,7 +723,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                           value={merchDropTimerHours}
                           onChange={(e) => setMerchDropTimerHours(e.target.value)}
                           placeholder="24"
-                          className="w-full bg-black/80 border border-zinc-800 focus:border-amber-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none"
+                          className="w-full bg-[#070709] border border-white/[0.09] focus:border-amber-500/60 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono tabular-nums focus:outline-none"
                         />
                       </div>
                       <div>
@@ -720,7 +735,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                           value={merchDropTimerMinutes}
                           onChange={(e) => setMerchDropTimerMinutes(e.target.value)}
                           placeholder="0"
-                          className="w-full bg-black/80 border border-zinc-800 focus:border-amber-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none"
+                          className="w-full bg-[#070709] border border-white/[0.09] focus:border-amber-500/60 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono tabular-nums focus:outline-none"
                         />
                       </div>
                     </div>
@@ -730,7 +745,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
 
               {/* Item Description (Optional) */}
               <div>
-                <label className="block text-[10px] font-black uppercase text-zinc-400 tracking-wide mb-1 font-mono">
+                <label className="block text-[10px] font-bold uppercase text-zinc-400 tracking-wider mb-1.5 font-mono">
                   Description / Item Specs (Optional)
                 </label>
                 <textarea
@@ -738,7 +753,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                   value={merchDropDescription}
                   onChange={(e) => setMerchDropDescription?.(e.target.value)}
                   placeholder="e.g. Screenprinted on heavyweight 6.5oz black cotton. Limited one-time run."
-                  className="w-full bg-zinc-950 border border-zinc-800 focus:border-rose-500/60 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-all font-sans resize-none"
+                  className={`w-full bg-[#0d0d11] border border-white/[0.09] ${workspaceTheme.focusBorder} rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none transition-colors font-sans resize-none`}
                 />
               </div>
 
@@ -748,26 +763,26 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                 onChange={(next) => setMerchDropAllowNegotiation?.(next)}
                 label="Allow Fan Price Offers"
                 description="Fans can submit binding counter-offers directly on the drop"
-                trackOnClassName="bg-purple-700"
+                trackOnClassName={workspaceTheme.toggleTrackOn}
               />
 
               {/* Merch Item Images Manager (Max 3 Photos) */}
-              <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
+              <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
                   <div>
-                    <label className="text-[10px] font-black uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
-                      <ImageIcon className="w-3.5 h-3.5 text-rose-400" /> Product Photos (Max 3)
+                    <label className="text-[10px] font-bold uppercase text-zinc-300 tracking-wider flex items-center gap-1.5 font-mono">
+                      <ImageIcon className={`w-3.5 h-3.5 ${workspaceTheme.text}`} /> Product Photos (Max 3)
                     </label>
-                    <span className="text-[9px] text-zinc-500 font-mono block">
-                      First photo is your primary cover. Upload up to 3 angles (front, back, details).
+                    <span className="text-[10px] text-zinc-500 font-mono block">
+                      First photo is your primary cover. Upload up to 3 angles.
                     </span>
                   </div>
-                  <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border transition-colors ${
+                  <span className={`text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-md border shrink-0 ${
                     activeImages.length >= 3
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                      : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                      : 'bg-[#111116] text-zinc-400 border-white/[0.08]'
                   }`}>
-                    {activeImages.length} / 3 {activeImages.length >= 3 ? '(MAX)' : ''}
+                    {activeImages.length} / 3{activeImages.length >= 3 ? ' (MAX)' : ''}
                   </span>
                 </div>
 
@@ -781,10 +796,10 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                       return (
                         <div
                           key={`slot-${slotIdx}-${imgUrl.slice(-10)}`}
-                          className={`relative aspect-square rounded-xl overflow-hidden bg-black border group transition-all shadow-md ${
-                            isCover 
-                              ? 'border-rose-500/70 shadow-[0_0_10px_rgba(244,63,94,0.2)] ring-1 ring-rose-500/50' 
-                              : 'border-zinc-800 hover:border-zinc-700'
+                          className={`relative aspect-square rounded-xl overflow-hidden bg-[#070709] border group transition-colors ${
+                            isCover
+                              ? `${workspaceTheme.borderStrong}`
+                              : 'border-white/[0.08] hover:border-white/[0.16]'
                           }`}
                         >
                           <img
@@ -797,11 +812,11 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                           {/* Top Tag & Delete Overlay */}
                           <div className="absolute top-1.5 inset-x-1.5 flex items-center justify-between pointer-events-none z-10">
                             {isCover ? (
-                              <span className="bg-gradient-to-r from-rose-600 to-orange-600 text-white font-mono font-black text-[8px] px-1.5 py-0.5 rounded shadow flex items-center gap-0.5 pointer-events-auto">
+                              <span className="bg-rose-600 text-white font-mono font-black text-[8px] px-1.5 py-0.5 rounded flex items-center gap-0.5 pointer-events-auto">
                                 <Star className="w-2.5 h-2.5 fill-white" /> COVER
                               </span>
                             ) : (
-                              <span className="bg-black/80 backdrop-blur-sm text-zinc-300 font-mono text-[8px] px-1.5 py-0.5 rounded border border-zinc-700/80 pointer-events-auto">
+                              <span className="bg-[#070709]/90 text-zinc-300 font-mono tabular-nums text-[8px] px-1.5 py-0.5 rounded border border-white/[0.1] pointer-events-auto">
                                 ANGLE #{slotIdx + 1}
                               </span>
                             )}
@@ -812,7 +827,8 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                                 e.stopPropagation();
                                 handleRemoveImage(slotIdx);
                               }}
-                              className="p-1 rounded-full bg-black/80 hover:bg-rose-600 text-zinc-400 hover:text-white transition-colors cursor-pointer border border-zinc-700/80 pointer-events-auto shadow"
+                              aria-label={`Remove photo ${slotIdx + 1}`}
+                              className="p-1 rounded-full bg-[#070709]/90 hover:bg-rose-600 text-zinc-400 hover:text-white transition-colors cursor-pointer border border-white/[0.1] pointer-events-auto"
                               title="Remove photo"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -824,7 +840,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                             <button
                               type="button"
                               onClick={() => handleSetCover(slotIdx)}
-                              className="absolute bottom-0 inset-x-0 py-1 bg-black/85 hover:bg-rose-600 text-rose-300 hover:text-white font-mono text-[8px] font-bold tracking-wider uppercase border-t border-zinc-800 transition-colors flex items-center justify-center gap-1 cursor-pointer opacity-90 group-hover:opacity-100 z-10"
+                              className="absolute bottom-0 inset-x-0 py-1 bg-[#070709]/90 hover:bg-rose-600 text-zinc-200 hover:text-white font-mono text-[8px] font-bold tracking-wider uppercase border-t border-white/[0.08] transition-colors flex items-center justify-center gap-1 cursor-pointer opacity-90 group-hover:opacity-100 z-10"
                             >
                               <Star className="w-2.5 h-2.5" /> Make Cover
                             </button>
@@ -837,10 +853,10 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                     return (
                       <label
                         key={`empty-slot-${slotIdx}`}
-                        className={`aspect-square rounded-xl border border-dashed flex flex-col items-center justify-center p-2 text-center transition-all ${
+                        className={`aspect-square rounded-xl border border-dashed flex flex-col items-center justify-center p-2 text-center transition-colors ${
                           activeImages.length < 3
-                            ? 'border-zinc-800 hover:border-rose-500/60 bg-black/30 hover:bg-black/60 cursor-pointer group'
-                            : 'border-zinc-900 bg-black/20 opacity-50 cursor-not-allowed'
+                            ? 'border-white/[0.12] hover:border-white/[0.28] bg-[#070709] hover:bg-[#0a0a0d] cursor-pointer group'
+                            : 'border-white/[0.05] bg-[#070709]/50 opacity-50 cursor-not-allowed'
                         }`}
                       >
                         <input
@@ -854,10 +870,10 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                             }
                           }}
                         />
-                        <div className="w-7 h-7 rounded-lg bg-zinc-900 flex items-center justify-center text-zinc-500 group-hover:text-rose-400 group-hover:bg-zinc-800 transition-all mb-1">
+                        <div className="w-7 h-7 rounded-lg bg-[#111116] border border-white/[0.08] flex items-center justify-center text-zinc-500 group-hover:text-white transition-colors mb-1">
                           <Plus className="w-4 h-4" />
                         </div>
-                        <span className="text-[9px] font-mono font-bold text-zinc-400 group-hover:text-zinc-200">
+                        <span className="text-[9px] font-mono tabular-nums font-bold text-zinc-400 group-hover:text-zinc-200">
                           Slot #{slotIdx + 1}
                         </span>
                         <span className="text-[8px] font-mono text-zinc-600">
@@ -870,8 +886,8 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
 
                 {/* Processing Spinner Indicator */}
                 {isProcessingPhotos && (
-                  <div className="flex items-center gap-2 p-2 bg-rose-950/20 border border-rose-900/40 rounded-lg text-rose-300 text-[10px] font-mono animate-pulse">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                  <div className="flex items-center gap-2 p-2.5 bg-[#0a0a0d] border border-white/[0.08] rounded-lg text-zinc-300 text-[10px] font-mono">
+                    <Loader2 className={`w-3.5 h-3.5 animate-spin ${workspaceTheme.text}`} />
                     <span>Compressing and optimizing photos for fast loading...</span>
                   </div>
                 )}
@@ -879,13 +895,13 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                 {/* Upload & URL Buttons */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <label
-                    className={`px-3 py-1.5 rounded-lg border text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all ${
+                    className={`px-3 py-1.5 rounded-lg border text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors ${
                       activeImages.length >= 3
-                        ? 'bg-zinc-900 text-zinc-600 border-zinc-800/80 cursor-not-allowed'
-                        : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border-zinc-800 cursor-pointer shadow-sm'
+                        ? 'bg-[#111116] text-zinc-600 border-white/[0.06] cursor-not-allowed'
+                        : 'bg-[#111116] hover:bg-[#191922] text-zinc-200 hover:text-white border-white/[0.1] cursor-pointer'
                     }`}
                   >
-                    <Upload className="w-3.5 h-3.5 text-rose-400" />
+                    <Upload className={`w-3.5 h-3.5 ${workspaceTheme.text}`} />
                     <span>Browse Photos (Max 3)</span>
                     <input
                       type="file"
@@ -905,12 +921,12 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                     type="button"
                     onClick={() => setShowUrlInput(!showUrlInput)}
                     disabled={activeImages.length >= 3}
-                    className={`px-3 py-1.5 rounded-lg border text-[10px] font-mono font-bold transition-all flex items-center gap-1.5 ${
+                    className={`px-3 py-1.5 rounded-lg border text-[10px] font-mono font-bold transition-colors flex items-center gap-1.5 ${
                       activeImages.length >= 3
-                        ? 'opacity-40 cursor-not-allowed bg-black/40 text-zinc-600 border-zinc-900'
+                        ? 'opacity-40 cursor-not-allowed bg-[#070709] text-zinc-600 border-white/[0.06]'
                         : showUrlInput
-                          ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                          : 'bg-black/60 text-zinc-400 border-zinc-800 hover:text-white cursor-pointer'
+                          ? `${workspaceTheme.bgTint} ${workspaceTheme.text} ${workspaceTheme.borderStrong}`
+                          : 'bg-[#070709] text-zinc-400 border-white/[0.09] hover:text-white cursor-pointer'
                     }`}
                   >
                     <LinkIcon className="w-3.5 h-3.5" />
@@ -927,27 +943,27 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                         'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/Destroy%20the%20Opps.webp'
                       ]);
                     }}
-                    className="ml-auto text-[9px] font-mono text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer flex items-center gap-1"
+                    className="ml-auto text-[10px] font-mono text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer flex items-center gap-1"
                     title="Load sample 3 angles for testing"
                   >
-                    <Sparkles className="w-3 h-3 text-orange-400" /> Sample 3-Pack
+                    <Sparkles className="w-3 h-3 text-amber-400" /> Sample 3-Pack
                   </button>
                 </div>
 
                 {/* Paste URL Input Row */}
                 {showUrlInput && (
-                  <form onSubmit={handleAddUrl} className="flex gap-2 pt-1 animate-in fade-in duration-150">
+                  <form onSubmit={handleAddUrl} className="flex gap-2 pt-1">
                     <input
                       type="url"
                       value={imageUrlInput}
                       onChange={(e) => setImageUrlInput(e.target.value)}
                       placeholder="Paste direct image URL (https://...)..."
-                      className="flex-1 bg-black border border-zinc-800 focus:border-rose-500/60 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 font-mono focus:outline-none"
+                      className={`flex-1 bg-[#070709] border border-white/[0.09] ${workspaceTheme.focusBorder} rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 font-mono focus:outline-none`}
                     />
                     <button
                       type="submit"
                       disabled={!imageUrlInput.trim() || activeImages.length >= 3}
-                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white rounded-lg text-xs font-mono font-bold cursor-pointer transition-colors shrink-0"
+                      className={`px-3 py-1.5 ${workspaceTheme.ctaSolid} disabled:opacity-40 rounded-lg text-xs font-mono font-bold cursor-pointer transition-colors shrink-0`}
                     >
                       Add Photo
                     </button>
@@ -957,11 +973,11 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
             </div>
 
             {/* Modal Action Buttons */}
-            <div className="p-4 sm:p-5 border-t border-white/10 bg-[#0d0f17] flex gap-3 shrink-0">
+            <div className="p-4 sm:p-5 border-t border-white/[0.08] bg-[#0a0a0d] flex gap-3 shrink-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 hover:text-white font-mono font-bold text-xs uppercase tracking-wider py-2.5 rounded-xl border border-white/10 transition-colors cursor-pointer"
+                className="flex-1 bg-[#111116] hover:bg-[#191922] text-zinc-300 hover:text-white font-mono font-bold text-xs uppercase tracking-wider py-2.5 rounded-xl border border-white/[0.08] transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -978,7 +994,7 @@ export const MerchDropModal: React.FC<MerchDropModalProps> = ({
                   }
                   onClose();
                 }}
-                className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-mono font-black text-xs uppercase tracking-wider py-2.5 rounded-xl shadow-lg transition-colors cursor-pointer"
+                className={`flex-1 ${workspaceTheme.ctaSolid} font-mono font-black text-xs uppercase tracking-wider py-2.5 rounded-xl transition-colors cursor-pointer`}
               >
                 Attach Merch
               </button>

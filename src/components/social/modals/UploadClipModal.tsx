@@ -811,12 +811,12 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
             initial={{ scale: 0.96, opacity: 0, y: 14 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.96, opacity: 0, y: 14 }}
-            className="bg-[#090a0f] border border-white/10 rounded-t-2xl sm:rounded-2xl w-full max-w-md overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.85)] flex flex-col max-h-[92vh] sm:max-h-[88vh] my-auto"
+            className="bg-[#070709] border border-white/[0.08] rounded-t-2xl sm:rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[88vh] my-auto"
           >
             {/* Compact Header: POST CLIP + Compact Author Pill + Close */}
             <div
               data-testid="upload-clip-header"
-              className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#0d0f17] shrink-0"
+              className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.08] bg-[#0a0a0d] shrink-0"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <PlaySquare className={`w-4 h-4 ${workspaceAccent.icon} shrink-0`} />
@@ -825,13 +825,14 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                 </span>
                 <span
                   data-testid="upload-clip-author-pill"
-                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 bg-[#141720] border border-white/10 px-2 py-0.5 rounded-full min-w-0 max-w-[140px]"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 bg-[#111116] border border-white/[0.08] px-2 py-0.5 rounded-full min-w-0 max-w-[140px]"
                   title={compactAuthorLabel}
                 >
                   {identityScope.avatarUrl ? (
                     <img
                       src={identityScope.avatarUrl}
                       alt=""
+                      referrerPolicy="no-referrer"
                       className="w-3.5 h-3.5 rounded-full object-cover shrink-0"
                     />
                   ) : (
@@ -852,7 +853,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                   revokeCoverBlobUrl();
                   setShowUploadClipModal(false);
                 }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors shrink-0"
+                className="w-8 h-8 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-white hover:bg-[#191922] cursor-pointer transition-colors shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -861,7 +862,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
             {/* Scrollable Body */}
             <div className="p-4 flex flex-col space-y-3.5 overflow-y-auto flex-1 custom-scrollbar">
               {uploadErrorMsg && (
-                <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/45 text-rose-200 text-xs flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-[#140a0c] border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                   <span>{uploadErrorMsg}</span>
                 </div>
@@ -873,14 +874,14 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                   role="tablist"
                   aria-label="Clip media source"
                   data-testid="media-source-switcher"
-                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#11131b] border border-white/10"
+                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0d0d11] border border-white/[0.08]"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={mediaSourceMode === 'file'}
                     onClick={() => handleSelectMediaMode('file')}
-                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                       mediaSourceMode === 'file'
                         ? workspaceAccent.activeTab
                         : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
@@ -894,7 +895,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                     role="tab"
                     aria-selected={mediaSourceMode === 'url'}
                     onClick={() => handleSelectMediaMode('url')}
-                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                       mediaSourceMode === 'url'
                         ? workspaceAccent.activeTab
                         : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
@@ -908,10 +909,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                 {mediaSourceMode === 'file' ? (
                   selectedClipFile && newClipVideoUrl ? (
                     <div className="space-y-3">
-                      <div
-                        className="w-full relative rounded-xl overflow-hidden bg-black flex items-center justify-center border border-white/10"
-                        style={{ height: '210px' }}
-                      >
+                      <div className="w-full h-[210px] relative rounded-xl overflow-hidden bg-black flex items-center justify-center border border-white/[0.08]">
                         <video
                           ref={previewVideoRef}
                           src={newClipVideoUrl}
@@ -949,19 +947,19 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                             setSelectedClipFile(null);
                             setUploadErrorMsg(null);
                           }}
-                          className="absolute top-2 right-2 bg-black/75 p-1.5 rounded-full hover:bg-rose-500/80 transition-colors cursor-pointer"
+                          className="absolute top-2 right-2 bg-[#070709]/85 border border-white/[0.1] p-1.5 rounded-full hover:bg-rose-600 transition-colors cursor-pointer"
                         >
                           <X className="w-4 h-4 text-white" />
                         </button>
                       </div>
 
-                      <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-3 space-y-2.5">
+                      <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-white flex items-center gap-1.5 whitespace-nowrap">
                             <Scissors className={`w-3.5 h-3.5 ${workspaceAccent.icon}`} />
                             <span>Trim &amp; Breakdown</span>
                           </span>
-                          <span className="text-[10px] font-mono tabular-nums text-zinc-300 bg-white/5 border border-white/10 px-2 py-0.5 rounded-md whitespace-nowrap">
+                          <span className="text-[10px] font-mono tabular-nums text-zinc-300 bg-[#111116] border border-white/[0.08] px-2 py-0.5 rounded-md whitespace-nowrap">
                             {formatSec(trimStartSec)}–{formatSec(trimEndSec)} (
                             {Math.max(1, trimEndSec - trimStartSec)}s)
                           </span>
@@ -1007,7 +1005,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                           </div>
                         </div>
 
-                        <div className="pt-2 border-t border-white/10 flex flex-col gap-2">
+                        <div className="pt-2 border-t border-white/[0.06] flex flex-col gap-2">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
                               <Zap className="w-3.5 h-3.5 text-amber-400" />
@@ -1017,8 +1015,9 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                             </div>
                             {breakdownDropSec !== null ? (
                               <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] font-mono font-bold tabular-nums text-amber-300 bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 rounded-md">
-                                  ⚡ {formatSec(breakdownDropSec)}
+                                <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold tabular-nums text-amber-300 bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 rounded-md">
+                                  <Zap className="w-3 h-3" />
+                                  <span>{formatSec(breakdownDropSec)}</span>
                                 </span>
                                 <button
                                   type="button"
@@ -1043,7 +1042,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                                     )
                                   )
                                 }
-                                className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                                className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-[10px] font-semibold font-mono tabular-nums flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                               >
                                 <Zap className="w-3 h-3" />
                                 <span>Mark ({formatSec(previewCurrentSec)})</span>
@@ -1069,7 +1068,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                     <div
                       data-testid="upload-file-dropzone"
                       onClick={() => fileInputRef.current?.click()}
-                      className="border border-dashed border-zinc-700/90 hover:border-zinc-500 rounded-xl py-5 px-4 text-center transition-colors bg-[#0d0f17] cursor-pointer"
+                      className="border border-dashed border-white/[0.14] hover:border-white/[0.28] rounded-xl py-5 px-4 text-center transition-colors bg-[#0d0d11] cursor-pointer"
                     >
                       <Video className={`w-7 h-7 ${workspaceAccent.icon} mx-auto mb-1.5`} />
                       <label className="text-xs font-semibold text-zinc-100 block cursor-pointer">
@@ -1100,7 +1099,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                           setSelectedClipFile(null);
                           setNewClipVideoUrl(e.target.value);
                         }}
-                        className={`w-full bg-[#12151f] border border-white/10 rounded-xl px-3 py-2.5 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
+                        className={`w-full bg-[#0d0d11] border border-white/[0.09] rounded-xl px-3 py-2.5 pr-8 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
                       />
                       {newClipVideoUrl && !newClipVideoUrl.startsWith('blob:') && (
                         <button
@@ -1117,18 +1116,19 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                     {urlPreview.isValid && (
                       <div
                         data-testid="url-thumbnail-preview"
-                        className="relative rounded-xl overflow-hidden bg-black border border-white/10 aspect-video"
+                        className="relative rounded-xl overflow-hidden bg-black border border-white/[0.08] aspect-video"
                       >
                         {urlPreview.kind === 'youtube' && urlPreview.thumbnailUrl ? (
                           <>
                             <img
                               src={customCoverPreviewUrl || urlPreview.thumbnailUrl}
                               alt="Video link thumbnail preview"
+                              referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
                             <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30 pointer-events-none" />
                             <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-mono font-semibold text-zinc-100 bg-black/65 backdrop-blur-md border border-white/10 px-2 py-0.5 rounded-md">
+                              <span className="text-[10px] font-mono font-semibold text-zinc-100 bg-[#070709]/85 border border-white/[0.1] px-2 py-0.5 rounded-md">
                                 YouTube Preview
                               </span>
                               <span className="text-[10px] font-mono text-zinc-300 truncate">
@@ -1154,7 +1154,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                 {/* Lightweight Optional Custom Cover / Thumbnail Picker */}
                 <div
                   data-testid="custom-cover-picker"
-                  className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#0d0f17] border border-white/10"
+                  className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#0d0d11] border border-white/[0.08]"
                 >
                   <input
                     ref={coverInputRef}
@@ -1171,7 +1171,8 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                           data-testid="custom-cover-preview"
                           src={customCoverPreviewUrl}
                           alt="Custom clip cover preview"
-                          className="w-10 h-10 rounded-lg object-cover border border-white/15 shrink-0"
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-lg object-cover border border-white/[0.12] shrink-0"
                         />
                         <div className="min-w-0">
                           <p className="text-xs font-medium text-zinc-100 truncate">
@@ -1184,7 +1185,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         type="button"
                         onClick={handleClearCover}
                         aria-label="Remove custom cover"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-[11px] font-medium text-zinc-300 hover:text-rose-200 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#111116] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/40 text-[11px] font-medium text-zinc-300 hover:text-rose-200 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                       >
                         <Trash2 className="w-3 h-3" />
                         <span>Remove</span>
@@ -1203,7 +1204,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       <button
                         type="button"
                         onClick={() => coverInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161924] hover:bg-[#1d2230] border border-white/10 text-[11px] font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-[#191922] border border-white/[0.09] text-[11px] font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                       >
                         <ImagePlus className={`w-3.5 h-3.5 ${workspaceAccent.icon}`} />
                         <span>Upload custom cover</span>
@@ -1223,7 +1224,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                     placeholder="Add a caption..."
                     value={newClipCaption}
                     onChange={(e) => setNewClipCaption(e.target.value)}
-                    className={`w-full bg-[#12151f] border border-white/10 rounded-xl p-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder} h-16 resize-none`}
+                    className={`w-full bg-[#0d0d11] border border-white/[0.09] rounded-xl p-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder} h-16 resize-none`}
                   />
                 </div>
 
@@ -1237,7 +1238,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       placeholder="e.g. Slit Your Gut"
                       value={newClipSongTitle}
                       onChange={(e) => setNewClipSongTitle(e.target.value)}
-                      className={`w-full bg-[#12151f] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
+                      className={`w-full bg-[#0d0d11] border border-white/[0.09] rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
                     />
                   </div>
                   <div>
@@ -1249,18 +1250,18 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       placeholder="e.g. CRYPTOPSY"
                       value={newClipBandName}
                       onChange={(e) => setNewClipBandName(e.target.value)}
-                      className={`w-full bg-[#12151f] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
+                      className={`w-full bg-[#0d0d11] border border-white/[0.09] rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
                     />
                   </div>
                 </div>
 
                 {/* Pin to Clip (compact single-row label + toggle) */}
-                <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-3 space-y-2.5">
+                <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-mono font-bold text-zinc-300 uppercase whitespace-nowrap shrink-0">
                       PIN TO CLIP
                     </span>
-                    <div className="flex items-center gap-0.5 bg-[#141720] p-0.5 rounded-lg border border-white/10 shrink-0">
+                    <div className="flex items-center gap-0.5 bg-[#070709] p-0.5 rounded-lg border border-white/[0.08] shrink-0">
                       {(
                         [
                           { id: 'none', label: 'None' },
@@ -1271,19 +1272,20 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         <button
                           key={opt.id}
                           type="button"
+                          aria-pressed={pinMode === opt.id}
                           onClick={() => {
                             setPinMode(opt.id);
                             if (opt.id === 'show' && !pinTitle) {
                               setPinTitle(
                                 `${newClipBandName || bandDisplayFallback(identityScope)} Live Show`
                               );
-                              setPinSubtitle('The Regent • Doors 7:30 PM');
+                              setPinSubtitle('The Regent · Doors 7:30 PM');
                               setPinPrice('$25');
                             } else if (opt.id === 'merch' && !pinTitle) {
                               setPinTitle(
                                 `${newClipBandName || bandDisplayFallback(identityScope)} Limited Tour Tee`
                               );
-                              setPinSubtitle('Heavyweight Black Cotton • S–2XL');
+                              setPinSubtitle('Heavyweight Black Cotton · S–2XL');
                               setPinPrice('$35');
                             }
                           }}
@@ -1310,26 +1312,26 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         }
                         value={pinTitle}
                         onChange={(e) => setPinTitle(e.target.value)}
-                        className={`w-full bg-[#12151f] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
+                        className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
                       />
                       <div className="grid grid-cols-3 gap-2">
                         <input
                           type="text"
                           placeholder={
                             pinMode === 'show'
-                              ? 'Venue & Date (e.g. The Regent • Nov 22)'
-                              : 'Details (e.g. Limited Drop • All Sizes)'
+                              ? 'Venue & Date (e.g. The Regent · Nov 22)'
+                              : 'Details (e.g. Limited Drop · All Sizes)'
                           }
                           value={pinSubtitle}
                           onChange={(e) => setPinSubtitle(e.target.value)}
-                          className={`col-span-2 bg-[#12151f] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
+                          className={`col-span-2 bg-[#070709] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
                         />
                         <input
                           type="text"
                           placeholder="$25"
                           value={pinPrice}
                           onChange={(e) => setPinPrice(e.target.value)}
-                          className={`bg-[#12151f] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
+                          className={`bg-[#070709] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-white placeholder:text-zinc-500 focus:outline-none ${workspaceAccent.focusBorder}`}
                         />
                       </div>
                     </div>
@@ -1361,7 +1363,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                   </div>
 
                   {/* Active Tag Chips + Custom Input + Add Button */}
-                  <div className="bg-[#12151f] border border-white/10 rounded-xl p-2 space-y-2">
+                  <div className="bg-[#0d0d11] border border-white/[0.09] rounded-xl p-2 space-y-2">
                     {activeTags.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {activeTags.map((tag) => (
@@ -1406,7 +1408,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                         disabled={isAtTagLimit || !normalizeClipGenreTag(customTagDraft)}
                         onClick={() => commitCustomTagDraft(customTagDraft)}
                         aria-label="Add custom genre tag"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-[11px] font-semibold text-zinc-200 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16161f] hover:bg-[#1e1e2a] border border-white/[0.09] text-[11px] font-semibold text-zinc-200 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
                         <Plus className="w-3 h-3" />
                         <span>Add</span>
@@ -1423,7 +1425,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                     </p>
                   )}
 
-                  {/* Quick-tap Preset Chips (single-row horizontal strip, no awkward orphan wraps) */}
+                  {/* Quick-tap Preset Chips (single-row horizontal strip) */}
                   <div
                     data-testid="preset-genre-chips"
                     className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
@@ -1436,10 +1438,10 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                           type="button"
                           aria-pressed={isSelected}
                           onClick={() => handleTogglePresetTag(tag)}
-                          className={`text-[10px] font-mono font-semibold px-2.5 py-1 rounded-lg transition-all cursor-pointer border whitespace-nowrap shrink-0 ${
+                          className={`text-[10px] font-mono font-semibold px-2.5 py-1 rounded-lg transition-colors cursor-pointer border whitespace-nowrap shrink-0 ${
                             isSelected
                               ? workspaceAccent.activeChip
-                              : 'bg-[#12151f] border-white/10 text-zinc-400 hover:text-white hover:border-white/25'
+                              : 'bg-[#0d0d11] border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/[0.18]'
                           }`}
                         >
                           #{tag}
@@ -1451,7 +1453,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
               </div>
 
               {/* Sleek Obsidian Toggle Switch for Background Upload */}
-              <div className="flex items-center justify-between gap-2 bg-[#0d0f17] border border-white/10 rounded-xl px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2 bg-[#0d0d11] border border-white/[0.08] rounded-xl px-3 py-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
@@ -1491,7 +1493,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
             {/* Clean Sticky Footer with Workspace-Accented Primary Action */}
             <div
               data-testid="upload-clip-sticky-footer"
-              className="sticky bottom-0 shrink-0 border-t border-white/10 bg-[#0d0f17]/95 backdrop-blur-md px-4 py-3 space-y-2"
+              className="sticky bottom-0 shrink-0 border-t border-white/[0.08] bg-[#0a0a0d] px-4 py-3 space-y-2"
             >
               {isUploadingClip && !uploadInBackground && (
                 <div className="space-y-1">
@@ -1503,7 +1505,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                       {uploadProgress}%
                     </span>
                   </div>
-                  <div className="w-full bg-zinc-900 rounded-full h-1.5 overflow-hidden border border-white/10">
+                  <div className="w-full bg-[#111116] rounded-full h-1.5 overflow-hidden border border-white/[0.08]">
                     <div
                       className={`${workspaceAccent.progressBar} h-full transition-all duration-300 rounded-full`}
                       style={{ width: `${uploadProgress}%` }}
@@ -1517,7 +1519,7 @@ export const UploadClipModal: React.FC<UploadClipModalProps> = ({
                 data-testid="post-reel-clip-btn"
                 onClick={handlePostClip}
                 disabled={isUploadingClip}
-                className={`w-full ${workspaceAccent.ctaButton} font-black uppercase tracking-wider text-xs py-3 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                className={`w-full ${workspaceAccent.ctaButton} font-black uppercase tracking-wider text-xs py-3 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                   isUploadingClip ? 'opacity-60 cursor-not-allowed' : ''
                 }`}
               >

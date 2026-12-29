@@ -29,6 +29,9 @@ import { communityBandManager, isCommunityBandRecord } from '../../../lib/commun
 import { useSessionStore } from '../../../store/useSessionStore';
 import { useShowsStore } from '../../../store/useShowsStore';
 import { useNotificationStore } from '../../../store/useNotificationStore';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+
+const PROMOTER_OBSIDIAN_THEME = resolveObsidianWorkspaceTheme('promoter');
 
 interface PromoterDashboardViewV2Props {
   userProfile: UserProfile;
@@ -1385,14 +1388,14 @@ export default function PromoterDashboardViewV2({
 
   if (isTrialExpired) {
     return (
-      <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-black p-4 select-none overflow-y-auto">
-        <div className="w-full max-w-md bg-zinc-950 border border-yellow-500 rounded-2xl p-6 shadow-2xl relative space-y-6 text-left">
+      <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-[#070709] p-4 select-none overflow-y-auto">
+        <div className="w-full max-w-md bg-[#0d0d11] border border-amber-500/40 rounded-2xl p-6 shadow-2xl relative space-y-6 text-left overflow-hidden">
           {/* Border accent */}
-          <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-red-600 via-yellow-500 to-red-600 animate-pulse" />
+          <div className="absolute top-0 inset-x-0 h-1 bg-amber-500" />
           
           {/* Lock Icon */}
           <div className="flex justify-center">
-            <div className="w-16 h-16 bg-red-950/40 border border-red-500/50 rounded-full flex items-center justify-center text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.2)] animate-pulse">
+            <div className="w-16 h-16 bg-red-950/40 border border-red-500/50 rounded-full flex items-center justify-center text-red-400">
               <Lock className="w-8 h-8" />
             </div>
           </div>
@@ -1400,7 +1403,7 @@ export default function PromoterDashboardViewV2({
           {/* Title */}
           <div className="text-center space-y-1.5">
             <h3 className="text-base font-black tracking-widest uppercase text-white">
-              🛑 30-DAY FREE TRIAL EXPIRED
+              30-DAY FREE TRIAL EXPIRED
             </h3>
             <p className="text-[10px] font-mono text-red-400 uppercase tracking-widest font-bold">
               PROMOTER WORKSPACE ACCESS SUSPENDED
@@ -1497,8 +1500,8 @@ export default function PromoterDashboardViewV2({
           </div>
 
           {localCheckoutError && (
-            <p className="text-[9px] font-mono font-bold text-red-500 uppercase tracking-widest text-left">
-              ⚠️ {localCheckoutError}
+            <p className="text-[9px] font-mono font-bold text-red-400 uppercase tracking-widest text-left">
+              {localCheckoutError}
             </p>
           )}
 
@@ -1508,7 +1511,7 @@ export default function PromoterDashboardViewV2({
               type="button"
               onClick={handleVerifyPromoterPayment}
               disabled={localCheckoutLoading}
-              className="w-full bg-yellow-500 hover:bg-yellow-400 disabled:opacity-50 text-neutral-950 font-black py-3 rounded-lg text-xs tracking-wider uppercase transition-all shadow-[0_0_15px_rgba(234,179,8,0.3)] flex items-center justify-center gap-2"
+              className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-neutral-950 font-black py-3 rounded-lg text-xs tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <Check className="w-4 h-4" />
               {localCheckoutLoading ? 'VERIFYING CREDENTIALS...' : 'AUTHORIZE CARD & RESTORE ACCESS'}
@@ -1516,7 +1519,7 @@ export default function PromoterDashboardViewV2({
             <button
               type="button"
               onClick={onLogout}
-              className="w-full bg-transparent border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-300 py-2.5 rounded-lg text-xs font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-2"
+              className="w-full bg-transparent border border-white/[0.08] hover:border-zinc-700 text-zinc-400 hover:text-zinc-200 py-2.5 rounded-lg text-xs font-mono tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
               LOGOUT / RETURN TO LANDING
@@ -1528,16 +1531,16 @@ export default function PromoterDashboardViewV2({
   }
 
   return (
-    <div className="w-full bg-black font-sans text-zinc-100 flex flex-col items-center selection:bg-lime-500/30 selection:text-lime-400">
+    <div
+      data-workspace-theme={PROMOTER_OBSIDIAN_THEME.key}
+      className="w-full bg-[#070709] font-sans text-zinc-100 flex flex-col items-center selection:bg-amber-500/30 selection:text-amber-300"
+    >
       {isTrialActive && !isTrialExpired && (
-        <div className="w-full bg-gradient-to-r from-yellow-500/10 via-amber-500/15 to-yellow-600/10 border-b border-yellow-500/20 px-4 py-1.5 flex flex-wrap items-center justify-between text-left gap-2 z-[41]">
+        <div className="w-full bg-amber-500/10 border-b border-amber-500/25 px-4 py-1.5 flex flex-wrap items-center justify-between text-left gap-2 z-[41]">
           <div className="flex items-center gap-2">
-            <span className="animate-pulse flex h-2 w-2 relative shrink-0">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-yellow-500"></span>
-            </span>
-            <p className="text-[10px] font-mono text-yellow-400 font-bold uppercase tracking-widest leading-none">
-              ⚡ 30-DAY FREE TRIAL ACTIVE • {formatTimeLeft(currentTimeLeft)} REMAINING
+            <span className="inline-flex rounded-full h-2 w-2 bg-amber-400 shrink-0" />
+            <p className="text-[10px] font-mono text-amber-300 font-bold uppercase tracking-widest leading-none tabular-nums">
+              30-DAY FREE TRIAL ACTIVE • {formatTimeLeft(currentTimeLeft)} REMAINING
             </p>
           </div>
           <button
@@ -1546,16 +1549,16 @@ export default function PromoterDashboardViewV2({
               setTrialCardholderName(userProfile?.full_name || userProfile?.name || '');
               setShowTrialVerifyModal(true);
             }}
-            className="bg-yellow-500 hover:bg-yellow-400 text-black text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded transition-all cursor-pointer"
+            className="bg-amber-500 hover:bg-amber-400 text-black text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded transition-all cursor-pointer"
           >
             VERIFY PAYMENT METHOD
           </button>
         </div>
       )}
       {/* STICKY TOP HEADER ROW */}
-      <div className="sticky top-0 z-20 bg-[#0c0e12]/95 backdrop-blur-md border-b border-zinc-900 w-full shadow-[0_10px_30px_rgba(0,0,0,0.9)] flex flex-col pt-[env(safe-area-inset-top)]">
+      <div className="sticky top-0 z-20 bg-[#0a0a0d]/95 backdrop-blur-md border-b border-white/[0.08] w-full flex flex-col pt-[env(safe-area-inset-top)]">
         {/* BRAND NAVIGATION HEADER */}
-        <div className="px-5 py-3 flex items-center justify-between bg-black">
+        <div className="px-5 py-3 flex items-center justify-between bg-[#070709]">
           <div className="flex items-center gap-3">
             <button
               onClick={() => {
@@ -1582,12 +1585,12 @@ export default function PromoterDashboardViewV2({
                   setActiveTab('WORKSPACE');
                 }
               }}
-              className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-zinc-850 text-[8px] font-bold uppercase tracking-wider font-mono shrink-0 transition-all cursor-pointer bg-zinc-900/80 hover:bg-zinc-850 hover:border-zinc-700 text-zinc-300 shadow-md"
+              className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-white/[0.08] text-[8px] font-bold uppercase tracking-wider font-mono shrink-0 transition-all cursor-pointer bg-[#111116] hover:bg-zinc-800 hover:border-amber-500/40 text-zinc-300"
               title="Tonight's active show stop - Click to open show details"
             >
-              <MapPin className="w-3 h-3 text-[#39ff14] animate-pulse" />
+              <MapPin className="w-3 h-3 text-amber-400 shrink-0" />
               <span className="text-[7.5px] font-mono text-zinc-500 uppercase tracking-widest leading-none mr-0.5">TONIGHT:</span>
-              <span className="truncate max-w-[100px] text-[#39ff14] font-black uppercase">
+              <span className="truncate max-w-[100px] text-amber-300 font-black uppercase">
                 {currentOrNextShow ? (currentOrNextShow.festival_name || currentOrNextShow.name) : "Day Off"}
               </span>
             </button>
@@ -1600,10 +1603,10 @@ export default function PromoterDashboardViewV2({
                 setActiveTab('SETTINGS');
                 setSubTab('');
               }}
-              className="hidden md:flex rounded-full px-2 py-0.5 items-center gap-1.5 transition text-[7.5px] sm:text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer shadow-sm active:scale-95 bg-lime-500/10 hover:bg-lime-500/20 text-lime-400 border border-lime-500/30"
+              className="hidden md:flex rounded-full px-2 py-0.5 items-center gap-1.5 transition text-[7.5px] sm:text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer active:scale-95 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30"
             >
-              <span className="w-1 h-1 rounded-full animate-pulse bg-lime-500 shrink-0" />
-              <span className="text-lime-400">LEVEL 5 CLEARANCE</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+              <span className="text-amber-300">LEVEL 5 CLEARANCE</span>
             </button>
 
             {/* Notifications Button */}
@@ -1611,12 +1614,12 @@ export default function PromoterDashboardViewV2({
               <button
                 type="button"
                 onClick={onOpenNotifications}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-all text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#111116] hover:bg-zinc-800 border border-white/[0.08] rounded-lg text-zinc-400 hover:text-white transition-all text-[8px] font-mono font-bold uppercase tracking-wider cursor-pointer"
               >
                 <div className="relative">
                   <Bell className="w-3.5 h-3.5" />
                   {notifications && (notifications || []).some(n => !n.is_read) && (
-                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-lime-500 rounded-full animate-pulse shadow-[0_0_8px_#ccff00]" />
+                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 bg-amber-400 rounded-full" />
                   )}
                 </div>
                 <span className="hidden sm:inline">NOTICES</span>
@@ -1635,8 +1638,8 @@ export default function PromoterDashboardViewV2({
               title={activeTab === 'SETTINGS' ? 'Back to Routing' : 'Promoter Settings'}
               className={`p-1.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center ${
                 activeTab === 'SETTINGS'
-                  ? 'bg-amber-500/20 border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
-                  : 'bg-zinc-900/80 hover:bg-zinc-800 border-zinc-800 hover:border-amber-400/60 text-zinc-400 hover:text-amber-300'
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                  : 'bg-[#111116] hover:bg-zinc-800 border-white/[0.08] hover:border-amber-400/60 text-zinc-400 hover:text-amber-300'
               }`}
             >
               <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -1647,32 +1650,32 @@ export default function PromoterDashboardViewV2({
               <button 
                 type="button"
                 onClick={() => setV2RoleMenuOpen(!v2RoleMenuOpen)}
-                className="w-8 h-8 rounded-full bg-lime-950/40 border border-lime-500/50 flex items-center justify-center font-black text-lime-500 focus:outline-none focus:ring-2 focus:ring-lime-500 transition-all active:scale-95 overflow-hidden shadow-md cursor-pointer hover:border-lime-400"
+                className="w-8 h-8 rounded-full bg-[#111116] border border-amber-500/50 flex items-center justify-center font-black text-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all active:scale-95 overflow-hidden cursor-pointer hover:border-amber-400"
               >
                 {resolvedPromoterLogo ? (
                   <img src={resolvedPromoterLogo} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                 ) : (
-                  <Globe className="w-4 h-4 text-lime-500" />
+                  <Globe className="w-4 h-4 text-amber-400" />
                 )}
               </button>
 
               <AnimatePresence>
                 {v2RoleMenuOpen && (
                   <>
-                    <div className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]" onClick={() => setV2RoleMenuOpen(false)} />
-                    <div className="fixed top-[calc(5.5rem+env(safe-area-inset-top))] right-4 sm:right-6 w-80 max-w-[calc(100vw-24px)] max-h-[82dvh] overflow-y-auto bg-[#09090b] border border-zinc-800 rounded-2xl p-4 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.95)] z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
-                      <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-zinc-300 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
+                    <div className="fixed inset-0 z-[99990] bg-black/75" onClick={() => setV2RoleMenuOpen(false)} />
+                    <div className="fixed top-[calc(5.5rem+env(safe-area-inset-top))] right-4 sm:right-6 w-80 max-w-[calc(100vw-24px)] max-h-[82dvh] overflow-y-auto bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-4 shadow-2xl z-[99999] text-left animate-in fade-in slide-in-from-top-3 duration-200">
+                      <button onClick={() => setV2RoleMenuOpen(false)} className="absolute top-4 right-4 w-6 h-6 flex items-center justify-center bg-[#111116] hover:bg-zinc-800 border border-white/[0.08] text-zinc-500 hover:text-zinc-200 rounded-full transition-all cursor-pointer z-10"><X className="w-3.5 h-3.5" /></button>
                       
-                      <div className="flex items-center gap-3 pb-3 pr-8 border-b border-zinc-800/80">
+                      <div className="flex items-center gap-3 pb-3 pr-8 border-b border-white/[0.06]">
                         <label className="relative shrink-0 cursor-pointer group">
-                          <div className="w-10 h-10 rounded-full border border-zinc-800 bg-zinc-900/90 overflow-hidden flex items-center justify-center font-bold text-lime-500 text-sm font-mono uppercase relative">
+                          <div className="w-10 h-10 rounded-full border border-white/[0.08] bg-[#111116] overflow-hidden flex items-center justify-center font-bold text-amber-400 text-sm font-mono uppercase relative">
                             {resolvedPromoterLogo ? (
                               <img src={resolvedPromoterLogo} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                             ) : (
-                              <Globe className="w-4 h-4 text-lime-500" />
+                              <Globe className="w-4 h-4 text-amber-400" />
                             )}
                             <input type="file" accept="image/*" className="sr-only" onChange={(e) => { handleImageUpload(e); setV2RoleMenuOpen(false); }} />
-                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-[7px] uppercase font-bold text-lime-400">
+                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-[7px] uppercase font-bold text-amber-300">
                               Edit
                             </div>
                           </div>
@@ -1685,12 +1688,12 @@ export default function PromoterDashboardViewV2({
                             slug: {userProfile.console_handle || 'hq'}
                           </p>
                         </div>
-                        <span className="bg-lime-500/10 border border-lime-500/20 text-lime-400 text-[8px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider shrink-0">
+                        <span className="bg-amber-500/10 border border-amber-500/25 text-amber-300 text-[8px] px-2 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider shrink-0">
                           SECURE NODE
                         </span>
                       </div>
 
-                      <div className="pt-3 pb-3 border-b border-zinc-800/80">
+                      <div className="pt-3 pb-3 border-b border-white/[0.06]">
                         <UnifiedPortalSwitcher
                           userProfile={userProfile}
                           setUserProfile={setUserProfile}
@@ -1715,8 +1718,8 @@ export default function PromoterDashboardViewV2({
                           }}
                           className="w-full py-2.5 px-3 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 font-mono text-[10px] font-black uppercase tracking-wider text-center transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-2"
                         >
-                          <span>🎟️</span>
-                          <span>MY TICKETS & QR PASSES</span>
+                          <Ticket className="w-3.5 h-3.5" />
+                          <span>MY TICKETS &amp; QR PASSES</span>
                         </button>
                         <button
                           onClick={onLogout}
@@ -1734,7 +1737,7 @@ export default function PromoterDashboardViewV2({
         </div>
 
         {/* Compact Single-Line 6-Tab Navigation Bar */}
-        <div className="grid grid-cols-6 items-center px-1 sm:px-3 py-1 relative w-full bg-[#090a0f] border-t border-zinc-900/80">
+        <div role="tablist" aria-label="Promoter workspace sections" className="grid grid-cols-6 items-center px-1 sm:px-3 py-1 relative w-full bg-[#0a0a0d] border-t border-white/[0.06]">
           {[
             { id: 'ROUTING', label: 'Routing', icon: MapPin },
             { id: 'WORKSPACE', label: 'Workspace', icon: CheckSquare },
@@ -1749,6 +1752,8 @@ export default function PromoterDashboardViewV2({
               <button
                 key={`${item.id}-${idx}`}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => {
                   if (item.id === 'SOCIAL') {
                     if (setPortalActiveTab) {
@@ -1777,7 +1782,7 @@ export default function PromoterDashboardViewV2({
                   {item.label}
                 </span>
                 {isActive && (
-                  <div className="w-7 h-[2.5px] bg-gradient-to-r from-amber-400 to-emerald-400 rounded-t-full absolute bottom-0" />
+                  <div className="w-7 h-[2px] bg-amber-400 rounded-t-full absolute bottom-0" />
                 )}
               </button>
             );
@@ -1789,11 +1794,11 @@ export default function PromoterDashboardViewV2({
       <div 
         className="w-full max-w-[1480px] mx-auto px-4 sm:px-6 py-2"
       >
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 w-full min-w-0 border-b border-zinc-900/60 pb-2">
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 w-full min-w-0 border-b border-white/[0.06] pb-2">
           <div className="min-w-0 flex-1 overflow-hidden">
             <MarqueeText 
               text={(userProfile.promoter_metadata?.business_name) || 'PROMOTER HQ'}
-              className="font-display font-black tracking-wider text-yellow-400 drop-shadow-[0_0_10px_rgba(234,179,8,0.65)] uppercase font-sans text-[18px]"
+              className="font-display font-black tracking-wider text-amber-400 uppercase font-sans text-[18px]"
             />
           </div>
           
@@ -1801,14 +1806,14 @@ export default function PromoterDashboardViewV2({
             <div
               role="group"
               aria-label="Promoter workspace view mode"
-              className="inline-flex items-center bg-zinc-950 border border-yellow-500/25 rounded-lg p-0.5 font-mono text-[8px] sm:text-[8.5px] font-black uppercase tracking-wider"
+              className="inline-flex items-center bg-[#0d0d11] border border-white/[0.08] rounded-lg p-0.5 font-mono text-[8px] sm:text-[8.5px] font-black uppercase tracking-wider"
             >
               <button
                 type="button"
                 onClick={() => handleTogglePromoterViewMode('simple')}
                 className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
                   promoterViewMode === 'simple'
-                    ? 'bg-yellow-400 text-black shadow-[0_0_10px_rgba(234,179,8,0.45)]'
+                    ? 'bg-amber-400 text-black'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -1819,7 +1824,7 @@ export default function PromoterDashboardViewV2({
                 onClick={() => handleTogglePromoterViewMode('full')}
                 className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
                   promoterViewMode === 'full'
-                    ? 'bg-amber-500 text-black shadow-[0_0_10px_rgba(245,158,11,0.45)]'
+                    ? 'bg-amber-500 text-black'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -1851,10 +1856,10 @@ export default function PromoterDashboardViewV2({
               {/* FLAGSHIP COMPACT OBSIDIAN PROMOTER HEADER CARD */}
               <div
                 id="promoter-flagship-header-card"
-                className="relative w-full rounded-2xl bg-[#090a0f] border border-amber-500/30 shadow-[0_14px_40px_rgba(0,0,0,0.65)] overflow-hidden"
+                className="relative w-full rounded-2xl bg-[#0d0d11] border border-amber-500/30 overflow-hidden"
               >
-                {/* Top Amber/Emerald Hairline Accent */}
-                <div className="h-[2px] w-full bg-gradient-to-r from-amber-500/80 via-emerald-400/70 to-violet-500/60" />
+                {/* Top Amber Hairline Accent */}
+                <div className="h-[2px] w-full bg-amber-400/80" />
 
                 {/* Optional Cover Image Backdrop */}
                 {userProfile.promoter_cover_image && (
@@ -1865,7 +1870,7 @@ export default function PromoterDashboardViewV2({
                       className="w-full h-full object-cover opacity-20"
                       referrerPolicy="no-referrer"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-b from-[#090a0f]/30 via-[#090a0f]/80 to-[#090a0f]" />
+                    <div className="absolute inset-0 bg-gradient-to-b from-[#0d0d11]/30 via-[#0d0d11]/80 to-[#0d0d11]" />
                   </div>
                 )}
 
@@ -2050,7 +2055,7 @@ export default function PromoterDashboardViewV2({
                   </div>
 
                   {/* Compact 3-Stat Row */}
-                  <div className="grid grid-cols-3 divide-x divide-zinc-800/80 bg-[#0d1017] border border-zinc-800/80 rounded-xl overflow-hidden font-mono tabular-nums">
+                  <div className="grid grid-cols-3 divide-x divide-white/[0.06] bg-[#111116] border border-white/[0.08] rounded-xl overflow-hidden font-mono tabular-nums">
                     <div className="px-2 py-2 text-center">
                       <span className="block text-[10px] sm:text-xs font-black text-amber-400 uppercase whitespace-nowrap">
                         PRO PROMOTER
@@ -2084,7 +2089,7 @@ export default function PromoterDashboardViewV2({
                       setIsInboxOpen(true);
                       setInboxSubTab('conversations');
                     }}
-                    className="w-full py-2.5 px-3.5 rounded-xl border border-emerald-500/30 hover:border-emerald-400/65 bg-[#0c1310] hover:bg-[#101c17] flex items-center justify-between gap-3 text-left transition-all select-none group cursor-pointer focus:outline-none"
+                    className="w-full py-2.5 px-3.5 rounded-xl border border-emerald-500/30 hover:border-emerald-400/65 bg-[#111116] hover:bg-zinc-900 flex items-center justify-between gap-3 text-left transition-all select-none group cursor-pointer focus:outline-none"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
@@ -2120,7 +2125,7 @@ export default function PromoterDashboardViewV2({
                         setActiveTab('WORKSPACE');
                         setSubTab('');
                       }}
-                      className="bg-[#090a0f] border border-amber-500/45 hover:border-amber-400 text-amber-300 hover:text-white font-mono text-[11px] sm:text-xs py-3.5 px-3 rounded-xl text-center font-black transition-all cursor-pointer shadow-md active:scale-98 flex items-center justify-center gap-1.5 uppercase tracking-wider whitespace-nowrap min-h-[46px]"
+                      className="bg-[#0d0d11] border border-amber-500/45 hover:border-amber-400 text-amber-300 hover:text-white font-mono text-[11px] sm:text-xs py-3.5 px-3 rounded-xl text-center font-black transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-1.5 uppercase tracking-wider whitespace-nowrap min-h-[46px]"
                     >
                       <Plus className="w-4 h-4 text-amber-400 shrink-0" />
                       <span>CREATE SHOW</span>
@@ -2132,7 +2137,7 @@ export default function PromoterDashboardViewV2({
                         setActiveTab('SALES');
                         setSubTab('');
                       }}
-                      className="bg-[#090a0f] border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 hover:text-white font-mono text-[11px] sm:text-xs py-3.5 px-3 rounded-xl text-center font-black transition-all cursor-pointer shadow-md active:scale-98 flex items-center justify-center gap-1.5 uppercase tracking-wider whitespace-nowrap min-h-[46px]"
+                      className="bg-[#0d0d11] border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 hover:text-white font-mono text-[11px] sm:text-xs py-3.5 px-3 rounded-xl text-center font-black transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-1.5 uppercase tracking-wider whitespace-nowrap min-h-[46px]"
                     >
                       <Ticket className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span>DOOR TERMINAL</span>
@@ -2141,15 +2146,15 @@ export default function PromoterDashboardViewV2({
 
                   {/* Collapsible Setup Checklist Drawer (auto-hides once all 4 steps complete) */}
                   {completedStepsCount < 4 && (
-                    <div className="bg-[#090a0f] border border-zinc-800 hover:border-amber-500/35 rounded-xl overflow-hidden shadow-md transition-colors">
+                    <div className="bg-[#0d0d11] border border-white/[0.08] hover:border-amber-500/35 rounded-xl overflow-hidden transition-colors">
                       <button
                         type="button"
                         onClick={() => setIsLaunchChecklistExpanded((prev) => !prev)}
-                        className="w-full px-4 py-3 bg-[#0d1017] flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-zinc-900/70 transition-colors"
+                        className="w-full px-4 py-3 bg-[#111116] flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-zinc-900/70 transition-colors"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
-                          <span className="font-mono text-xs font-black uppercase tracking-wider text-white whitespace-nowrap truncate">
+                          <span className="font-mono text-xs font-black uppercase tracking-wider text-white whitespace-nowrap truncate tabular-nums">
                             Setup Checklist ({completedStepsCount}/4)
                           </span>
                         </div>
@@ -2166,10 +2171,10 @@ export default function PromoterDashboardViewV2({
                       </button>
 
                       {isLaunchChecklistExpanded && (
-                        <div className="p-4 space-y-2.5 border-t border-zinc-800/80">
+                        <div className="p-4 space-y-2.5 border-t border-white/[0.06]">
                           <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden mb-3">
                             <div
-                              className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-300"
+                              className="h-full bg-amber-400 transition-all duration-300"
                               style={{ width: `${(completedStepsCount / 4) * 100}%` }}
                             />
                           </div>

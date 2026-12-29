@@ -22,6 +22,7 @@ import {
   Check
 } from 'lucide-react';
 import { BAND_PORTAL_BILLING } from '../../../config/billingMatrix';
+import { isClientAdmin } from '../../../utils/apiConfig';
 import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces } from '../../../types';
 import {
   resolveBandLogo,
@@ -122,6 +123,7 @@ export interface FeedTopHeaderProps {
   adminClickCount: number;
   setAdminClickCount: React.Dispatch<React.SetStateAction<number>>;
   setShowAdminPINModal: (val: boolean) => void;
+  onOpenAdminConsole?: () => void;
   adminPINRef: React.MutableRefObject<any>;
   setIsCartOpen: (val: boolean) => void;
   cartItems: any[];
@@ -168,6 +170,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
   adminClickCount,
   setAdminClickCount,
   setShowAdminPINModal,
+  onOpenAdminConsole,
   adminPINRef,
   setIsCartOpen,
   cartItems,
@@ -636,12 +639,17 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
             alt="Nexus Core"
             className="h-12 sm:h-14 md:h-16 w-auto object-contain cursor-pointer transition-transform hover:scale-105 origin-left"
             onClick={() => {
+              if (!isClientAdmin(userProfile)) return;
               const newCount = adminClickCount + 1;
               setAdminClickCount(newCount);
               if (adminPINRef.current) clearTimeout(adminPINRef.current);
               if (newCount >= 5) {
-                setShowAdminPINModal(true);
                 setAdminClickCount(0);
+                if (onOpenAdminConsole) {
+                  onOpenAdminConsole();
+                } else {
+                  setShowAdminPINModal(true);
+                }
               } else {
                 adminPINRef.current = setTimeout(() => setAdminClickCount(0), 2000);
               }

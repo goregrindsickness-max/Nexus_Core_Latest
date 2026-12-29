@@ -5,6 +5,22 @@ import { requestPauseSceneRadio } from '../utils/mediaPlaybackCoordinator';
 import { sendDirectMessage, useChatStore } from '../../../store/useChatStore';
 import { StickerPlayer } from '../../stories/StickerPlayer';
 import {
+  getStoryEmojiStickerFontSizeCss,
+  getStoryFilterClass,
+  getStoryProportionalFontSizeCss,
+  getStoryTextEffectStyles,
+  getStoryTextInlineColor,
+  getStoryTextStyleClasses,
+  normalizeStoryPresetBg,
+  normalizeStoryTextAlign,
+  normalizeStoryTextEffects,
+  resolveStickerPlacement,
+  STORY_FALLBACK_IMAGE_URL,
+  StoryTextAlign,
+  StoryTextEffects,
+} from '../utils/storyStyleUtils';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+import {
   X,
   ChevronLeft,
   ChevronRight,
@@ -41,6 +57,9 @@ export interface StoryViewerItem {
   textSize?: number;
   textX?: number;
   textY?: number;
+  textAlign?: StoryTextAlign;
+  textEffects?: StoryTextEffects;
+  presetBg?: string;
   stickers?: any[];
   stickerScale?: number;
   stickerX?: number;
@@ -61,6 +80,8 @@ export interface StoryViewerModalProps {
   onPrev: () => void;
   triggerNotification?: (msg: string) => void;
   userProfile?: any;
+  portalRole?: string;
+  activeWorkspace?: string;
   allProfiles?: any[];
   discoverProfiles?: any[];
 }
@@ -68,14 +89,6 @@ export interface StoryViewerModalProps {
 const VIEWED_STORIES_KEY = 'nexus_viewed_stories_v1';
 const STORY_REACTIONS_KEY = 'nexus_story_reactions_v1';
 const STORY_POLL_VOTES_KEY = 'nexus_story_poll_votes_v1';
-
-const STORY_FILTER_CLASSES: Record<string, string> = {
-  vhs: 'contrast-125 saturate-150 hue-rotate-15',
-  grunge: 'sepia contrast-150 brightness-90',
-  noir: 'grayscale contrast-150 brightness-95',
-  toxic: 'hue-rotate-90 saturate-200 contrast-125',
-  hyper: 'saturate-200 contrast-150 brightness-110',
-};
 
 export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
   activeStory,
@@ -88,9 +101,20 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
   onPrev,
   triggerNotification,
   userProfile,
+  portalRole,
+  activeWorkspace,
   allProfiles = [],
   discoverProfiles = [],
 }) => {
+  const wsTheme = useMemo(
+    () =>
+      resolveObsidianWorkspaceTheme(
+        portalRole || userProfile?.portalRole || userProfile?.role,
+        activeWorkspace || userProfile?.active_workspace
+      ),
+    [portalRole, activeWorkspace, userProfile?.portalRole, userProfile?.role, userProfile?.active_workspace]
+  );
+
   // Portal target hydration check
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -126,6 +150,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
     }
   });
   const [isHolding, setIsHolding] = useState(false);
+  const [mediaLoadError, setMediaLoadError] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const onNextRef = useRef(onNext);
   const onPrevRef = useRef(onPrev);
@@ -153,16 +178,20 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
     return matchIdx !== -1 ? matchIdx : 0;
   }, [activeStory, stories]);
 
-  // Derive media info
+  const activePresetBg = useMemo(() => {
+    if (!activeStory) return undefined;
+    const rawInteractive = activeStory.interactiveData || activeStory.interactive_data || {};
+    return normalizeStoryPresetBg(activeStory.presetBg || rawInteractive.presetBg);
+  }, [activeStory]);
+
+  // Derive media info (preserve preset-only stories without forcing a generic Unsplash photo)
   const mediaSrc = useMemo(() => {
     if (!activeStory) return '';
-    return (
-      activeStory.video ||
-      activeStory.image ||
-      activeStory.mediaUrl ||
-      'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&q=80&w=1200'
-    );
-  }, [activeStory]);
+    const explicitMedia = activeStory.video || activeStory.image || activeStory.mediaUrl || activeStory.media_url || '';
+    if (explicitMedia) return explicitMedia;
+    if (activePresetBg) return '';
+    return STORY_FALLBACK_IMAGE_URL;
+  }, [activeStory, activePresetBg]);
 
   const isVideo = useMemo(() => {
     if (!activeStory) return false;
@@ -232,6 +261,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
     }
     setLocalProgress(0);
     setIsHolding(false);
+    setMediaLoadError(false);
   }, [activeStory?.id, mediaSrc, isVideo, isMuted]);
 
   // Self-contained smooth playback timer for images
@@ -420,9 +450,25 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
     filter?: string;
     link?: string;
     showTimestamp?: boolean;
+    textAlign?: StoryTextAlign;
+    textEffects?: StoryTextEffects;
+    presetBg?: string;
     poll?: { question?: string; option1?: string; option2?: string };
   };
-  const activeFilterClass = interactiveData?.filter ? STORY_FILTER_CLASSES[interactiveData.filter] || '' : '';
+  const activeFilterClass = getStoryFilterClass(interactiveData?.filter);
+  const resolvedTextAlign = normalizeStoryTextAlign(activeStory?.textAlign || interactiveData?.textAlign);
+  const activeTextEffects = normalizeStoryTextEffects(
+    activeStory?.textEffects || interactiveData?.textEffects
+  );
+  const textEffectSpec = useMemo(
+    () =>
+      getStoryTextEffectStyles(
+        activeStory?.textStyle,
+        activeStory?.textColorHex,
+        activeTextEffects
+      ),
+    [activeStory?.textStyle, activeStory?.textColorHex, activeTextEffects]
+  );
   const currentPollVote = activeStory?.id ? pollVotes[String(activeStory.id)] : undefined;
   const currentStoryReaction = activeStory?.id ? storyReactions[String(activeStory.id)] : undefined;
   const safeExternalLink = useMemo(() => {
@@ -490,7 +536,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.92, opacity: 0, y: 15 }}
             transition={{ duration: 0.25, ease: 'easeOut' }}
-            className="relative w-full h-full sm:h-[88vh] sm:max-h-[820px] sm:max-w-[430px] sm:rounded-2xl overflow-hidden bg-zinc-950 border border-zinc-800/80 shadow-[0_0_60px_rgba(0,0,0,0.9)] flex flex-col justify-between"
+            className="relative w-full h-full sm:h-[88vh] sm:max-h-[820px] sm:max-w-[430px] sm:rounded-2xl overflow-hidden bg-zinc-950 border border-zinc-800/80 shadow-[0_0_60px_rgba(0,0,0,0.9)] flex flex-col justify-between [container-type:inline-size]"
           >
             {/* Top Header Layer: Progress Bars + Author Profile + Controls */}
             <div className="absolute top-0 inset-x-0 z-30 pt-3 pb-8 px-3.5 bg-gradient-to-b from-black/95 via-black/60 to-transparent">
@@ -523,7 +569,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                 <div className="flex items-center gap-2.5">
                   <div
                     className={`w-9 h-9 rounded-full border-2 ${
-                      activeStory.border || 'border-rose-500'
+                      activeStory.border && activeStory.border !== 'none' ? activeStory.border : wsTheme.borderStrong
                     } overflow-hidden shadow-md shrink-0 bg-zinc-900`}
                   >
                     <img
@@ -547,7 +593,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                       </span>
                     </div>
                     {(activeStory.music || activeStory.musicTrack) && (
-                      <div className="flex items-center gap-1 text-[10px] text-rose-400 font-medium truncate max-w-[200px]">
+                      <div className={`flex items-center gap-1 text-[10px] ${wsTheme.text} font-medium truncate max-w-[200px]`}>
                         <Music className="w-3 h-3 shrink-0 animate-pulse" />
                         <span className="truncate">{activeStory.music || activeStory.musicTrack}</span>
                       </div>
@@ -601,20 +647,20 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
               {(interactiveData?.tag || interactiveData?.feeling || interactiveData?.showTimestamp) && (
                 <div className="flex flex-wrap items-center gap-1.5 mt-2.5 pointer-events-none">
                   {interactiveData?.showTimestamp && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 backdrop-blur border border-white/15 text-[10px] font-mono font-bold text-zinc-200">
-                      <Clock className="w-3 h-3 text-rose-400" />
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur border border-white/15 text-[10px] font-mono font-bold text-zinc-200">
+                      <Clock className={`w-3 h-3 ${wsTheme.text}`} />
                       <span>{formattedTime}</span>
                     </span>
                   )}
                   {interactiveData?.feeling && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-950/80 backdrop-blur border border-rose-500/40 text-[10px] font-mono font-bold text-rose-200">
-                      <Smile className="w-3 h-3 text-rose-400" />
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0b0c0f]/85 backdrop-blur border ${wsTheme.border} text-[10px] font-mono font-bold text-zinc-100`}>
+                      <Smile className={`w-3 h-3 ${wsTheme.text}`} />
                       <span className="truncate max-w-[140px]">{interactiveData.feeling}</span>
                     </span>
                   )}
                   {interactiveData?.tag && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-950/80 backdrop-blur border border-blue-500/40 text-[10px] font-mono font-bold text-blue-200">
-                      <Tag className="w-3 h-3 text-blue-400" />
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0b0c0f]/85 backdrop-blur border ${wsTheme.border} text-[10px] font-mono font-bold text-zinc-100`}>
+                      <Tag className={`w-3 h-3 ${wsTheme.text}`} />
                       <span>{interactiveData.tag.startsWith('@') ? interactiveData.tag : `@${interactiveData.tag}`}</span>
                     </span>
                   )}
@@ -628,7 +674,9 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
               onMouseDown={handlePointerDown}
               onTouchStart={handlePointerDown}
             >
-              {isVideo ? (
+              {!mediaSrc && activePresetBg ? (
+                <div className={`w-full h-full bg-gradient-to-b ${activePresetBg} ${activeFilterClass}`} />
+              ) : isVideo && !mediaLoadError ? (
                 <video
                   ref={videoRef}
                   src={mediaSrc}
@@ -637,65 +685,72 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                   muted={isMuted}
                   onTimeUpdate={handleVideoTimeUpdate}
                   onEnded={handleVideoEnded}
+                  onError={() => setMediaLoadError(true)}
                   className={`w-full h-full object-contain sm:object-cover ${activeFilterClass}`}
                 />
               ) : (
                 <img
-                  src={mediaSrc}
+                  src={mediaLoadError ? STORY_FALLBACK_IMAGE_URL : mediaSrc}
                   alt={authorName}
                   className={`w-full h-full object-contain sm:object-cover ${activeFilterClass}`}
                   referrerPolicy="no-referrer"
                   onError={(e) => {
-                    e.currentTarget.src =
-                      'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&q=80&w=1200';
+                    if (e.currentTarget.src !== STORY_FALLBACK_IMAGE_URL) {
+                      e.currentTarget.src = STORY_FALLBACK_IMAGE_URL;
+                    }
                   }}
                 />
+              )}
+              {mediaLoadError && (
+                <div className="absolute top-28 inset-x-4 z-20 px-3 py-1.5 rounded-xl bg-black/75 border border-white/15 text-[10px] font-mono text-zinc-200 text-center pointer-events-none">
+                  Media unavailable — showing fallback background
+                </div>
               )}
 
               {/* Text Overlay (if configured) */}
               {activeStory.textOverlay && (
                 <div
-                  className="absolute z-20 pointer-events-none px-4 py-2 text-center"
+                  className="absolute z-20 pointer-events-none px-3 py-1.5 max-w-[85%] whitespace-pre-wrap break-words"
                   style={{
                     top: `${activeStory.textY ?? 50}%`,
                     left: `${activeStory.textX ?? 50}%`,
                     transform: 'translate(-50%, -50%)',
-                    maxWidth: '85%',
+                    textAlign: resolvedTextAlign,
+                    fontSize: getStoryProportionalFontSizeCss(activeStory.textSize ?? 16),
+                    color: getStoryTextInlineColor(
+                      activeStory.textStyle,
+                      activeStory.textColorHex,
+                      activeTextEffects
+                    ),
                   }}
                 >
                   <span
-                    style={{
-                      fontSize: `${activeStory.textSize || 20}px`,
-                      color: activeStory.textColorHex || '#ffffff',
-                    }}
-                    className={`font-black drop-shadow-[0_4px_12px_rgba(0,0,0,0.95)] leading-tight tracking-wide ${
-                      activeStory.textStyle === 'metal'
-                        ? 'font-serif uppercase tracking-widest'
-                        : activeStory.textStyle === 'neon'
-                        ? 'font-mono text-cyan-300 drop-shadow-[0_0_15px_rgba(0,255,255,0.9)]'
-                        : activeStory.textStyle === 'cyber'
-                        ? 'font-mono uppercase tracking-wider text-teal-400'
-                        : 'font-sans'
-                    }`}
+                    className={`inline-block px-3 py-1.5 leading-tight ${textEffectSpec.className || getStoryTextStyleClasses(activeStory.textStyle)}`}
+                    style={textEffectSpec.style}
                   >
                     {activeStory.textOverlay}
                   </span>
                 </div>
               )}
 
-              {/* Stickers (if configured) */}
+              {/* Stickers (if configured) — honors per-sticker x/y/scale first */}
               {Array.isArray(activeStory.stickers) &&
                 activeStory.stickers.length > 0 &&
                 activeStory.stickers.map((stk, sIndex) => {
+                  const placement = resolveStickerPlacement(stk, {
+                    x: activeStory.stickerX ?? 50,
+                    y: activeStory.stickerY ?? 35,
+                    scale: activeStory.stickerScale ?? 1.0,
+                  });
                   const isBandcampSticker = typeof stk === 'object' && (stk?.type === 'bandcamp' || stk?.trackTitle);
                   if (isBandcampSticker) {
                     return (
                       <div
-                        key={`stk-bc-${sIndex}`}
+                        key={`stk-bc-${stk?.id || sIndex}`}
                         className="absolute z-30 pointer-events-auto select-none"
                         style={{
-                          top: `${activeStory.stickerY ?? stk.y ?? 45}%`,
-                          left: `${activeStory.stickerX ?? stk.x ?? 50}%`,
+                          top: `${placement.y}%`,
+                          left: `${placement.x}%`,
                           transform: 'translate(-50%, -50%)',
                         }}
                         onClick={(e) => e.stopPropagation()}
@@ -707,7 +762,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                           audioUrl={stk.audioUrl}
                           bandcampUrl={stk.bandcampUrl}
                           variant={stk.variant || 'merch_badge'}
-                          scale={activeStory.stickerScale ?? stk.scale ?? 1.0}
+                          scale={placement.scale}
                           interactive={true}
                           onPlayStateChange={(playing) => {
                             if (playing) {
@@ -724,13 +779,13 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
 
                   return (
                     <div
-                      key={`stk-${sIndex}`}
-                      className="absolute z-20 pointer-events-none drop-shadow-[0_4px_15px_rgba(0,0,0,0.8)] select-none"
+                      key={`stk-${stk?.id || sIndex}`}
+                      className="absolute z-20 pointer-events-none drop-shadow-[0_4px_15px_rgba(0,0,0,0.8)] select-none font-bold whitespace-nowrap"
                       style={{
-                        top: `${activeStory.stickerY ?? 35}%`,
-                        left: `${activeStory.stickerX ?? 50}%`,
-                        transform: `translate(-50%, -50%) scale(${activeStory.stickerScale ?? 1.2})`,
-                        fontSize: '48px',
+                        top: `${placement.y}%`,
+                        left: `${placement.x}%`,
+                        transform: `translate(-50%, -50%) scale(${placement.scale})`,
+                        fontSize: getStoryEmojiStickerFontSizeCss(),
                       }}
                     >
                       {typeof stk === 'string' ? stk : stk?.emoji || '🔥'}
@@ -780,7 +835,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                 >
                   {interactiveData?.poll?.question && (
                     <div className="w-full max-w-[300px] bg-zinc-950/90 backdrop-blur-md border border-zinc-700/80 rounded-2xl p-3 shadow-2xl space-y-2">
-                      <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-rose-400">
+                      <div className={`flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider ${wsTheme.text}`}>
                         <BarChart2 className="w-3.5 h-3.5 shrink-0" />
                         <span>Story Poll</span>
                       </div>
@@ -801,19 +856,19 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                               onClick={() => handleVoteStoryPoll(choiceNum)}
                               className={`relative overflow-hidden min-h-[40px] px-2.5 py-2 rounded-xl border text-[11px] font-bold transition-all cursor-pointer text-left ${
                                 isChosen
-                                  ? 'bg-rose-600/30 border-rose-400 text-white'
+                                  ? `${wsTheme.bgTint} ${wsTheme.borderStrong} text-white`
                                   : 'bg-zinc-900/90 hover:bg-zinc-800 border-zinc-700 text-zinc-200'
                               }`}
                             >
                               {currentPollVote && (
                                 <span
-                                  className="absolute inset-y-0 left-0 bg-rose-500/25 pointer-events-none transition-all duration-300"
-                                  style={{ width: `${pct}%` }}
+                                  className="absolute inset-y-0 left-0 pointer-events-none transition-all duration-300"
+                                  style={{ width: `${pct}%`, backgroundColor: wsTheme.hex, opacity: 0.25 }}
                                 />
                               )}
                               <span className="relative z-10 flex items-center justify-between gap-1">
                                 <span className="truncate">{optLabel}</span>
-                                {currentPollVote && <span className="font-mono text-[10px] text-rose-300">{pct}%</span>}
+                                {currentPollVote && <span className={`font-mono text-[10px] ${wsTheme.text}`}>{pct}%</span>}
                               </span>
                             </button>
                           );
@@ -828,7 +883,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-full bg-zinc-950/90 hover:bg-zinc-900 border border-teal-400/60 text-teal-300 text-xs font-mono font-bold shadow-xl transition-transform hover:scale-105"
+                      className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-full bg-zinc-950/90 hover:bg-zinc-900 border ${wsTheme.borderStrong} ${wsTheme.text} text-xs font-mono font-bold shadow-xl transition-transform hover:scale-105`}
                     >
                       <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate max-w-[220px]">
@@ -866,7 +921,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                       type="button"
                       onClick={() => sendReaction(rx.emoji, rx.label)}
                       className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full text-lg hover:scale-125 transition-transform active:scale-90 cursor-pointer ${
-                        isReacted ? 'bg-rose-500/25 ring-1 ring-rose-400/60' : ''
+                        isReacted ? `${wsTheme.bgTint} ring-1 ${wsTheme.ring}` : ''
                       }`}
                       title={rx.label}
                     >
@@ -885,12 +940,12 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
                   onFocus={() => setIsPaused(true)}
                   onBlur={() => setIsPaused(false)}
                   placeholder={`Reply to ${authorName}...`}
-                  className="flex-1 min-h-[40px] px-3.5 py-2 rounded-full bg-zinc-900/80 border border-zinc-700/60 text-xs text-white placeholder-zinc-400 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition-colors"
+                  className={`flex-1 min-h-[40px] px-3.5 py-2 rounded-full bg-zinc-900/80 border border-zinc-700/60 text-xs text-white placeholder-zinc-400 focus:outline-none ${wsTheme.focusBorder} focus:ring-1 ${wsTheme.ring} transition-colors`}
                 />
                 <button
                   type="submit"
                   disabled={!replyText.trim() || isSendingReply}
-                  className="w-10 h-10 rounded-full bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:hover:bg-rose-600 text-white flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md"
+                  className={`w-10 h-10 rounded-full ${wsTheme.ctaSolid} disabled:opacity-40 flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md`}
                   title="Send Reply"
                 >
                   <Send className="w-4 h-4" />

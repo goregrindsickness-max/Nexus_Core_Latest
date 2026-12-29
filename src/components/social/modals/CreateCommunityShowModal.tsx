@@ -15,7 +15,6 @@ import {
   Music,
   Shield,
   ExternalLink,
-  Sparkles,
   ChevronDown,
   ChevronUp,
   ChevronLeft,
@@ -61,6 +60,7 @@ import {
   isPlaceholderVenueNameClient,
   type EnsureBlackBookVenueResult,
 } from '../../../services/venueStubService';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 
 export interface CreateCommunityShowModalProps {
   isOpen: boolean;
@@ -307,90 +307,48 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     tickets: false,
   });
 
-  const activeWorkspaceKey = String(
-    portalRole || userProfile?.active_workspace || userProfile?.account_type || ''
-  ).toLowerCase();
-  const isPromoterTheme = activeWorkspaceKey === 'promoter';
-  const isLabelTheme = !isPromoterTheme && activeWorkspaceKey === 'label';
+  const obsidianTheme = useMemo(
+    () =>
+      resolveObsidianWorkspaceTheme(
+        userProfile?.active_workspace || userProfile?.account_type,
+        portalRole
+      ),
+    [portalRole, userProfile?.active_workspace, userProfile?.account_type]
+  );
+  const isPromoterTheme = obsidianTheme.key === 'promoter';
 
-  const theme = useMemo(() => {
-    if (isPromoterTheme) {
-      return {
-        hairline: 'from-amber-400 via-yellow-300 to-amber-500',
-        iconBox: 'bg-amber-500/12 border-amber-500/35 text-amber-400',
-        badge: 'bg-amber-500/12 border-amber-500/35 text-amber-300',
-        badgeLabel: 'Promoter Console',
-        tabActive: 'border-amber-400 text-amber-300',
-        tabCount: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
-        accentText: 'text-amber-400',
-        accentSoftText: 'text-amber-300',
-        focusBorder: 'focus:border-amber-400/80',
-        dropdownBorder: 'border-amber-500/35',
-        dropdownHover: 'hover:bg-amber-500/10',
-        avatarFallback: 'bg-amber-500/15 border-amber-500/35 text-amber-300',
-        dateBadgeBorder: 'border-amber-500/35',
-        pillActive: 'bg-amber-400 text-black shadow-sm',
-        chipActive: 'bg-amber-500/15 border-amber-400/70 text-amber-200 font-bold',
-        toggleOn: 'bg-amber-400/20 border-amber-400/60 text-amber-200',
-        stepBadgeActive: 'bg-amber-400 text-black',
-        stepBadgeIdle: 'bg-amber-500/15 text-amber-300 border border-amber-500/30',
-        primaryBtn: 'bg-amber-400 hover:bg-amber-300 text-black shadow-lg shadow-amber-500/20',
-        uploadHover: 'hover:border-amber-400/50',
-        uploadDrag: 'bg-amber-950/40 border-amber-400',
-        tiersAccent: 'amber' as const,
-      };
-    }
-    if (isLabelTheme) {
-      return {
-        hairline: 'from-orange-500 via-amber-400 to-orange-500',
-        iconBox: 'bg-orange-500/12 border-orange-500/35 text-orange-400',
-        badge: 'bg-orange-500/12 border-orange-500/35 text-orange-300',
-        badgeLabel: 'Label Roster',
-        tabActive: 'border-orange-400 text-orange-300',
-        tabCount: 'bg-orange-500/15 text-orange-300 border-orange-500/35',
-        accentText: 'text-orange-400',
-        accentSoftText: 'text-orange-300',
-        focusBorder: 'focus:border-orange-400/80',
-        dropdownBorder: 'border-orange-500/35',
-        dropdownHover: 'hover:bg-orange-500/10',
-        avatarFallback: 'bg-orange-500/15 border-orange-500/35 text-orange-300',
-        dateBadgeBorder: 'border-orange-500/35',
-        pillActive: 'bg-orange-400 text-black shadow-sm',
-        chipActive: 'bg-orange-500/15 border-orange-400/70 text-orange-200 font-bold',
-        toggleOn: 'bg-orange-400/20 border-orange-400/60 text-orange-200',
-        stepBadgeActive: 'bg-orange-400 text-black',
-        stepBadgeIdle: 'bg-orange-500/15 text-orange-300 border border-orange-500/30',
-        primaryBtn: 'bg-orange-400 hover:bg-orange-300 text-black shadow-lg shadow-orange-500/20',
-        uploadHover: 'hover:border-orange-400/50',
-        uploadDrag: 'bg-orange-950/40 border-orange-400',
-        tiersAccent: 'amber' as const,
-      };
-    }
-    return {
-      hairline: 'from-emerald-500 via-emerald-400 to-teal-500',
-      iconBox: 'bg-emerald-500/12 border-emerald-500/35 text-emerald-400',
-      badge: 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300',
-      badgeLabel: 'Scene Hub',
-      tabActive: 'border-emerald-400 text-emerald-300',
-      tabCount: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
-      accentText: 'text-emerald-400',
-      accentSoftText: 'text-emerald-300',
-      focusBorder: 'focus:border-emerald-400/80',
-      dropdownBorder: 'border-emerald-500/35',
-      dropdownHover: 'hover:bg-emerald-500/10',
-      avatarFallback: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300',
-      dateBadgeBorder: 'border-emerald-500/35',
-      pillActive: 'bg-emerald-400 text-black shadow-sm',
-      chipActive: 'bg-emerald-500/15 border-emerald-400/70 text-emerald-200 font-bold',
-      toggleOn: 'bg-emerald-400/20 border-emerald-400/60 text-emerald-200',
-      stepBadgeActive: 'bg-emerald-400 text-black',
-      stepBadgeIdle: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30',
-      primaryBtn: 'bg-emerald-400 hover:bg-emerald-300 text-black shadow-lg shadow-emerald-500/20',
-      uploadHover: 'hover:border-emerald-400/50',
-      uploadDrag: 'bg-emerald-950/40 border-emerald-400',
-      tiersAccent: 'emerald' as const,
-    };
-  }, [isPromoterTheme, isLabelTheme]);
+  const theme = useMemo(
+    () => ({
+      iconBox: `${obsidianTheme.bgSoft} ${obsidianTheme.border} ${obsidianTheme.text}`,
+      badge: obsidianTheme.badge,
+      badgeLabel: obsidianTheme.label,
+      tabActive: `${obsidianTheme.borderStrong} ${obsidianTheme.text}`,
+      tabCount: `${obsidianTheme.bgSoft} ${obsidianTheme.text} ${obsidianTheme.border}`,
+      accentText: obsidianTheme.text,
+      accentSoftText: obsidianTheme.textMuted,
+      focusBorder: obsidianTheme.focusBorder,
+      border: obsidianTheme.border,
+      bgSoft: obsidianTheme.bgSoft,
+      bgTint: obsidianTheme.bgTint,
+      hoverText: obsidianTheme.hoverText,
+      dropdownBorder: obsidianTheme.border,
+      dropdownHover: 'hover:bg-white/[0.05]',
+      avatarFallback: `${obsidianTheme.bgSoft} ${obsidianTheme.border} ${obsidianTheme.text}`,
+      dateBadgeBorder: obsidianTheme.border,
+      pillActive: `${obsidianTheme.bgTint} ${obsidianTheme.text} border ${obsidianTheme.border}`,
+      chipActive: `${obsidianTheme.bgTint} ${obsidianTheme.border} ${obsidianTheme.text} font-bold`,
+      toggleOn: `${obsidianTheme.bgTint} ${obsidianTheme.border} ${obsidianTheme.text}`,
+      stepBadgeActive: obsidianTheme.ctaSolid,
+      stepBadgeIdle: `${obsidianTheme.bgSoft} ${obsidianTheme.text} border ${obsidianTheme.border}`,
+      primaryBtn: obsidianTheme.ctaSolid,
+      uploadHover: obsidianTheme.hoverBorder,
+      uploadDrag: `${obsidianTheme.bgSoft} ${obsidianTheme.borderStrong}`,
+      tiersAccent: (
+        obsidianTheme.key === 'promoter' || obsidianTheme.key === 'label' ? 'amber' : 'emerald'
+      ) as 'amber' | 'emerald',
+    }),
+    [obsidianTheme]
+  );
 
   // Resolve user location defaults for new show auto-fill
   const defaultLocation = useMemo(() => {
@@ -978,6 +936,50 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     return count;
   }, [ticketTiers.length, venueAddress, capacity, safetyCode, country]);
 
+  // Computed Preview Price String for Live Event Card Preview
+  const previewPriceLabel = useMemo(() => {
+    const cleanDos = dayOfShowPrice.trim();
+    const cleanPresale = presalePrice.trim();
+    if (cleanDos && cleanPresale) {
+      return `$${cleanPresale.replace(/^\$/, '')} adv / $${cleanDos.replace(/^\$/, '')} dos`;
+    }
+    if (cleanDos) {
+      return cleanDos.startsWith('$') ||
+        cleanDos.toLowerCase().includes('free') ||
+        cleanDos.toLowerCase().includes('cover')
+        ? cleanDos
+        : `$${cleanDos}`;
+    }
+    if (cleanPresale) {
+      return `$${cleanPresale.replace(/^\$/, '')} adv`;
+    }
+    if (ticketTiers.length > 0) {
+      const validPrices = ticketTiers
+        .map((t) => Number(t.price))
+        .filter((p) => Number.isFinite(p) && p >= 0);
+      if (validPrices.length > 0) {
+        const minP = Math.min(...validPrices);
+        return validPrices.length > 1 ? `From $${minP}` : `$${minP}`;
+      }
+    }
+    if (externalTicketUrl.trim()) return 'External Tickets';
+    return 'Cover at Door';
+  }, [dayOfShowPrice, presalePrice, ticketTiers, externalTicketUrl]);
+
+  // Single Show Date Badge Helper for Live Card Preview
+  const previewDateParts = useMemo(() => {
+    if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date)) {
+      return { month: 'TBD', day: '--', year: String(new Date().getFullYear()) };
+    }
+    const [y, m, d] = date.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    return {
+      month: dt.toLocaleDateString(undefined, { month: 'short' }).toUpperCase(),
+      day: String(d).padStart(2, '0'),
+      year: String(y),
+    };
+  }, [date]);
+
   if (!isOpen) return null;
 
   // Process manual flyer upload with compression & Storage upload (never saves base64)
@@ -1316,36 +1318,6 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       }.`
     );
   };
-
-  // Computed Preview Price String for Live Event Card Preview
-  const previewPriceLabel = useMemo(() => {
-    const cleanDos = dayOfShowPrice.trim();
-    const cleanPresale = presalePrice.trim();
-    if (cleanDos && cleanPresale) {
-      return `$${cleanPresale.replace(/^\$/, '')} adv / $${cleanDos.replace(/^\$/, '')} dos`;
-    }
-    if (cleanDos) {
-      return cleanDos.startsWith('$') ||
-        cleanDos.toLowerCase().includes('free') ||
-        cleanDos.toLowerCase().includes('cover')
-        ? cleanDos
-        : `$${cleanDos}`;
-    }
-    if (cleanPresale) {
-      return `$${cleanPresale.replace(/^\$/, '')} adv`;
-    }
-    if (ticketTiers.length > 0) {
-      const validPrices = ticketTiers
-        .map((t) => Number(t.price))
-        .filter((p) => Number.isFinite(p) && p >= 0);
-      if (validPrices.length > 0) {
-        const minP = Math.min(...validPrices);
-        return validPrices.length > 1 ? `From $${minP}` : `$${minP}`;
-      }
-    }
-    if (externalTicketUrl.trim()) return 'External Tickets';
-    return 'Cover at Door';
-  }, [dayOfShowPrice, presalePrice, ticketTiers, externalTicketUrl]);
 
   // Submit Handler for Single Show Tab
   const handleSingleShowSubmit = async (e: React.FormEvent) => {
@@ -1765,20 +1737,6 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     }
   };
 
-  // Single Show Date Badge Helper for Live Card Preview
-  const previewDateParts = useMemo(() => {
-    if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date)) {
-      return { month: 'TBD', day: '--', year: String(new Date().getFullYear()) };
-    }
-    const [y, m, d] = date.split('-').map(Number);
-    const dt = new Date(y, m - 1, d);
-    return {
-      month: dt.toLocaleDateString(undefined, { month: 'short' }).toUpperCase(),
-      day: String(d).padStart(2, '0'),
-      year: String(y),
-    };
-  }, [date]);
-
   const singleHeadlinerSuggestions =
     activeAutocompleteField === 'single-headliner' ? getFilteredBands(name, [name]) : [];
   const singleSupportSuggestions =
@@ -1806,29 +1764,22 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           initial={{ opacity: 0, scale: 0.96, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 15 }}
-          className="relative w-full max-w-3xl bg-[#090a0f] border border-zinc-800/90 rounded-2xl shadow-[0_20px_70px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col max-h-[88vh] sm:max-h-[92vh]"
+          className="relative w-full max-w-3xl bg-[#070709] border border-white/[0.08] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] sm:max-h-[92vh]"
         >
-          {/* Top Portal Accent Hairline */}
-          <div className={`h-1 w-full bg-gradient-to-r ${theme.hairline}`} />
-
           {/* Header */}
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800/80 bg-[#0d1017]">
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08] bg-[#0a0a0d]">
             <div className="flex items-center gap-3 min-w-0">
               <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${theme.iconBox}`}>
                 <Ticket className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-black text-white tracking-wide font-mono uppercase truncate">
-                    {editingShow ? 'Edit Show Listing' : isPromoterTheme ? 'Post Show' : 'Post Show Console'}
-                  </h3>
-                  <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono font-semibold ${theme.badge}`}>
-                    <Sparkles className="w-2.5 h-2.5" />
-                    {theme.badgeLabel}
-                  </span>
-                </div>
+                <h3 className="text-sm font-black text-white tracking-wide font-mono uppercase truncate">
+                  {editingShow ? 'Edit Show Listing' : isPromoterTheme ? 'Post Show' : 'Post Show Console'}
+                </h3>
                 <p className="text-[11px] text-zinc-400 truncate">
-                  Publish a single concert date or batch-import a full multi-date tour
+                  <span className={`font-mono font-semibold ${theme.accentText}`}>{theme.badgeLabel}</span>
+                  <span className="mx-1.5 text-zinc-600">·</span>
+                  <span>Publish a single concert date or batch-import a full multi-date tour</span>
                 </p>
               </div>
             </div>
@@ -1836,22 +1787,24 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               type="button"
               onClick={onClose}
               aria-label="Close modal"
-              className="text-zinc-400 hover:text-white p-1.5 rounded-lg hover:bg-zinc-800/80 transition-colors cursor-pointer shrink-0"
+              className="text-zinc-400 hover:text-white p-1.5 rounded-lg hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Navigation Tab Switcher */}
-          <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#0b0d13] px-5 pt-2">
-            <div className="flex items-center gap-1.5">
+          <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0a0a0d] px-5 pt-2">
+            <div role="tablist" aria-label="Show creation mode" className="flex items-center gap-1.5">
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'single'}
                 onClick={() => setActiveTab('single')}
                 className={`pb-2.5 px-3.5 text-xs font-mono font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
                   activeTab === 'single'
                     ? theme.tabActive
-                    : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5" />
@@ -1861,17 +1814,19 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               {!editingShow && (
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'tour'}
                   onClick={() => setActiveTab('tour')}
                   className={`pb-2.5 px-3.5 text-xs font-mono font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
                     activeTab === 'tour'
                       ? theme.tabActive
-                      : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
                   <span>Tour Dates (Batch)</span>
                   {tourStops.length > 0 && (
-                    <span className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] border ${theme.tabCount}`}>
+                    <span className={`ml-1 px-1.5 py-0.5 rounded-md text-[10px] border tabular-nums ${theme.tabCount}`}>
                       {tourStops.length}
                     </span>
                   )}
@@ -1891,8 +1846,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 aria-expanded={isJsonImportOpen}
                 className={`px-2.5 py-1.5 rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap shrink-0 ${
                   isJsonImportOpen
-                    ? theme.pillActive + ' border-transparent'
-                    : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700/90'
+                    ? theme.pillActive
+                    : 'bg-[#111116] hover:bg-white/[0.06] text-zinc-200 border-white/[0.09]'
                 }`}
               >
                 <FileJson className={`w-3.5 h-3.5 ${isJsonImportOpen ? '' : theme.accentText}`} />
@@ -1935,24 +1890,25 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               className="flex flex-col flex-1 min-h-0"
             >
               {/* PINNED COMPACT LIVE CARD PREVIEW */}
-              <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-zinc-800/80 bg-[#0c0e15] shrink-0">
-                <div className="relative rounded-xl border border-zinc-800/90 overflow-hidden bg-[#090a0f]">
+              <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-white/[0.08] bg-[#0a0a0d] shrink-0">
+                <div className="relative rounded-xl border border-white/[0.08] overflow-hidden bg-[#070709]">
                   {flyerUrl && (
                     <div className="absolute inset-0 pointer-events-none overflow-hidden">
                       <img
                         src={flyerUrl}
                         alt=""
                         aria-hidden="true"
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover object-center opacity-20 blur-[2px] scale-105"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-r from-[#090a0f]/95 via-[#090a0f]/85 to-[#090a0f]/95" />
+                      <div className="absolute inset-0 bg-gradient-to-r from-[#070709]/95 via-[#070709]/85 to-[#070709]/95" />
                     </div>
                   )}
 
                   <div className="relative z-10 px-3.5 py-2.5 flex items-center justify-between gap-3">
                     {/* Left: Compact Date + Show Metadata */}
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className={`w-12 h-13 rounded-lg bg-[#0d1017] border ${theme.dateBadgeBorder} flex flex-col items-center justify-center shrink-0 tabular-nums`}>
+                      <div className={`w-12 h-13 rounded-lg bg-[#0d0d11] border ${theme.dateBadgeBorder} flex flex-col items-center justify-center shrink-0 tabular-nums`}>
                         <span className={`text-[9px] font-mono font-bold uppercase tracking-wider leading-none ${theme.accentText}`}>
                           {previewDateParts.month}
                         </span>
@@ -1970,16 +1926,16 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             <Eye className="w-2.5 h-2.5" />
                             Live Preview
                           </span>
-                          <span className="text-zinc-700">•</span>
+                          <span className="text-zinc-700">·</span>
                           <span className="text-[10px] font-mono text-zinc-400">{ageRestriction}</span>
-                          <span className="text-zinc-700">•</span>
+                          <span className="text-zinc-700">·</span>
                           <span className={`text-[10px] font-mono font-bold ${theme.accentSoftText}`}>
                             {previewPriceLabel}
                           </span>
                           {festivalName.trim() && isMultiDayFest ? (
                             <>
-                              <span className="text-zinc-700">•</span>
-                              <span className="text-[10px] font-mono font-bold text-amber-300">
+                              <span className="text-zinc-700">·</span>
+                              <span className="text-[10px] font-mono font-bold text-amber-300 tabular-nums">
                                 {endDate && date && endDate > date
                                   ? `${getMultiDaySpanDays(date, endDate)}d Festival`
                                   : 'Multi-Day Festival'}
@@ -1987,7 +1943,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             </>
                           ) : festivalName.trim() ? (
                             <>
-                              <span className="text-zinc-700">•</span>
+                              <span className="text-zinc-700">·</span>
                               <span className="text-[10px] font-mono text-zinc-300 truncate max-w-[140px]">
                                 {festivalName.trim()}
                               </span>
@@ -2043,12 +1999,12 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           <span className="text-zinc-200 font-semibold truncate">
                             {venueName.trim() || 'Venue TBA'}
                           </span>
-                          <span className="text-zinc-600">•</span>
+                          <span className="text-zinc-600">·</span>
                           <span className="truncate">
                             {city.trim() || 'City'}
                             {stateProvince.trim() ? `, ${stateProvince.trim()}` : ''}
                           </span>
-                          <span className="text-zinc-600 hidden sm:inline">•</span>
+                          <span className="text-zinc-600 hidden sm:inline">·</span>
                           <span className="text-zinc-500 shrink-0 hidden sm:inline tabular-nums">
                             Doors {formatTimeToDisplay(doorsTime)}
                           </span>
@@ -2077,17 +2033,22 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       className={`shrink-0 rounded-lg border border-dashed transition p-1.5 flex items-center gap-2 ${
                         isDraggingSingleFlyer
                           ? theme.uploadDrag
-                          : `bg-[#0d1017] border-zinc-700/80 ${theme.uploadHover}`
+                          : `bg-[#0d0d11] border-white/[0.12] ${theme.uploadHover}`
                       }`}
                     >
                       {flyerUrl ? (
                         <>
                           <div
                             onClick={() => setLightboxImageUrl(flyerUrl)}
-                            className="relative w-10 h-12 rounded-md overflow-hidden border border-zinc-700 cursor-zoom-in group shrink-0"
+                            className="relative w-10 h-12 rounded-md overflow-hidden border border-white/[0.10] cursor-zoom-in group shrink-0"
                             title="Inspect full-size flyer"
                           >
-                            <img src={flyerUrl} alt="Flyer" className="w-full h-full object-cover" />
+                            <img
+                              src={flyerUrl}
+                              alt="Flyer"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
                             <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
                               <ZoomIn className="w-3.5 h-3.5 text-white" />
                             </div>
@@ -2141,17 +2102,17 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 {/* ====================================================== */}
                 {/* STEP 1: CORE DETAILS (Headliner, Date, Venue, City)    */}
                 {/* ====================================================== */}
-                <div className="rounded-xl border border-zinc-800/90 bg-[#0d1017] overflow-hidden">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0d0d11] overflow-hidden">
                   <button
                     type="button"
                     onClick={() =>
                       setOpenSingleSections((prev) => ({ ...prev, core: !prev.core }))
                     }
-                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-white/[0.03] transition cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 ${
+                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 tabular-nums ${
                           openSingleSections.core ? theme.stepBadgeActive : theme.stepBadgeIdle
                         }`}
                       >
@@ -2163,7 +2124,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         </div>
                         <div className="text-[10px] text-zinc-400 truncate">
                           {name.trim() && date && city.trim()
-                            ? `${name.trim()} • ${previewDateParts.month} ${previewDateParts.day} • ${venueName.trim() || city.trim()}`
+                            ? `${name.trim()} · ${previewDateParts.month} ${previewDateParts.day} · ${venueName.trim() || city.trim()}`
                             : 'Headliner, Date, Schedule, Venue & City'}
                         </div>
                       </div>
@@ -2183,7 +2144,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   </button>
 
                   {openSingleSections.core && (
-                    <div className="px-4 pb-4 pt-2 border-t border-zinc-800/70 space-y-4">
+                    <div className="px-4 pb-4 pt-2 border-t border-white/[0.06] space-y-4">
                       {/* Headliner */}
                       <div className="relative">
                         <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1.5">
@@ -2206,10 +2167,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             setActiveAutocompleteField('single-headliner');
                           }}
                           placeholder="e.g. Dying Fetus, Mortician, PeelingFlesh"
-                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2.5 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2.5 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                         />
                         {singleHeadlinerSuggestions.length > 0 && (
-                          <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#12151e] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60`}>
+                          <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#111116] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-white/[0.06]`}>
                             {singleHeadlinerSuggestions.map((b, idx) => (
                               <button
                                 key={`hl-sug-${b.name}-${idx}`}
@@ -2226,7 +2187,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                     <img
                                       src={b.logo}
                                       alt={b.name}
-                                      className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0"
+                                      referrerPolicy="no-referrer"
+                                      className="w-6 h-6 rounded-full object-cover border border-white/[0.12] shrink-0"
                                     />
                                   ) : (
                                     <div className={`w-6 h-6 rounded-full border flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${theme.avatarFallback}`}>
@@ -2255,23 +2217,23 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               Date & Time
                             </span>
                             {isMultiDayFest && date && endDate && endDate > date && (
-                              <span className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${theme.badge}`}>
+                              <span className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold tabular-nums ${theme.badge}`}>
                                 {getMultiDaySpanDays(date, endDate)}-Day Fest
                               </span>
                             )}
                           </div>
 
-                          {/* Clean Segmented Pill Toggles replacing raw checkboxes */}
+                          {/* Clean Segmented Toggles */}
                           <div className="flex items-center gap-2 flex-wrap">
-                            <div className="inline-flex items-center rounded-lg bg-[#090a0f] border border-zinc-800 p-0.5">
+                            <div className="inline-flex items-center rounded-lg bg-[#070709] border border-white/[0.08] p-0.5">
                               <button
                                 type="button"
                                 onClick={() => {
                                   setIsMultiDayFest(false);
                                   setEndDate('');
                                 }}
-                                className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
-                                  !isMultiDayFest ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer border ${
+                                  !isMultiDayFest ? theme.pillActive : 'border-transparent text-zinc-400 hover:text-zinc-200'
                                 }`}
                               >
                                 Single Night
@@ -2279,20 +2241,20 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               <button
                                 type="button"
                                 onClick={() => setIsMultiDayFest(true)}
-                                className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
-                                  isMultiDayFest ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                className={`px-2.5 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer border ${
+                                  isMultiDayFest ? theme.pillActive : 'border-transparent text-zinc-400 hover:text-zinc-200'
                                 }`}
                               >
                                 Multi-Day Fest
                               </button>
                             </div>
 
-                            <div className="inline-flex items-center rounded-lg bg-[#090a0f] border border-zinc-800 p-0.5">
+                            <div className="inline-flex items-center rounded-lg bg-[#070709] border border-white/[0.08] p-0.5">
                               <button
                                 type="button"
                                 onClick={() => setIsTime24Hour(false)}
-                                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
-                                  !isTime24Hour ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer border ${
+                                  !isTime24Hour ? theme.pillActive : 'border-transparent text-zinc-400 hover:text-zinc-200'
                                 }`}
                               >
                                 12h
@@ -2300,8 +2262,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               <button
                                 type="button"
                                 onClick={() => setIsTime24Hour(true)}
-                                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
-                                  isTime24Hour ? theme.pillActive : 'text-zinc-400 hover:text-zinc-200'
+                                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition cursor-pointer border ${
+                                  isTime24Hour ? theme.pillActive : 'border-transparent text-zinc-400 hover:text-zinc-200'
                                 }`}
                               >
                                 24h
@@ -2331,7 +2293,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   setEndDate(nextStart);
                                 }
                               }}
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono tabular-nums focus:outline-none ${theme.focusBorder}`}
                             />
                           </div>
                           {isMultiDayFest && (
@@ -2344,7 +2306,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 min={date || undefined}
                                 value={endDate}
                                 onChange={(e) => setEndDate(e.target.value)}
-                                className={`w-full bg-[#090a0f] border border-zinc-700 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                                className={`w-full bg-[#070709] border border-white/[0.12] rounded-lg px-3 py-2 text-white font-mono tabular-nums focus:outline-none ${theme.focusBorder}`}
                               />
                             </div>
                           )}
@@ -2359,7 +2321,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               type="time"
                               value={doorsTime}
                               onChange={(e) => setDoorsTime(e.target.value)}
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono tabular-nums focus:outline-none ${theme.focusBorder}`}
                             />
                           </div>
                           <div>
@@ -2373,7 +2335,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               type="time"
                               value={setTime}
                               onChange={(e) => setSetTime(e.target.value)}
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono tabular-nums focus:outline-none ${theme.focusBorder}`}
                             />
                           </div>
                         </div>
@@ -2388,7 +2350,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 Venue Name <span className={theme.accentText}>*</span>
                               </label>
                               {venueSource === 'matched-blackbook' && (
-                                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border flex items-center gap-1 ${theme.badge}`}>
+                                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border flex items-center gap-1 tabular-nums ${theme.badge}`}>
                                   <Check className="w-2.5 h-2.5" />
                                   {capacity ? `${capacity} Cap` : 'Saved Venue'}
                                 </span>
@@ -2410,10 +2372,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 setActiveAutocompleteField('single-venue');
                               }}
                               placeholder="e.g. Puzzles, The Rail Club, Trees"
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                             />
                             {singleVenueSuggestions.length > 0 && (
-                              <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#12151e] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60`}>
+                              <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#111116] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-white/[0.06]`}>
                                 {singleVenueSuggestions.map((v, idx) => (
                                   <button
                                     key={`ven-sug-${v.name}-${v.city}-${idx}`}
@@ -2430,9 +2392,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                         {v.name}
                                       </span>
                                     </div>
-                                    <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                                    <span className="text-[10px] font-mono text-zinc-400 shrink-0 tabular-nums">
                                       {[v.city, v.state].filter(Boolean).join(', ')}
-                                      {v.capacity ? ` • ${v.capacity} cap` : ''}
+                                      {v.capacity ? ` · ${v.capacity} cap` : ''}
                                     </span>
                                   </button>
                                 ))}
@@ -2450,7 +2412,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               value={city}
                               onChange={(e) => setCity(e.target.value)}
                               placeholder="e.g. Dallas, Austin"
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                             />
                           </div>
 
@@ -2463,7 +2425,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               value={stateProvince}
                               onChange={(e) => setStateProvince(e.target.value.toUpperCase())}
                               placeholder="TX"
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                             />
                           </div>
                         </div>
@@ -2506,7 +2468,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                     className={`px-2 py-0.5 rounded-md font-mono text-[10px] border transition cursor-pointer ${
                                       isActive
                                         ? theme.chipActive
-                                        : 'bg-[#090a0f] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                        : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]'
                                     }`}
                                   >
                                     {v.name}
@@ -2525,17 +2487,17 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 {/* ====================================================== */}
                 {/* STEP 2: LINEUP & FLYER                                 */}
                 {/* ====================================================== */}
-                <div className="rounded-xl border border-zinc-800/90 bg-[#0d1017] overflow-hidden">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0d0d11] overflow-hidden">
                   <button
                     type="button"
                     onClick={() =>
                       setOpenSingleSections((prev) => ({ ...prev, lineup: !prev.lineup }))
                     }
-                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-white/[0.03] transition cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 ${
+                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 tabular-nums ${
                           openSingleSections.lineup ? theme.stepBadgeActive : theme.stepBadgeIdle
                         }`}
                       >
@@ -2553,7 +2515,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 festivalName.trim() || null,
                               ]
                                 .filter(Boolean)
-                                .join(' • ')
+                                .join(' · ')
                             : 'Support bands, tour/festival billing, and show flyer'}
                         </div>
                       </div>
@@ -2566,7 +2528,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   </button>
 
                   {openSingleSections.lineup && (
-                    <div className="px-4 pb-4 pt-2 border-t border-zinc-800/70 space-y-4">
+                    <div className="px-4 pb-4 pt-2 border-t border-white/[0.06] space-y-4">
                       {/* Festival / Tour Package Name */}
                       <div>
                         <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1.5">
@@ -2577,7 +2539,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           value={festivalName}
                           onChange={(e) => setFestivalName(e.target.value)}
                           placeholder="e.g. U.S. Tour 2027, Chaos & Carnage"
-                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                         />
                       </div>
 
@@ -2615,10 +2577,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 }
                               }}
                               placeholder="e.g. Cryptopsy, Gorgasm + Enter"
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                             />
                             {singleSupportSuggestions.length > 0 && (
-                              <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#12151e] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60`}>
+                              <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#111116] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-white/[0.06]`}>
                                 {singleSupportSuggestions.map((b, idx) => (
                                   <button
                                     key={`sup-sug-${b.name}-${idx}`}
@@ -2635,7 +2597,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                         <img
                                           src={b.logo}
                                           alt={b.name}
-                                          className="w-5 h-5 rounded-full object-cover border border-zinc-700 shrink-0"
+                                          referrerPolicy="no-referrer"
+                                          className="w-5 h-5 rounded-full object-cover border border-white/[0.12] shrink-0"
                                         />
                                       ) : (
                                         <div className={`w-5 h-5 rounded-full border flex items-center justify-center text-[9px] font-mono font-bold shrink-0 ${theme.avatarFallback}`}>
@@ -2658,7 +2621,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           <button
                             type="button"
                             onClick={() => handleAddSupportBand()}
-                            className="px-3.5 py-2 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 rounded-lg font-mono text-xs flex items-center gap-1 cursor-pointer transition border border-zinc-700"
+                            className="px-3.5 py-2 bg-[#111116] hover:bg-white/[0.06] text-zinc-200 rounded-lg font-mono text-xs flex items-center gap-1 cursor-pointer transition border border-white/[0.09]"
                           >
                             <Plus className={`w-3.5 h-3.5 ${theme.accentText}`} />
                             <span>Add</span>
@@ -2670,14 +2633,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             {supportBands.map((band, idx) => (
                               <span
                                 key={`sup-band-${band}-${idx}`}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#090a0f] border border-zinc-800 text-zinc-200 font-mono text-[11px]"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#070709] border border-white/[0.08] text-zinc-200 font-mono text-[11px]"
                               >
-                                <span className={`text-[9px] font-bold ${theme.accentText}`}>
+                                <span className={`text-[9px] font-bold tabular-nums ${theme.accentText}`}>
                                   #{idx + 1}
                                 </span>
                                 <span className="font-semibold">{band}</span>
                                 {supportBands.length > 1 && (
-                                  <span className="inline-flex items-center gap-0.5 ml-0.5 border-l border-zinc-800 pl-1">
+                                  <span className="inline-flex items-center gap-0.5 ml-0.5 border-l border-white/[0.08] pl-1">
                                     <button
                                       type="button"
                                       disabled={idx === 0}
@@ -2737,7 +2700,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           className={`rounded-xl border border-dashed p-3 flex items-center justify-between gap-3 transition ${
                             isDraggingSingleFlyer
                               ? theme.uploadDrag
-                              : `bg-[#090a0f] border-zinc-800 ${theme.uploadHover}`
+                              : `bg-[#070709] border-white/[0.10] ${theme.uploadHover}`
                           }`}
                         >
                           {flyerUrl ? (
@@ -2746,8 +2709,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 <img
                                   src={flyerUrl}
                                   alt="Show Flyer"
+                                  referrerPolicy="no-referrer"
                                   onClick={() => setLightboxImageUrl(flyerUrl)}
-                                  className="w-12 h-14 rounded-lg object-cover border border-zinc-700 cursor-zoom-in shrink-0"
+                                  className="w-12 h-14 rounded-lg object-cover border border-white/[0.10] cursor-zoom-in shrink-0"
                                 />
                                 <div className="min-w-0">
                                   <div className="text-xs font-mono font-bold text-white">Flyer attached</div>
@@ -2758,7 +2722,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 <button
                                   type="button"
                                   onClick={() => singleFlyerInputRef.current?.click()}
-                                  className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono text-[10px] cursor-pointer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-200 font-mono text-[10px] cursor-pointer"
                                 >
                                   Replace
                                 </button>
@@ -2789,7 +2753,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         </div>
                       </div>
                       {/* Subgenres, Source URL & Notes (Optional / Auto-Filled via JSON) */}
-                      <div className="pt-2 border-t border-zinc-800/70 space-y-3">
+                      <div className="pt-2 border-t border-white/[0.06] space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
@@ -2800,7 +2764,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               value={subgenresInput}
                               onChange={(e) => setSubgenresInput(e.target.value)}
                               placeholder="e.g. death metal, slam, goregrind"
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                             />
                           </div>
                           <div>
@@ -2812,7 +2776,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               value={sourceUrl}
                               onChange={(e) => setSourceUrl(e.target.value)}
                               placeholder="https://..."
-                              className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                              className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                             />
                           </div>
                         </div>
@@ -2825,7 +2789,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             value={showNotes}
                             onChange={(e) => setShowNotes(e.target.value)}
                             placeholder="1-2 sentence announcement or update summary"
-                            className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder} resize-y`}
+                            className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder} resize-y`}
                           />
                         </div>
                       </div>
@@ -2836,17 +2800,17 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 {/* ====================================================== */}
                 {/* STEP 3: TICKETS & AGE / SAFETY                         */}
                 {/* ====================================================== */}
-                <div className="rounded-xl border border-zinc-800/90 bg-[#0d1017] overflow-hidden">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0d0d11] overflow-hidden">
                   <button
                     type="button"
                     onClick={() =>
                       setOpenSingleSections((prev) => ({ ...prev, tickets: !prev.tickets }))
                     }
-                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                    className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-white/[0.03] transition cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 ${
+                        className={`w-5 h-5 rounded-md flex items-center justify-center font-mono text-[11px] font-black shrink-0 tabular-nums ${
                           openSingleSections.tickets ? theme.stepBadgeActive : theme.stepBadgeIdle
                         }`}
                       >
@@ -2857,9 +2821,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           Tickets & Age / Safety
                         </div>
                         <div className="text-[10px] text-zinc-400 truncate">
-                          {previewPriceLabel} • {ageRestriction}
-                          {externalTicketUrl.trim() ? ' • External link set' : ''}
-                          {advancedFieldsCount > 0 ? ` • ${advancedFieldsCount} extra` : ''}
+                          {previewPriceLabel} · {ageRestriction}
+                          {externalTicketUrl.trim() ? ' · External link set' : ''}
+                          {advancedFieldsCount > 0 ? ` · ${advancedFieldsCount} extra` : ''}
                         </div>
                       </div>
                     </div>
@@ -2871,7 +2835,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   </button>
 
                   {openSingleSections.tickets && (
-                    <div className="px-4 pb-4 pt-2 border-t border-zinc-800/70 space-y-4">
+                    <div className="px-4 pb-4 pt-2 border-t border-white/[0.06] space-y-4">
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                         {/* Day of Show Price + Quick Presets */}
                         <div className="sm:col-span-5">
@@ -2883,7 +2847,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             value={dayOfShowPrice}
                             onChange={(e) => setDayOfShowPrice(e.target.value)}
                             placeholder="e.g. $25, Free, Cover at Door"
-                            className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                           />
                           <div className="flex flex-wrap gap-1 mt-1.5">
                             {PRICE_PRESETS.map((preset) => {
@@ -2897,7 +2861,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   className={`px-2 py-0.5 rounded-md font-mono text-[10px] transition cursor-pointer border ${
                                     isSelected
                                       ? theme.chipActive
-                                      : 'bg-[#090a0f] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                      : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.16]'
                                   }`}
                                 >
                                   {preset}
@@ -2917,7 +2881,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             value={presalePrice}
                             onChange={(e) => setPresalePrice(e.target.value)}
                             placeholder="e.g. $20 adv"
-                            className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                            className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                           />
                         </div>
 
@@ -2926,7 +2890,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
                             Age Policy
                           </label>
-                          <div className="grid grid-cols-4 gap-1 bg-[#090a0f] p-1 rounded-lg border border-zinc-800">
+                          <div className="grid grid-cols-4 gap-1 bg-[#070709] p-1 rounded-lg border border-white/[0.08]">
                             {AGE_PRESETS.map((age) => {
                               const active = ageRestriction === age;
                               return (
@@ -2934,10 +2898,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   key={age}
                                   type="button"
                                   onClick={() => setAgeRestriction(age)}
-                                  className={`py-1.5 rounded-md font-mono text-[10px] font-bold transition cursor-pointer ${
+                                  className={`py-1.5 rounded-md font-mono text-[10px] font-bold transition cursor-pointer border ${
                                     active
                                       ? theme.pillActive
-                                      : 'text-zinc-400 hover:text-white'
+                                      : 'border-transparent text-zinc-400 hover:text-white'
                                   }`}
                                 >
                                   {age}
@@ -2958,7 +2922,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           value={externalTicketUrl}
                           onChange={(e) => setExternalTicketUrl(e.target.value)}
                           placeholder="https://dice.fm/event/... or https://ticketmaster.com/..."
-                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                         />
                       </div>
 
@@ -2972,16 +2936,16 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           value={safetyCode}
                           onChange={(e) => setSafetyCode(e.target.value)}
                           placeholder="e.g. Safe Space / Zero Tolerance / Bag Check at Door"
-                          className={`w-full bg-[#090a0f] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                         />
                       </div>
 
                       {/* Advanced Venue & Custom Ticket Tiers Sub-Toggle */}
-                      <div className="rounded-lg border border-zinc-800/80 bg-[#090a0f] overflow-hidden">
+                      <div className="rounded-lg border border-white/[0.08] bg-[#070709] overflow-hidden">
                         <button
                           type="button"
                           onClick={() => setShowAdvancedSingle((prev) => !prev)}
-                          className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-zinc-900/50 transition cursor-pointer"
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-white/[0.03] transition cursor-pointer"
                         >
                           <div className="flex items-center gap-2">
                             <Shield className={`w-3.5 h-3.5 ${theme.accentText}`} />
@@ -2997,7 +2961,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         </button>
 
                         {showAdvancedSingle && (
-                          <div className="p-3.5 pt-2 border-t border-zinc-800/70 space-y-3.5">
+                          <div className="p-3.5 pt-2 border-t border-white/[0.06] space-y-3.5">
                             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                               <div className="sm:col-span-2">
                                 <label className="block font-mono text-[11px] text-zinc-400 uppercase tracking-wider mb-1">
@@ -3008,7 +2972,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   value={venueAddress}
                                   onChange={(e) => setVenueAddress(e.target.value)}
                                   placeholder="e.g. 2709 Elm St"
-                                  className={`w-full bg-[#0d1017] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                                  className={`w-full bg-[#0d0d11] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                                 />
                               </div>
                               <div>
@@ -3020,7 +2984,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   value={capacity}
                                   onChange={(e) => setCapacity(e.target.value)}
                                   placeholder="e.g. 650"
-                                  className={`w-full bg-[#0d1017] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                                  className={`w-full bg-[#0d0d11] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono tabular-nums focus:outline-none ${theme.focusBorder}`}
                                 />
                               </div>
                               <div>
@@ -3032,7 +2996,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   value={country}
                                   onChange={(e) => setCountry(e.target.value)}
                                   placeholder="United States"
-                                  className={`w-full bg-[#0d1017] border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                                  className={`w-full bg-[#0d0d11] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                                 />
                               </div>
                             </div>
@@ -3052,7 +3016,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               </div>
 
               {/* Sticky Footer Actions */}
-              <div className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 border-t border-zinc-800/90 bg-[#0c0e15] shrink-0">
+              <div className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 border-t border-white/[0.08] bg-[#0a0a0d] shrink-0">
                 <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono text-zinc-500">
                   <button
                     type="button"
@@ -3061,7 +3025,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   >
                     Expand all
                   </button>
-                  <span>•</span>
+                  <span>·</span>
                   <button
                     type="button"
                     onClick={() => setOpenSingleSections({ core: true, lineup: false, tickets: false })}
@@ -3074,7 +3038,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 rounded-lg font-mono text-xs transition-colors cursor-pointer"
+                    className="px-4 py-2 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.09] text-zinc-300 rounded-lg font-mono text-xs transition-colors cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -3096,15 +3060,16 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
             <div className="p-4 sm:p-5 overflow-y-auto flex-1 text-xs space-y-4">
               {/* Mobile Pinned Poster Reference Bar (when user docks the poster on mobile) */}
               {isPosterPinnedMobile && tourFlyerUrl && (
-                <div className="sticky top-0 z-30 p-2.5 rounded-xl bg-[#0b0e14]/95 backdrop-blur-md border border-emerald-500/40 shadow-2xl flex items-center gap-3">
+                <div className={`sticky top-0 z-30 p-2.5 rounded-xl bg-[#0a0a0d]/95 backdrop-blur-md border ${theme.border} shadow-2xl flex items-center gap-3`}>
                   <img
                     src={tourFlyerUrl}
                     alt="Pinned Tour Poster"
+                    referrerPolicy="no-referrer"
                     onClick={() => setLightboxImageUrl(tourFlyerUrl)}
-                    className="w-16 h-20 object-contain bg-black rounded-lg border border-zinc-700 cursor-zoom-in shrink-0"
+                    className="w-16 h-20 object-contain bg-[#070709] rounded-lg border border-white/[0.10] cursor-zoom-in shrink-0"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="text-[11px] font-mono font-bold text-emerald-300 flex items-center gap-1.5">
+                    <div className={`text-[11px] font-mono font-bold ${theme.accentSoftText} flex items-center gap-1.5`}>
                       <Pin className="w-3 h-3" />
                       <span>Tour Poster Pinned</span>
                     </div>
@@ -3115,14 +3080,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       <button
                         type="button"
                         onClick={() => setLightboxImageUrl(tourFlyerUrl)}
-                        className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold cursor-pointer"
+                        className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold cursor-pointer ${theme.badge}`}
                       >
                         Full Pinch-Zoom
                       </button>
                       <button
                         type="button"
                         onClick={() => setIsPosterPinnedMobile(false)}
-                        className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono text-[10px] cursor-pointer"
+                        className="px-2 py-0.5 rounded bg-[#111116] border border-white/[0.08] text-zinc-300 font-mono text-[10px] cursor-pointer"
                       >
                         Unpin
                       </button>
@@ -3132,9 +3097,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               )}
 
               {/* Tour Shared Details: Headliner, Support Bands, Tour Name */}
-              <div className="p-4 rounded-xl bg-[#0f131a] border border-zinc-800 space-y-3">
+              <div className="p-4 rounded-xl bg-[#0d0d11] border border-white/[0.08] space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-2 text-emerald-400 font-mono font-bold text-xs uppercase tracking-wider">
+                  <div className={`flex items-center gap-2 ${theme.accentText} font-mono font-bold text-xs uppercase tracking-wider`}>
                     <Music className="w-3.5 h-3.5" />
                     <span>Tour Package & Shared Lineup</span>
                   </div>
@@ -3144,11 +3109,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       onClick={() => setIsJsonImportOpen((prev) => !prev)}
                       className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap ${
                         isJsonImportOpen
-                          ? 'bg-emerald-400 text-black border-emerald-300'
-                          : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700'
+                          ? theme.pillActive
+                          : 'bg-[#111116] hover:bg-white/[0.06] text-zinc-200 border-white/[0.09]'
                       }`}
                     >
-                      <FileJson className="w-3.5 h-3.5" />
+                      <FileJson className={`w-3.5 h-3.5 ${isJsonImportOpen ? '' : theme.accentText}`} />
                       <span>Paste JSON</span>
                     </button>
                     <button
@@ -3156,8 +3121,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       onClick={() => setIsQuickPasteOpen((prev) => !prev)}
                       className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap ${
                         isQuickPasteOpen
-                          ? 'bg-emerald-400 text-black border-emerald-300'
-                          : 'bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-300 border-emerald-500/40'
+                          ? theme.pillActive
+                          : `${theme.bgSoft} ${theme.border} ${theme.accentSoftText} hover:bg-white/[0.06]`
                       }`}
                     >
                       <ClipboardPaste className="w-3.5 h-3.5" />
@@ -3170,7 +3135,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   {/* Tour Headliner with Autocomplete */}
                   <div className="relative">
                     <label className="block font-mono text-[11px] text-zinc-300 uppercase tracking-wider mb-1">
-                      Headliner / Main Artist <span className="text-emerald-400">*</span>
+                      Headliner / Main Artist <span className={theme.accentText}>*</span>
                     </label>
                     <input
                       type="text"
@@ -3189,10 +3154,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         setActiveAutocompleteField('tour-headliner');
                       }}
                       placeholder="e.g. Dying Fetus, Cannibal Corpse"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
+                      className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                     />
                     {tourHeadlinerSuggestions.length > 0 && (
-                      <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#12161f] border border-emerald-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60">
+                      <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#111116] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-white/[0.06]`}>
                         {tourHeadlinerSuggestions.map((b, idx) => (
                           <button
                             key={`thl-sug-${b.name}-${idx}`}
@@ -3202,7 +3167,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               setTourHeadliner(b.name);
                               setActiveAutocompleteField(null);
                             }}
-                            className="w-full px-3 py-2 text-left hover:bg-emerald-500/10 flex items-center justify-between gap-2 transition cursor-pointer"
+                            className={`w-full px-3 py-2 text-left ${theme.dropdownHover} flex items-center justify-between gap-2 transition cursor-pointer`}
                           >
                             <span className="font-mono font-bold text-white truncate">
                               {b.name}
@@ -3225,7 +3190,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       value={tourPackageName}
                       onChange={(e) => setTourPackageName(e.target.value)}
                       placeholder="e.g. U.S. Tour 2027"
-                      className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
+                      className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                     />
                   </div>
                 </div>
@@ -3259,10 +3224,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           }
                         }}
                         placeholder="Type or comma-paste package bands (e.g. Cryptopsy, Gorgasm)"
-                        className="w-full bg-black border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-400"
+                        className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-3 py-2 text-white font-mono focus:outline-none ${theme.focusBorder}`}
                       />
                       {tourSupportSuggestions.length > 0 && (
-                        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#12161f] border border-emerald-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60">
+                        <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#111116] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-white/[0.06]`}>
                           {tourSupportSuggestions.map((b, idx) => (
                             <button
                               key={`tsup-sug-${b.name}-${idx}`}
@@ -3272,12 +3237,12 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 handleAddTourSupportBand(b.name);
                                 setActiveAutocompleteField(null);
                               }}
-                              className="w-full px-3 py-2 text-left hover:bg-emerald-500/10 flex items-center justify-between gap-2 transition cursor-pointer"
+                              className={`w-full px-3 py-2 text-left ${theme.dropdownHover} flex items-center justify-between gap-2 transition cursor-pointer`}
                             >
                               <span className="font-mono font-bold text-white truncate">
                                 {b.name}
                               </span>
-                              <span className="text-[10px] font-mono text-emerald-400">
+                              <span className={`text-[10px] font-mono ${theme.accentText}`}>
                                 + Add to Tour
                               </span>
                             </button>
@@ -3288,9 +3253,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     <button
                       type="button"
                       onClick={() => handleAddTourSupportBand()}
-                      className="px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg font-mono text-xs flex items-center gap-1 cursor-pointer transition border border-zinc-700"
+                      className="px-3.5 py-2 bg-[#111116] hover:bg-white/[0.06] text-zinc-200 rounded-lg font-mono text-xs flex items-center gap-1 cursor-pointer transition border border-white/[0.09]"
                     >
-                      <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                      <Plus className={`w-3.5 h-3.5 ${theme.accentText}`} />
                       <span>Add</span>
                     </button>
                   </div>
@@ -3300,19 +3265,19 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       {tourSupportBands.map((band, idx) => (
                         <span
                           key={`tour-sup-${band}-${idx}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/80 border border-zinc-800 text-zinc-200 font-mono text-[11px]"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#070709] border border-white/[0.08] text-zinc-200 font-mono text-[11px]"
                         >
-                          <span className="text-[9px] text-emerald-400/80 font-bold">
+                          <span className={`text-[9px] font-bold tabular-nums ${theme.accentText}`}>
                             #{idx + 1}
                           </span>
                           <span>{band}</span>
                           {tourSupportBands.length > 1 && (
-                            <span className="inline-flex items-center gap-0.5 ml-0.5 border-l border-zinc-800 pl-1">
+                            <span className="inline-flex items-center gap-0.5 ml-0.5 border-l border-white/[0.08] pl-1">
                               <button
                                 type="button"
                                 disabled={idx === 0}
                                 onClick={() => moveBandInList(idx, -1, setTourSupportBands)}
-                                className="text-zinc-500 hover:text-emerald-400 disabled:opacity-25 cursor-pointer"
+                                className="text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
                               >
                                 <ChevronLeft className="w-3 h-3" />
                               </button>
@@ -3320,7 +3285,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 type="button"
                                 disabled={idx === tourSupportBands.length - 1}
                                 onClick={() => moveBandInList(idx, 1, setTourSupportBands)}
-                                className="text-zinc-500 hover:text-emerald-400 disabled:opacity-25 cursor-pointer"
+                                className="text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
                               >
                                 <ChevronRight className="w-3 h-3" />
                               </button>
@@ -3341,7 +3306,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
                 {/* Optional Tour Metadata imported via JSON (Subgenres, Source URL, Notes) */}
                 {(tourSubgenresInput.trim() || tourSourceUrl.trim() || tourNotes.trim()) && (
-                  <div className="pt-2 border-t border-zinc-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="pt-2 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block font-mono text-[10px] text-zinc-400 uppercase tracking-wider mb-1">
                         Tour Subgenres
@@ -3351,7 +3316,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         value={tourSubgenresInput}
                         onChange={(e) => setTourSubgenresInput(e.target.value)}
                         placeholder="e.g. death metal, slam"
-                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                        className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none ${theme.focusBorder}`}
                       />
                     </div>
                     <div>
@@ -3363,7 +3328,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         value={tourSourceUrl}
                         onChange={(e) => setTourSourceUrl(e.target.value)}
                         placeholder="https://..."
-                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                        className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none ${theme.focusBorder}`}
                       />
                     </div>
                     <div className="sm:col-span-2">
@@ -3375,7 +3340,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         value={tourNotes}
                         onChange={(e) => setTourNotes(e.target.value)}
                         placeholder="Announcement summary"
-                        className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                        className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none ${theme.focusBorder}`}
                       />
                     </div>
                   </div>
@@ -3383,9 +3348,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
                 {/* Collapsible Quick-Paste Tour Routing Parser */}
                 {isQuickPasteOpen && (
-                  <div className="p-3.5 rounded-xl bg-black/80 border border-emerald-500/40 space-y-2.5 animate-fadeIn">
+                  <div className={`p-3.5 rounded-xl bg-[#070709] border ${theme.border} space-y-2.5 animate-fadeIn`}>
                     <div className="flex items-center justify-between flex-wrap gap-2">
-                      <div className="flex items-center gap-1.5 text-emerald-300 font-mono font-bold text-xs">
+                      <div className={`flex items-center gap-1.5 ${theme.accentSoftText} font-mono font-bold text-xs`}>
                         <Wand2 className="w-3.5 h-3.5" />
                         <span>Quick-Paste Tour Routing Parser</span>
                       </div>
@@ -3394,7 +3359,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         <select
                           value={quickPasteYear}
                           onChange={(e) => setQuickPasteYear(Number(e.target.value))}
-                          className="bg-zinc-900 border border-zinc-700 rounded px-2 py-0.5 text-[11px] font-mono text-emerald-300 outline-none"
+                          className={`bg-[#111116] border border-white/[0.10] rounded px-2 py-0.5 text-[11px] font-mono tabular-nums ${theme.accentSoftText} outline-none`}
                         >
                           {[2026, 2027, 2028].map((yr) => (
                             <option key={yr} value={yr}>
@@ -3406,30 +3371,30 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     </div>
                     <p className="text-[10px] font-mono text-zinc-400 leading-relaxed">
                       Paste raw tour dates below (one stop per line). Supports formats like{' '}
-                      <code className="text-emerald-300">
+                      <code className={theme.accentSoftText}>
                         2/11 Washington, DC - Pearl Street Warehouse
                       </code>{' '}
-                      or <code className="text-emerald-300">Mar 9 Dallas, TX @ Puzzles</code>.
+                      or <code className={theme.accentSoftText}>Mar 9 Dallas, TX @ Puzzles</code>.
                     </p>
                     <textarea
                       rows={5}
                       value={quickPasteText}
                       onChange={(e) => setQuickPasteText(e.target.value)}
                       placeholder={`2/11 Washington, DC - Pearl Street Warehouse\n2/12 Baltimore, MD - Metro\n3/09 Dallas, TX - Puzzles\n3/10 Austin, TX - Brushy Street Commons`}
-                      className="w-full bg-[#090b10] border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-emerald-400"
+                      className={`w-full bg-[#0a0a0d] border border-white/[0.09] rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none ${theme.focusBorder}`}
                     />
                     <div className="flex items-center justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setIsQuickPasteOpen(false)}
-                        className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 font-mono text-[11px] cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] text-zinc-300 font-mono text-[11px] cursor-pointer"
                       >
                         Close
                       </button>
                       <button
                         type="button"
                         onClick={handleParseQuickPasteStops}
-                        className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-mono font-bold text-[11px] flex items-center gap-1.5 cursor-pointer"
+                        className={`px-3.5 py-1.5 rounded-lg font-mono font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors ${theme.primaryBtn}`}
                       >
                         <Wand2 className="w-3.5 h-3.5" />
                         <span>Parse & Add Tour Stops</span>
@@ -3454,8 +3419,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           onClick={() => setIsPosterPinnedMobile((prev) => !prev)}
                           className={`md:hidden text-[10px] font-mono flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer ${
                             isPosterPinnedMobile
-                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                              : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                              ? theme.badge
+                              : 'bg-[#111116] border-white/[0.09] text-zinc-300'
                           }`}
                         >
                           <Pin className="w-2.5 h-2.5" />
@@ -3464,7 +3429,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         <button
                           type="button"
                           onClick={() => setLightboxImageUrl(tourFlyerUrl)}
-                          className="text-[10px] font-mono text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+                          className={`text-[10px] font-mono ${theme.accentText} hover:underline flex items-center gap-1 cursor-pointer`}
                         >
                           <ZoomIn className="w-3 h-3" />
                           <span>Pinch-Zoom</span>
@@ -3497,12 +3462,12 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         tourFlyerInputRef.current?.click();
                       }
                     }}
-                    className={`rounded-xl text-center border-2 border-dashed transition cursor-pointer relative overflow-hidden flex flex-col items-center justify-center ${
+                    className={`rounded-xl text-center border border-dashed transition cursor-pointer relative overflow-hidden flex flex-col items-center justify-center ${
                       isDraggingTourFlyer
-                        ? 'bg-emerald-950/40 border-emerald-400'
+                        ? theme.uploadDrag
                         : tourFlyerUrl
-                        ? 'bg-neutral-950 border-neutral-700 hover:border-emerald-500/50'
-                        : 'bg-neutral-900/40 border-neutral-700 hover:border-emerald-500/50 p-6'
+                        ? `bg-[#0a0a0d] border-white/[0.10] ${theme.uploadHover}`
+                        : `bg-[#0d0d11] border-white/[0.10] ${theme.uploadHover} p-6`
                     }`}
                     style={{ minHeight: tourFlyerUrl ? '320px' : '180px' }}
                   >
@@ -3511,10 +3476,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         <img
                           src={tourFlyerUrl}
                           alt="Tour Poster"
-                          className="w-full h-80 object-contain bg-black rounded-lg"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-80 object-contain bg-[#070709] rounded-lg"
                         />
                         <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black via-black/85 to-transparent flex items-center justify-between">
-                          <span className="text-[10px] font-mono text-emerald-400 truncate">
+                          <span className={`text-[10px] font-mono tabular-nums ${theme.accentText} truncate`}>
                             Attached to all {tourStops.length} stops
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -3524,7 +3490,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 e.stopPropagation();
                                 setLightboxImageUrl(tourFlyerUrl);
                               }}
-                              className="px-2 py-0.5 bg-black/80 text-emerald-400 border border-emerald-500/30 rounded text-[10px] font-mono hover:bg-emerald-950 cursor-pointer"
+                              className={`px-2 py-0.5 bg-[#0a0a0d]/90 border rounded text-[10px] font-mono cursor-pointer ${theme.border} ${theme.accentText}`}
                             >
                               Zoom
                             </button>
@@ -3534,7 +3500,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 e.stopPropagation();
                                 tourFlyerInputRef.current?.click();
                               }}
-                              className="px-2 py-0.5 bg-black/80 text-zinc-300 border border-zinc-700 rounded text-[10px] font-mono hover:bg-zinc-800 cursor-pointer"
+                              className="px-2 py-0.5 bg-[#0a0a0d]/90 text-zinc-300 border border-white/[0.10] rounded text-[10px] font-mono hover:bg-white/[0.08] cursor-pointer"
                             >
                               Replace
                             </button>
@@ -3544,7 +3510,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                 e.stopPropagation();
                                 setTourFlyerUrl('');
                               }}
-                              className="px-2 py-0.5 bg-black/80 text-rose-400 border border-rose-500/30 rounded text-[10px] font-mono hover:bg-rose-950 cursor-pointer"
+                              className="px-2 py-0.5 bg-[#0a0a0d]/90 text-rose-400 border border-rose-500/30 rounded text-[10px] font-mono hover:bg-rose-950/60 cursor-pointer"
                             >
                               Remove
                             </button>
@@ -3553,11 +3519,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       </div>
                     ) : (
                       <div className="flex flex-col items-center p-4">
-                        <Upload className="w-6 h-6 text-emerald-400 mb-1.5" />
-                        <span className="text-xs font-semibold text-emerald-300 font-mono">
+                        <Upload className={`w-6 h-6 ${theme.accentText} mb-1.5`} />
+                        <span className={`text-xs font-semibold ${theme.accentSoftText} font-mono`}>
                           Drop Tour Poster Here
                         </span>
-                        <span className="text-[10px] text-neutral-400 mt-1 font-mono text-center">
+                        <span className="text-[10px] text-zinc-400 mt-1 font-mono text-center">
                           Upload poster to preview tour stops & dates side-by-side with pinch-to-zoom
                         </span>
                       </div>
@@ -3578,9 +3544,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 {/* Right / Bottom: Tour Stops Inline Adder + List */}
                 <div className="md:col-span-7 space-y-3">
                   {/* Inline Tour Stop Creator */}
-                  <div className="p-3.5 rounded-xl bg-[#0f131a] border border-emerald-500/30 space-y-2.5">
+                  <div className={`p-3.5 rounded-xl bg-[#0d0d11] border ${theme.border} space-y-2.5`}>
                     <div className="flex items-center justify-between flex-wrap gap-1">
-                      <span className="font-mono text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                      <span className={`font-mono text-xs font-bold ${theme.accentText} flex items-center gap-1.5`}>
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add Tour Stop</span>
                       </span>
@@ -3593,14 +3559,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       <div>
                         <div className="flex items-center justify-between mb-0.5">
                           <label className="block font-mono text-[10px] text-zinc-400">
-                            Start Date <span className="text-emerald-400">*</span>
+                            Start Date <span className={theme.accentText}>*</span>
                           </label>
                           {stopDate && (
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => setStopDate(addDaysToIsoDate(stopDate, 1))}
-                                className="px-1.5 py-0.2 rounded bg-zinc-800 hover:bg-emerald-950 text-[9px] font-mono text-emerald-300 border border-zinc-700 cursor-pointer"
+                                className={`px-1.5 py-0.2 rounded bg-[#111116] hover:bg-white/[0.08] text-[9px] font-mono ${theme.accentSoftText} border border-white/[0.10] cursor-pointer tabular-nums`}
                                 title="Advance date by 1 day"
                               >
                                 +1d
@@ -3608,7 +3574,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               <button
                                 type="button"
                                 onClick={() => setStopDate(addDaysToIsoDate(stopDate, 2))}
-                                className="px-1.5 py-0.2 rounded bg-zinc-800 hover:bg-emerald-950 text-[9px] font-mono text-emerald-300 border border-zinc-700 cursor-pointer"
+                                className={`px-1.5 py-0.2 rounded bg-[#111116] hover:bg-white/[0.08] text-[9px] font-mono ${theme.accentSoftText} border border-white/[0.10] cursor-pointer tabular-nums`}
                                 title="Advance date by 2 days"
                               >
                                 +2d
@@ -3624,7 +3590,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             setStopDate(val);
                             if (stopEndDate && val && stopEndDate < val) setStopEndDate(val);
                           }}
-                          className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-xs text-white font-mono focus:border-emerald-400 outline-none"
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded px-2 py-1 text-xs text-white font-mono tabular-nums ${theme.focusBorder} outline-none`}
                         />
                       </div>
                       <div>
@@ -3636,7 +3602,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           min={stopDate || undefined}
                           value={stopEndDate}
                           onChange={(e) => setStopEndDate(e.target.value)}
-                          className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-xs text-white font-mono focus:border-amber-400 outline-none"
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded px-2 py-1 text-xs text-white font-mono tabular-nums ${theme.focusBorder} outline-none`}
                         />
                       </div>
                       <div className="relative">
@@ -3659,10 +3625,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             setStopVenue(e.target.value);
                             setActiveAutocompleteField('tour-venue');
                           }}
-                          className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-xs text-white font-mono focus:border-emerald-400 outline-none"
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded px-2 py-1 text-xs text-white font-mono ${theme.focusBorder} outline-none`}
                         />
                         {tourVenueSuggestions.length > 0 && (
-                          <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#12161f] border border-emerald-500/40 rounded-xl shadow-2xl overflow-hidden divide-y divide-zinc-800/60">
+                          <div className={`absolute left-0 right-0 top-full mt-1 z-30 bg-[#111116] border ${theme.dropdownBorder} rounded-xl shadow-2xl overflow-hidden divide-y divide-white/[0.06]`}>
                             {tourVenueSuggestions.map((v, idx) => (
                               <button
                                 key={`tven-sug-${v.name}-${v.city}-${idx}`}
@@ -3671,7 +3637,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   e.preventDefault();
                                   handleSelectTourStopVenueSuggestion(v);
                                 }}
-                                className="w-full px-2.5 py-1.5 text-left hover:bg-emerald-500/10 flex items-center justify-between gap-2 transition cursor-pointer"
+                                className={`w-full px-2.5 py-1.5 text-left ${theme.dropdownHover} flex items-center justify-between gap-2 transition cursor-pointer`}
                               >
                                 <span className="font-mono font-bold text-white truncate">
                                   {v.name}
@@ -3689,7 +3655,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-2">
                         <label className="block font-mono text-[10px] text-zinc-400 mb-0.5">
-                          City <span className="text-emerald-400">*</span>
+                          City <span className={theme.accentText}>*</span>
                         </label>
                         <input
                           type="text"
@@ -3702,7 +3668,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               handleAddTourStop();
                             }
                           }}
-                          className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-xs text-white font-mono focus:border-emerald-400 outline-none"
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded px-2 py-1 text-xs text-white font-mono ${theme.focusBorder} outline-none`}
                         />
                       </div>
                       <div>
@@ -3720,7 +3686,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               handleAddTourStop();
                             }
                           }}
-                          className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-xs text-white font-mono focus:border-emerald-400 outline-none"
+                          className={`w-full bg-[#070709] border border-white/[0.09] rounded px-2 py-1 text-xs text-white font-mono ${theme.focusBorder} outline-none`}
                         />
                       </div>
                     </div>
@@ -3737,12 +3703,12 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                             handleAddTourStop();
                           }
                         }}
-                        className="flex-1 bg-black border border-zinc-800 rounded px-2 py-1 text-xs text-white font-mono focus:border-emerald-400 outline-none"
+                        className={`flex-1 bg-[#070709] border border-white/[0.09] rounded px-2 py-1 text-xs text-white font-mono ${theme.focusBorder} outline-none`}
                       />
                       <button
                         type="button"
                         onClick={handleAddTourStop}
-                        className="px-4 py-1.5 bg-emerald-400 hover:bg-emerald-300 text-black font-bold font-mono text-xs rounded transition cursor-pointer shrink-0"
+                        className={`px-4 py-1.5 font-bold font-mono text-xs rounded transition cursor-pointer shrink-0 ${theme.primaryBtn}`}
                       >
                         + Add Stop
                       </button>
@@ -3753,7 +3719,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         date: stopDate,
                         end_date: stopEndDate || undefined,
                       }) && (
-                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-950/60 border border-amber-500/40 text-amber-200 font-mono text-[10px]">
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/35 text-amber-200 font-mono text-[10px]">
                           <span>
                             Selected date ({stopDate}) is in the past and will be filed as an
                             archived show.
@@ -3766,7 +3732,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               if (stopEndDate)
                                 setStopEndDate(shiftIsoDateYear(stopEndDate, 1));
                             }}
-                            className="px-2 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-black font-bold shrink-0 cursor-pointer"
+                            className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-bold shrink-0 cursor-pointer tabular-nums"
                           >
                             Use {shiftIsoDateYear(stopDate, 1)}
                           </button>
@@ -3781,7 +3747,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         <span className="font-mono text-xs font-bold text-zinc-300 uppercase tracking-wider">
                           Tour Stops
                         </span>
-                        <span className="text-[10px] bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded-full font-mono">
+                        <span className="text-[10px] bg-[#111116] border border-white/[0.08] text-zinc-300 px-2 py-0.5 rounded-md font-mono tabular-nums">
                           {tourStops.length} Total
                         </span>
                       </div>
@@ -3802,7 +3768,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       ).length;
                       if (pastCount === 0) return null;
                       return (
-                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-950/50 border border-amber-500/50 text-amber-200 font-mono text-[11px]">
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-950/40 border border-amber-500/35 text-amber-200 font-mono text-[11px]">
                           <span>
                             {pastCount} tour {pastCount === 1 ? 'stop has' : 'stops have'} a past
                             date (check year) and will show under Past Shows.
@@ -3810,7 +3776,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           <button
                             type="button"
                             onClick={handleShiftAllPastStopsNextYear}
-                            className="px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-black font-bold text-[10px] shrink-0 cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-black font-bold text-[10px] shrink-0 cursor-pointer"
                           >
                             Shift Past Stops +1 Year
                           </button>
@@ -3819,13 +3785,13 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     })()}
 
                     {tourStops.length === 0 ? (
-                      <div className="p-6 text-center rounded-xl border border-dashed border-zinc-800 text-zinc-500 font-mono text-xs space-y-1.5">
+                      <div className="p-6 text-center rounded-xl border border-dashed border-white/[0.10] bg-[#0a0a0d] text-zinc-500 font-mono text-xs space-y-1.5">
                         <div>
                           No tour stops added yet. Use the form above or click{' '}
                           <button
                             type="button"
                             onClick={() => setIsQuickPasteOpen(true)}
-                            className="text-emerald-400 underline cursor-pointer"
+                            className={`${theme.accentText} underline cursor-pointer`}
                           >
                             Quick-Paste Tour Dates
                           </button>{' '}
@@ -3842,14 +3808,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                           return (
                             <div
                               key={stop.id}
-                              className={`p-2 rounded-lg bg-black/60 border flex items-center justify-between gap-2 transition ${
+                              className={`p-2 rounded-lg bg-[#0a0a0d] border flex items-center justify-between gap-2 transition ${
                                 isStopPast
-                                  ? 'border-amber-500/50 bg-amber-950/20'
-                                  : 'border-zinc-800 hover:border-zinc-700'
+                                  ? 'border-amber-500/40 bg-amber-950/20'
+                                  : 'border-white/[0.08] hover:border-white/[0.16]'
                               }`}
                             >
                               <div className="flex items-center gap-2 min-w-0 font-mono flex-1">
-                                <span className="text-[10px] text-zinc-500 shrink-0 font-bold w-5">
+                                <span className="text-[10px] text-zinc-500 shrink-0 font-bold w-5 tabular-nums">
                                   #{idx + 1}
                                 </span>
                                 <input
@@ -3859,14 +3825,14 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                     handleUpdateTourStopDate(stop.id, e.target.value)
                                   }
                                   aria-label={`Date for stop ${idx + 1}`}
-                                  className={`bg-zinc-950 border rounded px-1.5 py-0.5 text-[11px] font-bold font-mono shrink-0 outline-none ${
+                                  className={`bg-[#070709] border rounded px-1.5 py-0.5 text-[11px] font-bold font-mono tabular-nums shrink-0 outline-none ${
                                     isStopPast
                                       ? 'border-amber-500/60 text-amber-300'
-                                      : 'border-zinc-800 text-emerald-400 focus:border-emerald-400'
+                                      : `border-white/[0.09] ${theme.accentText} ${theme.focusBorder}`
                                   }`}
                                 />
                                 {stop.end_date && stop.end_date > stop.show_date && (
-                                  <span className="text-[10px] text-amber-300 shrink-0">
+                                  <span className="text-[10px] text-amber-300 shrink-0 tabular-nums">
                                     – {stop.end_date}
                                   </span>
                                 )}
@@ -3917,8 +3883,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               </div>
 
               {/* Batch Actions Footer */}
-              <div className="pt-3 flex items-center justify-between border-t border-zinc-800 flex-wrap gap-2">
-                <p className="text-[11px] text-zinc-400 font-mono">
+              <div className="pt-3 flex items-center justify-between border-t border-white/[0.08] flex-wrap gap-2">
+                <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
                   {tourStops.length > 0
                     ? `Will generate ${tourStops.length} separate community show pages that can each be edited individually.`
                     : 'Add or paste tour dates to generate separate community events.'}
@@ -3927,7 +3893,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg font-mono text-xs transition-colors cursor-pointer"
+                    className="px-4 py-2 bg-[#111116] hover:bg-white/[0.06] border border-white/[0.09] text-zinc-300 rounded-lg font-mono text-xs transition-colors cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -3937,9 +3903,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     disabled={
                       isBatchCreating || tourStops.length === 0 || !tourHeadliner.trim()
                     }
-                    className="px-5 py-2 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed text-black font-bold rounded-lg font-mono text-xs transition-colors cursor-pointer shadow-lg shadow-emerald-400/20 flex items-center gap-2"
+                    className={`px-5 py-2 disabled:opacity-50 disabled:cursor-not-allowed font-bold rounded-lg font-mono text-xs transition-colors cursor-pointer flex items-center gap-2 ${theme.primaryBtn}`}
                   >
-                    <span>
+                    <span className="tabular-nums">
                       {isBatchCreating
                         ? 'Creating Events...'
                         : `Save & Create All (${tourStops.length}) Events`}

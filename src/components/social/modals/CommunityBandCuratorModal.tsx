@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   Plus,
@@ -80,6 +80,17 @@ import { MetalArchivesImportModal } from './MetalArchivesImportModal';
 import { authFetch, isClientAdmin } from '../../../utils/apiConfig';
 import { isBandClaimPending } from '../../../utils/bandClaimUtils';
 import { applyVerifiedBandClaimTrial } from '../../../utils/trialUtils';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+import {
+  type CommunityBandDraft,
+  buildOfflineUrlPrefill,
+  clearCommunityBandDraft,
+  findSimilarCommunityBands,
+  getPendingSyncBandTokens,
+  isBandPendingOfflineSync,
+  loadCommunityBandDraft,
+  saveCommunityBandDraft,
+} from '../../../utils/bandProfileUtils';
 
 const getReleaseCoverUrl = (r: any, bandName?: string): string => {
   if (!r) return '';
@@ -255,6 +266,7 @@ interface CommunityBandCuratorModalProps {
   initialBand?: CommunityBandRecord | null;
   initialPage?: 'list' | 'editor' | 'claims';
   userProfile?: any;
+  portalRole?: string;
   onSaved?: (band: CommunityBandRecord) => void;
   triggerNotification?: (msg: string) => void;
 }
@@ -265,10 +277,15 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   initialBand,
   initialPage,
   userProfile,
+  portalRole,
   onSaved,
   triggerNotification
 }) => {
   const isAdmin = isClientAdmin(userProfile);
+  const workspaceTheme = resolveObsidianWorkspaceTheme(
+    portalRole || userProfile?.active_workspace || userProfile?.role || userProfile?.account_type,
+    userProfile?.active_workspace
+  );
   const [activePage, setActivePage] = useState<'list' | 'editor' | 'claims'>('list');
   const [pendingClaims, setPendingClaims] = useState<any[]>([]);
   const [claimsLoading, setClaimsLoading] = useState(false);
@@ -283,6 +300,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   const [isSaving, setIsSaving] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'lineup' | 'discography'>('overview');
+  const [showImageUrlInputs, setShowImageUrlInputs] = useState(false);
 
   // Supabase Debug Log & Connection Status State
   const [syncLogs, setSyncLogs] = useState<{ message: string; timestamp: number }[]>([]);
@@ -360,8 +378,26 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   const [showNewTrackLyricsInput, setShowNewTrackLyricsInput] = useState(false);
 
   // Directory Filter & Sort State
-  const [directoryFilter, setDirectoryFilter] = useState<'all' | 'active' | 'split-up' | 'needs-releases' | 'needs-lineup' | 'has-streaming'>('all');
+  const [directoryFilter, setDirectoryFilter] = useState<
+    | 'all'
+    | 'needs-info'
+    | 'needs-logo'
+    | 'needs-bio'
+    | 'needs-releases'
+    | 'needs-lineup'
+    | 'pending-sync'
+    | 'active'
+    | 'split-up'
+    | 'has-streaming'
+  >('all');
   const [directorySort, setDirectorySort] = useState<'az' | 'most-releases' | 'completeness'>('az');
+
+  // Local Draft Auto-Save, URL Auto-Fill & Pending Offline Sync Indicators
+  const [savedDraft, setSavedDraft] = useState<CommunityBandDraft | null>(() => loadCommunityBandDraft());
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [autofillUrlInput, setAutofillUrlInput] = useState('');
+  const [isAutofillingUrl, setIsAutofillingUrl] = useState(false);
+  const [pendingSyncVersion, setPendingSyncVersion] = useState(0);
 
   // Editor Quick-Paste & Custom Tag State
   const [customMicroGenreInput, setCustomMicroGenreInput] = useState('');
@@ -586,8 +622,72 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       prevBandKeyRef.current = null;
       populateReqIdRef.current++;
     }
+    if (isOpen) {
+      setSavedDraft(loadCommunityBandDraft());
+      setPendingSyncVersion((v) => v + 1);
+    }
     prevIsOpenRef.current = isOpen;
   }, [isOpen, initialBand?.id, initialBand?.name, initialPage, isAdmin]);
+
+  // Debounced local draft auto-save for in-progress New Archives
+  useEffect(() => {
+    if (!isOpen || activePage !== 'editor' || !isCreatingNew) return;
+    const timer = window.setTimeout(() => {
+      const nowIso = new Date().toISOString();
+      const draftPayload: CommunityBandDraft = {
+        name,
+        genre,
+        microGenres,
+        foundedYear,
+        bandStatus,
+        city,
+        stateProvince,
+        country,
+        recordLabel,
+        bio,
+        avatarUrl,
+        coverUrl,
+        spotifyUrl,
+        bandcampUrl,
+        metalArchivesUrl,
+        youtubeUrl,
+        lineup,
+        albums,
+        savedAt: nowIso,
+      };
+      const persisted = saveCommunityBandDraft(draftPayload);
+      if (persisted) {
+        setSavedDraft(draftPayload);
+        setDraftSavedAt(nowIso);
+      } else {
+        setSavedDraft(null);
+        setDraftSavedAt(null);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    isOpen,
+    activePage,
+    isCreatingNew,
+    name,
+    genre,
+    microGenres,
+    foundedYear,
+    bandStatus,
+    city,
+    stateProvince,
+    country,
+    recordLabel,
+    bio,
+    avatarUrl,
+    coverUrl,
+    spotifyUrl,
+    bandcampUrl,
+    metalArchivesUrl,
+    youtubeUrl,
+    lineup,
+    albums,
+  ]);
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -892,13 +992,19 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     }
   };
 
-  const populateForm = (band: CommunityBandRecord) => {
+  const populateForm = (
+    band: CommunityBandRecord,
+    options?: { tab?: 'overview' | 'lineup' | 'discography'; focusField?: 'logo' | 'bio' }
+  ) => {
     const reqId = ++populateReqIdRef.current;
     lineupDirtyRef.current = false;
     const publicDetails = resolvePublicBandData(band.name || (band as any).band_name, band);
     setSelectedBand(band);
     selectedBandRef.current = band;
     setIsCreatingNew(false);
+    setActiveTab(options?.tab || 'overview');
+    setShowImageUrlInputs(options?.focusField === 'logo');
+    setAutofillUrlInput('');
     setName(band.name || (band as any).band_name || '');
     const bandMicro = band.micro_genres || band.subgenres || publicDetails.micro_genres || [];
     setMicroGenres(bandMicro);
@@ -1017,6 +1123,16 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     setEditingMemberIdx(null);
     resetReleaseInputs();
     setActivePage('editor');
+
+    if (options?.focusField === 'bio') {
+      window.setTimeout(() => {
+        const el = document.getElementById('curator-band-bio');
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          (el as HTMLTextAreaElement).focus();
+        }
+      }, 120);
+    }
 
     // Live Supabase Direct Sync: fetch live bands & releases rows to guarantee 100% cloud parity
     try {
@@ -1198,8 +1314,114 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     setAlbums([]);
     setEditingAlbumIdx(null);
     setEditingMemberIdx(null);
+    setActiveTab('overview');
+    setShowImageUrlInputs(false);
+    setAutofillUrlInput('');
+    setDraftSavedAt(null);
     resetReleaseInputs();
     setActivePage('editor');
+  };
+
+  const resumeSavedDraft = () => {
+    const draft = savedDraft || loadCommunityBandDraft();
+    if (!draft) return;
+    populateReqIdRef.current++;
+    lineupDirtyRef.current = false;
+    setSelectedBand(null);
+    selectedBandRef.current = null;
+    setIsCreatingNew(true);
+    setName(draft.name || '');
+    setGenre(draft.genre || 'Extreme Metal');
+    setMicroGenres(Array.isArray(draft.microGenres) ? draft.microGenres : []);
+    setFoundedYear(draft.foundedYear || '');
+    setBandStatus(draft.bandStatus || 'active');
+    setCity(draft.city || '');
+    setStateProvince(draft.stateProvince || '');
+    setCountry(draft.country || 'USA');
+    setRecordLabel(draft.recordLabel || '');
+    setBio(draft.bio || 'Not written yet.');
+    setAvatarUrl(draft.avatarUrl || '');
+    setCoverUrl(draft.coverUrl || '');
+    setSpotifyUrl(draft.spotifyUrl || '');
+    setBandcampUrl(draft.bandcampUrl || '');
+    setMetalArchivesUrl(draft.metalArchivesUrl || '');
+    setYoutubeUrl(draft.youtubeUrl || '');
+    setLineup(Array.isArray(draft.lineup) ? draft.lineup : []);
+    setAlbums(Array.isArray(draft.albums) ? draft.albums : []);
+    setEditingAlbumIdx(null);
+    setEditingMemberIdx(null);
+    setActiveTab('overview');
+    setShowImageUrlInputs(false);
+    setDraftSavedAt(draft.savedAt || new Date().toISOString());
+    resetReleaseInputs();
+    setActivePage('editor');
+  };
+
+  const handleDiscardDraft = () => {
+    clearCommunityBandDraft();
+    setSavedDraft(null);
+    setDraftSavedAt(null);
+    triggerNotification?.('Cleared saved local archive draft.');
+  };
+
+  const handleAutofillFromUrl = async () => {
+    const trimmed = autofillUrlInput.trim();
+    if (!trimmed) return;
+
+    const prefill = buildOfflineUrlPrefill(trimmed);
+    if (!prefill) {
+      triggerNotification?.('Paste a Metal-Archives or Bandcamp band URL to auto-fill.');
+      return;
+    }
+
+    setIsAutofillingUrl(true);
+    try {
+      if (prefill.name && !name.trim()) setName(prefill.name);
+      if (prefill.genre) {
+        const matchedCluster = MASTER_GENRES.find(
+          (c) => c.name.toLowerCase() === prefill.genre!.toLowerCase()
+        )?.name;
+        if (matchedCluster) setGenre(matchedCluster);
+      }
+      if (prefill.microGenres && prefill.microGenres.length > 0 && microGenres.length <= 1) {
+        setMicroGenres(prefill.microGenres);
+      }
+      if (prefill.foundedYear && !foundedYear.trim()) setFoundedYear(prefill.foundedYear);
+      if (prefill.bandStatus) setBandStatus(prefill.bandStatus);
+      if (prefill.city && !city.trim()) setCity(prefill.city);
+      if (prefill.stateProvince && !stateProvince.trim()) setStateProvince(prefill.stateProvince);
+      if (prefill.country && (!country.trim() || country === 'USA')) setCountry(prefill.country);
+      if (prefill.recordLabel && !recordLabel.trim()) setRecordLabel(prefill.recordLabel);
+      if (prefill.bio && (!bio.trim() || bio === 'Not written yet.')) setBio(prefill.bio);
+      if (prefill.metalArchivesUrl) setMetalArchivesUrl(prefill.metalArchivesUrl);
+      if (prefill.bandcampUrl) setBandcampUrl(prefill.bandcampUrl);
+      if (prefill.spotifyUrl && !spotifyUrl.trim()) setSpotifyUrl(prefill.spotifyUrl);
+      if (prefill.youtubeUrl && !youtubeUrl.trim()) setYoutubeUrl(prefill.youtubeUrl);
+
+      // Best-effort online enrichment when connected (gracefully skipped offline)
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          const online = await enrichBandMetadataAsync(prefill.name || name);
+          if (online) {
+            if (online.founded_year) setFoundedYear((prev) => prev || String(online.founded_year));
+            if (online.record_label) setRecordLabel((prev) => prev || online.record_label || '');
+            if (online.city) setCity((prev) => prev || online.city || '');
+            if (online.state_province) setStateProvince((prev) => prev || online.state_province || '');
+            if (online.country) setCountry((prev) => (prev && prev !== 'USA' ? prev : online.country || prev));
+            if (online.bio) setBio((prev) => (!prev || prev === 'Not written yet.' ? online.bio || prev : prev));
+          }
+        } catch {
+          // Offline-safe: local prefill already applied
+        }
+      }
+
+      triggerNotification?.(
+        `Auto-filled "${prefill.name}" from ${prefill.source === 'metal-archives' ? 'Metal-Archives' : 'Bandcamp'} URL.`
+      );
+      setAutofillUrlInput('');
+    } finally {
+      setIsAutofillingUrl(false);
+    }
   };
 
   const resetReleaseInputs = () => {
@@ -1605,6 +1827,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
         lineup: finalLineupToSave,
         discography: finalAlbumsToSave
       };
+      if (isCreatingNew) {
+        clearCommunityBandDraft();
+        setSavedDraft(null);
+        setDraftSavedAt(null);
+      }
+      setPendingSyncVersion((v) => v + 1);
       setIsCreatingNew(false);
       setSelectedBand(normalizedSaved);
       selectedBandRef.current = normalizedSaved;
@@ -1622,6 +1850,21 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       setIsSaving(false);
     }
   };
+
+  const pendingSyncTokens = useMemo(
+    () => getPendingSyncBandTokens(),
+    [pendingSyncVersion, bandsList.length, activePage]
+  );
+
+  const pendingSyncCount = useMemo(
+    () => bandsList.filter((b) => isBandPendingOfflineSync(b, pendingSyncTokens)).length,
+    [bandsList, pendingSyncTokens]
+  );
+
+  const duplicateMatches = useMemo(() => {
+    if (!isCreatingNew) return [];
+    return findSimilarCommunityBands(name, country, bandsList, selectedBand?.id);
+  }, [isCreatingNew, name, country, bandsList, selectedBand?.id]);
 
   if (!isOpen) return null;
 
@@ -1675,10 +1918,14 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       if (!matchesQuery) return false;
 
       const stats = getBandStats(b);
-      if (directoryFilter === 'active') return stats.status === 'active';
-      if (directoryFilter === 'split-up') return stats.status === 'split-up';
+      if (directoryFilter === 'needs-info') return stats.completeness < 100;
+      if (directoryFilter === 'needs-logo') return !stats.logo;
+      if (directoryFilter === 'needs-bio') return !stats.hasBio;
       if (directoryFilter === 'needs-releases') return stats.releasesCount === 0;
       if (directoryFilter === 'needs-lineup') return stats.membersCount === 0;
+      if (directoryFilter === 'pending-sync') return isBandPendingOfflineSync(b, pendingSyncTokens);
+      if (directoryFilter === 'active') return stats.status === 'active';
+      if (directoryFilter === 'split-up') return stats.status === 'split-up';
       if (directoryFilter === 'has-streaming') return stats.hasSpotify || stats.hasBandcamp;
       return true;
     })
@@ -1693,40 +1940,57 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base', numeric: true });
     });
 
+  const editorReadiness = (() => {
+    let score = 0;
+    if (name.trim()) score += 25;
+    if (avatarUrl.trim() || coverUrl.trim()) score += 15;
+    if (bio.trim().length >= 15) score += 20;
+    if (lineup.length > 0) score += 20;
+    if (albums.length > 0) score += 20;
+    return Math.min(100, score);
+  })();
+
   return (
-    <div className="fixed inset-0 z-[1000005] bg-black/90 backdrop-blur-md flex items-center justify-center p-0 sm:p-4 md:p-6 pb-0 sm:pb-6 overflow-y-auto animate-in fade-in duration-200">
-      <div className="w-full max-w-4xl bg-[#090a0f] border border-zinc-800 rounded-none sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col h-full max-h-[100dvh] sm:max-h-[88vh] sm:h-[88vh]">
-        
-        {/* Global Modal Header - Compact on mobile */}
-        <div className="px-3 py-2 sm:px-5 sm:py-3.5 border-b border-zinc-850 bg-gradient-to-r from-zinc-950 via-zinc-900/70 to-zinc-950 flex items-center justify-between shrink-0 gap-2">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+    <div className="fixed inset-0 z-[1000005] bg-black/85 backdrop-blur-md flex items-center justify-center p-0 sm:p-4 md:p-6 pb-0 sm:pb-6 overflow-y-auto animate-in fade-in duration-200">
+      <div className="w-full max-w-4xl bg-[#070709] border border-zinc-800/80 rounded-none sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col h-full max-h-[100dvh] sm:max-h-[88vh] sm:h-[88vh]">
+        {/* Global Modal Header - Obsidian 2.0 */}
+        <div className="px-4 sm:px-6 py-3.5 border-b border-zinc-800/80 bg-[#0a0a0d] flex items-center justify-between shrink-0 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`}
+            >
               <Users className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <h3 className="text-xs sm:text-base font-black text-white font-display uppercase tracking-wide truncate">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-sm sm:text-base font-semibold text-zinc-100 tracking-tight truncate">
                   {activePage === 'editor'
-                    ? (name.trim() ? name : (isCreatingNew ? 'New Archive' : 'Band Editor'))
+                    ? (name.trim() ? name : (isCreatingNew ? 'New Archive' : 'Edit Archive'))
                     : activePage === 'claims'
                     ? 'Pending Band Claims'
                     : 'Community Band Hub'}
                 </h3>
-                <span className="hidden xs:inline-block text-[8px] sm:text-[9px] font-mono font-black uppercase px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 shrink-0">
-                  SUPABASE
-                </span>
+                {activePage === 'editor' && (
+                  <span
+                    className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 ${workspaceTheme.badge}`}
+                  >
+                    {isCreatingNew ? 'Draft' : 'Archive'}
+                  </span>
+                )}
               </div>
-              <p className="text-[10px] sm:text-xs text-zinc-400 font-sans truncate hidden sm:block">
+              <p className="text-xs text-zinc-400 truncate hidden sm:block mt-0.5">
                 {activePage === 'list'
                   ? 'Select an existing archive or create a new community band profile.'
                   : activePage === 'claims'
                   ? 'Verify artist proof of ownership to transfer page control and start 14-day trials.'
-                  : (isCreatingNew ? 'Creating New Archive' : `Editing: ${selectedBand?.name || 'Band'}`)}
+                  : (isCreatingNew
+                    ? 'Saves locally right away and syncs to the catalog when online.'
+                    : `Editing ${selectedBand?.name || 'community band archive'}`)}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isAdmin && activePage !== 'editor' && (
               <button
                 type="button"
@@ -1738,16 +2002,16 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     loadPendingClaims();
                   }
                 }}
-                className={`px-2.5 py-1.5 rounded-lg font-mono text-[11px] font-bold uppercase flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border transition-colors cursor-pointer ${
                   activePage === 'claims'
-                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                    : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-violet-300'
+                    ? `${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`
+                    : 'bg-[#0d0d11] hover:bg-zinc-900 border-zinc-800/80 text-zinc-300'
                 }`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{activePage === 'claims' ? 'Archives' : 'Pending Claims'}</span>
+                <span>{activePage === 'claims' ? 'Archives' : 'Claims'}</span>
                 {pendingClaims.length > 0 && (
-                  <span className="px-1.5 py-0.2 rounded bg-violet-500/25 border border-violet-500/40 text-[10px] text-violet-200 tabular-nums">
+                  <span className="px-1.5 py-0.2 rounded bg-zinc-800 border border-zinc-700 text-[10px] text-zinc-200 tabular-nums">
                     {pendingClaims.length}
                   </span>
                 )}
@@ -1758,11 +2022,21 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
               <>
                 <button
                   type="button"
+                  onClick={() => setActivePage('list')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 border border-zinc-800/80 text-xs font-medium transition-colors cursor-pointer"
+                  title="Return to existing archives list"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="hidden xs:inline">Archives</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={resetForm}
-                  className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 font-mono text-[11px] sm:text-xs font-bold uppercase flex items-center gap-1 transition-all cursor-pointer shadow"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 border border-zinc-800/80 text-xs font-medium transition-colors cursor-pointer"
                   title="Start a blank band profile from scratch"
                 >
-                  <Plus className="w-3.5 h-3.5 text-zinc-400" />
+                  <Plus className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Blank</span>
                 </button>
 
@@ -1770,66 +2044,58 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                   <button
                     type="button"
                     onClick={() => handleDeleteBand(selectedBand)}
-                    className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg bg-zinc-900 hover:bg-red-950/40 text-zinc-400 hover:text-red-400 border border-zinc-800 hover:border-red-500/40 font-mono text-[11px] sm:text-xs font-bold uppercase flex items-center gap-1 transition-all cursor-pointer shadow"
+                    className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg bg-[#0d0d11] hover:bg-rose-950/40 text-zinc-400 hover:text-rose-300 border border-zinc-800/80 hover:border-rose-800/50 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     title="Permanently delete this community band archive"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Delete</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => setActivePage('list')}
-                  className="px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-amber-400 font-mono text-[11px] sm:text-xs font-bold uppercase flex items-center gap-1 border border-zinc-800 cursor-pointer"
-                  title="Return to existing archives list"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span className="hidden xs:inline">List</span>
-                </button>
               </>
             )}
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 sm:p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer border border-zinc-800"
+              className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer border border-zinc-800/80 inline-flex items-center gap-1 text-xs font-medium"
               title="Close modal"
+              aria-label="Close modal"
             >
-              <X className="w-4 h-4 sm:w-5 sm:h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* PAGE 1: EXISTING ARCHIVES LIST (Explorer) */}
+        {/* PAGE 1: EXISTING ARCHIVES LIST (Obsidian 2.0 Explorer) */}
         {activePage === 'list' && (
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 sm:pb-6 space-y-4 bg-zinc-950/40">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <div>
-                <h4 className="text-sm font-mono font-bold text-white uppercase tracking-wider">
-                  Existing Archives ({bandsList.length})
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 sm:pb-6 space-y-4 bg-[#070709]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="text-sm sm:text-base font-semibold text-zinc-100 tracking-tight">
+                  Band Archives <span className="font-mono tabular-nums text-zinc-500">({bandsList.length})</span>
                 </h4>
-                <p className="text-xs text-zinc-400">
-                  Tap any archive to open the mobile-optimized editor, or create a brand new fan archive.
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Select an archive to edit or add a new community band. Offline changes queue automatically.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleSyncAllToSupabase}
                   disabled={isSyncingAll}
-                  className="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-amber-400 hover:text-amber-300 border border-amber-500/30 font-mono font-bold text-xs uppercase flex items-center justify-center gap-2 cursor-pointer transition-all shadow active:scale-95 disabled:opacity-50"
-                  title="Push all community archives, members, and discography tracklists directly to Supabase cloud tables"
+                  className="px-3 py-2 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 border border-zinc-800/90 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                  title="Push all community archives, members, and discography tracklists directly to cloud tables"
                 >
                   {isSyncingAll ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
-                      <span className="truncate max-w-[140px] sm:max-w-[200px]">{syncStatusText || 'Syncing...'}</span>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300" />
+                      <span className="truncate max-w-[140px] sm:max-w-[180px]">{syncStatusText || 'Syncing...'}</span>
                     </>
                   ) : (
                     <>
-                      <Database className="w-4 h-4 text-amber-400" />
-                      <span>Push All to Supabase</span>
+                      <Database className="w-3.5 h-3.5 text-zinc-400" />
+                      <span>Push All</span>
                     </>
                   )}
                 </button>
@@ -1841,59 +2107,92 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     if (isSyncingCloud) return;
                     setIsSyncingCloud(true);
                     setFailedLogoKeys({});
-                    triggerNotification?.('🔄 Syncing all community bands from Supabase cloud...');
+                    triggerNotification?.('Syncing community bands from cloud...');
                     try {
                       const remote = await communityBandManager.fetchFromSupabase({ authoritative: true });
                       const nextList = remote && remote.length > 0 ? remote : communityBandManager.getAll();
                       setBandsList(nextList);
+                      setPendingSyncVersion((v) => v + 1);
                       if (remote && remote.length > 0) {
-                        triggerNotification?.(`✅ Synced ${remote.length} community bands from Supabase cloud!`);
+                        triggerNotification?.(`Synced ${remote.length} community bands from cloud.`);
                       } else {
-                        triggerNotification?.(`✅ Loaded ${nextList.length} community bands from local archives.`);
+                        triggerNotification?.(`Loaded ${nextList.length} community bands from local archives.`);
                       }
-                    } catch (err: any) {
+                    } catch {
                       const fallbackList = communityBandManager.getAll();
                       setBandsList(fallbackList);
-                      triggerNotification?.(`✅ Loaded ${fallbackList.length} community bands.`);
+                      triggerNotification?.(`Loaded ${fallbackList.length} community bands.`);
                     } finally {
                       setIsSyncingCloud(false);
                     }
                   }}
-                  className="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-sky-400 hover:text-sky-300 border border-sky-500/30 font-mono font-bold text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow active:scale-95 disabled:opacity-50"
-                  title="Fetch latest updates from Supabase cloud"
+                  className="px-3 py-2 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 border border-zinc-800/90 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                  title="Fetch latest updates from cloud"
                 >
-                  <RefreshCw className={`w-4 h-4 text-sky-400 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingCloud ? 'Syncing...' : 'Sync Cloud'}</span>
+                  <RefreshCw className={`w-3.5 h-3.5 text-zinc-400 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingCloud ? 'Syncing...' : 'Refresh'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={resetForm}
-                  className="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 font-mono font-bold text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow active:scale-95"
-                  title="Start a blank profile from scratch"
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
+                  title="Start a new community band archive"
                 >
-                  <Plus className="w-4 h-4 text-zinc-400" /> Blank
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Archive</span>
                 </button>
               </div>
             </div>
 
-            {/* Search + Instant Filter Pills & Sort Controls */}
+            {/* Auto-Saved Local Draft Resume Banner */}
+            {savedDraft && (
+              <div className="p-3.5 rounded-xl bg-[#0d0d11] border border-zinc-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-zinc-100 truncate">
+                    Unsaved draft: {savedDraft.name.trim() || 'Untitled Band Archive'}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 mt-0.5 tabular-nums">
+                    {savedDraft.lineup.length} {savedDraft.lineup.length === 1 ? 'member' : 'members'} · {savedDraft.albums.length} {savedDraft.albums.length === 1 ? 'release' : 'releases'} · Saved locally
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDiscardDraft}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-400 hover:text-zinc-200 cursor-pointer transition-colors"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resumeSavedDraft}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
+                  >
+                    Resume Draft
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Search, Sort & Curation Filters */}
             <div className="space-y-2.5">
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder="Search by band name, subgenre, city, country, label..."
+                    placeholder="Search band, subgenre, city, country, label..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl pl-10 pr-8 py-2.5 text-sm font-mono text-white placeholder-zinc-500 outline-none focus:border-amber-500/60 shadow-inner"
+                    className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg pl-9 pr-8 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white cursor-pointer"
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1901,23 +2200,23 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                 </div>
 
                 {/* Sort Selector */}
-                <div className="flex items-center gap-1 bg-zinc-900/90 border border-zinc-800 rounded-xl p-1 shrink-0">
-                  <ArrowUpDown className="w-3.5 h-3.5 text-amber-400 ml-2 mr-1" />
+                <div className="flex items-center gap-1 bg-[#0d0d11] border border-zinc-800/90 rounded-lg p-1 shrink-0">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-zinc-500 ml-1.5 mr-1 shrink-0" />
                   {(
                     [
                       { id: 'az', label: 'A–Z' },
-                      { id: 'most-releases', label: 'Most Releases' },
-                      { id: 'completeness', label: 'Completeness' },
+                      { id: 'most-releases', label: 'Releases' },
+                      { id: 'completeness', label: 'Complete' },
                     ] as const
                   ).map((s) => (
                     <button
                       key={s.id}
                       type="button"
                       onClick={() => setDirectorySort(s.id)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold uppercase transition cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                         directorySort === s.id
-                          ? 'bg-amber-500 text-black shadow-sm'
-                          : 'text-zinc-400 hover:text-white'
+                          ? workspaceTheme.ctaSolid
+                          : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
                       {s.label}
@@ -1926,46 +2225,52 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                 </div>
               </div>
 
-              {/* Filter Chips */}
+              {/* Curation Filter Bar */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                <span className="text-[10px] font-mono text-zinc-500 uppercase flex items-center gap-1 shrink-0 mr-1">
-                  <Filter className="w-3 h-3 text-amber-400" />
-                  Filter:
-                </span>
+                <Filter className="w-3.5 h-3.5 text-zinc-500 shrink-0 mr-0.5" />
                 {(
                   [
-                    { id: 'all', label: `All (${bandsList.length})` },
-                    { id: 'active', label: 'Active Bands' },
-                    { id: 'split-up', label: 'Split-Up' },
-                    { id: 'has-streaming', label: 'Has Spotify / Bandcamp' },
-                    { id: 'needs-releases', label: 'Needs Releases' },
-                    { id: 'needs-lineup', label: 'Needs Lineup' },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setDirectoryFilter(f.id)}
-                    className={`px-2.5 py-1 rounded-lg font-mono text-[10px] font-bold uppercase shrink-0 border transition cursor-pointer ${
-                      directoryFilter === f.id
-                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 shadow-sm'
-                        : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+                    { id: 'all' as const, label: `All (${bandsList.length})` },
+                    { id: 'needs-info' as const, label: 'Needs Info' },
+                    { id: 'needs-logo' as const, label: 'Needs Logo' },
+                    { id: 'needs-bio' as const, label: 'Needs Bio' },
+                    { id: 'needs-lineup' as const, label: 'Needs Lineup' },
+                    { id: 'needs-releases' as const, label: 'Needs Releases' },
+                    ...(pendingSyncCount > 0
+                      ? [{ id: 'pending-sync' as const, label: `Pending Sync (${pendingSyncCount})` }]
+                      : []),
+                    { id: 'active' as const, label: 'Active' },
+                    { id: 'split-up' as const, label: 'Split-Up' },
+                    { id: 'has-streaming' as const, label: 'Streaming' },
+                  ]
+                ).map((f) => {
+                  const active = directoryFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setDirectoryFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 whitespace-nowrap border transition-colors cursor-pointer ${
+                        active
+                          ? workspaceTheme.badge
+                          : 'bg-[#0d0d11] border-zinc-800/90 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Rich Banner-Backed Band Cards Grid */}
+            {/* Obsidian 2.0 Archive Cards Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-6">
               {filteredBands.map((band, bIdx) => {
                 const cardKey = String(band.id || band.name || bIdx);
                 const stats = getBandStats(band);
+                const isPendingSync = isBandPendingOfflineSync(band, pendingSyncTokens);
                 const isGorg = isGorgasmBand(band.id || band.name || (band as any).band_name, (band as any).custom_slug);
                 const bestAvatar = stats.logo;
-                const backdropImg = stats.cover || bestAvatar;
                 const showMonogram = !bestAvatar || Boolean(failedLogoKeys[cardKey]);
                 const initials =
                   (band.name || (band as any).band_name || 'BD')
@@ -1976,171 +2281,154 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     .join('')
                     .toUpperCase() || 'BD';
                 const statusLabel = getBandStatusLabel(stats.status);
-                const statusBadgeCls = getBandStatusBadgeClass(stats.status);
+                const locationText =
+                  [band.city, band.state_province || band.country].filter(Boolean).join(', ') || 'Global';
+                const connectedLinks = [
+                  stats.hasSpotify ? 'Spotify' : null,
+                  stats.hasBandcamp ? 'Bandcamp' : null,
+                  stats.hasMA ? 'MA' : null,
+                ].filter(Boolean) as string[];
+
+                const missingActions: {
+                  key: string;
+                  label: string;
+                  opts: { tab?: 'overview' | 'lineup' | 'discography'; focusField?: 'logo' | 'bio' };
+                }[] = [];
+                if (!stats.logo) missingActions.push({ key: 'logo', label: '+ Logo', opts: { tab: 'overview', focusField: 'logo' } });
+                if (!stats.hasBio) missingActions.push({ key: 'bio', label: '+ Bio', opts: { tab: 'overview', focusField: 'bio' } });
+                if (stats.membersCount === 0) missingActions.push({ key: 'lineup', label: '+ Lineup', opts: { tab: 'lineup' } });
+                if (stats.releasesCount === 0) missingActions.push({ key: 'releases', label: '+ Releases', opts: { tab: 'discography' } });
 
                 return (
                   <div
                     key={band.id ? `band-${band.id}-${bIdx}` : `band-${bIdx}`}
                     onClick={() => populateForm(band)}
-                    className="relative w-full text-left rounded-2xl border bg-[#0e1017] border-zinc-800/90 hover:border-amber-500/60 transition-all cursor-pointer shadow-md overflow-hidden group flex flex-col justify-between"
+                    className="rounded-xl border border-zinc-800/80 bg-[#0d0d11] hover:border-zinc-700 transition-colors cursor-pointer overflow-hidden group flex flex-col justify-between p-4 gap-3"
                   >
-                    {/* Ambient Cover / Logo Header Backdrop */}
-                    {backdropImg && (
-                      <div className="absolute inset-x-0 top-0 h-20 pointer-events-none overflow-hidden">
+                    <div className="flex items-start gap-3">
+                      {showMonogram ? (
+                        <div
+                          aria-label={`${band.name} monogram placeholder`}
+                          className="w-12 h-12 rounded-lg bg-[#111116] border border-zinc-800 shrink-0 flex items-center justify-center"
+                        >
+                          <span className="font-mono font-semibold text-xs tracking-wider text-zinc-400">
+                            {initials}
+                          </span>
+                        </div>
+                      ) : (
                         <img
-                          src={backdropImg}
-                          alt=""
-                          aria-hidden="true"
-                          className="w-full h-full object-cover object-center opacity-20 blur-[1px] group-hover:scale-105 transition-transform duration-500"
+                          src={bestAvatar}
+                          alt={band.name}
+                          className="w-12 h-12 rounded-lg object-cover border border-zinc-800 shrink-0 bg-black"
+                          onError={(e) => {
+                            const imgEl = e.currentTarget as HTMLImageElement;
+                            if (isGorg && imgEl.src !== GORGASM_OFFICIAL_LOGO) {
+                              imgEl.src = GORGASM_OFFICIAL_LOGO;
+                            } else {
+                              setFailedLogoKeys((prev) =>
+                                prev[cardKey] ? prev : { ...prev, [cardKey]: true }
+                              );
+                            }
+                          }}
                         />
-                        <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-[#0e1017]/80 to-[#0e1017]" />
-                      </div>
-                    )}
+                      )}
 
-                    <div className="relative z-10 p-3.5 sm:p-4 space-y-3">
-                      <div className="flex items-start gap-3.5">
-                        {showMonogram ? (
-                          <div
-                            aria-label={`${band.name} monogram placeholder`}
-                            className="w-14 h-14 rounded-xl bg-zinc-950 border border-zinc-700/80 shrink-0 flex items-center justify-center relative overflow-hidden group-hover:scale-105 transition-transform shadow-md"
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h5 className="text-sm font-semibold text-zinc-100 truncate group-hover:text-white">
+                            {band.name}
+                          </h5>
+                          <span
+                            className={`text-[11px] font-medium shrink-0 ${
+                              isPendingSync
+                                ? 'text-amber-400'
+                                : band.verification_status === 'verified_official'
+                                ? 'text-emerald-400'
+                                : 'text-zinc-500'
+                            }`}
                           >
-                            <svg
-                              viewBox="0 0 56 56"
-                              className="absolute inset-0 w-full h-full pointer-events-none opacity-45"
-                              aria-hidden="true"
-                            >
-                              <circle
-                                cx="28"
-                                cy="28"
-                                r="22"
-                                fill="none"
-                                stroke="#f59e0b"
-                                strokeWidth="1.5"
-                                strokeDasharray="4 3"
-                              />
-                            </svg>
-                            <span className="relative z-10 font-mono font-black text-sm tracking-wider text-zinc-200">
-                              {initials}
-                            </span>
-                          </div>
-                        ) : (
-                          <img
-                            src={bestAvatar}
-                            alt={band.name}
-                            className="w-14 h-14 rounded-xl object-cover border border-zinc-700/80 shrink-0 group-hover:scale-105 transition-transform shadow-md bg-black"
-                            onError={(e) => {
-                              const imgEl = e.currentTarget as HTMLImageElement;
-                              if (isGorg && imgEl.src !== GORGASM_OFFICIAL_LOGO) {
-                                imgEl.src = GORGASM_OFFICIAL_LOGO;
-                              } else {
-                                setFailedLogoKeys((prev) =>
-                                  prev[cardKey] ? prev : { ...prev, [cardKey]: true }
-                                );
-                              }
-                            }}
-                          />
-                        )}
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-black text-white truncate font-display group-hover:text-amber-300 transition-colors">
-                              {band.name}
-                            </span>
-                            <span
-                              className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                                band.verification_status === 'verified_official'
-                                  ? 'bg-emerald-950/80 text-emerald-400 border-emerald-500/40'
-                                  : 'bg-amber-950/80 text-amber-400 border-amber-500/40'
-                              }`}
-                            >
-                              {band.verification_status === 'verified_official'
-                                ? 'VERIFIED'
-                                : 'FAN ARCHIVE'}
-                            </span>
-                          </div>
-
-                          <div className="text-[11px] text-zinc-400 truncate font-mono mt-1 flex items-center gap-1.5 flex-wrap">
-                            <span className="text-zinc-300 font-semibold">
-                              {band.micro_genres?.[0] || band.genre || 'Extreme Metal'}
-                            </span>
-                            <span>•</span>
-                            <span>
-                              {[band.city, band.state_province || band.country]
-                                .filter(Boolean)
-                                .join(', ') || 'Global'}
-                            </span>
-                            <span
-                              className={`text-[8px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border ${statusBadgeCls}`}
-                            >
-                              {statusLabel}
-                            </span>
-                          </div>
-
-                          {/* Connected Streaming & Archive Badges */}
-                          <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                            <span className="px-1.5 py-0.5 rounded bg-zinc-900/90 border border-zinc-800 text-[10px] font-mono text-zinc-300">
-                              💿 {stats.releasesCount}{' '}
-                              {stats.releasesCount === 1 ? 'release' : 'releases'}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded bg-zinc-900/90 border border-zinc-800 text-[10px] font-mono text-zinc-300">
-                              👥 {stats.membersCount}{' '}
-                              {stats.membersCount === 1 ? 'member' : 'members'}
-                            </span>
-                            {stats.hasSpotify && (
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/30 text-[9px] font-mono font-bold text-emerald-300">
-                                Spotify
-                              </span>
-                            )}
-                            {stats.hasBandcamp && (
-                              <span className="px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/30 text-[9px] font-mono font-bold text-cyan-300">
-                                Bandcamp
-                              </span>
-                            )}
-                            {stats.hasMA && (
-                              <span className="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/30 text-[9px] font-mono font-bold text-rose-300">
-                                MA
-                              </span>
-                            )}
-                          </div>
+                            {isPendingSync
+                              ? 'Pending sync'
+                              : band.verification_status === 'verified_official'
+                              ? 'Verified'
+                              : 'Community'}
+                          </span>
                         </div>
+
+                        <p className="text-xs text-zinc-400 truncate mt-0.5">
+                          <span className="text-zinc-300">{band.micro_genres?.[0] || band.genre || 'Extreme Metal'}</span>
+                          {' · '}
+                          {locationText}
+                          {' · '}
+                          <span className={stats.status === 'active' ? 'text-emerald-400/90' : 'text-zinc-400'}>
+                            {statusLabel}
+                          </span>
+                        </p>
+
+                        <p className="text-[11px] text-zinc-500 font-mono tabular-nums mt-1.5 truncate">
+                          {stats.releasesCount} {stats.releasesCount === 1 ? 'release' : 'releases'}
+                          {' · '}
+                          {stats.membersCount} {stats.membersCount === 1 ? 'member' : 'members'}
+                          {connectedLinks.length > 0 ? ` · ${connectedLinks.join(', ')}` : ''}
+                        </p>
                       </div>
+                    </div>
 
-                      {/* Archive Completeness Bar & Actions Footer */}
-                      <div className="pt-2 border-t border-zinc-800/70 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 flex-1 min-w-0">
-                          <div className="w-20 h-1.5 rounded-full bg-zinc-900 overflow-hidden border border-zinc-800 shrink-0">
-                            <div
-                              className={`h-full transition-all ${
-                                stats.completeness === 100
-                                  ? 'bg-emerald-400'
-                                  : stats.completeness >= 50
-                                  ? 'bg-amber-400'
-                                  : 'bg-rose-400'
-                              }`}
-                              style={{ width: `${stats.completeness}%` }}
-                            />
-                          </div>
-                          <span className="text-[9px] font-mono text-zinc-400 truncate">
-                            {stats.completeness}% Complete
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-amber-400 font-mono font-bold group-hover:underline text-[11px]">
-                            Curate →
-                          </span>
+                    {/* One-Tap Focus Actions for Missing Archive Info */}
+                    {missingActions.length > 0 && (
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        {missingActions.map((act) => (
                           <button
+                            key={act.key}
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleDeleteBand(band);
+                              populateForm(band, act.opts);
                             }}
-                            className="p-1 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-950/40 border border-transparent hover:border-red-500/40 transition-colors cursor-pointer"
-                            title={`Delete "${band.name}" archive`}
+                            className="px-2 py-1 rounded-md bg-[#111116] hover:bg-zinc-900 border border-zinc-800/90 hover:border-zinc-700 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 cursor-pointer transition-colors"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            {act.label}
                           </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Completeness & Actions Footer */}
+                    <div className="pt-2.5 border-t border-zinc-800/70 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <div className="w-16 h-1.5 rounded-full bg-zinc-900 overflow-hidden border border-zinc-800/80 shrink-0">
+                          <div
+                            className={`h-full transition-all ${
+                              stats.completeness === 100
+                                ? 'bg-emerald-400'
+                                : stats.completeness >= 50
+                                ? workspaceTheme.dot
+                                : 'bg-zinc-500'
+                            }`}
+                            style={{ width: `${stats.completeness}%` }}
+                          />
                         </div>
+                        <span className="text-[11px] font-mono tabular-nums text-zinc-500 truncate">
+                          {stats.completeness}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={`text-xs font-medium group-hover:underline ${workspaceTheme.text}`}>
+                          Edit
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteBand(band);
+                          }}
+                          className="p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-950/30 transition-colors cursor-pointer"
+                          title={`Delete "${band.name}" archive`}
+                          aria-label={`Delete ${band.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -2148,54 +2436,56 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
               })}
 
               {filteredBands.length === 0 && (
-                <div className="col-span-full py-12 text-center text-zinc-500 font-mono text-xs border border-dashed border-zinc-800 rounded-2xl">
-                  No band archives found matching your filter. Click &quot;Blank&quot; above to create one.
+                <div className="col-span-full py-12 text-center text-zinc-400 text-xs border border-dashed border-zinc-800 rounded-xl bg-[#0d0d11]">
+                  No band archives match this filter. Click &ldquo;New Archive&rdquo; above to create one.
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* PAGE 1B: ADMIN PENDING CLAIMS QUEUE */}
+        {/* PAGE 1B: ADMIN PENDING CLAIMS QUEUE (Obsidian 2.0) */}
         {activePage === 'claims' && isAdmin && (
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-[#090a0f]">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-[#070709]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
               <div>
-                <h4 className="text-sm font-mono font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>Band Ownership Verification Queue ({pendingClaims.length})</span>
+                <h4 className="text-sm sm:text-base font-semibold text-zinc-100 tracking-tight flex items-center gap-2">
+                  <ShieldCheck className={`w-4 h-4 ${workspaceTheme.text}`} />
+                  <span>
+                    Pending Band Claims <span className="font-mono tabular-nums text-zinc-500">({pendingClaims.length})</span>
+                  </span>
                 </h4>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Verify the claimant&apos;s NX-CLAIM code and official links before approving ownership handover.
+                  Verify the claimant&apos;s NX-CLAIM code and official links before approving handover.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={loadPendingClaims}
                 disabled={claimsLoading}
-                className="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-mono font-bold text-zinc-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="px-3 py-2 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 border border-zinc-800/90 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
               >
-                <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${claimsLoading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 text-zinc-400 ${claimsLoading ? 'animate-spin' : ''}`} />
                 <span>Refresh Queue</span>
               </button>
             </div>
 
             {claimsError && (
-              <div className="p-3 rounded-xl border border-red-500/40 bg-red-950/25 text-xs text-red-200 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-950/25 text-xs text-rose-200 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{claimsError}</span>
               </div>
             )}
 
             {claimsLoading && pendingClaims.length === 0 ? (
-              <div className="py-12 text-center text-xs font-mono text-zinc-400">
+              <div className="py-12 text-center text-xs text-zinc-400">
                 Loading pending verification claims...
               </div>
             ) : pendingClaims.length === 0 ? (
-              <div className="py-14 text-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-950/50 space-y-2">
-                <ShieldCheck className="w-7 h-7 text-emerald-400/70 mx-auto" />
-                <p className="text-sm font-bold text-zinc-200">No Pending Band Claims</p>
-                <p className="text-xs text-zinc-500">All seeded band ownership requests have been reviewed.</p>
+              <div className="py-14 text-center rounded-xl border border-dashed border-zinc-800 bg-[#0d0d11] space-y-2">
+                <ShieldCheck className="w-6 h-6 text-zinc-500 mx-auto" />
+                <p className="text-sm font-semibold text-zinc-200">No Pending Band Claims</p>
+                <p className="text-xs text-zinc-500">All band ownership requests have been reviewed.</p>
               </div>
             ) : (
               <div className="space-y-3 pb-4">
@@ -2220,51 +2510,40 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     { label: 'Metal Archives', url: claim.metal_archives_url },
                   ].filter((l) => Boolean(l.url && String(l.url).trim()));
 
+                  const metaParts = [
+                    claim.claimant_name ? `Account: ${claim.claimant_name}` : null,
+                    claim.band_role ? `Role: ${claim.band_role}` : null,
+                    claim.lineup_slot_name ? `Slot: ${claim.lineup_slot_name}` : null,
+                    claim.stage_name ? `Alias: ${claim.stage_name}` : null,
+                    claim.contact_email || null,
+                    claim.claim_submitted_at
+                      ? `Submitted ${new Date(claim.claim_submitted_at).toLocaleDateString()}`
+                      : null,
+                  ].filter(Boolean) as string[];
+
                   return (
                     <div
                       key={claimKey}
-                      className="p-4 rounded-2xl border border-zinc-800 bg-[#0d1017] space-y-3"
+                      className="p-4 rounded-xl border border-zinc-800/80 bg-[#0d0d11] space-y-3"
                     >
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                         <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h5 className="text-base font-black text-white truncate">
+                          <div className="flex items-baseline gap-2 flex-wrap">
+                            <h5 className="text-sm sm:text-base font-semibold text-zinc-100 truncate">
                               {claim.band_name}
                             </h5>
-                            <span
-                              className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border ${
-                                isLineupClaim
-                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                                  : 'bg-violet-950/60 border-violet-500/40 text-violet-300'
-                              }`}
-                            >
+                            <span className={`text-xs font-medium ${isLineupClaim ? 'text-emerald-400' : workspaceTheme.text}`}>
                               {isLineupClaim ? 'Lineup Member Claim' : 'Ownership Claim'}
                             </span>
                           </div>
-                          <div className="text-xs text-zinc-400 font-mono flex flex-wrap items-center gap-x-3 gap-y-1">
-                            {claim.claimant_name && (
-                              <span>Account: <strong className="text-zinc-200">{claim.claimant_name}</strong></span>
-                            )}
-                            <span>Role: <strong className="text-zinc-200">{claim.band_role}</strong></span>
-                            {claim.lineup_slot_name && (
-                              <span>Roster Slot: <strong className="text-emerald-300">{claim.lineup_slot_name}</strong></span>
-                            )}
-                            {claim.stage_name && (
-                              <span>Stage Name / Alias: <strong className="text-emerald-200">{claim.stage_name}</strong></span>
-                            )}
-                            <span className="inline-flex items-center gap-1">
-                              <Mail className="w-3 h-3 text-emerald-400" />
-                              <strong className="text-zinc-200">{claim.contact_email}</strong>
-                            </span>
-                            {claim.claim_submitted_at && (
-                              <span>Submitted {new Date(claim.claim_submitted_at).toLocaleDateString()}</span>
-                            )}
-                          </div>
+                          <p className="text-xs text-zinc-400 leading-relaxed">
+                            {metaParts.join(' · ')}
+                          </p>
                         </div>
 
-                        <div className="px-3 py-1.5 rounded-lg bg-black/60 border border-emerald-500/30 shrink-0">
-                          <span className="text-[9px] font-mono uppercase text-zinc-500 block">Claim Token</span>
-                          <span className="text-xs font-mono font-black text-emerald-400 tracking-wider">
+                        <div className="px-3 py-1.5 rounded-lg bg-[#111116] border border-zinc-800/90 shrink-0">
+                          <span className="text-[10px] text-zinc-500 block">Claim token</span>
+                          <span className="text-xs font-mono font-semibold text-emerald-400 tracking-wider tabular-nums">
                             {claim.claim_token}
                           </span>
                         </div>
@@ -2280,9 +2559,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                 href={href}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-200 flex items-center gap-1"
+                                className="px-2.5 py-1 rounded-lg bg-[#111116] hover:bg-zinc-900 border border-zinc-800/90 text-xs text-zinc-200 inline-flex items-center gap-1.5 transition-colors"
                               >
-                                <Link2 className="w-3 h-3 text-violet-400" />
+                                <Link2 className="w-3 h-3 text-zinc-400" />
                                 <span>{lnk.label}</span>
                                 <ExternalLink className="w-2.5 h-2.5 text-zinc-500" />
                               </a>
@@ -2292,15 +2571,15 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                       )}
 
                       {claim.proof_notes && (
-                        <p className="text-xs text-zinc-300 bg-black/40 border border-zinc-800/80 rounded-lg p-2.5 leading-relaxed">
+                        <p className="text-xs text-zinc-300 bg-[#111116] border border-zinc-800/80 rounded-lg p-3 leading-relaxed">
                           {claim.proof_notes}
                         </p>
                       )}
 
                       {hasTargetSlot && (
-                        <div className="p-2.5 rounded-xl bg-black/40 border border-zinc-800/80 space-y-1.5">
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 block">
-                            Lineup Slot Binding (No Duplicate Row Created)
+                        <div className="p-3 rounded-lg bg-[#111116] border border-zinc-800/80 space-y-2">
+                          <span className="text-xs font-medium text-zinc-300 block">
+                            Lineup slot binding
                           </span>
                           <div className="flex flex-wrap items-center gap-2">
                             <button
@@ -2308,23 +2587,23 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               onClick={() =>
                                 setClaimKeepNameMap((prev) => ({ ...prev, [claimKey]: true }))
                               }
-                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+                              className={`px-2.5 py-1.5 rounded-lg text-xs border cursor-pointer transition-colors ${
                                 keepName
-                                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
-                                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                  ? workspaceTheme.badge
+                                  : 'bg-[#0d0d11] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                               }`}
                             >
-                              Keep lineup name as &ldquo;{targetSlotLabel}&rdquo;
+                              Keep &ldquo;{targetSlotLabel}&rdquo;
                             </button>
                             <button
                               type="button"
                               onClick={() =>
                                 setClaimKeepNameMap((prev) => ({ ...prev, [claimKey]: false }))
                               }
-                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+                              className={`px-2.5 py-1.5 rounded-lg text-xs border cursor-pointer transition-colors ${
                                 !keepName
-                                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300 font-bold'
-                                  : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                  ? workspaceTheme.badge
+                                  : 'bg-[#0d0d11] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                               }`}
                             >
                               Update to &ldquo;{accountLabel}&rdquo;
@@ -2333,7 +2612,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         </div>
                       )}
 
-                      <div className="pt-2 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="pt-2.5 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <input
                           type="text"
                           value={claimVerifyInputs[claimKey] || ''}
@@ -2344,7 +2623,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             }))
                           }
                           placeholder={`Confirm code (optional, e.g. ${claim.claim_token})`}
-                          className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-600 focus:border-emerald-500 outline-none"
+                          className={`flex-1 bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                         />
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -2352,7 +2631,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             type="button"
                             disabled={busy}
                             onClick={() => handleRejectClaim(claim)}
-                            className="px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-red-950/40 border border-red-500/35 text-red-300 text-xs font-mono font-bold uppercase flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="px-3.5 py-2 rounded-lg bg-[#111116] hover:bg-rose-950/40 border border-rose-500/35 text-rose-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             <span>Reject</span>
@@ -2361,7 +2640,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             type="button"
                             disabled={busy}
                             onClick={() => handleApproveClaim(claim)}
-                            className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-mono font-black uppercase flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors ${workspaceTheme.ctaSolid}`}
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>{busy ? 'Processing...' : 'Approve'}</span>
@@ -2376,108 +2655,160 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
           </div>
         )}
 
-        {/* PAGE 2: EDITOR & CREATOR PAGE */}
+        {/* PAGE 2: EDITOR & CREATOR PAGE (Obsidian 2.0) */}
         {activePage === 'editor' && (
-          <div className="flex-1 flex flex-col overflow-hidden bg-[#090a0f]">
-            
+          <div className="flex-1 flex flex-col overflow-hidden bg-[#070709]">
             {/* Top Sub-navigation Tabs */}
-            <div className="flex items-center justify-between px-3 sm:px-4 py-2 border-b border-zinc-850 bg-zinc-950/80 shrink-0 overflow-x-auto gap-2">
-              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-6 border-b border-zinc-800/80 bg-[#0a0a0d] shrink-0 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1 sm:gap-2 shrink-0" role="tablist" aria-label="Archive editor sections">
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'overview'}
                   onClick={() => setActiveTab('overview')}
-                  className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer ${
+                  className={`relative px-3 py-3 text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 cursor-pointer border-b-2 whitespace-nowrap ${
                     activeTab === 'overview'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                      ? `${workspaceTheme.text} border-current`
+                      : 'text-zinc-400 hover:text-zinc-100 border-transparent'
                   }`}
                 >
-                  <Info className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> <span>Overview</span>
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  <span>Overview</span>
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'lineup'}
                   onClick={() => setActiveTab('lineup')}
-                  className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer ${
+                  className={`relative px-3 py-3 text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 cursor-pointer border-b-2 whitespace-nowrap ${
                     activeTab === 'lineup'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                      ? `${workspaceTheme.text} border-current`
+                      : 'text-zinc-400 hover:text-zinc-100 border-transparent'
                   }`}
                 >
-                  <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> <span>Lineup ({lineup.length})</span>
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <span>Lineup</span>
+                  <span className="text-[11px] font-mono tabular-nums text-zinc-500">
+                    ({lineup.length})
+                  </span>
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'discography'}
                   onClick={() => setActiveTab('discography')}
-                  className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer ${
+                  className={`relative px-3 py-3 text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 cursor-pointer border-b-2 whitespace-nowrap ${
                     activeTab === 'discography'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                      ? `${workspaceTheme.text} border-current`
+                      : 'text-zinc-400 hover:text-zinc-100 border-transparent'
                   }`}
                 >
-                  <Disc className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> <span>Releases ({albums.length})</span>
+                  <Disc className="w-3.5 h-3.5 shrink-0" />
+                  <span>Releases</span>
+                  <span className="text-[11px] font-mono tabular-nums text-zinc-500">
+                    ({albums.length})
+                  </span>
                 </button>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-3 shrink-0 py-2">
+                <div
+                  className="hidden md:flex items-center gap-2 text-xs text-zinc-400"
+                  title="Archive profile completeness across name, artwork, bio, lineup, and releases"
+                >
+                  <div className="w-16 h-1.5 rounded-full bg-zinc-800/90 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${workspaceTheme.dot}`}
+                      style={{ width: `${editorReadiness}%` }}
+                    />
+                  </div>
+                  <span className="font-mono tabular-nums">{editorReadiness}%</span>
+                </div>
+
                 {savedFeedback && (
-                  <span className="text-[11px] font-mono font-bold text-emerald-400 flex items-center gap-1 animate-in fade-in">
-                    <Check className="w-3.5 h-3.5" /> Saved!
+                  <span className="text-xs font-medium text-emerald-400 flex items-center gap-1 animate-in fade-in">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Saved</span>
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={isSaving || !name.trim()}
-                  className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-mono font-black text-[10px] sm:text-xs uppercase tracking-wide cursor-pointer flex items-center gap-1.5 transition-all active:scale-95 shadow"
-                  title="Quick Save & Sync Archive"
-                >
-                  {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
-                  <span className="hidden xs:inline">Save</span>
-                </button>
               </div>
             </div>
 
             {/* Scrollable Editor Content */}
-            <div className="flex-1 overflow-y-auto p-3 sm:p-5 pb-10 sm:pb-8 space-y-3.5">
-              
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 space-y-4">
               {/* TAB 1: OVERVIEW & MEDIA */}
               {activeTab === 'overview' && (
-                <div className="space-y-3.5 animate-in fade-in duration-150">
-                  {/* LIVE BAND PROFILE HERO PREVIEW WITH INTEGRATED DRAG-AND-DROP AVATAR & BANNER UPLOADERS */}
-                  <div className="relative rounded-2xl border border-zinc-800/90 bg-[#0d1017] overflow-hidden shadow-xl">
+                <div className="space-y-4 animate-in fade-in duration-150">
+                  {/* Offline-Safe Metal-Archives / Bandcamp URL Auto-Fill */}
+                  <div className="p-3.5 rounded-xl bg-[#0d0d11] border border-zinc-800/80 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <div className="flex items-center gap-2 text-xs font-medium text-zinc-300 shrink-0">
+                      <Wand2 className={`w-3.5 h-3.5 ${workspaceTheme.text}`} />
+                      <span>Auto-Fill from URL</span>
+                    </div>
+                    <div className="flex-1 flex items-center gap-2 min-w-0">
+                      <input
+                        type="url"
+                        value={autofillUrlInput}
+                        onChange={(e) => setAutofillUrlInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAutofillFromUrl();
+                          }
+                        }}
+                        placeholder="Paste Metal-Archives or Bandcamp URL..."
+                        className={`flex-1 min-w-0 bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAutofillFromUrl}
+                        disabled={isAutofillingUrl || !autofillUrlInput.trim()}
+                        className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 border border-zinc-700/80 text-xs font-medium text-zinc-200 hover:text-white disabled:opacity-45 cursor-pointer shrink-0 transition-colors inline-flex items-center gap-1.5"
+                      >
+                        {isAutofillingUrl ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <span>Fill</span>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Profile Preview Card */}
+                  <div className="rounded-xl border border-zinc-800/80 bg-[#0d0d11] overflow-hidden">
                     {/* Banner Area */}
-                    <div className="relative h-28 sm:h-36 bg-gradient-to-r from-zinc-950 via-zinc-900 to-zinc-950 overflow-hidden">
+                    <div className="relative h-28 sm:h-36 bg-[#0a0a0d] overflow-hidden">
                       {(coverUrl || avatarUrl) && (
                         <img
                           src={coverUrl || avatarUrl}
                           alt="Band Banner Preview"
                           className={`w-full h-full object-cover object-center ${
-                            coverUrl ? 'opacity-65' : 'opacity-25 blur-sm scale-105'
+                            coverUrl ? 'opacity-70' : 'opacity-25 blur-sm scale-105'
                           }`}
                         />
                       )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#0d1017] via-[#0d1017]/40 to-black/30" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d11] via-[#0d0d11]/45 to-black/30" />
 
-                      {/* Live Preview Badge */}
-                      <div className="absolute top-2.5 left-3 flex items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-amber-500/40 text-[9px] font-mono font-bold text-amber-300 uppercase flex items-center gap-1">
-                          <Eye className="w-2.5 h-2.5" />
-                          Live Profile Preview
+                      {/* Preview Label */}
+                      <div className="absolute top-3 left-3 flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-zinc-700/80 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1">
+                          <Eye className="w-3 h-3 text-zinc-400" />
+                          Preview
                         </span>
                         {foundedYear.trim() && (
-                          <span className="px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-zinc-700 text-[9px] font-mono text-zinc-300">
+                          <span className="px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-zinc-800 text-[11px] font-mono tabular-nums text-zinc-300">
                             Est. {foundedYear.trim()}
                           </span>
                         )}
                       </div>
 
                       {/* Banner Upload Controls */}
-                      <div className="absolute top-2.5 right-3 flex items-center gap-1.5">
-                        <label className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-black/90 backdrop-blur-md border border-amber-500/40 text-amber-300 font-mono font-bold text-[10px] uppercase cursor-pointer transition shadow">
+                      <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                        <label className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/75 hover:bg-black/90 backdrop-blur-md border border-zinc-700/80 text-zinc-100 text-xs font-medium cursor-pointer transition-colors">
                           {isUploadingCover ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
-                            <Upload className="w-3 h-3" />
+                            <Upload className="w-3.5 h-3.5" />
                           )}
                           <span>{coverUrl ? 'Change Banner' : 'Upload Banner'}</span>
                           <input
@@ -2503,8 +2834,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           <button
                             type="button"
                             onClick={() => setCoverUrl('')}
-                            className="p-1 rounded-lg bg-black/75 hover:bg-red-950/90 text-zinc-300 hover:text-red-300 border border-zinc-700 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-black/75 hover:bg-rose-950/90 text-zinc-300 hover:text-rose-200 border border-zinc-700/80 cursor-pointer transition-colors"
                             title="Remove Banner"
+                            aria-label="Remove Banner"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -2512,11 +2844,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                       </div>
                     </div>
 
-                    {/* Overlapping Avatar + Live Identity Summary */}
-                    <div className="relative px-4 pb-3.5 -mt-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    {/* Overlapping Avatar + Identity Summary */}
+                    <div className="relative px-4 pb-4 -mt-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                       <div className="flex items-end gap-3.5 min-w-0">
-                        {/* Avatar with Direct Upload Overlay */}
-                        <div className="relative w-20 h-20 rounded-2xl bg-zinc-950 border-2 border-amber-500/50 shadow-2xl overflow-hidden shrink-0 group">
+                        <div className="relative w-20 h-20 rounded-xl bg-[#070709] border border-zinc-700/80 shadow-xl overflow-hidden shrink-0 group">
                           {avatarUrl ? (
                             <img
                               src={avatarUrl}
@@ -2524,12 +2855,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               className="w-full h-full object-cover"
                             />
                           ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-zinc-500 font-mono text-[9px] text-center p-1">
-                              <ImageIcon className="w-5 h-5 text-amber-400/70 mb-0.5" />
-                              <span>LOGO</span>
+                            <div className="w-full h-full flex flex-col items-center justify-center text-zinc-500 text-[10px] font-medium text-center p-1">
+                              <ImageIcon className="w-5 h-5 text-zinc-500 mb-0.5" />
+                              <span>Logo</span>
                             </div>
                           )}
-                          <label className="absolute inset-0 bg-black/75 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-amber-300 font-mono text-[9px] font-bold uppercase cursor-pointer transition">
+                          <label className="absolute inset-0 bg-black/75 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-zinc-100 text-[10px] font-medium cursor-pointer transition-opacity">
                             {isUploadingAvatar ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
                             ) : (
@@ -2561,41 +2892,43 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
                         <div className="min-w-0 pb-0.5">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <h4 className="text-base sm:text-lg font-black text-white font-display uppercase tracking-wide truncate">
-                              {name.trim() || 'BAND / ARTIST NAME'}
+                            <h4 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight truncate">
+                              {name.trim() || 'Untitled Band Archive'}
                             </h4>
                             <span
-                              className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded border ${getBandStatusBadgeClass(
+                              className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${getBandStatusBadgeClass(
                                 bandStatus
                               )}`}
                             >
                               {getBandStatusLabel(bandStatus)}
                             </span>
                           </div>
-                          <div className="text-xs font-mono text-zinc-300 flex items-center gap-1.5 flex-wrap mt-0.5">
-                            <span className="text-amber-300 font-bold">
-                              {microGenres.length > 0 ? microGenres.slice(0, 3).join(' • ') : genre}
+                          <div className="text-xs text-zinc-400 flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span className={`font-medium ${workspaceTheme.text}`}>
+                              {microGenres.length > 0 ? microGenres.slice(0, 3).join(' · ') : genre}
                             </span>
-                            <span>•</span>
-                            <span className="text-zinc-400">
+                            <span className="text-zinc-600">·</span>
+                            <span>
                               {[city.trim(), stateProvince.trim(), country.trim()]
                                 .filter(Boolean)
                                 .join(', ') || 'Location TBD'}
                             </span>
                             {recordLabel.trim() && (
                               <>
-                                <span>•</span>
-                                <span className="text-zinc-400">{recordLabel.trim()}</span>
+                                <span className="text-zinc-600">·</span>
+                                <span>{recordLabel.trim()}</span>
                               </>
                             )}
                           </div>
                         </div>
                       </div>
 
-                      {/* Quick Avatar Upload Button for Mobile + Connected Links Preview */}
-                      <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-mono font-bold text-[10px] uppercase cursor-pointer transition">
-                          <Upload className="w-3 h-3" />
+                      {/* Mobile-friendly Logo Upload + Direct Image URL Toggle */}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${workspaceTheme.badge}`}
+                        >
+                          <Upload className="w-3.5 h-3.5" />
                           <span>{avatarUrl ? 'Replace Logo' : 'Upload Logo'}</span>
                           <input
                             type="file"
@@ -2616,52 +2949,93 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             }}
                           />
                         </label>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowImageUrlInputs((prev) => !prev)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 border border-zinc-800/80 text-xs font-medium text-zinc-300 cursor-pointer transition-colors"
+                          title="Paste HTTPS logo or banner URLs directly (syncs cleanly offline)"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>{showImageUrlInputs ? 'Hide URLs' : 'Image URLs'}</span>
+                        </button>
+
                         {avatarUrl && (
                           <button
                             type="button"
                             onClick={() => setAvatarUrl('')}
-                            className="text-[10px] font-mono text-zinc-500 hover:text-red-400 cursor-pointer"
+                            className="text-xs text-zinc-500 hover:text-rose-400 cursor-pointer transition-colors px-1"
                           >
-                            Clear Logo
+                            Clear
                           </button>
                         )}
                       </div>
                     </div>
+
+                    {/* Blackout-resilient Direct HTTPS Logo & Banner URLs */}
+                    {showImageUrlInputs && (
+                      <div className="px-4 pb-4 pt-3 border-t border-zinc-800/70 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0a0a0d]/60">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-zinc-400">
+                            Logo Image URL (HTTPS)
+                          </label>
+                          <input
+                            type="url"
+                            placeholder="https://..."
+                            value={avatarUrl}
+                            onChange={(e) => setAvatarUrl(e.target.value)}
+                            className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-zinc-400">
+                            Banner Image URL (HTTPS)
+                          </label>
+                          <input
+                            type="url"
+                            placeholder="https://..."
+                            value={coverUrl}
+                            onChange={(e) => setCoverUrl(e.target.value)}
+                            className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Band Name, Founded Year & Tactile Activity Status Pills */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-3.5 rounded-xl bg-zinc-950 border border-zinc-850">
-                    <div className="sm:col-span-5 space-y-1">
-                      <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
-                        Band / Artist Name <span className="text-amber-400">*</span>
+                  {/* Band Identity, Founded Year & Activity Status */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 p-4 rounded-xl bg-[#0d0d11] border border-zinc-800/80">
+                    <div className="sm:col-span-5 space-y-1.5">
+                      <label className="text-xs font-medium text-zinc-300">
+                        Band / Artist Name <span className={workspaceTheme.text}>*</span>
                       </label>
                       <input
                         type="text"
                         placeholder="e.g. Gorguts, Dying Fetus..."
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:border-amber-500 outline-none shadow-inner"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                       />
                     </div>
 
-                    <div className="sm:col-span-2 space-y-1">
-                      <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
-                        Founded Year
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="text-xs font-medium text-zinc-300">
+                        Founded
                       </label>
                       <input
                         type="text"
                         placeholder="1991"
                         value={foundedYear}
                         onChange={(e) => setFoundedYear(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:border-amber-500 outline-none shadow-inner"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                       />
                     </div>
 
-                    <div className="sm:col-span-5 space-y-1">
-                      <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
+                    <div className="sm:col-span-5 space-y-1.5">
+                      <label className="text-xs font-medium text-zinc-300">
                         Activity Status
                       </label>
-                      <div className="grid grid-cols-4 gap-1 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
+                      <div className="grid grid-cols-4 gap-1 bg-[#111116] p-1 rounded-lg border border-zinc-800/90">
                         {ACTIVITY_STATUS_OPTIONS.map((opt) => {
                           const active = bandStatus === opt.value;
                           return (
@@ -2669,10 +3043,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               key={opt.value}
                               type="button"
                               onClick={() => setBandStatus(opt.value)}
-                              className={`py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase transition cursor-pointer border ${
+                              className={`py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer border ${
                                 active
                                   ? opt.activeClass
-                                  : 'border-transparent text-zinc-400 hover:text-white'
+                                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
                               }`}
                             >
                               {opt.label}
@@ -2683,16 +3057,54 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     </div>
                   </div>
 
+                  {/* Duplicate / Similar Band Guard on Create */}
+                  {isCreatingNew && duplicateMatches.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-[#0d0d11] border border-amber-500/40 space-y-2.5 text-xs">
+                      <div className="flex items-center gap-2 text-amber-300 font-semibold">
+                        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>Possible duplicate archive found</span>
+                      </div>
+                      <p className="text-zinc-400">
+                        Open an existing band archive instead of splitting discographies and lineups:
+                      </p>
+                      <div className="space-y-1.5">
+                        {duplicateMatches.map((match) => (
+                          <div
+                            key={match.band.id || match.band.name}
+                            className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[#111116] border border-zinc-800/90"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-zinc-100 truncate block">
+                                {match.band.name}
+                              </span>
+                              <span className="text-[11px] text-zinc-400">
+                                {match.reason}
+                                {match.band.country ? ` · ${match.band.country}` : ''}
+                                {match.band.genre ? ` · ${match.band.genre}` : ''}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => populateForm(match.band)}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
+                            >
+                              Open Existing
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Smart Divergence Detection: If user edited an existing archive's name */}
                   {selectedBand && !isCreatingNew && name.trim() && name.trim().toLowerCase() !== selectedBand.name.trim().toLowerCase() && (
-                    <div className="p-3 bg-amber-950/30 border border-amber-500/40 rounded-xl space-y-2 text-xs font-mono animate-in fade-in duration-200">
-                      <div className="flex items-center gap-1.5 text-amber-300 font-bold">
+                    <div className="p-4 bg-[#0d0d11] border border-amber-500/40 rounded-xl space-y-2.5 text-xs">
+                      <div className="flex items-center gap-2 text-amber-300 font-semibold">
                         <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
                         <span>Creating a new band or renaming &quot;{selectedBand.name}&quot;?</span>
                       </div>
-                      <p className="text-[11px] text-zinc-300 leading-relaxed">
-                        You changed the name while editing existing profile <strong>{selectedBand.name}</strong> ({albums.length} releases, {lineup.length} members). 
-                        To prevent copying {selectedBand.name}&apos;s discography to <strong>{name}</strong>, choose an action:
+                      <p className="text-zinc-300 leading-relaxed">
+                        You changed the name while editing <strong className="text-zinc-100">{selectedBand.name}</strong> ({albums.length} releases, {lineup.length} members). Choose whether to start a fresh archive or rename the existing one:
                       </p>
                       <div className="flex flex-wrap items-center gap-2 pt-0.5">
                         <button
@@ -2708,32 +3120,33 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             setBandcampUrl('');
                             setMetalArchivesUrl('');
                             setYoutubeUrl('');
-                            triggerNotification?.(`✨ Started fresh archive for "${name}". Old releases and lineup cleared.`);
+                            triggerNotification?.(`Started fresh archive for "${name}". Old releases and lineup cleared.`);
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-black uppercase text-[10px] cursor-pointer flex items-center gap-1.5 shadow"
+                          className={`px-3 py-1.5 rounded-lg font-medium text-xs cursor-pointer inline-flex items-center gap-1.5 transition-colors ${workspaceTheme.ctaSolid}`}
                         >
-                          <Sparkles className="w-3.5 h-3.5" /> Start Fresh Archive for {name} (Clear Releases)
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Start Fresh for {name}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => {
                             setSelectedBand({ ...selectedBand, name: name.trim() });
-                            triggerNotification?.(`🏷️ Will rename "${selectedBand.name}" to "${name.trim()}".`);
+                            triggerNotification?.(`Will rename "${selectedBand.name}" to "${name.trim()}".`);
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-750 font-bold uppercase text-[10px] cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-300 border border-zinc-800/80 text-xs font-medium cursor-pointer"
                         >
-                          Keep Releases &amp; Rename {selectedBand.name}
+                          Keep Releases &amp; Rename
                         </button>
                       </div>
                     </div>
                   )}
 
-                  {/* Sonic Classification & Subgenres + Custom Tag Input */}
-                  <div className="p-3.5 bg-zinc-950 border border-zinc-850 rounded-xl space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
-                          Primary Sonic Classification
+                  {/* Sonic Classification & Subgenres */}
+                  <div className="p-4 bg-[#0d0d11] border border-zinc-800/80 rounded-xl space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
+                          Primary Classification
                         </label>
                         <select
                           value={genre}
@@ -2744,9 +3157,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               setMicroGenres([cluster.tags[0].label]);
                             }
                           }}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-amber-400 focus:border-amber-500 outline-none shadow-inner"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 outline-none ${workspaceTheme.focusBorder}`}
                         >
-                          <option value="">SELECT CLASSIFICATION...</option>
+                          <option value="">Select classification...</option>
                           {MASTER_GENRES.map((g, gIdx) => (
                             <option key={`${g.name}-${gIdx}`} value={g.name}>
                               {g.name}
@@ -2755,8 +3168,8 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         </select>
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
                           Record Label
                         </label>
                         <input
@@ -2764,28 +3177,27 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           placeholder="e.g. Relapse Records, Season of Mist..."
                           value={recordLabel}
                           onChange={(e) => setRecordLabel(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:border-amber-500 outline-none shadow-inner"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                     </div>
 
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between flex-wrap gap-2">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
-                          Subgenres &amp; Micro-Genre Tags
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-medium text-zinc-300">
+                          Subgenres &amp; Micro-Genres
                         </label>
-                        <span className="text-[9px] text-amber-400 font-mono">
-                          {microGenres.length} active
+                        <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                          {microGenres.length}/6 selected
                         </span>
                       </div>
 
-                      {/* Active Subgenre Pills */}
                       {microGenres.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
                           {microGenres.map((tag, idx) => (
                             <span
                               key={`active-mg-${tag}-${idx}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/80 border border-amber-500/50 text-amber-300 font-mono text-[10px] font-bold"
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium ${workspaceTheme.badge}`}
                             >
                               <span>{tag}</span>
                               <button
@@ -2793,7 +3205,8 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                 onClick={() =>
                                   setMicroGenres(microGenres.filter((t) => t !== tag))
                                 }
-                                className="text-amber-400/70 hover:text-rose-400 cursor-pointer"
+                                className="opacity-70 hover:opacity-100 cursor-pointer"
+                                aria-label={`Remove ${tag}`}
                               >
                                 <X className="w-3 h-3" />
                               </button>
@@ -2802,9 +3215,8 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         </div>
                       )}
 
-                      {/* Preset Tag Selector + Custom Subgenre Input */}
                       {genre && (
-                        <div className="flex flex-wrap gap-1.5 p-2 bg-black/60 border border-zinc-800 rounded-lg max-h-24 overflow-y-auto">
+                        <div className="flex flex-wrap gap-1.5 p-2.5 bg-[#0a0a0d] border border-zinc-800/80 rounded-lg max-h-28 overflow-y-auto">
                           {MASTER_GENRES.find((c) => c.name === genre)?.tags.map((tagObj, idx) => {
                             const tag = tagObj.label;
                             const isSelected = microGenres.includes(tag);
@@ -2819,10 +3231,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                     setMicroGenres([...microGenres, tag]);
                                   }
                                 }}
-                                className={`text-[9px] font-mono px-2 py-1 rounded-md border transition-colors cursor-pointer ${
+                                className={`text-[11px] px-2 py-1 rounded-md border transition-colors cursor-pointer ${
                                   isSelected
-                                    ? 'bg-amber-500 text-black border-amber-400 font-bold shadow-sm'
-                                    : 'bg-zinc-900/50 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                                    ? `${workspaceTheme.badge} font-medium`
+                                    : 'bg-[#111116] border-zinc-800/80 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
                                 }`}
                               >
                                 {tag}
@@ -2843,38 +3255,36 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               handleAddCustomMicroGenre();
                             }
                           }}
-                          placeholder="Add custom micro-genre (e.g. Brutal Technical Death Metal)..."
-                          className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-500 outline-none"
+                          placeholder="Add custom tag (e.g. Technical Brutal Death Metal)..."
+                          className={`flex-1 bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                         <button
                           type="button"
                           onClick={handleAddCustomMicroGenre}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-zinc-700 font-mono text-[10px] font-bold uppercase cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-200 border border-zinc-800/90 text-xs font-medium cursor-pointer transition-colors shrink-0"
                         >
-                          + Add Tag
+                          Add Tag
                         </button>
                       </div>
                     </div>
                   </div>
 
                   {/* Location & Bio */}
-                  <div className="p-3.5 bg-zinc-950 border border-zinc-850 rounded-xl space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
-                          City
-                        </label>
+                  <div className="p-4 bg-[#0d0d11] border border-zinc-800/80 rounded-xl space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">City</label>
                         <input
                           type="text"
                           placeholder="e.g. Montreal, Baltimore..."
                           value={city}
                           onChange={(e) => setCity(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:border-amber-500 outline-none shadow-inner"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
                           State / Province
                         </label>
                         <input
@@ -2882,32 +3292,30 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           placeholder="e.g. Quebec, MD..."
                           value={stateProvince}
                           onChange={(e) => setStateProvince(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:border-amber-500 outline-none shadow-inner"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
-                          Country
-                        </label>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">Country</label>
                         <input
                           type="text"
                           placeholder="USA, Canada, Germany..."
                           value={country}
                           onChange={(e) => setCountry(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:border-amber-500 outline-none shadow-inner"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <label
                         htmlFor="curator-band-bio"
-                        className="text-[10px] font-mono font-bold text-zinc-300 uppercase flex items-center justify-between"
+                        className="text-xs font-medium text-zinc-300 flex items-center justify-between"
                       >
-                        <span>Bio / Band Description</span>
-                        <span className="text-[9px] text-zinc-500 font-mono">
-                          History &amp; Background
+                        <span>Bio &amp; History</span>
+                        <span className="text-[11px] text-zinc-500">
+                          Origins, sound &amp; themes
                         </span>
                       </label>
                       <textarea
@@ -2916,69 +3324,65 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         placeholder="Origins, classic lineup, signature sound, lyrical themes..."
                         value={bio}
                         onChange={(e) => setBio(e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-zinc-600 focus:border-amber-500 outline-none shadow-inner resize-y transition-colors"
+                        className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none resize-y leading-relaxed ${workspaceTheme.focusBorder}`}
                       />
                     </div>
                   </div>
 
-                  {/* External Artist & Archive Links (Spotify, Bandcamp, Metal Archives, YouTube) */}
-                  <div className="p-3.5 bg-zinc-950 border border-zinc-850 rounded-xl space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-mono font-bold text-zinc-300 uppercase tracking-wider">
-                        External Artist &amp; Archive Links
+                  {/* External Artist & Archive Links */}
+                  <div className="p-4 bg-[#0d0d11] border border-zinc-800/80 rounded-xl space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-200">
+                        External Links
                       </span>
-                      <span className="text-[9px] font-mono text-emerald-400/90">
-                        Displayed on Band Page when available
+                      <span className="text-[11px] text-zinc-500">
+                        Shown on the public band page
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-emerald-400 uppercase">
-                          Spotify URL
-                        </label>
+                        <label className="text-xs font-medium text-zinc-400">Spotify</label>
                         <input
                           type="text"
                           placeholder="https://open.spotify.com/artist/..."
                           value={spotifyUrl}
                           onChange={(e) => setSpotifyUrl(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 focus:border-emerald-500/60 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 outline-none"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-cyan-400 uppercase">
-                          Bandcamp URL
-                        </label>
+                        <label className="text-xs font-medium text-zinc-400">Bandcamp</label>
                         <input
                           type="text"
                           placeholder="https://band.bandcamp.com"
                           value={bandcampUrl}
                           onChange={(e) => setBandcampUrl(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 focus:border-cyan-500/60 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 outline-none"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-rose-400 uppercase">
-                          Metal Archives URL
+                        <label className="text-xs font-medium text-zinc-400">
+                          Metal Archives
                         </label>
                         <input
                           type="text"
                           placeholder="https://metal-archives.com/..."
                           value={metalArchivesUrl}
                           onChange={(e) => setMetalArchivesUrl(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 focus:border-rose-500/60 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 outline-none"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[10px] font-mono font-bold text-red-400 uppercase flex items-center gap-1">
-                          <Youtube className="w-3 h-3 text-red-500" />
-                          <span>Featured YouTube URL</span>
+                        <label className="text-xs font-medium text-zinc-400 flex items-center gap-1.5">
+                          <Youtube className="w-3.5 h-3.5 text-zinc-400" />
+                          <span>Featured YouTube</span>
                         </label>
                         <input
                           type="text"
                           placeholder="https://www.youtube.com/watch?v=..."
                           value={youtubeUrl}
                           onChange={(e) => setYoutubeUrl(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 focus:border-red-500/60 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 outline-none"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                     </div>
@@ -2986,26 +3390,24 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
                   {/* Danger Zone: Delete Community Archive */}
                   {selectedBand && !isCreatingNew && (
-                    <div className="p-4 rounded-xl border border-red-900/30 bg-red-950/10 space-y-2 mt-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <div className="text-xs font-mono font-bold text-red-400 uppercase flex items-center gap-1.5">
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Delete Community Archive</span>
-                          </div>
-                          <p className="text-[11px] text-zinc-400 font-mono mt-0.5">
-                            Permanently remove this community archive profile for &quot;{selectedBand.name}&quot; ({albums.length} releases, {lineup.length} members).
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBand(selectedBand)}
-                          className="px-3 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/40 text-xs font-mono font-bold uppercase flex items-center gap-1.5 cursor-pointer shadow transition-all shrink-0 active:scale-95"
-                        >
+                    <div className="p-4 rounded-xl border border-rose-900/40 bg-rose-950/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
                           <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete Archive</span>
-                        </button>
+                          <span>Delete Community Archive</span>
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Permanently remove &quot;{selectedBand.name}&quot; ({albums.length} releases, {lineup.length} members).
+                        </p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBand(selectedBand)}
+                        className="px-3.5 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Archive</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -3014,13 +3416,15 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
               {/* TAB 2: LINEUP */}
               {activeTab === 'lineup' && (
                 <div className="space-y-4 animate-in fade-in duration-150">
-                  <div className="p-4 bg-zinc-950 border border-zinc-850 rounded-2xl space-y-3">
+                  <div className="p-4 bg-[#0d0d11] border border-zinc-800/80 rounded-xl space-y-3.5">
                     <div className="flex items-center justify-between flex-wrap gap-2">
-                      <span className="text-xs font-mono font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-2">
-                        <UserPlus className="w-4 h-4 text-amber-400" />
-                        {editingMemberIdx !== null
-                          ? `Edit Lineup Member #${editingMemberIdx + 1}`
-                          : 'Add Band Member'}
+                      <span className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                        <UserPlus className={`w-4 h-4 ${workspaceTheme.text}`} />
+                        <span>
+                          {editingMemberIdx !== null
+                            ? `Edit Member #${editingMemberIdx + 1}`
+                            : 'Add Band Member'}
+                        </span>
                       </span>
                       <div className="flex items-center gap-2">
                         {editingMemberIdx !== null && (
@@ -3033,7 +3437,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               setNewMemberYears('');
                               setNewMemberStatus('active');
                             }}
-                            className="text-xs font-mono text-zinc-400 hover:text-white cursor-pointer"
+                            className="text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer transition-colors"
                           >
                             Cancel Edit
                           </button>
@@ -3041,32 +3445,32 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         <button
                           type="button"
                           onClick={() => setShowQuickPasteLineup((prev) => !prev)}
-                          className={`px-2.5 py-1 rounded-lg font-mono text-[10px] font-bold uppercase flex items-center gap-1.5 border transition cursor-pointer ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                             showQuickPasteLineup
-                              ? 'bg-amber-500 text-black border-amber-400'
-                              : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                              ? workspaceTheme.badge
+                              : 'bg-[#111116] hover:bg-zinc-900 text-zinc-300 border-zinc-800/80'
                           }`}
                         >
-                          <ClipboardPaste className="w-3 h-3" />
+                          <ClipboardPaste className="w-3.5 h-3.5" />
                           <span>Quick-Paste Lineup</span>
                         </button>
                       </div>
                     </div>
 
                     {showQuickPasteLineup && (
-                      <div className="p-3 rounded-xl bg-black/80 border border-amber-500/40 space-y-2 animate-in fade-in duration-150">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-mono font-bold text-amber-300 flex items-center gap-1.5">
+                      <div className="p-3.5 rounded-xl bg-[#0a0a0d] border border-zinc-800/90 space-y-2.5 animate-in fade-in duration-150">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-xs font-medium flex items-center gap-1.5 ${workspaceTheme.text}`}>
                             <Wand2 className="w-3.5 h-3.5" />
-                            <span>Bulk Lineup Roster Parser</span>
+                            <span>Bulk Lineup Parser</span>
                           </span>
-                          <span className="text-[10px] font-mono text-zinc-400">
+                          <span className="text-[11px] text-zinc-500">
                             One musician per line
                           </span>
                         </div>
-                        <p className="text-[10px] font-mono text-zinc-400 leading-relaxed">
+                        <p className="text-xs text-zinc-400 leading-relaxed">
                           Paste lines from Metal-Archives or Wikipedia (e.g.{' '}
-                          <code className="text-amber-300">
+                          <code className="text-zinc-200 font-mono text-[11px]">
                             John Gallagher - Guitars, Vocals (1991-present)
                           </code>
                           ).
@@ -3076,22 +3480,22 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           value={quickPasteLineupText}
                           onChange={(e) => setQuickPasteLineupText(e.target.value)}
                           placeholder={`John Gallagher - Guitars, Vocals (1991-present)\nSean Beasley - Bass, Vocals (2001-present)\nTrey Williams - Drums (2007-present)`}
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg p-2.5 text-xs font-mono text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                         <div className="flex justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => setShowQuickPasteLineup(false)}
-                            className="px-3 py-1.5 rounded-lg bg-zinc-900 text-zinc-400 font-mono text-[10px] uppercase cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800/80 text-xs font-medium cursor-pointer"
                           >
                             Close
                           </button>
                           <button
                             type="button"
                             onClick={handleBulkParseLineup}
-                            className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-[10px] uppercase flex items-center gap-1.5 cursor-pointer"
+                            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
                           >
-                            <Wand2 className="w-3 h-3" />
+                            <Wand2 className="w-3.5 h-3.5" />
                             <span>Parse &amp; Add Members</span>
                           </button>
                         </div>
@@ -3099,9 +3503,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                      <div className="sm:col-span-2 space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
-                          Musician Name *
+                      <div className="sm:col-span-2 space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
+                          Musician Name <span className={workspaceTheme.text}>*</span>
                         </label>
                         <input
                           type="text"
@@ -3114,12 +3518,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               handleAddOrUpdateMember();
                             }
                           }}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
                           Role / Instrument
                         </label>
                         <input
@@ -3133,12 +3537,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               handleAddOrUpdateMember();
                             }
                           }}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
                           Years Active
                         </label>
                         <input
@@ -3152,15 +3556,15 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               handleAddOrUpdateMember();
                             }
                           }}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                     </div>
 
                     {/* One-Tap Instrument Preset Chips */}
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-mono text-zinc-500 uppercase mr-1">
-                        Quick Role:
+                      <span className="text-[11px] font-medium text-zinc-500 mr-1">
+                        Quick role:
                       </span>
                       {INSTRUMENT_ROLE_PRESETS.map((preset) => {
                         const isSelected =
@@ -3170,10 +3574,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             key={preset}
                             type="button"
                             onClick={() => setNewMemberRole(preset)}
-                            className={`px-2 py-0.5 rounded-md font-mono text-[10px] border transition cursor-pointer ${
+                            className={`px-2 py-1 rounded-md text-[11px] border transition-colors cursor-pointer ${
                               isSelected
-                                ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'
-                                : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                ? `${workspaceTheme.badge} font-medium`
+                                : 'bg-[#111116] border-zinc-800/80 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                             }`}
                           >
                             {preset}
@@ -3182,19 +3586,19 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                       })}
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-zinc-800/60">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-zinc-800/70">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono text-zinc-400">Status:</span>
-                        <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-zinc-400">Status:</span>
+                        <div className="inline-flex items-center gap-1 bg-[#111116] p-1 rounded-lg border border-zinc-800/90">
                           {(['active', 'past', 'touring'] as const).map((st, idx) => (
                             <button
                               key={`status-${st}-${idx}`}
                               type="button"
                               onClick={() => setNewMemberStatus(st)}
-                              className={`px-3 py-1 rounded-lg text-xs font-mono uppercase font-bold transition-all cursor-pointer ${
+                              className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer ${
                                 newMemberStatus === st
-                                  ? 'bg-amber-500 text-black shadow-sm'
-                                  : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                                  ? `${workspaceTheme.badge} border`
+                                  : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
                               }`}
                             >
                               {st}
@@ -3207,18 +3611,18 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         type="button"
                         onClick={handleAddOrUpdateMember}
                         disabled={!newMemberName.trim()}
-                        className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-mono font-black text-xs uppercase cursor-pointer shadow-md flex items-center justify-center gap-1.5"
+                        className={`px-4 py-2 rounded-lg disabled:opacity-45 text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors ${workspaceTheme.ctaSolid}`}
                       >
                         <Plus className="w-4 h-4" />
-                        {editingMemberIdx !== null ? 'Update Member' : 'Add to Lineup'}
+                        <span>{editingMemberIdx !== null ? 'Update Member' : 'Add to Lineup'}</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono font-bold text-zinc-400 uppercase">
-                        Current Lineup List ({lineup.length})
+                      <span className="text-xs font-semibold text-zinc-300">
+                        Lineup Roster ({lineup.length})
                       </span>
                       {lineup.length > 0 && (
                         <button
@@ -3229,43 +3633,43 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                             setEditingMemberIdx(null);
                             triggerNotification?.('Cleared lineup members from form.');
                           }}
-                          className="text-[11px] font-mono text-zinc-400 hover:text-red-400 flex items-center gap-1 cursor-pointer transition-colors px-2 py-1 rounded hover:bg-red-950/20 border border-transparent hover:border-red-900/40"
+                          className="text-xs text-zinc-400 hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer transition-colors px-2 py-1 rounded-md hover:bg-rose-950/20"
                         >
-                          <Trash2 className="w-3 h-3" /> Clear Lineup
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Clear Lineup</span>
                         </button>
                       )}
                     </div>
                     {lineup.length === 0 ? (
-                      <div className="p-6 text-center rounded-xl border border-dashed border-zinc-800 text-zinc-500 font-mono text-xs">
-                        No lineup members added yet. Use the form above or click &quot;Quick-Paste
-                        Lineup&quot; to import a full roster.
+                      <div className="p-6 text-center rounded-xl border border-dashed border-zinc-800 text-zinc-500 text-xs">
+                        No lineup members added yet. Add a member above or use Quick-Paste Lineup.
                       </div>
                     ) : (
                       <div className="space-y-2">
                         {lineup.map((mem, mIdx) => (
                           <div
                             key={`mem-${mem.id || 'new'}-${mIdx}`}
-                            className="p-3 bg-zinc-950 border border-zinc-850 rounded-xl flex items-center justify-between gap-3"
+                            className="p-3 bg-[#0d0d11] border border-zinc-800/80 rounded-xl flex items-center justify-between gap-3"
                           >
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-white font-display">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-medium text-zinc-100">
                                   {mem.name}
                                 </span>
                                 <span
-                                  className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded uppercase ${
+                                  className={`text-[10px] font-medium px-1.5 py-0.5 rounded-md capitalize border ${
                                     mem.status === 'active'
-                                      ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/30'
+                                      ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
                                       : mem.status === 'touring'
-                                      ? 'bg-blue-950 text-blue-400 border border-blue-500/30'
-                                      : 'bg-zinc-800 text-zinc-400'
+                                      ? 'bg-sky-950/60 text-sky-300 border-sky-800/60'
+                                      : 'bg-zinc-900 text-zinc-400 border-zinc-800'
                                   }`}
                                 >
                                   {mem.status || 'active'}
                                 </span>
                               </div>
-                              <div className="text-[11px] text-zinc-400 font-mono mt-0.5">
-                                {mem.role} • {mem.years || 'Present'}
+                              <div className="text-xs text-zinc-400 mt-0.5">
+                                {mem.role || 'Member'} · <span className="font-mono text-[11px]">{mem.years || 'Present'}</span>
                               </div>
                             </div>
 
@@ -3276,8 +3680,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                     type="button"
                                     disabled={mIdx === 0}
                                     onClick={() => handleMoveLineupMember(mIdx, -1)}
-                                    className="p-1 rounded bg-zinc-900 text-zinc-400 hover:text-amber-300 disabled:opacity-25 cursor-pointer"
+                                    className="p-1.5 rounded-md bg-[#111116] text-zinc-400 hover:text-zinc-100 disabled:opacity-25 cursor-pointer"
                                     title="Move up"
+                                    aria-label="Move member up"
                                   >
                                     <ChevronUp className="w-3.5 h-3.5" />
                                   </button>
@@ -3285,8 +3690,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                     type="button"
                                     disabled={mIdx === lineup.length - 1}
                                     onClick={() => handleMoveLineupMember(mIdx, 1)}
-                                    className="p-1 rounded bg-zinc-900 text-zinc-400 hover:text-amber-300 disabled:opacity-25 cursor-pointer"
+                                    className="p-1.5 rounded-md bg-[#111116] text-zinc-400 hover:text-zinc-100 disabled:opacity-25 cursor-pointer"
                                     title="Move down"
+                                    aria-label="Move member down"
                                   >
                                     <ChevronDown className="w-3.5 h-3.5" />
                                   </button>
@@ -3295,14 +3701,15 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               <button
                                 type="button"
                                 onClick={() => handleEditMember(mIdx)}
-                                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-xs font-mono cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-300 border border-zinc-800/80 text-xs font-medium cursor-pointer"
                               >
                                 Edit
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleRemoveMember(mIdx)}
-                                className="p-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-900 cursor-pointer"
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-[#111116] cursor-pointer"
+                                aria-label="Remove member"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -3315,61 +3722,61 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                 </div>
               )}
 
-              {/* TAB 3: DISCOGRAPHY */}
+              {/* TAB 3: DISCOGRAPHY / RELEASES */}
               {activeTab === 'discography' && (
-                <div className="space-y-3.5 animate-in fade-in duration-150">
-                  <div className="p-3.5 bg-zinc-950 border border-zinc-850 rounded-2xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <Disc className="w-3.5 h-3.5 text-amber-400" />
-                        {editingAlbumIdx !== null
-                          ? `Edit Release: ${releaseTitle}`
-                          : 'Add Album / EP / Demo Release'}
+                <div className="space-y-4 animate-in fade-in duration-150">
+                  <div className="p-4 bg-[#0d0d11] border border-zinc-800/80 rounded-xl space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                        <Disc className={`w-4 h-4 ${workspaceTheme.text}`} />
+                        <span>
+                          {editingAlbumIdx !== null
+                            ? `Edit Release: ${releaseTitle}`
+                            : 'Add Release'}
+                        </span>
                       </span>
                       {editingAlbumIdx !== null && (
                         <button
                           type="button"
                           onClick={resetReleaseInputs}
-                          className="text-[10px] font-mono text-zinc-400 hover:text-white cursor-pointer"
+                          className="text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer"
                         >
                           Cancel Edit
                         </button>
                       )}
                     </div>
 
-                    {/* Release Title, Year & Tactile Release Type Pills */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                      <div className="sm:col-span-5 space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
-                          Release Title *
+                    {/* Release Title, Year & Release Type */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-5 space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
+                          Release Title <span className={workspaceTheme.text}>*</span>
                         </label>
                         <input
                           type="text"
                           placeholder="e.g. Destroy the Opposition"
                           value={releaseTitle}
                           onChange={(e) => setReleaseTitle(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
 
-                      <div className="sm:col-span-2 space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
-                          Release Year
-                        </label>
+                      <div className="sm:col-span-2 space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">Year</label>
                         <input
                           type="text"
                           placeholder="2000"
                           value={releaseYear}
                           onChange={(e) => setReleaseYear(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
 
-                      <div className="sm:col-span-5 space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
+                      <div className="sm:col-span-5 space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
                           Release Type
                         </label>
-                        <div className="grid grid-cols-4 gap-1 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
+                        <div className="grid grid-cols-4 gap-1 bg-[#111116] p-1 rounded-lg border border-zinc-800/90">
                           {RELEASE_TYPE_OPTIONS.map((rt) => {
                             const active = releaseType === rt.value;
                             return (
@@ -3377,10 +3784,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                 key={rt.value}
                                 type="button"
                                 onClick={() => setReleaseType(rt.value)}
-                                className={`py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase transition cursor-pointer ${
+                                className={`py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                                   active
-                                    ? 'bg-amber-500 text-black shadow-sm'
-                                    : 'text-zinc-400 hover:text-white'
+                                    ? `${workspaceTheme.badge} border`
+                                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
                                 }`}
                               >
                                 {rt.label}
@@ -3392,9 +3799,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     </div>
 
                     {/* Label & Catalog ID */}
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
                           Record Label
                         </label>
                         <input
@@ -3402,12 +3809,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           placeholder="Relapse Records"
                           value={releaseLabel}
                           onChange={(e) => setReleaseLabel(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-zinc-300">
                           Catalog ID (Cat #)
                         </label>
                         <input
@@ -3415,27 +3822,27 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           placeholder="RR-6456"
                           value={releaseCatalogId}
                           onChange={(e) => setReleaseCatalogId(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
                       </div>
                     </div>
 
-                    {/* Album Artwork & Image Uploader */}
-                    <div className="space-y-1.5 bg-zinc-900/80 border border-zinc-850 p-3 rounded-xl">
+                    {/* Album Artwork & Uploader */}
+                    <div className="space-y-2 bg-[#0a0a0d] border border-zinc-800/80 p-3 rounded-xl">
                       <div className="flex items-center justify-between">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase flex items-center gap-1.5">
-                          <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Release Artwork / Cover Image</span>
+                        <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                          <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
+                          <span>Cover Artwork</span>
                         </label>
                         {isUploadingAlbumImg && (
-                          <span className="text-[9px] font-mono text-amber-400 flex items-center gap-1">
-                            <Loader2 className="w-2.5 h-2.5 animate-spin" /> Uploading...
+                          <span className="text-xs text-zinc-400 flex items-center gap-1">
+                            <Loader2 className="w-3 h-3 animate-spin" /> Uploading...
                           </span>
                         )}
                       </div>
 
-                      <div className="flex items-start gap-2.5">
-                        <div className="w-12 h-12 rounded-lg overflow-hidden bg-black border border-zinc-800 flex items-center justify-center shrink-0 shadow-inner mt-0.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#070709] border border-zinc-800 flex items-center justify-center shrink-0">
                           {releaseImageUrl ? (
                             <img
                               src={releaseImageUrl}
@@ -3450,14 +3857,14 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         <div className="flex-1 flex flex-col sm:flex-row gap-2">
                           <input
                             type="text"
-                            placeholder="Paste cover image URL..."
+                            placeholder="Paste HTTPS cover artwork URL..."
                             value={releaseImageUrl}
                             onChange={(e) => setReleaseImageUrl(e.target.value)}
-                            className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-amber-500"
+                            className={`flex-1 bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                           />
 
-                          <label className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-mono font-bold text-[10px] uppercase cursor-pointer transition-colors shadow-sm shrink-0">
-                            <Upload className="w-3 h-3" />
+                          <label className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 border border-zinc-800/90 text-zinc-200 text-xs font-medium cursor-pointer transition-colors shrink-0">
+                            <Upload className="w-3.5 h-3.5" />
                             <span>Upload Cover</span>
                             <input
                               type="file"
@@ -3481,7 +3888,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                       </div>
                     </div>
 
-                    {/* Tracklist Builder with Both Screenshot OCR & Bulk Text Tracklist Parser */}
+                    {/* Tracklist Builder */}
                     <div
                       onPaste={(e) => {
                         const items = e.clipboardData?.items;
@@ -3498,48 +3905,48 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           handleScanReleaseScreenshot(files);
                         }
                       }}
-                      className="pt-2 border-t border-zinc-850 space-y-2.5"
+                      className="pt-3 border-t border-zinc-800/70 space-y-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase flex items-center gap-2">
-                          <span>Tracklist ({releaseTracks.length} tracks)</span>
+                        <div className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+                          <span>Tracklist ({releaseTracks.length})</span>
                           {releaseTracks.length > 0 && (
-                            <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[9px] text-amber-300">
-                              Total: {formatTotalTrackRuntime(releaseTracks)}
+                            <span className="px-2 py-0.5 rounded-md bg-[#111116] border border-zinc-800 text-[11px] font-mono tabular-nums text-zinc-400">
+                              {formatTotalTrackRuntime(releaseTracks)}
                             </span>
                           )}
-                        </label>
+                        </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={() => setShowQuickPasteTracklist((prev) => !prev)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold uppercase cursor-pointer transition-colors ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
                               showQuickPasteTracklist
-                                ? 'bg-amber-500 text-black border-amber-400'
-                                : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-300'
+                                ? workspaceTheme.badge
+                                : 'bg-[#111116] hover:bg-zinc-900 border-zinc-800/80 text-zinc-300'
                             }`}
                           >
-                            <ClipboardPaste className="w-3 h-3" />
-                            <span>Quick-Paste Tracklist</span>
+                            <ClipboardPaste className="w-3.5 h-3.5" />
+                            <span>Quick-Paste</span>
                           </button>
 
                           <label
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-bold uppercase cursor-pointer transition-colors ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
                               isScanningTracklistImg
-                                ? 'bg-red-500/20 border-red-500/40 text-red-300'
-                                : 'bg-red-600/15 hover:bg-red-600/25 border-red-500/30 text-red-300'
+                                ? workspaceTheme.badge
+                                : 'bg-[#111116] hover:bg-zinc-900 border-zinc-800/80 text-zinc-300'
                             }`}
-                            title="Upload or paste (Ctrl+V) a screenshot of a Metal-Archives tracklist to auto-fill all songs and album info"
+                            title="Upload or paste (Ctrl+V) a tracklist screenshot to auto-fill songs"
                           >
                             {isScanningTracklistImg ? (
                               <>
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                                <span>Scanning Screenshot...</span>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Scanning...</span>
                               </>
                             ) : (
                               <>
-                                <Camera className="w-3 h-3" />
+                                <Camera className="w-3.5 h-3.5" />
                                 <span>Scan Screenshot</span>
                               </>
                             )}
@@ -3560,39 +3967,38 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         </div>
                       </div>
 
-                      {/* Quick-Paste Bulk Tracklist Box */}
                       {showQuickPasteTracklist && (
-                        <div className="p-3 rounded-xl bg-black/80 border border-amber-500/40 space-y-2 animate-in fade-in duration-150">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-mono font-bold text-amber-300 flex items-center gap-1.5">
+                        <div className="p-3.5 rounded-xl bg-[#0a0a0d] border border-zinc-800/90 space-y-2.5 animate-in fade-in duration-150">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-xs font-medium flex items-center gap-1.5 ${workspaceTheme.text}`}>
                               <Wand2 className="w-3.5 h-3.5" />
-                              <span>Bulk Text Tracklist Parser</span>
+                              <span>Bulk Tracklist Parser</span>
                             </span>
-                            <span className="text-[10px] font-mono text-zinc-400">
-                              Extracts track numbers, titles &amp; durations
+                            <span className="text-[11px] text-zinc-500">
+                              Extracts numbers, titles &amp; runtimes
                             </span>
                           </div>
                           <textarea
                             rows={5}
                             value={quickPasteTracklistText}
                             onChange={(e) => setQuickPasteTracklistText(e.target.value)}
-                            placeholder={`1. Praise the Lord (Opium of the Masses) 05:31\n2. Destroy the Opposition 05:11\n3. Born in Sodom 04:46\n4. Epidemic of Hate 04:42`}
-                            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-white outline-none focus:border-amber-500"
+                            placeholder={`1. Praise the Lord (Opium of the Masses) 05:31\n2. Destroy the Opposition 05:11\n3. Born in Sodom 04:46`}
+                            className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg p-2.5 text-xs font-mono text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                           />
                           <div className="flex justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => setShowQuickPasteTracklist(false)}
-                              className="px-3 py-1.5 rounded-lg bg-zinc-900 text-zinc-400 font-mono text-[10px] uppercase cursor-pointer"
+                              className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-400 border border-zinc-800/80 text-xs font-medium cursor-pointer"
                             >
                               Close
                             </button>
                             <button
                               type="button"
                               onClick={handleBulkParseTracklist}
-                              className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-[10px] uppercase flex items-center gap-1.5 cursor-pointer"
+                              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
                             >
-                              <Wand2 className="w-3 h-3" />
+                              <Wand2 className="w-3.5 h-3.5" />
                               <span>Parse Tracks</span>
                             </button>
                           </div>
@@ -3600,10 +4006,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                       )}
 
                       {/* Single Track Adder */}
-                      <div className="space-y-2 bg-zinc-900/60 p-2.5 rounded-xl border border-zinc-850">
+                      <div className="space-y-2 bg-[#0a0a0d] p-3 rounded-xl border border-zinc-800/80">
                         <input
                           type="text"
-                          placeholder="Song Title (press Enter to add)..."
+                          placeholder="Track title (press Enter to add)..."
                           value={newTrackTitle}
                           onChange={(e) => setNewTrackTitle(e.target.value)}
                           onKeyDown={(e) => {
@@ -3612,13 +4018,13 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               handleAddTrackToRelease();
                             }
                           }}
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white outline-none focus:border-amber-500"
+                          className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                         />
 
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
-                            placeholder="Duration (3:45)"
+                            placeholder="3:45"
                             value={newTrackDuration}
                             onChange={(e) => setNewTrackDuration(e.target.value)}
                             onKeyDown={(e) => {
@@ -3627,38 +4033,38 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                 handleAddTrackToRelease();
                               }
                             }}
-                            className="w-28 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none"
+                            className={`w-24 bg-[#111116] border border-zinc-800/90 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-100 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                           />
 
                           <button
                             type="button"
                             onClick={() => setShowNewTrackLyricsInput(!showNewTrackLyricsInput)}
-                            className={`px-2.5 py-1.5 rounded-lg border font-mono text-[10px] uppercase font-bold transition-colors cursor-pointer ${
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
                               showNewTrackLyricsInput || newTrackLyrics.trim()
-                                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                                : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white'
+                                ? workspaceTheme.badge
+                                : 'bg-[#111116] border-zinc-800/90 text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
-                            {newTrackLyrics.trim() ? 'Lyrics Added ✓' : '+ Lyrics'}
+                            {newTrackLyrics.trim() ? 'Lyrics Added' : '+ Lyrics'}
                           </button>
 
                           <button
                             type="button"
                             onClick={handleAddTrackToRelease}
                             disabled={!newTrackTitle.trim()}
-                            className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-mono text-xs uppercase font-bold shadow-sm cursor-pointer"
+                            className={`flex-1 py-1.5 rounded-lg disabled:opacity-45 text-xs font-semibold cursor-pointer transition-colors ${workspaceTheme.ctaSolid}`}
                           >
-                            + Add Track
+                            Add Track
                           </button>
                         </div>
 
                         {showNewTrackLyricsInput && (
                           <textarea
-                            placeholder="Paste track lyrics here..."
+                            placeholder="Paste track lyrics..."
                             value={newTrackLyrics}
                             onChange={(e) => setNewTrackLyrics(e.target.value)}
                             rows={3}
-                            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-xs font-mono text-zinc-300 outline-none focus:border-amber-500"
+                            className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg p-2.5 text-xs text-zinc-200 placeholder-zinc-500 outline-none ${workspaceTheme.focusBorder}`}
                           />
                         )}
                       </div>
@@ -3668,16 +4074,19 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           {releaseTracks.map((tr, tIdx) => (
                             <div
                               key={`track-${tIdx}`}
-                              className="bg-zinc-900/60 border border-zinc-800 p-2 rounded-lg text-xs font-mono space-y-1"
+                              className="bg-[#0a0a0d] border border-zinc-800/80 px-3 py-2 rounded-lg text-xs space-y-1"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-zinc-200 font-bold truncate">
-                                  {tr.number}. {tr.title}{' '}
-                                  <span className="text-zinc-500 font-normal">({tr.duration})</span>
+                                <span className="text-zinc-200 font-medium truncate">
+                                  <span className="font-mono text-zinc-500 mr-1.5">{tr.number}.</span>
+                                  {tr.title}{' '}
+                                  <span className="text-zinc-500 font-mono tabular-nums text-[11px]">
+                                    ({tr.duration})
+                                  </span>
                                 </span>
                                 <div className="flex items-center gap-1 shrink-0">
                                   {tr.lyrics && (
-                                    <span className="text-[9px] text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                                    <span className="text-[10px] text-zinc-400 bg-[#111116] px-1.5 py-0.5 rounded border border-zinc-800">
                                       Lyrics
                                     </span>
                                   )}
@@ -3687,7 +4096,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                         type="button"
                                         disabled={tIdx === 0}
                                         onClick={() => handleMoveTrack(tIdx, -1)}
-                                        className="p-1 text-zinc-500 hover:text-amber-300 disabled:opacity-25 cursor-pointer"
+                                        className="p-1 text-zinc-500 hover:text-zinc-200 disabled:opacity-25 cursor-pointer"
                                         title="Move track up"
                                       >
                                         <ChevronUp className="w-3.5 h-3.5" />
@@ -3696,7 +4105,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                         type="button"
                                         disabled={tIdx === releaseTracks.length - 1}
                                         onClick={() => handleMoveTrack(tIdx, 1)}
-                                        className="p-1 text-zinc-500 hover:text-amber-300 disabled:opacity-25 cursor-pointer"
+                                        className="p-1 text-zinc-500 hover:text-zinc-200 disabled:opacity-25 cursor-pointer"
                                         title="Move track down"
                                       >
                                         <ChevronDown className="w-3.5 h-3.5" />
@@ -3706,14 +4115,15 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                   <button
                                     type="button"
                                     onClick={() => handleRemoveTrack(tIdx)}
-                                    className="p-1 text-zinc-500 hover:text-red-400 cursor-pointer"
+                                    className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
+                                    aria-label="Remove track"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </div>
                               {tr.lyrics && (
-                                <p className="text-[10px] text-zinc-400 italic line-clamp-1 pl-3 border-l border-zinc-800">
+                                <p className="text-[11px] text-zinc-500 italic line-clamp-1 pl-3 border-l border-zinc-800">
                                   {tr.lyrics}
                                 </p>
                               )}
@@ -3723,23 +4133,23 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                       )}
                     </div>
 
-                    <div className="flex justify-end gap-2 pt-1">
+                    <div className="flex justify-end pt-1">
                       <button
                         type="button"
                         onClick={handleSaveRelease}
                         disabled={!releaseTitle.trim()}
-                        className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-mono font-black text-xs uppercase tracking-wider cursor-pointer shadow-md flex items-center justify-center gap-1.5"
+                        className={`w-full sm:w-auto px-5 py-2.5 rounded-lg disabled:opacity-45 text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors ${workspaceTheme.ctaSolid}`}
                       >
                         <Check className="w-3.5 h-3.5" />
-                        {editingAlbumIdx !== null ? 'Update Release' : 'Add Release to Catalog'}
+                        <span>{editingAlbumIdx !== null ? 'Update Release' : 'Add Release to Catalog'}</span>
                       </button>
                     </div>
                   </div>
 
                   {/* Discography List */}
-                  <div className="space-y-2 pb-6">
+                  <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-mono font-bold text-zinc-400 uppercase">
+                      <span className="text-xs font-semibold text-zinc-300">
                         Catalog Releases ({albums.length})
                       </span>
                       <div className="flex items-center gap-2 flex-wrap">
@@ -3747,16 +4157,17 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           <button
                             type="button"
                             onClick={() => setConfirmWipeDisco(true)}
-                            className="px-2.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-red-950/40 text-zinc-400 hover:text-red-400 border border-zinc-800 hover:border-red-500/40 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                            className="px-2.5 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-rose-950/40 text-zinc-400 hover:text-rose-300 border border-zinc-800/80 hover:border-rose-800/50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                             title="Wipe all albums from local storage and database for a clean start"
                           >
-                            <Trash2 className="w-3.5 h-3.5" /> Wipe All Albums
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Wipe All</span>
                           </button>
                         )}
                         {confirmWipeDisco && (
-                          <div className="flex items-center gap-1.5 bg-red-950/50 border border-red-500/50 px-2.5 py-1 rounded-xl">
-                            <span className="text-[10px] font-mono text-red-200">
-                              Wipe all {albums.length} releases?
+                          <div className="flex items-center gap-1.5 bg-rose-950/40 border border-rose-500/40 px-2.5 py-1 rounded-lg">
+                            <span className="text-xs text-rose-200">
+                              Wipe {albums.length} releases?
                             </span>
                             <button
                               type="button"
@@ -3769,17 +4180,17 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                   await communityBandManager.wipeBandDiscography(targetId, name);
                                 }
                                 triggerNotification?.(
-                                  `Wiped all releases for ${name || 'band'}! Ready for fresh import.`
+                                  `Wiped all releases for ${name || 'band'}.`
                                 );
                               }}
-                              className="px-2 py-0.5 rounded bg-red-600 text-white font-mono text-[10px] font-bold cursor-pointer"
+                              className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium cursor-pointer"
                             >
                               Confirm
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmWipeDisco(false)}
-                              className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono text-[10px] cursor-pointer"
+                              className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-xs cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -3791,26 +4202,27 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                           onClick={() => {
                             setShowImporterModal(true);
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/40 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer shadow transition-all hover:scale-[1.02] active:scale-95"
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${workspaceTheme.badge}`}
                         >
-                          <Disc className="w-3.5 h-3.5" /> Import Discography (Google, Metal-Archives, iTunes)
+                          <Disc className="w-3.5 h-3.5" />
+                          <span>Import Discography</span>
                         </button>
                       </div>
                     </div>
+
                     {albums.length === 0 ? (
-                      <div className="p-6 text-center rounded-xl border border-dashed border-zinc-800 text-zinc-500 text-xs font-mono">
-                        No releases added yet. Use the form above or click &quot;Import
-                        Discography&quot; to add albums and tracklists.
+                      <div className="p-6 text-center rounded-xl border border-dashed border-zinc-800 text-zinc-500 text-xs">
+                        No releases added yet. Add a release above or use Import Discography.
                       </div>
                     ) : (
-                      <div className="space-y-2.5">
+                      <div className="space-y-2">
                         {albums.map((alb, i) => (
                           <div
                             key={alb.id ? `alb-${alb.id}-${i}` : `alb-${i}`}
-                            className="p-3.5 bg-zinc-950 border border-zinc-850 rounded-xl flex items-center justify-between gap-3"
+                            className="p-3 bg-[#0d0d11] border border-zinc-800/80 rounded-xl flex items-center justify-between gap-3"
                           >
-                            <div className="flex items-center gap-3.5 min-w-0">
-                              <div className="w-12 h-12 rounded-xl bg-black border border-zinc-800 overflow-hidden flex items-center justify-center shrink-0 shadow">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-11 h-11 rounded-lg bg-[#070709] border border-zinc-800 overflow-hidden flex items-center justify-center shrink-0">
                                 {(() => {
                                   const coverSrc = getReleaseCoverUrl(
                                     alb,
@@ -3840,21 +4252,21 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                                   );
                                 })()}
                               </div>
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="text-xs sm:text-sm font-bold text-white leading-snug break-words line-clamp-2 font-display">
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="text-sm font-medium text-zinc-100 leading-snug break-words line-clamp-2">
                                   {alb.title}
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400 font-mono">
-                                  <span className="uppercase text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+                                  <span className="capitalize text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#111116] text-zinc-300 border border-zinc-800 shrink-0">
                                     {alb.type || 'album'}
                                   </span>
-                                  <span>{alb.year}</span>
-                                  <span>•</span>
-                                  <span className="truncate max-w-[160px] sm:max-w-[260px]">
+                                  <span className="font-mono tabular-nums">{alb.year}</span>
+                                  <span className="text-zinc-600">·</span>
+                                  <span className="truncate max-w-[160px] sm:max-w-[240px]">
                                     {alb.label || 'Independent'}
                                   </span>
-                                  <span>•</span>
-                                  <span className="whitespace-nowrap">
+                                  <span className="text-zinc-600">·</span>
+                                  <span className="whitespace-nowrap font-mono text-[11px]">
                                     {alb.tracks?.length || 0} tracks
                                     {alb.tracks && alb.tracks.length > 0
                                       ? ` (${formatTotalTrackRuntime(alb.tracks)})`
@@ -3864,18 +4276,19 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
                                 onClick={() => handleLoadReleaseForEdit(i)}
-                                className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 text-xs font-mono uppercase font-bold cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-300 border border-zinc-800/80 text-xs font-medium cursor-pointer"
                               >
                                 Edit
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleRemoveAlbum(i)}
-                                className="p-2 rounded-xl text-zinc-500 hover:text-red-400 hover:bg-zinc-900 cursor-pointer"
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-[#111116] cursor-pointer"
+                                aria-label="Remove release"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -3887,163 +4300,190 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                   </div>
                 </div>
               )}
-              {/* Integrated Bottom Page Action Section (Back to List, Supabase Status & Sync) */}
-              <div className="pt-5 border-t border-zinc-800/80 mt-6 space-y-3">
-                {/* Visual Supabase Connection Status & Real-Time Debug Log Terminal */}
-                {showUpsertBox && (
-                  <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3.5 space-y-2 animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2 font-mono text-xs">
-                        <span className={`w-2.5 h-2.5 rounded-full ${
-                          connectionStatus === 'success' ? 'bg-emerald-400 animate-pulse' :
-                          connectionStatus === 'error' ? 'bg-red-400 animate-ping' :
-                          connectionStatus === 'syncing' ? 'bg-amber-400 animate-bounce' : 'bg-zinc-600'
-                        }`} />
-                        <span className="text-zinc-300 uppercase tracking-wider font-bold">Supabase Connection:</span>
-                        <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-black ${
-                          connectionStatus === 'success' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' :
-                          connectionStatus === 'error' ? 'bg-red-950 text-red-300 border border-red-800' :
-                          connectionStatus === 'syncing' ? 'bg-amber-950 text-amber-300 border border-amber-800' : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
-                        }`}>
-                          {connectionStatus === 'success' ? 'Synced & Active' :
-                           connectionStatus === 'error' ? 'Sync Error / Notice' :
-                           connectionStatus === 'syncing' ? 'Transferring Data...' : 'Standby / Ready'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSyncLogs([])}
-                          className="text-[10px] font-mono text-zinc-500 hover:text-zinc-300 uppercase tracking-wider px-2 py-1 rounded bg-zinc-900 border border-zinc-800 cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowDebugPanel(!showDebugPanel)}
-                          className="text-[10px] font-mono text-amber-400 hover:text-amber-300 uppercase tracking-wider px-2.5 py-1 rounded bg-amber-950/40 border border-amber-800/60 font-bold cursor-pointer"
-                        >
-                          {showDebugPanel ? 'Hide Logs' : `Logs (${syncLogs.length})`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowUpsertBox(false)}
-                          className="p-1 text-zinc-400 hover:text-zinc-200 rounded hover:bg-zinc-900 cursor-pointer"
-                          title="Hide connection box"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+            </div>
+
+            {/* Sticky Bottom Action Bar (Obsidian 2.0) */}
+            <div className="shrink-0 border-t border-zinc-800/80 bg-[#0a0a0d] px-4 sm:px-6 py-3 space-y-2.5">
+              {showUpsertBox && (
+                <div className="rounded-xl border border-zinc-800/80 bg-[#0d0d11] p-3 space-y-2 animate-in fade-in duration-150">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          connectionStatus === 'success'
+                            ? 'bg-emerald-400'
+                            : connectionStatus === 'error'
+                            ? 'bg-amber-400'
+                            : connectionStatus === 'syncing'
+                            ? workspaceTheme.dot
+                            : 'bg-zinc-500'
+                        }`}
+                      />
+                      <span className="font-medium text-zinc-200">Sync Status:</span>
+                      <span className="text-zinc-400">
+                        {connectionStatus === 'success'
+                          ? 'Synced'
+                          : connectionStatus === 'error'
+                          ? 'Queued locally for retry'
+                          : connectionStatus === 'syncing'
+                          ? 'Syncing...'
+                          : 'Ready'}
+                      </span>
                     </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSyncLogs([])}
+                        className="text-[11px] text-zinc-500 hover:text-zinc-300 px-2 py-1 rounded-md bg-[#111116] border border-zinc-800/80 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowDebugPanel(!showDebugPanel)}
+                        className="text-[11px] text-zinc-300 hover:text-zinc-100 px-2 py-1 rounded-md bg-[#111116] border border-zinc-800/80 cursor-pointer"
+                      >
+                        {showDebugPanel ? 'Hide' : `Logs (${syncLogs.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowUpsertBox(false)}
+                        className="p-1 text-zinc-400 hover:text-zinc-200 rounded-md hover:bg-zinc-900 cursor-pointer"
+                        title="Hide sync details"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-                    {showDebugPanel && (
-                      <div className="bg-black/90 rounded-xl border border-zinc-850 p-2.5 max-h-36 overflow-y-auto font-mono text-[10px] space-y-1 shadow-inner select-text">
-                        {syncLogs.length === 0 ? (
-                          <div className="text-zinc-600 italic py-1 text-center">
-                            No active database transfer logs yet. Click &quot;Save & Sync Archive&quot; to initiate live Supabase upsert.
+                  {showDebugPanel && (
+                    <div className="bg-[#070709] rounded-lg border border-zinc-800/80 p-2.5 max-h-28 overflow-y-auto font-mono text-[11px] space-y-1 select-text">
+                      {syncLogs.length === 0 ? (
+                        <div className="text-zinc-500 py-1 text-center">
+                          No sync events yet. Archives save locally right away and queue for sync when offline.
+                        </div>
+                      ) : (
+                        syncLogs.map((log, lIdx) => (
+                          <div
+                            key={`sync-log-${lIdx}-${log.timestamp}`}
+                            className="flex items-start gap-2 text-zinc-300 border-b border-zinc-900/70 pb-1 last:border-0"
+                          >
+                            <span className="text-zinc-500 shrink-0 tabular-nums">
+                              {new Date(log.timestamp).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                              })}
+                            </span>
+                            <span
+                              className={
+                                log.message.includes('Success') || log.message.includes('fully synced')
+                                  ? 'text-emerald-400'
+                                  : log.message.includes('error') ||
+                                    log.message.includes('fail') ||
+                                    log.message.includes('notice')
+                                  ? 'text-amber-300'
+                                  : 'text-zinc-300'
+                              }
+                            >
+                              {log.message}
+                            </span>
                           </div>
-                        ) : (
-                          syncLogs.map((log, lIdx) => (
-                            <div key={`sync-log-${lIdx}-${log.timestamp}`} className="flex items-start gap-2 text-zinc-300 border-b border-zinc-900/60 pb-1 last:border-0">
-                              <span className="text-zinc-500 shrink-0">
-                                {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 })}
-                              </span>
-                              <span className={log.message.includes('Success') || log.message.includes('fully synced') ? 'text-emerald-400 font-bold' : log.message.includes('error') || log.message.includes('fail') || log.message.includes('notice') ? 'text-amber-400' : 'text-zinc-300'}>
-                                {log.message}
-                              </span>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
-                {/* Main Action Bar at Bottom of Page */}
-                <div className="p-3 sm:p-4 rounded-2xl bg-zinc-950/90 border border-zinc-850 flex flex-wrap items-center justify-between gap-3 shadow-xl">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setActivePage('list')}
-                      className="px-3.5 sm:px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white font-mono text-xs uppercase font-bold border border-zinc-800 cursor-pointer flex items-center gap-1.5 transition-colors"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Back to List</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowUpsertBox(!showUpsertBox)}
-                      className={`px-2.5 py-2 rounded-xl text-[11px] font-mono border flex items-center gap-1.5 transition-all cursor-pointer ${
-                        showUpsertBox
-                          ? 'bg-amber-950/60 border-amber-500/50 text-amber-300'
-                          : 'bg-zinc-900 hover:bg-zinc-850 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                      }`}
-                      title="Toggle Supabase Upsert Connection Details & Live Logs"
-                    >
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${
-                        connectionStatus === 'success' ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' :
-                        connectionStatus === 'error' ? 'bg-red-400 shadow-[0_0_6px_#f87171]' :
-                        connectionStatus === 'syncing' ? 'bg-amber-400 animate-pulse' : 'bg-zinc-600'
-                      }`} />
-                      <Database className="w-3.5 h-3.5 text-zinc-400" />
-                      <span className="font-bold">Supabase</span>
-                      {showUpsertBox ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('list')}
+                    className="px-3 py-2 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 text-xs font-medium border border-zinc-800/80 cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span className="hidden xs:inline">Back to List</span>
+                  </button>
 
                   <button
                     type="button"
-                    onClick={handleSave}
-                    disabled={isSaving || !name.trim()}
-                    className="flex-1 sm:flex-initial px-5 sm:px-7 py-2.5 sm:py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-mono font-black text-xs uppercase tracking-wider cursor-pointer shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95"
+                    onClick={() => setShowUpsertBox(!showUpsertBox)}
+                    className={`px-2.5 py-2 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      showUpsertBox
+                        ? workspaceTheme.badge
+                        : 'bg-[#0d0d11] hover:bg-zinc-900 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    title="Toggle sync status and transfer details"
                   >
-                    {isSaving ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Syncing to Supabase...</span>
-                      </>
+                    <Database className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Sync Status</span>
+                    {showUpsertBox ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
                     ) : (
-                      <>
-                        <Save className="w-4 h-4" />
-                        <span>Save & Sync Archive</span>
-                      </>
+                      <ChevronUp className="w-3.5 h-3.5" />
                     )}
                   </button>
-                </div>
-              </div>
 
+                  {isCreatingNew && draftSavedAt && (
+                    <span className="hidden md:inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                      <Check className="w-3 h-3 text-emerald-400/80" />
+                      <span>Draft saved</span>
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={isSaving || !name.trim()}
+                  className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-lg disabled:opacity-45 text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center justify-center gap-2 transition-colors ${workspaceTheme.ctaSolid}`}
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>{isCreatingNew ? 'Create Archive' : 'Save Archive'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         )}
 
-        {/* In-App Delete Confirmation Modal (Replaces blocked window.confirm) */}
+        {/* In-App Delete Confirmation Modal (Obsidian 2.0) */}
         {confirmDeleteBand && (
           <div className="fixed inset-0 z-[1000020] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-md bg-zinc-950 border border-red-500/40 rounded-2xl shadow-2xl p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="w-full max-w-md bg-[#0a0a0d] border border-zinc-800/90 rounded-2xl shadow-2xl p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-red-950/60 border border-red-500/40 flex items-center justify-center text-red-400 shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-rose-950/50 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
                   <Trash2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-base font-bold text-white font-display uppercase tracking-wide">
+                  <h4 className="text-base font-semibold text-zinc-100">
                     Delete Community Archive
                   </h4>
-                  <p className="text-xs text-zinc-400 font-mono">
+                  <p className="text-xs text-zinc-400">
                     This action cannot be undone.
                   </p>
                 </div>
               </div>
 
-              <p className="text-xs text-zinc-300 font-mono leading-relaxed bg-red-950/20 border border-red-900/30 rounded-xl p-3">
-                Permanently delete <strong className="text-white font-bold">&quot;{confirmDeleteBand.name}&quot;</strong> ({confirmDeleteBand.discography?.length || 0} releases, {parseBandLineup(confirmDeleteBand.lineup).length} members)? This will remove it from all community band archives.
+              <p className="text-xs text-zinc-300 leading-relaxed bg-[#0d0d11] border border-zinc-800/80 rounded-xl p-3.5">
+                Permanently delete <strong className="text-zinc-100 font-semibold">&quot;{confirmDeleteBand.name}&quot;</strong> ({confirmDeleteBand.discography?.length || 0} releases, {parseBandLineup(confirmDeleteBand.lineup).length} members)? This removes the archive from all community listings.
               </p>
 
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex items-center justify-end gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteBand(null)}
-                  className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-850 text-zinc-300 font-mono text-xs font-bold uppercase border border-zinc-800 transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[#111116] hover:bg-zinc-900 text-zinc-300 text-xs font-medium border border-zinc-800/80 transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -4051,7 +4491,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                   type="button"
                   disabled={isDeleting}
                   onClick={() => executeDeleteBand(confirmDeleteBand)}
-                  className="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-mono text-xs font-black uppercase tracking-wider transition-all shadow-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                   <span>{isDeleting ? 'Deleting...' : 'Confirm Delete'}</span>
