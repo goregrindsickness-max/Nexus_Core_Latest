@@ -5,6 +5,11 @@ import { authFetch, getSupabaseAccessToken } from '../utils/apiConfig';
 import { venuesStore } from '../utils/indexedDB';
 import { VENUE_BASE_COLUMNS, geocodePlacePhoton } from './venueSearchService';
 import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
+import {
+  buildNormalizedVenueStubKey,
+  isPlaceholderOrInvalidVenueName,
+  parseCityAndRegion,
+} from './blackBookBackfillService';
 
 export const BLACK_BOOK_VENUES_UPDATED_EVENT = 'BLACK_BOOK_VENUES_UPDATED';
 
@@ -117,12 +122,18 @@ function findMatchingVenueInList(
   cleanName: string,
   cleanCity: string,
   cleanState: string,
-  existingVenueId?: string | null
+  existingVenueId?: string | null,
+  cleanCountry?: string | null
 ): Record<string, any> | null {
   const existingIdTrimmed = String(existingVenueId || '').trim();
   const targetName = normalizeVenueNameClient(cleanName);
   const targetCity = normalizeGeoTokenClient(cleanCity);
   const targetState = normalizeGeoTokenClient(cleanState);
+  const targetExactKey = buildNormalizedVenueStubKey(
+    cleanName,
+    cleanCity,
+    cleanState || cleanCountry || ''
+  );
 
   if (existingIdTrimmed) {
     const byId = list.find((v) => v && !v.deleted_at && String(v.id || '') === existingIdTrimmed);
@@ -136,6 +147,15 @@ function findMatchingVenueInList(
 
   if (!targetName || !targetCity) return null;
 
+  // 1. Exact normalized (lowercase(trim(name)), lowercase(trim(city)), lowercase(trim(region))) match
+  const exactMatch = list.find((row) => {
+    if (!row || row.deleted_at) return false;
+    const rowRegion = row.state_province ?? row.state ?? row.country ?? '';
+    return buildNormalizedVenueStubKey(row.name, row.city, rowRegion) === targetExactKey;
+  });
+  if (exactMatch) return exactMatch;
+
+  // 2. Suffix-normalized fallback match within same city/region
   return (
     list.find((row) => {
       if (!row || row.deleted_at) return false;
@@ -148,25 +168,49 @@ function findMatchingVenueInList(
   );
 }
 
-export async function mergeVenueIntoIndexedDbCache(venue: Record<string, any>): Promise<void> {
+/**
+ * Merges a venue into IndexedDB `nexus_master_venues`.
+ * When `options.overwriteCurated` is false (default for automatic show/tour stubs),
+ * existing curated notes, contacts, ratings, and claim/lock fields are NEVER overwritten.
+ */
+export async function mergeVenueIntoIndexedDbCache(
+  venue: Record<string, any>,
+  options?: { overwriteCurated?: boolean }
+): Promise<void> {
   if (!venue || !venue.name) return;
+  const overwriteCurated = options?.overwriteCurated !== false;
   try {
     const stored = await venuesStore.getItem<any>('nexus_master_venues');
     const current = parseMasterVenuesList(stored);
     const normName = normalizeVenueNameClient(venue.name);
     const normCity = normalizeGeoTokenClient(venue.city);
+    const normExactKey = buildNormalizedVenueStubKey(
+      venue.name,
+      venue.city,
+      venue.state_province ?? venue.state ?? venue.country ?? ''
+    );
 
     let replaced = false;
     const nextList = current.map((item) => {
       if (!item) return item;
       const sameId = venue.id && item.id === venue.id;
+      const itemExactKey = buildNormalizedVenueStubKey(
+        item.name,
+        item.city,
+        item.state_province ?? item.state ?? item.country ?? ''
+      );
       const sameIdentity =
-        normName &&
-        normCity &&
-        normalizeVenueNameClient(item.name) === normName &&
-        normalizeGeoTokenClient(item.city) === normCity;
+        (normExactKey && itemExactKey === normExactKey) ||
+        (normName &&
+          normCity &&
+          normalizeVenueNameClient(item.name) === normName &&
+          normalizeGeoTokenClient(item.city) === normCity);
       if (sameId || sameIdentity) {
         replaced = true;
+        if (!overwriteCurated) {
+          // Preserve existing curated notes, contacts, ratings, and lock/claim status
+          return { ...venue, ...item };
+        }
         return { ...item, ...venue };
       }
       return item;
@@ -239,7 +283,13 @@ function buildStubVenuePayload(params: {
     full_address: fullAddress,
     place_type: 'venue',
     capacity: params.capacity && params.capacity > 0 ? params.capacity : 0,
+    metal_friendly: true,
+    needs_enrichment: true,
     status: 'unclaimed',
+    claim_status: 'unclaimed',
+    is_locked: false,
+    locked_by: null,
+    claimed_by: null,
     source: params.source || 'auto_show_entry',
     payout_rating: 0,
     load_in_rating: 0,
@@ -301,7 +351,8 @@ export async function ensureBlackBookVenueStub(
       cleanName,
       cleanCity,
       cleanState,
-      input.existingVenueId
+      input.existingVenueId,
+      cleanCountry
     );
     if (existingLocal && !String(existingLocal.id || '').startsWith('ven_')) {
       return {
@@ -355,7 +406,7 @@ export async function ensureBlackBookVenueStub(
           };
         }
         if (data?.venueId && data?.venue) {
-          await mergeVenueIntoIndexedDbCache(data.venue);
+          await mergeVenueIntoIndexedDbCache(data.venue, { overwriteCurated: false });
           if (!input.deferBroadcast) {
             dispatchBlackBookVenueUpdate(data.venue, Boolean(data.created));
           }
@@ -390,10 +441,11 @@ export async function ensureBlackBookVenueStub(
           cleanName,
           cleanCity,
           cleanState,
-          input.existingVenueId
+          input.existingVenueId,
+          cleanCountry
         );
         if (matchedSb) {
-          await mergeVenueIntoIndexedDbCache(matchedSb);
+          await mergeVenueIntoIndexedDbCache(matchedSb, { overwriteCurated: false });
           if (!input.deferBroadcast) {
             dispatchBlackBookVenueUpdate(matchedSb, false);
           }
@@ -415,7 +467,8 @@ export async function ensureBlackBookVenueStub(
     cleanName,
     cleanCity,
     cleanState,
-    input.existingVenueId
+    input.existingVenueId,
+    cleanCountry
   );
   if (localMatch) {
     return {
@@ -468,7 +521,11 @@ export async function ensureBlackBookVenueStub(
           full_address: stubVenue.full_address || null,
           place_type: stubVenue.place_type,
           capacity: stubVenue.capacity > 0 ? stubVenue.capacity : null,
+          metal_friendly: true,
+          needs_enrichment: true,
           status: stubVenue.status,
+          claim_status: 'unclaimed',
+          is_locked: false,
           source: stubVenue.source,
           intel_entries: stubVenue.intel_entries,
           created_by: stubVenue.created_by,
@@ -482,7 +539,7 @@ export async function ensureBlackBookVenueStub(
     } catch (_) {}
   }
 
-  await mergeVenueIntoIndexedDbCache(stubVenue);
+  await mergeVenueIntoIndexedDbCache(stubVenue, { overwriteCurated: false });
   if (!input.deferBroadcast) {
     dispatchBlackBookVenueUpdate(stubVenue, true);
   }
@@ -493,5 +550,178 @@ export async function ensureBlackBookVenueStub(
     matched: false,
     created: true,
     skipped: false,
+  };
+}
+
+export interface UpsertVenueStubFromShowInput {
+  venue_name?: string | null;
+  venueName?: string | null;
+  venue?: string | null;
+  name?: string | null;
+  city?: string | null;
+  state_province?: string | null;
+  state?: string | null;
+  region?: string | null;
+  country?: string | null;
+  venue_address?: string | null;
+  address?: string | null;
+  capacity?: number | string | null;
+  venue_capacity?: number | string | null;
+  lat?: number | string | null;
+  lng?: number | string | null;
+  venue_lat?: number | string | null;
+  venue_lng?: number | string | null;
+  venue_id?: string | null;
+  venueId?: string | null;
+  blackBookVenueId?: string | null;
+  creator_id?: string | null;
+  isOffDay?: boolean;
+  is_off_day?: boolean;
+}
+
+export interface UpsertVenueStubFromShowOptions {
+  userId?: string | null;
+  source?: string;
+  preferLocalCache?: boolean;
+  deferBroadcast?: boolean;
+}
+
+/**
+ * Canonical, idempotent, non-blocking Black Book venue stub helper triggered on show/tour save.
+ * - Matches by normalized (lowercase(trim(name)), lowercase(trim(city)), lowercase(trim(region))).
+ * - If a match exists, NEVER overwrites curated notes, contacts, ratings, or lock/claim status.
+ * - If Black Book upsert fails, logs a warning and returns cleanly so the show/tour save succeeds.
+ */
+export async function upsertVenueStubFromShow(
+  showOrStop: UpsertVenueStubFromShowInput | null | undefined,
+  options?: UpsertVenueStubFromShowOptions
+): Promise<EnsureBlackBookVenueResult> {
+  if (!showOrStop || typeof showOrStop !== 'object' || showOrStop.isOffDay || showOrStop.is_off_day) {
+    return { venueId: null, venue: null, matched: false, created: false, skipped: true };
+  }
+
+  const rawName = String(
+    showOrStop.venue_name ?? showOrStop.venueName ?? showOrStop.venue ?? showOrStop.name ?? ''
+  ).trim();
+
+  const parsedGeo = parseCityAndRegion({
+    city: showOrStop.city,
+    state: showOrStop.state,
+    state_province: showOrStop.state_province,
+    region: showOrStop.region,
+    country: showOrStop.country,
+  });
+
+  if (
+    !rawName ||
+    !parsedGeo.city ||
+    isPlaceholderVenueNameClient(rawName) ||
+    isPlaceholderOrInvalidVenueName(rawName)
+  ) {
+    return { venueId: null, venue: null, matched: false, created: false, skipped: true };
+  }
+
+  try {
+    return await ensureBlackBookVenueStub({
+      name: rawName,
+      city: parsedGeo.city,
+      state: parsedGeo.stateProvince || undefined,
+      country: parsedGeo.country || undefined,
+      address: String(showOrStop.venue_address ?? showOrStop.address ?? '').trim() || undefined,
+      capacity: showOrStop.capacity ?? showOrStop.venue_capacity ?? undefined,
+      lat: showOrStop.lat ?? showOrStop.venue_lat ?? undefined,
+      lng: showOrStop.lng ?? showOrStop.venue_lng ?? undefined,
+      userId: options?.userId ?? showOrStop.creator_id ?? undefined,
+      existingVenueId:
+        showOrStop.venue_id ?? showOrStop.venueId ?? showOrStop.blackBookVenueId ?? undefined,
+      source: options?.source || 'community_show_seed',
+      preferLocalCache: options?.preferLocalCache,
+      deferBroadcast: options?.deferBroadcast,
+    });
+  } catch (err) {
+    console.warn('[upsertVenueStubFromShow] Non-blocking Black Book upsert failed:', err);
+    return { venueId: null, venue: null, matched: false, created: false, skipped: false };
+  }
+}
+
+/**
+ * Runs idempotent, non-blocking Black Book venue stub upserts for every valid stop in a multi-stop tour.
+ * Deduplicates identical stops within the batch by normalized (name, city, region) and flushes once.
+ */
+export async function upsertVenueStubsFromTourStops(
+  stops: Array<UpsertVenueStubFromShowInput | null | undefined>,
+  options?: Omit<UpsertVenueStubFromShowOptions, 'deferBroadcast'>
+): Promise<{ processed: number; created: number; matched: number; skipped: number; results: EnsureBlackBookVenueResult[] }> {
+  if (!Array.isArray(stops) || stops.length === 0) {
+    return { processed: 0, created: 0, matched: 0, skipped: 0, results: [] };
+  }
+
+  const seenKeys = new Set<string>();
+  const results: EnsureBlackBookVenueResult[] = [];
+  let created = 0;
+  let matched = 0;
+  let skipped = 0;
+  let lastCreatedVenue: Record<string, any> | null = null;
+
+  for (const stop of stops) {
+    if (!stop || typeof stop !== 'object' || stop.isOffDay || stop.is_off_day) {
+      skipped++;
+      continue;
+    }
+
+    const rawName = String(
+      stop.venue_name ?? stop.venueName ?? stop.venue ?? stop.name ?? ''
+    ).trim();
+    const parsedGeo = parseCityAndRegion({
+      city: stop.city,
+      state: stop.state,
+      state_province: stop.state_province,
+      region: stop.region,
+      country: stop.country,
+    });
+
+    if (
+      !rawName ||
+      !parsedGeo.city ||
+      isPlaceholderVenueNameClient(rawName) ||
+      isPlaceholderOrInvalidVenueName(rawName)
+    ) {
+      skipped++;
+      continue;
+    }
+
+    const key = buildNormalizedVenueStubKey(rawName, parsedGeo.city, parsedGeo.region);
+    if (seenKeys.has(key)) {
+      matched++;
+      continue;
+    }
+    seenKeys.add(key);
+
+    const res = await upsertVenueStubFromShow(stop, {
+      ...options,
+      deferBroadcast: true,
+    });
+    results.push(res);
+
+    if (res.created) {
+      created++;
+      if (res.venue) lastCreatedVenue = res.venue;
+    } else if (res.matched) {
+      matched++;
+    } else {
+      skipped++;
+    }
+  }
+
+  if (created > 0) {
+    flushBlackBookVenuesInvalidation(lastCreatedVenue, true);
+  }
+
+  return {
+    processed: results.length,
+    created,
+    matched,
+    skipped,
+    results,
   };
 }

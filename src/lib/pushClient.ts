@@ -1024,7 +1024,12 @@ export async function registerWebPush(options?: {
   userEmail?: string;
   promptPermission?: boolean;
 }): Promise<{ registration: ServiceWorkerRegistration | null; subscription: PushSubscription | null }> {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+  if (
+    typeof window === 'undefined' ||
+    typeof navigator === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    Capacitor.isNativePlatform()
+  ) {
     return { registration: null, subscription: null };
   }
 

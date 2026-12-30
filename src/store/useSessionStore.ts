@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { UserProfile } from '../types';
-import { getSupabase, normalizeLoadedProfile } from '../supabase';
+import { getSupabase } from '../lib/supabaseClient';
+import { normalizeLoadedProfile } from '../services/profileService';
+import { registerBirthdayChecklistNotifier } from '../utils/birthdayUtils';
 import { profileStore } from '../utils/indexedDB';
 import { safeSetLocalStorageItem } from '../lib/storageManager';
 import {
@@ -822,3 +824,7 @@ if (typeof window !== 'undefined') {
     }
   }) as EventListener);
 }
+
+registerBirthdayChecklistNotifier((payload) => {
+  useSessionStore.getState().notifyOnboardingChecklistUpdated(payload);
+});

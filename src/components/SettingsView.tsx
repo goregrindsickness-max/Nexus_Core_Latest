@@ -59,7 +59,9 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Show, InventoryItem, Sale, UserProfile, Band } from '../types';
-import { getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, getSupabaseUrlForPortal, getSupabaseAnonKeyForPortal, clearSupabaseClientsCache, generateUUID, uploadBase64ToStorage, isValidStorageOrImageUrl, sanitizeBandPayload, upsertBandToDatabase, runBase64StorageMigration, Base64MigrationProgress } from '../supabase';
+import { Capacitor } from '@capacitor/core';
+import { getSupabase, executeWithSchemaResilience, getSupabaseUrlForPortal, getSupabaseAnonKeyForPortal, clearSupabaseClientsCache, generateUUID, uploadBase64ToStorage, isValidStorageOrImageUrl, sanitizeBandPayload, upsertBandToDatabase, runBase64StorageMigration, Base64MigrationProgress } from '../supabase';
+import { executeSanitizedProfileUpsert } from '../services/profileService';
 import { InteractiveCropperModal } from './InteractiveCropperModal';
 import RoutingBeaconForm from './portals/Promoter/RoutingBeaconForm';
 import { ReceiptByteBuilder, serializeSaleToReceiptBytes } from '../ReceiptByteBuilder';
@@ -1394,15 +1396,24 @@ export default function SettingsView({
     setNotificationSettings(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
-  // Register the FCM service worker standby for system-level notifications if permitted
+  // Register the FCM service worker standby on production web only (bypassed in Capacitor native & Vite dev)
   React.useEffect(() => {
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').then((reg) => {
-        console.log('FCM Service Worker standby active:', reg);
-      }).catch((err) => {
-        console.warn('FCM Service Worker initialization deferred:', err);
-      });
-    }
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    const isNative =
+      Capacitor.isNativePlatform() ||
+      window.location.protocol === 'capacitor:' ||
+      window.location.protocol === 'ionic:' ||
+      window.location.protocol === 'file:' ||
+      ((window.location.origin === 'https://localhost' || window.location.origin === 'http://localhost') &&
+        !window.location.port);
+    const isDev = Boolean(import.meta.env?.DEV);
+    if (isNative || isDev) return;
+
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+      console.log('FCM Service Worker standby active:', reg);
+    }).catch((err) => {
+      console.warn('FCM Service Worker initialization deferred:', err);
+    });
   }, []);
 
   const handleSyncDevicePush = async () => {

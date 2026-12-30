@@ -428,7 +428,11 @@ export async function resolveOrCreateBlackBookVenue(
     country: cleanCountry || 'USA',
     address: cleanAddress || null,
     place_type: 'venue',
+    metal_friendly: true,
+    needs_enrichment: true,
     status: 'unclaimed',
+    claim_status: 'unclaimed',
+    is_locked: false,
     source: input.source || 'auto_show_entry',
     intel_entries:
       Array.isArray(input.intelEntries) && input.intelEntries.length > 0
@@ -455,15 +459,53 @@ export async function resolveOrCreateBlackBookVenue(
   if (!primaryInsert.error && primaryInsert.data) {
     return {
       venueId: String(primaryInsert.data.id),
-      venue: primaryInsert.data,
+      venue: { ...insertPayload, ...primaryInsert.data },
       matched: false,
       created: true,
       matchReason: 'auto_created',
     };
   }
 
-  // Graceful fallback if optional columns (status/address/source/created_by) haven't been migrated yet
+  // Graceful fallback if optional stub/lock columns haven't been migrated yet
   if (primaryInsert.error && isMissingColumnError(primaryInsert.error)) {
+    const corePayload: Record<string, any> = {
+      id: newVenueId,
+      name: cleanName,
+      city: cleanCity,
+      state_province: cleanState || null,
+      country: cleanCountry || 'USA',
+      address: cleanAddress || null,
+      place_type: 'venue',
+      status: 'unclaimed',
+      source: insertPayload.source,
+      intel_entries: insertPayload.intel_entries,
+      created_by: insertPayload.created_by,
+      created_at: nowIso,
+    };
+    if (hasCoords && inputLat !== null && inputLng !== null) {
+      corePayload.lat = inputLat;
+      corePayload.lng = inputLng;
+    }
+    if (insertPayload.capacity) {
+      corePayload.capacity = insertPayload.capacity;
+    }
+
+    const coreInsert = await supabase
+      .from('venues')
+      .insert(corePayload)
+      .select(FULL_VENUE_SELECT_COLUMNS)
+      .single();
+
+    if (!coreInsert.error && coreInsert.data) {
+      return {
+        venueId: String(coreInsert.data.id),
+        venue: { ...insertPayload, ...coreInsert.data },
+        matched: false,
+        created: true,
+        matchReason: 'auto_created',
+      };
+    }
+
     const minimalPayload: Record<string, any> = {
       id: newVenueId,
       name: cleanName,

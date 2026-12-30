@@ -34,6 +34,7 @@ import {
 import {
   BLACK_BOOK_PAGE_SIZE,
   BlackBookSortMode,
+  canUserEditBlackBookVenue,
   computeVenueGenreFit,
   paginateBlackBookItems,
   sortBlackBookVenues,
@@ -730,6 +731,11 @@ export default function BlackBookView({
       contact_verified_at: v.contact_verified_at ?? null,
       last_show_at: v.last_show_at ?? null,
       claim_status: v.claim_status ?? null,
+      is_locked: Boolean(v.is_locked),
+      locked_by: v.locked_by ?? null,
+      claimed_by: v.claimed_by ?? v.claimed_by_user_id ?? null,
+      metal_friendly: typeof v.metal_friendly === 'boolean' ? v.metal_friendly : null,
+      needs_enrichment: typeof v.needs_enrichment === 'boolean' ? v.needs_enrichment : null,
       intelEntries: Array.isArray(v.intel_entries)
         ? v.intel_entries
         : Array.isArray(v.intelEntries)
@@ -1888,7 +1894,35 @@ export default function BlackBookView({
     };
   }, [buyerBatchSignature, categoryFilter, paginatedVenues.visibleItems]);
 
+  const resolveVenueEditActor = useCallback(() => {
+    const ownedEntityIds: string[] = [];
+    const candidateOwned = [
+      userProfile?.promoter_id,
+      userProfile?.registered_promoter_id,
+      userProfile?.promoter_metadata?.id,
+      userProfile?.venue_id,
+      userProfile?.activeEntityId,
+    ];
+    for (const c of candidateOwned) {
+      if (typeof c === 'string' && c.trim()) ownedEntityIds.push(c.trim());
+    }
+    const roleLower = String(userProfile?.role || '').toLowerCase();
+    return {
+      userId: userProfile?.id || resolveActiveAuthScopeId() || null,
+      isAdmin: roleLower === 'admin' || roleLower === 'super_admin' || userProfile?.is_admin === true,
+      ownedEntityIds,
+    };
+  }, [userProfile]);
+
   const handleOpenEditVenue = (venue: any) => {
+    const editPerm = canUserEditBlackBookVenue(venue, resolveVenueEditActor());
+    if (!editPerm.allowed) {
+      triggerNotification(
+        'This venue card is claimed and locked by its verified owner. Use "Suggest Correction" to propose updates.'
+      );
+      return;
+    }
+
     setEditVenueForm({
       id: venue.id,
       name: venue.name || '',
@@ -1923,6 +1957,18 @@ export default function BlackBookView({
       return;
     }
 
+    const existingTargetVenue = localVenues.find((v) => v.id === editVenueForm.id);
+    if (existingTargetVenue) {
+      const editPerm = canUserEditBlackBookVenue(existingTargetVenue, resolveVenueEditActor());
+      if (!editPerm.allowed) {
+        setIsEditVenueOpen(false);
+        triggerNotification(
+          'Edit blocked: this venue card is claimed and locked by its verified owner.'
+        );
+        return;
+      }
+    }
+
     const capNum = parseInt(editVenueForm.capacity, 10);
     const effectiveCap = isNaN(capNum) ? 0 : capNum;
 
@@ -1947,12 +1993,13 @@ export default function BlackBookView({
     const updatedTimestamp = new Date().toISOString();
     const fullAddress = [editVenueForm.address, editVenueForm.city, editVenueForm.state].filter(Boolean).join(', ');
 
-    const existingTargetVenue = localVenues.find((v) => v.id === editVenueForm.id);
     const wasAutoStub = Boolean(
       existingTargetVenue &&
         (existingTargetVenue.status === 'unclaimed' ||
           existingTargetVenue.status === 'unverified-stub' ||
-          existingTargetVenue.source === 'auto_show_entry')
+          existingTargetVenue.source === 'auto_show_entry' ||
+          existingTargetVenue.source === 'community_show_seed' ||
+          existingTargetVenue.needs_enrichment === true)
     );
 
     const updatedData: any = {
@@ -1982,7 +2029,8 @@ export default function BlackBookView({
       load_in_rating: Number(editVenueForm.loadInRating),
       is_standby_open: Boolean(editVenueForm.is_standby_open),
       standby_notes: editVenueForm.standby_notes.trim(),
-      status: 'verified',
+      needs_enrichment: false,
+      status: existingTargetVenue?.status === 'claimed' ? 'claimed' : 'verified',
       ...(wasAutoStub ? { source: 'community_verified' } : {}),
       updated_by: actorName,
       updated_at: updatedTimestamp,
@@ -2010,8 +2058,8 @@ export default function BlackBookView({
       setVenues(prev => prev.map(v => v.id === editVenueForm.id ? { ...v, ...updatedData } : v));
     }
 
-    // Keep IndexedDB nexus_master_venues synchronized
-    mergeVenueIntoIndexedDbCache({ id: editVenueForm.id, ...updatedData }).catch(() => {});
+    // Keep IndexedDB nexus_master_venues synchronized (explicit user edit overwrites curated fields)
+    mergeVenueIntoIndexedDbCache({ id: editVenueForm.id, ...updatedData }, { overwriteCurated: true }).catch(() => {});
 
     // Save to scopedStorage overrides
     try {
@@ -2050,6 +2098,7 @@ export default function BlackBookView({
           load_in_rating: updatedData.load_in_rating,
           is_standby_open: updatedData.is_standby_open,
           standby_notes: updatedData.standby_notes,
+          needs_enrichment: false,
           status: updatedData.status,
           ...(wasAutoStub ? { source: updatedData.source } : {}),
           updated_by: updatedData.updated_by,
@@ -2083,6 +2132,17 @@ export default function BlackBookView({
   };
 
   const handleOpenDeleteVenue = (id: string, name: string, venueObj?: any) => {
+    const targetVenue = venueObj || localVenues.find((v) => v.id === id);
+    if (targetVenue) {
+      const editPerm = canUserEditBlackBookVenue(targetVenue, resolveVenueEditActor());
+      if (!editPerm.allowed) {
+        triggerNotification(
+          'This venue card is claimed and locked by its verified owner and cannot be deleted.'
+        );
+        return;
+      }
+    }
+
     setVenueToDelete({
       id,
       name,

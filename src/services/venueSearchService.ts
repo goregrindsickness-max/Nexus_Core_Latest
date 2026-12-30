@@ -63,7 +63,13 @@ export interface VenueResult {
   social_links?: Record<string, string | null | undefined> | string[] | null;
   contact_verified_at?: string | null;
   last_show_at?: string | null;
+  status?: string | null;
   claim_status?: 'unclaimed' | 'pending' | 'claimed' | 'verified' | string | null;
+  metal_friendly?: boolean | null;
+  needs_enrichment?: boolean | null;
+  is_locked?: boolean | null;
+  locked_by?: string | null;
+  claimed_by?: string | null;
 }
 
 export interface VenueQueryOptions {

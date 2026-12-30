@@ -1,269 +1,142 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  ChevronLeft, 
-  Search, 
-  Plus, 
-  Trash2, 
-  Star, 
-  Mail, 
-  Phone, 
-  MapPin, 
-  ThumbsUp, 
-  Heart, 
-  MessageSquare, 
-  Ban, 
-  AlertTriangle, 
-  AlertCircle, 
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import {
+  ArrowLeft,
+  Search,
+  Plus,
+  Trash2,
+  Star,
+  Mail,
+  Phone,
+  MapPin,
+  ThumbsUp,
+  Heart,
+  MessageSquare,
+  Ban,
+  AlertTriangle,
+  AlertCircle,
   Printer,
-  ChevronRight,
-  TrendingUp,
   X,
   Camera,
   Image as ImageIcon,
-  Eye
+  Eye,
+  Check,
+  Copy,
 } from 'lucide-react';
-import { InventoryItem, Sale } from '../../../types';
-import { getSupabase, executeWithSchemaResilience } from '../../../supabase';
 import { motion, AnimatePresence } from 'motion/react';
-import { ReceiptByteBuilder, serializeSaleToReceiptBytes } from '../../../ReceiptByteBuilder';
+import { InventoryItem } from '../../../types';
+import { getSupabase } from '../../../supabase';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+import {
+  MerchPrinterRecord,
+  StagedPrinterAssignment,
+  loadLocalMerchPrinters,
+  saveLocalMerchPrinters,
+  fetchCloudMerchPrinters,
+  mergeCloudPrintersWithLocal,
+  upsertMerchPrinterToCloud,
+  deleteMerchPrinterFromCloud,
+  isPrinterOnTourRoute,
+  loadScopedCreativeAlliances,
+  loadStagedAlliancePrinters,
+  persistStagedAlliancePrinterAssignment,
+  resolveSpecialtyForInventoryItem,
+  buildReorderQuoteBrief,
+  consumePendingPrinterReorderIntent,
+} from '../../../services/merchPrintersService';
+
+export type MerchandisePrintersVariant = 'band' | 'label' | 'promoter' | 'creative';
 
 interface MerchandisePrintersViewProps {
-  onBack: () => void;
+  onBack?: () => void;
   triggerNotification: (msg: string) => void;
   addLog: (msg: string) => void;
-  inventory: InventoryItem[];
-  variant?: 'band' | 'label';
+  inventory?: InventoryItem[];
+  variant?: MerchandisePrintersVariant;
+  userId?: string | null;
+  tourRouteCities?: string[];
+  initialReorderItem?: InventoryItem | null;
 }
 
-const PLACEHOLDER_PHONES = new Set([
-  '+1-800-555-0199',
-  '+44-20-7946-0192',
-  '+1-216-555-0144',
-  '+1-503-555-0182',
-]);
-
-const DEFAULT_SEEDED_PRINTERS = [
+const PRESET_WORK_PHOTOS = [
   {
-    id: 'p1',
-    name: 'Apex Screenprinting & Stitch',
-    company_name: 'Apex Merch Co.',
-    email: 'orders@apexprints.com',
-    phone: '',
-    notes: 'Premium heavy tees, tour apparel, custom embroidery, and fast turnaround hoodies.',
-    rating: 4.9,
-    price_range: 'moderate',
-    region: 'Austin, TX',
-    specialties: ['T-Shirts, Hoodies, Shorts (Screen-print)', 'T-Shirts, Hoodies, Shorts (DTF/DTG)'],
-    likes: 89,
-    liked_by_user: false,
-    offers_dtg: true,
-    offers_dtf: true,
-    max_screen_colors: 8,
-    reviews: [
-      { name: 'Dave G. (Bassist)', rating: 5, text: 'The best screenprinting for our US tour. Extremely fast turnaround.', date: '2026-05-15' },
-      { name: 'Sarah L. (Tour Mgr)', rating: 4.8, text: 'Custom embroidery looks pristine, t-shirts are heavy-weight and durable.', date: '2026-04-20' }
-    ],
-    finished_works: [
-      {
-        id: 'fw_p1_1',
-        url: 'https://images.unsplash.com/photo-1503342217505-b0a15ec3261c?w=500&auto=format&fit=crop&q=60',
-        description: 'Double-sided vintage heavyweight tee with 6-color screen print. High resolution distress effect.',
-        submittedBy: 'Apex Merch Co.',
-        date: '2026-05-15',
-        likes: 18
-      },
-      {
-        id: 'fw_p1_2',
-        url: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=500&auto=format&fit=crop&q=60',
-        description: 'Premium heavyweight pull-over hoodie with custom gold-thread sleeve embroidery detail.',
-        submittedBy: 'Sarah L. (Tour Mgr)',
-        date: '2026-04-20',
-        likes: 24
-      }
-    ]
+    name: 'Heavy Vintage Tee',
+    url: 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=500&auto=format&fit=crop&q=60',
   },
   {
-    id: 'p2',
-    name: 'Classic Merch Press Ltd.',
-    company_name: 'Classic Merch Ltd.',
-    email: 'sales@classicmerchpress.co.uk',
-    phone: '',
-    notes: 'Europe & UK support. CD duplication, 180g vinyl pressings, caps, sew-on patches, and stickers.',
-    rating: 4.7,
-    price_range: 'premium',
-    region: 'London, UK',
-    specialties: ['Vinyl Pressing', 'CD / Cassette Duplication', 'Stickers (Standard/ Holographic)', 'Vinyl Logo Stickers'],
-    likes: 54,
-    liked_by_user: false,
-    offers_dtg: false,
-    offers_dtf: false,
-    max_screen_colors: 6,
-    reviews: [
-      { name: 'Marcus K. (Guitar)', rating: 5, text: 'Vinyl pressing arrived right in time for the London headliner show. Exceptional! Def recommended.', date: '2026-05-10' }
-    ],
-    finished_works: [
-      {
-        id: 'fw_p2_1',
-        url: 'https://images.unsplash.com/photo-1603048588665-791ca8aea617?w=500&auto=format&fit=crop&q=60',
-        description: 'Split-color custom vinyl pressings. High gloss custom gatefold packaging printed perfectly.',
-        submittedBy: 'Marcus K. (Guitar)',
-        date: '2026-05-10',
-        likes: 31
-      },
-      {
-        id: 'fw_p2_2',
-        url: 'https://images.unsplash.com/photo-1588850561407-ed78c282e89b?w=500&auto=format&fit=crop&q=60',
-        description: 'Structured custom snapback caps with 3D embroidery and custom inner tape printing.',
-        submittedBy: 'Grave Digger (Tour Lead)',
-        date: '2026-05-01',
-        likes: 14
-      }
-    ]
+    name: 'Logo Pull-over Hoodie',
+    url: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=500&auto=format&fit=crop&q=60',
   },
   {
-    id: 'p5',
-    name: 'Cascade Pressing & Duplication',
-    company_name: 'Cascade Wax Works',
-    email: 'pressing@cascadewax.com',
-    phone: '',
-    notes: 'Dedicated 12" LP / 7" pressing plant, splatter wax runs, jewel-case CDs, and pro-dubbed ferro cassettes with OBI strips.',
-    rating: 4.9,
-    price_range: 'moderate',
-    region: 'Portland, OR',
-    specialties: ['Vinyl Pressing', 'CD / Cassette Duplication'],
-    likes: 92,
-    liked_by_user: false,
-    offers_dtg: false,
-    offers_dtf: false,
-    max_screen_colors: 4,
-    reviews: [
-      { name: 'Apex Brutality HQ', rating: 5, text: 'Test pressings approved in 18 days and zero warping across 500 splatter LPs.', date: '2026-06-04' }
-    ],
-    finished_works: []
+    name: 'Custom Colored Vinyl Record',
+    url: 'https://images.unsplash.com/photo-1603048588665-791ca8aea617?w=500&auto=format&fit=crop&q=60',
   },
   {
-    id: 'p3',
-    name: 'Black Harbor Print Co.',
-    company_name: 'Black Harbor Printing',
-    email: 'sales@blackharborprint.com',
-    phone: '',
-    notes: 'Excellent wholesale budgets, amazing tour packages, screen printing, and custom canvas tour flags.',
-    rating: 4.8,
-    price_range: 'budget',
-    region: 'Cleveland, OH',
-    specialties: ['T-Shirts, Hoodies, Shorts (Screen-print)', 'Sublimation (Wall Flags/ Accessories)'],
-    likes: 67,
-    liked_by_user: false,
-    offers_dtg: false,
-    offers_dtf: false,
-    max_screen_colors: 4,
-    reviews: [
-      { name: 'Jimmy T.', rating: 5, text: 'Best budget bundles for screenprints. Very easy to work with!', date: '2026-03-12' }
-    ],
-    finished_works: [
-      {
-        id: 'fw_p3_1',
-        url: 'https://images.unsplash.com/photo-1576566588028-4147f3842f27?w=500&auto=format&fit=crop&q=60',
-        description: 'Standard budget bundle tees. Screen printed front-print, extremely soft discharge ink.',
-        submittedBy: 'Jimmy T.',
-        date: '2026-03-12',
-        likes: 9
-      }
-    ]
+    name: 'Die-cut Holographic Stickers',
+    url: 'https://images.unsplash.com/photo-1572375995301-3b188a101c40?w=500&auto=format&fit=crop&q=60',
   },
   {
-    id: 'p4',
-    name: 'Sticker Ninja',
-    company_name: 'Sticker Ninja Corp',
-    email: 'support@stickerninja.com',
-    phone: '',
-    notes: 'Specialists in high quality die-cut tour stickers, high-gloss holographic stickers, and patches.',
-    rating: 4.9,
-    price_range: 'budget',
-    region: 'Portland, OR',
-    specialties: ['Stickers (Standard/ Holographic)', 'Vinyl Logo Stickers'],
-    likes: 104,
-    liked_by_user: false,
-    offers_dtg: false,
-    offers_dtf: true,
-    max_screen_colors: 0,
-    reviews: [
-      { name: 'Renee S.', rating: 5, text: 'Holographic stickers sold out in two nights! Top quality material.', date: '2026-05-02' }
-    ],
-    finished_works: [
-      {
-        id: 'fw_p4_1',
-        url: 'https://images.unsplash.com/photo-1572375995301-3b188a101c40?w=500&auto=format&fit=crop&q=60',
-        description: 'Premium laptop die-cut stickers. 100% waterproof high-gloss vinyl material.',
-        submittedBy: 'Renee S.',
-        date: '2026-05-02',
-        likes: 42
-      }
-    ]
-  }
+    name: 'Embroidered Dad Hat / Cap',
+    url: 'https://images.unsplash.com/photo-1588850561407-ed78c282e89b?w=500&auto=format&fit=crop&q=60',
+  },
 ];
 
-export default function MerchandisePrintersView({ 
-  onBack, 
-  triggerNotification, 
-  addLog, 
+const INITIAL_NEW_PRINTER_FORM = {
+  name: '',
+  company_name: '',
+  email: '',
+  phone: '',
+  notes: '',
+  price_range: 'moderate' as 'budget' | 'moderate' | 'premium',
+  rating: '5.0',
+  region: '',
+  specialties: '',
+  offers_dtg: false,
+  offers_dtf: false,
+  max_screen_colors: 6,
+};
+
+export default function MerchandisePrintersView({
+  onBack,
+  triggerNotification,
+  addLog,
   inventory = [],
   variant = 'band',
+  userId = null,
+  tourRouteCities = [],
+  initialReorderItem = null,
 }: MerchandisePrintersViewProps) {
   const isLabel = variant === 'label';
+  const theme = useMemo(
+    () => resolveObsidianWorkspaceTheme(variant, variant),
+    [variant]
+  );
 
-  // Printer contacts & Reordering setup
-  const [printers, setPrinters] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_printers');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const cleaned = parsed.map((p: any) => {
-            const cleanPhone = PLACEHOLDER_PHONES.has(String(p?.phone || '').trim()) ? '' : p?.phone || '';
-            if (p?.id === 'p2' && Array.isArray(p?.specialties) && !p.specialties.includes('Vinyl Pressing')) {
-              return {
-                ...p,
-                phone: cleanPhone,
-                specialties: ['Vinyl Pressing', 'CD / Cassette Duplication', ...p.specialties],
-              };
-            }
-            return { ...p, phone: cleanPhone };
-          });
-          if (!cleaned.some((p: any) => p?.id === 'p5')) {
-            const p5 = DEFAULT_SEEDED_PRINTERS.find((d) => d.id === 'p5');
-            if (p5) cleaned.splice(2, 0, p5);
-          }
-          return cleaned;
-        }
-      }
-    } catch (_) {}
-    return DEFAULT_SEEDED_PRINTERS;
-  });
+  const resolvedTourRoute = useMemo(
+    () =>
+      (Array.isArray(tourRouteCities) ? tourRouteCities : [])
+        .map((city) => String(city || '').trim())
+        .filter(Boolean),
+    [tourRouteCities]
+  );
 
-  // Database alignment
-  const [printersSyncStatus, setPrintersSyncStatus] = useState<'connecting' | 'connected' | 'local_resilience'>('connecting');
+  // Resolved owner/user ID for scoped storage (Creative Alliances & staged assignments)
+  const [resolvedUserId, setResolvedUserId] = useState<string | null>(userId);
+
+  // Canonical printer contacts state
+  const [printers, setPrinters] = useState<MerchPrinterRecord[]>(() =>
+    loadLocalMerchPrinters()
+  );
 
   // New Printer form states
   const [showAddPrinterForm, setShowAddPrinterForm] = useState(false);
-  const [newPrinter, setNewPrinter] = useState({
-    name: '',
-    company_name: '',
-    email: '',
-    phone: '',
-    notes: '',
-    price_range: 'moderate',
-    rating: '5.0',
-    region: '',
-    specialties: ''
-  });
+  const [newPrinter, setNewPrinter] = useState(INITIAL_NEW_PRINTER_FORM);
 
   // Filter and view state variables
   const [printerSearchQuery, setPrinterSearchQuery] = useState('');
   const [printerSpecialtyFilter, setPrinterSpecialtyFilter] = useState('All');
   const [printerPriceFilter, setPrinterPriceFilter] = useState('All');
   const [printerTechFilter, setPrinterTechFilter] = useState<'All' | 'screen' | 'digital'>('All');
-  const [printerSortBy, setPrinterSortBy] = useState('rating');
+  const [printerSortBy, setPrinterSortBy] = useState<'rating' | 'likes' | 'name' | 'proximity'>('rating');
   const [printerViewMode, setPrinterViewMode] = useState<'active' | 'blacklisted' | 'all'>('active');
 
   // Expanded views
@@ -276,568 +149,657 @@ export default function MerchandisePrintersView({
   const [printerActiveTabs, setPrinterActiveTabs] = useState<Record<string, 'reviews' | 'gallery'>>({});
   const [activeLightboxPhoto, setActiveLightboxPhoto] = useState<{ printerId: string; photo: any } | null>(null);
   const [showAddWorkFormId, setShowAddWorkFormId] = useState<string | null>(null);
+  const [failedImageUrls, setFailedImageUrls] = useState<Record<string, true>>({});
   const [newWorkForm, setNewWorkForm] = useState({
     submittedBy: '',
     description: '',
     urlType: 'preset' as 'preset' | 'custom',
     presetIdx: 0,
-    customUrl: ''
+    customUrl: '',
   });
 
-  const presetWorkPhotos = [
-    {
-      name: 'Heavy Vintage Tee',
-      url: 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=500&auto=format&fit=crop&q=60'
-    },
-    {
-      name: 'Logo Pull-over Hoodie',
-      url: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=500&auto=format&fit=crop&q=60'
-    },
-    {
-      name: 'Custom Colored Vinyl Record',
-      url: 'https://images.unsplash.com/photo-1603048588665-791ca8aea617?w=500&auto=format&fit=crop&q=60'
-    },
-    {
-      name: 'Die-cut Holographic Stickers',
-      url: 'https://images.unsplash.com/photo-1572375995301-3b188a101c40?w=500&auto=format&fit=crop&q=60'
-    },
-    {
-      name: 'Embroidered Dad Hat / Cap',
-      url: 'https://images.unsplash.com/photo-1588850561407-ed78c282e89b?w=500&auto=format&fit=crop&q=60'
-    }
-  ];
+  // Reorder / Quick Quote wizard state
+  const [reorderItem, setReorderItem] = useState<InventoryItem | null>(() => initialReorderItem || null);
+  const [reorderQuantity, setReorderQuantity] = useState<number>(() => initialReorderItem?.initial_batch_size || 100);
+  const [reorderFormatSpec, setReorderFormatSpec] = useState<string>(() =>
+    String(initialReorderItem?.item_type || '').trim()
+  );
+  const [reorderPrintColors, setReorderPrintColors] = useState<string>('');
+  const [reorderDeadlineDate, setReorderDeadlineDate] = useState<string>('');
+  const [copiedQuoteBrief, setCopiedQuoteBrief] = useState<boolean>(false);
+  const [selectedPrinterForReorder, setSelectedPrinterForReorder] = useState<MerchPrinterRecord | null>(() => {
+    if (!initialReorderItem) return null;
+    const active = printers.filter((p) => !p.blacklisted);
+    return active.length > 0 ? active[0] : null;
+  });
+  const [reorderDraftNotes, setReorderDraftNotes] = useState<string>(() => {
+    if (!initialReorderItem) return '';
+    const active = printers.filter((p) => !p.blacklisted);
+    return buildReorderQuoteBrief({
+      itemName: initialReorderItem.name || 'Merch Item',
+      remainingStock: (initialReorderItem.table_stock || 0) + (initialReorderItem.van_stock || 0),
+      quantity: initialReorderItem.initial_batch_size || 100,
+      supplierName: active[0]?.company_name,
+      formatSpec: String(initialReorderItem.item_type || '').trim(),
+    });
+  });
 
-  // Reorder process wizard state
-  const [reorderItem, setReorderItem] = useState<any>(null);
-  const [reorderQuantity, setReorderQuantity] = useState<number>(100);
-  const [reorderDraftNotes, setReorderDraftNotes] = useState<string>('');
-  const [selectedPrinterForReorder, setSelectedPrinterForReorder] = useState<any>(null);
-
-  // Alliance routing state
+  // Scoped Creative Alliance routing state
   const [stagingAlliancePrinterId, setStagingAlliancePrinterId] = useState<string | null>(null);
   const [selectedAllianceId, setSelectedAllianceId] = useState<string>('');
-  const [alliances, setAlliances] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_core_creative_alliances');
-      if (saved) return JSON.parse(saved);
-    } catch (_) {}
-    return [];
-  });
+  const [alliances, setAlliances] = useState<any[]>(() =>
+    loadScopedCreativeAlliances(userId)
+  );
+  const [stagedAssignments, setStagedAssignments] = useState<StagedPrinterAssignment[]>(() =>
+    loadStagedAlliancePrinters(userId)
+  );
 
-  const ACTIVE_TOUR_ROUTE = ['Austin, TX', 'Dallas, TX', 'Houston, TX', 'Los Angeles, CA', 'London, UK'];
+  const markImageFailed = useCallback((url?: string) => {
+    if (!url) return;
+    setFailedImageUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  }, []);
 
-  const handleStageAlliance = (printer: any) => {
-    triggerNotification(`FINALIZED // CREW PROJECT ROUTED TO ${printer.company_name.toUpperCase()}`);
-    addLog(`Staged layout assets & separation specs to ${printer.company_name}`);
-    setStagingAlliancePrinterId(null);
-    setSelectedAllianceId('');
-  };
+  // Resolve active user ID from session if not passed as a prop, and refresh scoped alliances/staging
+  useEffect(() => {
+    let active = true;
+    const syncScopedData = async () => {
+      let uid = userId || null;
+      if (!uid) {
+        try {
+          const sb = getSupabase();
+          const res = await sb?.auth?.getSession?.();
+          uid = res?.data?.session?.user?.id || null;
+        } catch {
+          uid = null;
+        }
+      }
+      if (!active) return;
+      setResolvedUserId(uid);
+      setAlliances(loadScopedCreativeAlliances(uid));
+      setStagedAssignments(loadStagedAlliancePrinters(uid));
+    };
+    syncScopedData();
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  // Synchronize cloud printers from verified public.vendor_printers table on mount
+  useEffect(() => {
+    let active = true;
+    const loadFromCloud = async () => {
+      const { rows, connected } = await fetchCloudMerchPrinters();
+      if (!active) return;
+      if (connected && rows.length > 0) {
+        setPrinters((prev) => mergeCloudPrintersWithLocal(prev, rows));
+        addLog('[CLOUD SUCCESS] Loaded live community-driven production printer database.');
+      }
+    };
+    loadFromCloud();
+    return () => {
+      active = false;
+    };
+  }, [addLog]);
+
+  // Persist normalized printer changes locally
+  useEffect(() => {
+    saveLocalMerchPrinters(printers);
+  }, [printers]);
+
+  // Escape-key close handler for Reorder and Lightbox modals
+  useEffect(() => {
+    if (!reorderItem && !activeLightboxPhoto) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (activeLightboxPhoto) {
+        setActiveLightboxPhoto(null);
+      } else if (reorderItem) {
+        setReorderItem(null);
+        setSelectedPrinterForReorder(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [reorderItem, activeLightboxPhoto]);
 
   const isLow10Percent = (item: InventoryItem) => {
-    const total = item.table_stock + item.van_stock;
+    const total = (item.table_stock || 0) + (item.van_stock || 0);
     const limit = Math.ceil(0.1 * (item.initial_batch_size || 100));
     return total <= limit;
   };
 
-  // Hybrid Cloud Synchronizer upload
-  const uploadPrinterToCloud = async (p: any) => {
-    const supabase = getSupabase();
-    if (!supabase) return;
+  const handleStageAlliance = (printer: MerchPrinterRecord) => {
+    const matchedAlliance = alliances.find(
+      (a) => String(a?.id || '') === String(selectedAllianceId)
+    );
+    const allianceId = matchedAlliance ? String(matchedAlliance.id) : 'standalone_run';
+    const allianceName = matchedAlliance
+      ? String(matchedAlliance.project_name || matchedAlliance.id)
+      : 'Standalone Merch Run';
 
-    const dbPayload = {
-      id: p.id,
-      name: p.name,
-      company_name: p.company_name || null,
-      email: p.email,
-      phone: p.phone || null,
-      notes: p.notes || null,
-      rating: p.rating || 5.0,
-      price_range: p.price_range || 'moderate',
-      region: p.region || null,
-      specialties: p.specialties || [],
-      offers_dtg: !!p.offers_dtg,
-      offers_dtf: !!p.offers_dtf,
-      max_screen_colors: p.max_screen_colors || 6,
-      likes: p.likes || 0,
-      reviews: p.reviews || [],
-      finished_works: p.finished_works || [],
-      blacklisted: !!p.blacklisted,
-      blacklist_reason: p.blacklist_reason || null
-    };
+    const { allAssignments } = persistStagedAlliancePrinterAssignment(
+      {
+        allianceId,
+        allianceName,
+        printer,
+      },
+      resolvedUserId
+    );
+    setStagedAssignments(allAssignments);
+    setAlliances(loadScopedCreativeAlliances(resolvedUserId));
 
-    try {
-      await executeWithSchemaResilience(async (payload) => {
-        return await supabase.from('community_printers_v1').upsert([payload]);
-      }, dbPayload);
-    } catch (err) {
-      console.info('[Community Database] Failed to write printer to cloud. Network fallback active.', err);
-    }
+    triggerNotification(
+      `Staged "${allianceName}" production specs with ${printer.company_name}.`
+    );
+    addLog(
+      `Staged layout assets & separation specs for "${allianceName}" to ${printer.company_name}`
+    );
+    setStagingAlliancePrinterId(null);
+    setSelectedAllianceId('');
   };
 
-  // Synchronize on load
-  useEffect(() => {
-    let active = true;
-    const fetchCloudPrinters = async () => {
-      const supabase = getSupabase();
-      if (!supabase) {
-        setPrintersSyncStatus('local_resilience');
-        return;
-      }
+  const handleTriggerReorder = useCallback(
+    (item: InventoryItem, prefilterSpecialty = false) => {
+      const batchQty = item.initial_batch_size || 100;
+      const remaining = (item.table_stock || 0) + (item.van_stock || 0);
+      const defaultFormat = String(item.item_type || '').trim();
+      const activePool = printers.filter((p) => !p.blacklisted);
 
-      setPrintersSyncStatus('connecting');
-      try {
-        const { data, error } = await supabase
-          .from('community_printers_v1')
-          .select('id, name, location, website, specialty, turnaround, min_order, rating, likes, liked_by_user, verified, created_at')
-          .limit(50);
-        if (error) {
-          if (error.code === 'PGRST116' || error.code === '42P01' || error.message?.includes('relation') || error.message?.includes('does not exist')) {
-            if (active) setPrintersSyncStatus('local_resilience');
-          } else {
-            console.info('[Community Database] Sync load error:', error);
-            if (active) setPrintersSyncStatus('local_resilience');
+      let chosenPool = activePool;
+      if (prefilterSpecialty) {
+        const inferred = resolveSpecialtyForInventoryItem(item);
+        if (inferred !== 'All') {
+          const specLower = inferred.toLowerCase();
+          const matching = activePool.filter((p) =>
+            p.specialties?.some((s) => {
+              const lowerS = s.toLowerCase();
+              return lowerS.includes(specLower) || specLower.includes(lowerS);
+            })
+          );
+          if (matching.length > 0) {
+            setPrinterSpecialtyFilter(inferred);
+            chosenPool = matching;
           }
-          return;
         }
-
-        if (data && data.length > 0 && active) {
-          setPrinters(prev => {
-            const merged = [...prev];
-            data.forEach((cloudItem: any) => {
-              const idx = merged.findIndex(p => p.id === cloudItem.id);
-              if (idx > -1) {
-                merged[idx] = {
-                  ...merged[idx],
-                  ...cloudItem,
-                  liked_by_user: merged[idx].liked_by_user ?? cloudItem.liked_by_user ?? false
-                };
-              } else {
-                merged.push({
-                  ...cloudItem,
-                  liked_by_user: false
-                });
-              }
-            });
-            return merged;
-          });
-          setPrintersSyncStatus('connected');
-          addLog('[CLOUD SUCCESS] Loaded live community-driven production printer database.');
-        } else if (active) {
-          setPrintersSyncStatus('connected');
-        }
-      } catch (err) {
-        console.warn('Exception during fetching community printers:', err);
-        if (active) setPrintersSyncStatus('local_resilience');
       }
-    };
 
-    fetchCloudPrinters();
-    return () => { active = false; };
-  }, []);
+      const defaultPrinter = chosenPool.length > 0 ? chosenPool[0] : activePool[0] || null;
+      setReorderItem(item);
+      setReorderQuantity(batchQty);
+      setReorderFormatSpec(defaultFormat);
+      setReorderPrintColors('');
+      setReorderDeadlineDate('');
+      setCopiedQuoteBrief(false);
+      setSelectedPrinterForReorder(defaultPrinter);
+      setReorderDraftNotes(
+        buildReorderQuoteBrief({
+          itemName: item?.name || 'Merch Item',
+          remainingStock: remaining,
+          quantity: batchQty,
+          supplierName: defaultPrinter?.company_name,
+          formatSpec: defaultFormat,
+        })
+      );
+    },
+    [printers]
+  );
 
-  // Save changes locally
+  // Consume contextual low-stock restock handoff from InventoryView (prop or session intent)
   useEffect(() => {
-    try {
-      localStorage.setItem('nexus_core_printers', JSON.stringify(printers));
-    } catch (_) {}
-  }, [printers]);
+    const handedOff = initialReorderItem || (consumePendingPrinterReorderIntent() as InventoryItem | null);
+    if (!handedOff) return;
+    handleTriggerReorder(handedOff, true);
+  }, [initialReorderItem]);
 
-  // Handle re-ordering config triggers
-  const handleTriggerReorder = (item: InventoryItem) => {
-    setReorderItem(item);
-    setReorderQuantity(item.initial_batch_size || 100);
-    setReorderDraftNotes(`Hi! We are running low on the "${item?.name}" standard apparel item. We currently only have ${item.table_stock + item.van_stock} units left. We want to place an urgent order of ${item.initial_batch_size || 100} units. Let us know the estimate. Cheers!`);
-    const activePool = printers.filter(p => !p.blacklisted);
-    if (activePool.length > 0) {
-      setSelectedPrinterForReorder(activePool[0]);
-    } else {
-      setSelectedPrinterForReorder(null);
+  const rebuildReorderBrief = (
+    item: InventoryItem,
+    overrides: {
+      quantity?: number;
+      supplierName?: string;
+      formatSpec?: string;
+      printColors?: string;
+      deadlineDate?: string;
+    } = {}
+  ) => {
+    const remaining = (item.table_stock || 0) + (item.van_stock || 0);
+    setReorderDraftNotes(
+      buildReorderQuoteBrief({
+        itemName: item.name || 'Merch Item',
+        remainingStock: remaining,
+        quantity: overrides.quantity ?? reorderQuantity,
+        supplierName: overrides.supplierName ?? selectedPrinterForReorder?.company_name,
+        formatSpec: overrides.formatSpec ?? reorderFormatSpec,
+        printColors: overrides.printColors ?? reorderPrintColors,
+        deadlineDate: overrides.deadlineDate ?? reorderDeadlineDate,
+      })
+    );
+  };
+
+  const handleCopyQuoteBrief = async () => {
+    if (!reorderItem) return;
+    const subjectLine = `Subject: Urgent Re-order Request — ${reorderItem.name}`;
+    const fullText = `${subjectLine}\n\n${reorderDraftNotes}`;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullText);
+      } else if (typeof document !== 'undefined') {
+        const helper = document.createElement('textarea');
+        helper.value = fullText;
+        helper.setAttribute('readonly', 'true');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand('copy');
+        document.body.removeChild(helper);
+      }
+      setCopiedQuoteBrief(true);
+      setTimeout(() => setCopiedQuoteBrief(false), 2200);
+      addLog(
+        `Copied quote brief for ${reorderQuantity}x "${reorderItem.name}"${
+          selectedPrinterForReorder ? ` (${selectedPrinterForReorder.company_name})` : ''
+        }.`
+      );
+      triggerNotification('Quote brief copied — paste into Gmail, WhatsApp, or DMs.');
+    } catch {
+      triggerNotification('Could not access clipboard — select and copy the draft text manually.');
     }
   };
 
   const handleAddPrinter = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPrinter.name || !newPrinter.company_name) {
-      triggerNotification('Please enter both Point of Contact Name and Company Name.');
+    if (!newPrinter.name.trim() || !newPrinter.company_name.trim()) {
+      triggerNotification('Please enter both Representative Name and Company Name.');
       return;
     }
-    const createdPrinter = {
-      id: 'printer_' + Date.now(),
-      name: newPrinter.name,
-      company_name: newPrinter.company_name,
-      email: newPrinter.email || 'orders@example.com',
-      phone: newPrinter.phone || '',
-      notes: newPrinter.notes || '',
+
+    const parsedMaxColors = Number(newPrinter.max_screen_colors);
+    const createdPrinter: MerchPrinterRecord = {
+      id: `printer_${Date.now()}`,
+      name: newPrinter.name.trim(),
+      company_name: newPrinter.company_name.trim(),
+      email: newPrinter.email.trim() || 'orders@example.com',
+      phone: newPrinter.phone.trim(),
+      notes: newPrinter.notes.trim(),
       rating: parseFloat(newPrinter.rating) || 5.0,
       price_range: newPrinter.price_range,
-      region: newPrinter.region || 'Unknown Location',
-      specialties: newPrinter.specialties ? newPrinter.specialties.split(',').map(s => s.trim()).filter(Boolean) : ['Screenprint'],
+      region: newPrinter.region.trim(),
+      specialties: newPrinter.specialties
+        ? newPrinter.specialties
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : ['Screenprint'],
       likes: 1,
       liked_by_user: false,
-      offers_dtg: false,
-      offers_dtf: false,
-      max_screen_colors: 6,
+      offers_dtg: Boolean(newPrinter.offers_dtg),
+      offers_dtf: Boolean(newPrinter.offers_dtf),
+      max_screen_colors:
+        Number.isFinite(parsedMaxColors) && parsedMaxColors >= 0
+          ? Math.min(16, Math.round(parsedMaxColors))
+          : 6,
       reviews: [],
-      finished_works: []
+      finished_works: [],
     };
-    setPrinters(prev => [...prev, createdPrinter]);
-    uploadPrinterToCloud(createdPrinter);
-    setNewPrinter({ 
-      name: '', 
-      company_name: '', 
-      email: '', 
-      phone: '', 
-      notes: '', 
-      price_range: 'moderate', 
-      rating: '5.0', 
-      region: '', 
-      specialties: '' 
-    });
+
+    setPrinters((prev) => [...prev, createdPrinter]);
+    void upsertMerchPrinterToCloud(createdPrinter);
+    setNewPrinter(INITIAL_NEW_PRINTER_FORM);
     setShowAddPrinterForm(false);
-    triggerNotification('New community production printer registered successfully!');
-    addLog(`Registered custom production printer: "${createdPrinter.company_name}" (${createdPrinter.name})`);
+    triggerNotification('New community production printer registered successfully.');
+    addLog(
+      `Registered custom production printer: "${createdPrinter.company_name}" (${createdPrinter.name})`
+    );
   };
 
   const handleDeletePrinter = async (printerId: string) => {
-    setPrinters(prev => prev.filter(p => p.id !== printerId));
-    try {
-      const supabase = getSupabase();
-      if (supabase) {
-        await supabase.from('community_printers_v1').delete().eq('id', printerId);
-      }
-    } catch (_) {}
-    triggerNotification('Custom printer removed from local profile.');
+    setPrinters((prev) => prev.filter((p) => p.id !== printerId));
+    await deleteMerchPrinterFromCloud(printerId);
+    triggerNotification('Custom printer removed from local directory.');
   };
 
   const handleToggleLikePrinter = (printerId: string) => {
-    setPrinters(prevPrinters => prevPrinters.map(p => {
-      if (p.id === printerId) {
-        const isUpvoted = !p.liked_by_user;
-        const updated = {
-          ...p,
-          liked_by_user: isUpvoted,
-          likes: isUpvoted ? (p.likes || 0) + 1 : Math.max(0, (p.likes || 0) - 1)
-        };
-        uploadPrinterToCloud(updated);
-        return updated;
-      }
-      return p;
-    }));
+    setPrinters((prevPrinters) =>
+      prevPrinters.map((p) => {
+        if (p.id === printerId) {
+          const isUpvoted = !p.liked_by_user;
+          const updated: MerchPrinterRecord = {
+            ...p,
+            liked_by_user: isUpvoted,
+            likes: isUpvoted ? (p.likes || 0) + 1 : Math.max(0, (p.likes || 0) - 1),
+          };
+          void upsertMerchPrinterToCloud(updated);
+          return updated;
+        }
+        return p;
+      })
+    );
   };
 
   const handleAddReview = (e: React.FormEvent, printerId: string) => {
     e.preventDefault();
-    if (!newReviewForm.name || !newReviewForm.text) return;
+    if (!newReviewForm.name.trim() || !newReviewForm.text.trim()) return;
 
-    setPrinters(prevPrinters => prevPrinters.map(p => {
-      if (p.id === printerId) {
-        const currentReviews = p.reviews || [];
-        const newReviewObj = {
-          name: newReviewForm.name,
-          rating: newReviewForm.rating,
-          text: newReviewForm.text,
-          date: new Date().toISOString().split('T')[0]
-        };
-        const updatedReviews = [newReviewObj, ...currentReviews];
-        
-        // Recalculate average rating
-        const sum = updatedReviews.reduce((acc, r) => acc + r.rating, 0);
-        const avg = Math.round((sum / updatedReviews.length) * 10) / 10;
+    setPrinters((prevPrinters) =>
+      prevPrinters.map((p) => {
+        if (p.id === printerId) {
+          const currentReviews = p.reviews || [];
+          const newReviewObj = {
+            name: newReviewForm.name.trim(),
+            rating: newReviewForm.rating,
+            text: newReviewForm.text.trim(),
+            date: new Date().toISOString().split('T')[0],
+          };
+          const updatedReviews = [newReviewObj, ...currentReviews];
+          const sum = updatedReviews.reduce((acc, r) => acc + r.rating, 0);
+          const avg = Math.round((sum / updatedReviews.length) * 10) / 10;
 
-        const updated = {
-          ...p,
-          rating: avg,
-          reviews: updatedReviews
-        };
-        
-        uploadPrinterToCloud(updated);
-        triggerNotification('Thank you! Added new verification feedback.');
-        return updated;
-      }
-      return p;
-    }));
+          const updated: MerchPrinterRecord = {
+            ...p,
+            rating: avg,
+            reviews: updatedReviews,
+          };
+          void upsertMerchPrinterToCloud(updated);
+          triggerNotification('Added verification feedback.');
+          return updated;
+        }
+        return p;
+      })
+    );
 
     setNewReviewForm({ name: '', text: '', rating: 5 });
   };
 
   const handleLikeFinishedWork = (printerId: string, workId: string) => {
-    setPrinters(prevPrinters => prevPrinters.map(p => {
-      if (p.id === printerId) {
-        const finished_works = p.finished_works || [];
-        const updated_works = finished_works.map((work: any) => {
-          if (work.id === workId) {
-            return { ...work, likes: (work.likes || 0) + 1 };
-          }
-          return work;
-        });
-        const updated = {
-          ...p,
-          finished_works: updated_works
-        };
-        uploadPrinterToCloud(updated);
-        return updated;
-      }
-      return p;
-    }));
+    setPrinters((prevPrinters) =>
+      prevPrinters.map((p) => {
+        if (p.id === printerId) {
+          const finished_works = p.finished_works || [];
+          const updated_works = finished_works.map((work) =>
+            work.id === workId ? { ...work, likes: (work.likes || 0) + 1 } : work
+          );
+          const updated: MerchPrinterRecord = {
+            ...p,
+            finished_works: updated_works,
+          };
+          void upsertMerchPrinterToCloud(updated);
+          return updated;
+        }
+        return p;
+      })
+    );
   };
 
   const handleAddFinishedWork = (e: React.FormEvent, printerId: string) => {
     e.preventDefault();
-    if (!newWorkForm.submittedBy || !newWorkForm.description) {
+    if (!newWorkForm.submittedBy.trim() || !newWorkForm.description.trim()) {
       triggerNotification('Please specify both Submitter/Band and Work Description.');
       return;
     }
 
-    const imgUrl = newWorkForm.urlType === 'preset'
-      ? presetWorkPhotos[newWorkForm.presetIdx]?.url
-      : newWorkForm.customUrl;
+    const imgUrl =
+      newWorkForm.urlType === 'preset'
+        ? PRESET_WORK_PHOTOS[newWorkForm.presetIdx]?.url
+        : newWorkForm.customUrl.trim();
 
     if (!imgUrl) {
       triggerNotification('Please enter a custom photo web URL or choose a preset.');
       return;
     }
 
-    setPrinters(prevPrinters => prevPrinters.map(p => {
-      if (p.id === printerId) {
-        const currentWorks = p.finished_works || [];
-        const newWorkObj = {
-          id: 'fw_' + Date.now(),
-          url: imgUrl,
-          description: newWorkForm.description,
-          submittedBy: newWorkForm.submittedBy,
-          date: new Date().toISOString().split('T')[0],
-          likes: 1
-        };
-        const updatedWorks = [newWorkObj, ...currentWorks];
-        const updated = {
-          ...p,
-          finished_works: updatedWorks
-        };
-        uploadPrinterToCloud(updated);
-        triggerNotification('Crowd-sourced finished production work logged and synced!');
-        addLog(`[GALLERY] Logged new finished merch photo by "${newWorkForm.submittedBy}" to printer "${p.company_name}"`);
-        return updated;
-      }
-      return p;
-    }));
+    setPrinters((prevPrinters) =>
+      prevPrinters.map((p) => {
+        if (p.id === printerId) {
+          const currentWorks = p.finished_works || [];
+          const newWorkObj = {
+            id: `fw_${Date.now()}`,
+            url: imgUrl,
+            description: newWorkForm.description.trim(),
+            submittedBy: newWorkForm.submittedBy.trim(),
+            date: new Date().toISOString().split('T')[0],
+            likes: 1,
+          };
+          const updated: MerchPrinterRecord = {
+            ...p,
+            finished_works: [newWorkObj, ...currentWorks],
+          };
+          void upsertMerchPrinterToCloud(updated);
+          triggerNotification('Finished production proof logged.');
+          addLog(
+            `[GALLERY] Logged finished merch photo by "${newWorkForm.submittedBy.trim()}" to printer "${p.company_name}"`
+          );
+          return updated;
+        }
+        return p;
+      })
+    );
 
-    // Reset Form
     setNewWorkForm({
       submittedBy: '',
       description: '',
       urlType: 'preset',
       presetIdx: 0,
-      customUrl: ''
+      customUrl: '',
     });
     setShowAddWorkFormId(null);
   };
 
   const handleBlacklistPrinter = (printerId: string, reason: string) => {
-    setPrinters(prevPrinters => prevPrinters.map(p => {
-      if (p.id === printerId) {
-        const updated = {
-          ...p,
-          blacklisted: true,
-          blacklist_reason: reason || 'Flagged for dispatch or communication failures.'
-        };
-        uploadPrinterToCloud(updated);
-        triggerNotification('Supplier blacklisted. Communication locks activated.');
-        addLog(`[BLACKLIST ACTIVE] Marked "${p.company_name}" as unsafe. Reason: ${reason}`);
-        return updated;
-      }
-      return p;
-    }));
+    setPrinters((prevPrinters) =>
+      prevPrinters.map((p) => {
+        if (p.id === printerId) {
+          const updated: MerchPrinterRecord = {
+            ...p,
+            blacklisted: true,
+            blacklist_reason: reason.trim() || 'Flagged for dispatch or communication failures.',
+          };
+          void upsertMerchPrinterToCloud(updated);
+          triggerNotification('Supplier blacklisted. Contact links locked.');
+          addLog(`[BLACKLIST ACTIVE] Marked "${p.company_name}" as blocked. Reason: ${reason}`);
+          return updated;
+        }
+        return p;
+      })
+    );
 
     setBlacklistingId(null);
     setBlacklistNotes('');
   };
 
   const handleUnblacklistPrinter = (printerId: string) => {
-    setPrinters(prevPrinters => prevPrinters.map(p => {
-      if (p.id === printerId) {
-        const updated = {
-          ...p,
-          blacklisted: false,
-          blacklist_reason: null
-        };
-        uploadPrinterToCloud(updated);
-        triggerNotification('Supplier restored to healthy active pool.');
-        addLog(`[BLACKLIST REMOVED] Cleared active blocks for "${p.company_name}"`);
-        return updated;
-      }
-      return p;
-    }));
+    setPrinters((prevPrinters) =>
+      prevPrinters.map((p) => {
+        if (p.id === printerId) {
+          const updated: MerchPrinterRecord = {
+            ...p,
+            blacklisted: false,
+            blacklist_reason: null,
+          };
+          void upsertMerchPrinterToCloud(updated);
+          triggerNotification('Supplier restored to active directory.');
+          addLog(`[BLACKLIST REMOVED] Cleared active blocks for "${p.company_name}"`);
+          return updated;
+        }
+        return p;
+      })
+    );
   };
 
   const filteredPrinters = useMemo(() => {
     let result = [...printers];
 
     if (printerViewMode === 'active') {
-      result = result.filter(p => !p.blacklisted);
+      result = result.filter((p) => !p.blacklisted);
     } else if (printerViewMode === 'blacklisted') {
-      result = result.filter(p => !!p.blacklisted);
+      result = result.filter((p) => !!p.blacklisted);
     }
 
     if (printerSearchQuery.trim()) {
       const q = printerSearchQuery.toLowerCase();
-      result = result.filter(p => 
-        (p.company_name || '').toLowerCase().includes(q) ||
-        (p.name || '').toLowerCase().includes(q) ||
-        (p.notes || '').toLowerCase().includes(q) ||
-        (p.region || '').toLowerCase().includes(q) ||
-        p.specialties?.some((s: string) => s.toLowerCase().includes(q))
+      result = result.filter(
+        (p) =>
+          (p.company_name || '').toLowerCase().includes(q) ||
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.notes || '').toLowerCase().includes(q) ||
+          (p.region || '').toLowerCase().includes(q) ||
+          p.specialties?.some((s) => s.toLowerCase().includes(q))
       );
     }
 
     if (printerSpecialtyFilter !== 'All') {
       const spec = printerSpecialtyFilter.toLowerCase();
-      result = result.filter(p => {
-        return p.specialties?.some((s: string) => {
+      result = result.filter((p) =>
+        p.specialties?.some((s) => {
           const lowerS = s.toLowerCase();
           return lowerS.includes(spec) || spec.includes(lowerS);
-        });
-      });
+        })
+      );
     }
 
     if (printerPriceFilter !== 'All') {
-      result = result.filter(p => p.price_range === printerPriceFilter);
+      result = result.filter((p) => p.price_range === printerPriceFilter);
     }
 
     if (printerTechFilter !== 'All') {
       if (printerTechFilter === 'digital') {
-        result = result.filter(p => p.offers_dtg || p.offers_dtf);
+        result = result.filter((p) => p.offers_dtg || p.offers_dtf);
       } else if (printerTechFilter === 'screen') {
-        result = result.filter(p => !p.offers_dtg && !p.offers_dtf);
+        result = result.filter((p) => !p.offers_dtg && !p.offers_dtf);
       }
     }
 
     result.sort((a, b) => {
       if (printerSortBy === 'proximity') {
-        const aLoc = a.region || '';
-        const bLoc = b.region || '';
-        const isAOnRoute = (ACTIVE_TOUR_ROUTE || []).some(loc => aLoc.includes(loc) || loc.includes(aLoc));
-        const isBOnRoute = (ACTIVE_TOUR_ROUTE || []).some(loc => bLoc.includes(loc) || loc.includes(bLoc));
+        const isAOnRoute = isPrinterOnTourRoute(a.region, resolvedTourRoute);
+        const isBOnRoute = isPrinterOnTourRoute(b.region, resolvedTourRoute);
         if (isAOnRoute && !isBOnRoute) return -1;
         if (!isAOnRoute && isBOnRoute) return 1;
-        return (b.rating || 0) - (a.rating || 0); // fallback
-      } else if (printerSortBy === 'rating') {
         return (b.rating || 0) - (a.rating || 0);
-      } else if (printerSortBy === 'likes') {
-        return (b.likes || 0) - (a.likes || 0);
-      } else {
-        return (a.company_name || '').localeCompare(b.company_name || '');
       }
+      if (printerSortBy === 'rating') {
+        return (b.rating || 0) - (a.rating || 0);
+      }
+      if (printerSortBy === 'likes') {
+        return (b.likes || 0) - (a.likes || 0);
+      }
+      return (a.company_name || '').localeCompare(b.company_name || '');
     });
 
     return result;
-  }, [printers, printerSearchQuery, printerSpecialtyFilter, printerPriceFilter, printerTechFilter, printerSortBy, printerViewMode]);
+  }, [
+    printers,
+    printerSearchQuery,
+    printerSpecialtyFilter,
+    printerPriceFilter,
+    printerTechFilter,
+    printerSortBy,
+    printerViewMode,
+    resolvedTourRoute,
+  ]);
 
-  const lowStockItems = inventory.filter(isLow10Percent);
+  const lowStockItems = useMemo(
+    () => (Array.isArray(inventory) ? inventory.filter(isLow10Percent) : []),
+    [inventory]
+  );
+
+  const inputBaseClass = `w-full bg-[#070709] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none transition-colors ${theme.focusBorder}`;
+  const selectBaseClass = `w-full h-9 bg-[#070709] border border-white/[0.08] rounded-lg px-2.5 text-[11px] font-mono text-zinc-200 focus:outline-none cursor-pointer transition-colors ${theme.focusBorder}`;
 
   return (
-    <div className={isLabel ? 'flex flex-col w-full bg-[#000000] text-white relative' : 'flex flex-col h-full bg-[#0a0a0c] text-white relative'}>
+    <div
+      className={
+        isLabel
+          ? 'flex flex-col w-full bg-[#070709] text-white relative'
+          : 'flex flex-col h-full bg-[#070709] text-white relative'
+      }
+    >
       {/* PAGE HEADER */}
-      {isLabel ? (
-        <div className="border-b border-[#1A1A1A] pb-5 pt-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-[#000000]">
-          <div className="text-left space-y-1">
-            <h1 className="text-xl sm:text-2xl font-display font-black text-white tracking-tight uppercase">
-              <span className="text-[#f97316]">Merchandise &amp; Pressing</span> Suppliers
+      <header
+        className={
+          isLabel
+            ? 'border-b border-white/[0.08] pb-5 pt-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-[#070709]'
+            : 'border-b border-white/[0.08] px-5 py-4 bg-[#0a0a0d] sticky top-0 z-30 flex flex-col sm:flex-row sm:items-center justify-between gap-3'
+        }
+      >
+        <div className="flex items-start gap-3 min-w-0 text-left">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Go back"
+              className="mt-0.5 shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-zinc-900 border border-white/[0.08] text-zinc-300 hover:text-white text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </button>
+          )}
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-lg sm:text-xl font-display font-black text-white tracking-tight uppercase">
+              {isLabel ? (
+                <>
+                  <span className={theme.text}>Merchandise &amp; Pressing</span> Suppliers
+                </>
+              ) : (
+                <>
+                  <span className={theme.text}>Merchandise</span> Printers Database
+                </>
+              )}
             </h1>
             <p className="text-zinc-400 font-mono text-[11px] max-w-2xl leading-relaxed">
-              Vetted pressing plants, CD/cassette duplicators, and merch print houses with verified community reviews and direct contact channels.
+              {isLabel
+                ? 'Vetted pressing plants, CD/cassette duplicators, and merch print houses with verified community reviews and direct contact channels.'
+                : 'A vetted directory of global merch print houses and pressing plants with crowd-verified ratings and direct contact channels.'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {printersSyncStatus === 'connecting' && (
-              <span className="text-[10px] font-mono px-2.5 py-1 rounded border border-[#f97316]/30 bg-[#f97316]/10 text-[#fb923c] font-bold uppercase whitespace-nowrap">
-                Syncing
-              </span>
-            )}
-            {printersSyncStatus === 'connected' && (
-              <span className="text-[10px] font-mono px-2.5 py-1 rounded border border-[#10b981]/30 bg-[#10b981]/10 text-[#10b981] font-bold uppercase whitespace-nowrap">
-                Live Directory
-              </span>
-            )}
-            {printersSyncStatus === 'local_resilience' && (
-              <span className="text-[10px] font-mono px-2.5 py-1 rounded border border-zinc-800 bg-zinc-950 text-zinc-400 font-bold uppercase whitespace-nowrap">
-                Local Cache
-              </span>
-            )}
-          </div>
         </div>
-      ) : (
-        <div className="relative border-b border-zinc-800 pb-3 pt-3 md:pt-14 md:pb-12 flex flex-col items-center justify-center text-center bg-[#0a0a0c]/95 backdrop-blur sticky top-0 z-40 gap-2">
-          {/* Centered Title Lockup */}
-          <div className="flex flex-col items-center text-center max-w-2xl mx-auto gap-2">
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3 }}
-              className="flex items-center gap-2"
-            >
-              <h1 
-                style={{ fontSize: '26px', lineHeight: '1.2' }}
-                className="font-display font-extrabold text-white tracking-tight uppercase text-center"
-              >
-                <span className="text-[#df55ff]">Merchandise</span> Printers Database
-              </h1>
-            </motion.div>
-            <p 
-              className="text-zinc-400 font-mono tracking-wide leading-relaxed text-center"
-              style={{ marginTop: '-4px', fontSize: '10px', width: '315px' }}
-            >
-              A battle-tested network of vetted merchandise suppliers globally. Cross-reference crowd-verified quality ratings and bypass agency gatekeepers with direct contact channels embedded into every card
-            </p>
-          </div>
+      </header>
 
-          {/* Sync Status on the right */}
-          <div className="md:absolute md:right-6 md:top-6 pr-5 md:pr-0 z-20">
-            <div className="flex items-center gap-2">
-              {printersSyncStatus === 'connecting' && (
-                <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20 font-bold uppercase">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                  Syncing
-                </span>
-              )}
-              {printersSyncStatus === 'connected' && (
-                <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold uppercase">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Live Cloud Pool
-                </span>
-              )}
-              {printersSyncStatus === 'local_resilience' && (
-                <span className="flex items-center gap-1.5 text-[9px] font-mono px-2.5 py-1 rounded bg-zinc-800/80 text-zinc-400 border border-zinc-700 font-bold uppercase">
-                  Offline Resilient
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-      <div className={isLabel ? 'pt-5 pb-12 space-y-5' : 'flex-1 overflow-y-auto p-5 pb-16 space-y-5 scrollbar-barely-visible'}>
-
+      <div
+        className={
+          isLabel
+            ? 'pt-5 pb-12 space-y-5'
+            : 'flex-1 overflow-y-auto p-5 pb-16 space-y-5 scrollbar-barely-visible'
+        }
+      >
         {/* Low stock alerts panel */}
         {lowStockItems.length > 0 && (
-          <div className={`bg-gradient-to-r from-red-950/40 ${isLabel ? 'to-[#050505]' : 'to-[#12141c]'} border border-red-500/30 shadow-[0_0_20px_rgba(239,68,68,0.1)] rounded-xl p-4 space-y-3`}>
+          <section
+            aria-label="Low Inventory Warnings"
+            className="bg-[#0d0d11] border border-red-500/30 rounded-xl p-4 space-y-3"
+          >
             <div className="flex items-center gap-2 text-red-400">
-              <AlertTriangle className="w-5 h-5 text-red-500 drop-shadow-md" />
-              <span className="text-xs font-bold uppercase tracking-wider font-mono">Low Inventory Warnings ({lowStockItems.length} styles require printing)</span>
+              <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
+              <span className="text-xs font-bold uppercase tracking-wider font-mono tabular-nums">
+                Low Inventory Warnings ({lowStockItems.length}{' '}
+                {lowStockItems.length === 1 ? 'style requires' : 'styles require'} printing)
+              </span>
             </div>
-            <p className="text-[11px] text-zinc-400 leading-relaxed text-left">The following styles are functioning at 10% or below initial batch allocation. Re-trigger a bulk run batch instantly via any active production suppliers:</p>
-            
+            <p className="text-[11px] text-zinc-400 leading-relaxed text-left">
+              These styles are at 10% or below initial batch allocation. Draft a restock run with any active supplier below:
+            </p>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-40 overflow-y-auto scrollbar-barely-visible pr-1">
               {lowStockItems.map((item, idx) => {
-                const totalSec = item.table_stock + item.van_stock;
+                const totalSec = (item.table_stock || 0) + (item.van_stock || 0);
+                const batchSize = item.initial_batch_size || 100;
+                const pct = Math.round((totalSec / batchSize) * 100);
                 return (
-                  <div key={`${item.id}-${idx}`} className="flex items-center justify-between bg-black/40 p-3 rounded-lg border border-zinc-800 hover:border-red-500/50 transition-colors">
-                    <div className="text-left">
-                      <span className="text-xs text-white truncate block max-w-[200px] font-semibold">{item?.name}</span>
-                      <span className="text-[10px] font-mono text-zinc-500 block tabular-nums">Remaining: {totalSec} / {item.initial_batch_size || 100} ({Math.round(totalSec / (item.initial_batch_size || 100) * 100)}%)</span>
+                  <div
+                    key={`${item.id}-${idx}`}
+                    className="flex items-center justify-between gap-2 bg-[#111116] p-3 rounded-xl border border-white/[0.06] hover:border-red-500/40 transition-colors"
+                  >
+                    <div className="text-left min-w-0">
+                      <span className="text-xs text-white truncate block max-w-[200px] font-semibold">
+                        {item?.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400 block tabular-nums">
+                        Remaining: {totalSec} / {batchSize} ({pct}%)
+                      </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleTriggerReorder(item)}
-                      className="bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500 hover:text-white font-mono font-bold text-[10px] px-3 py-1.5 rounded uppercase transition-colors cursor-pointer"
+                      className="shrink-0 bg-red-500/15 text-red-400 border border-red-500/35 hover:bg-red-600 hover:text-white font-mono font-bold text-[10px] px-3 py-1.5 rounded-lg uppercase transition-colors cursor-pointer"
                     >
                       Draft Order →
                     </button>
@@ -845,238 +807,326 @@ export default function MerchandisePrintersView({
                 );
               })}
             </div>
-          </div>
+          </section>
         )}
 
         {/* Filters and searching controls bar */}
-        <div className={isLabel ? 'bg-[#050505] border border-[#1A1A1A] rounded-xl p-4 sm:p-5 space-y-4' : 'bg-[#12141c] border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4'}>
-          <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3 ${isLabel ? 'border-[#1A1A1A]' : 'border-zinc-800'}`}>
-            <span className={`text-xs font-mono uppercase tracking-widest font-bold text-left ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}>Search &amp; Filter Controls</span>
+        <section
+          aria-label="Search and Filter Controls"
+          className="bg-[#0a0a0d] border border-white/[0.08] rounded-xl p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
+            <span
+              className={`text-xs font-mono uppercase tracking-widest font-bold text-left ${theme.text}`}
+            >
+              Search &amp; Filter Controls
+            </span>
             <button
               type="button"
-              onClick={() => setShowAddPrinterForm(!showAddPrinterForm)}
-              className={`w-full sm:w-auto justify-center font-mono font-bold text-[10px] px-3.5 py-1.5 rounded uppercase transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                isLabel
-                  ? 'bg-[#f97316] hover:bg-[#fb923c] text-black'
-                  : 'bg-[#00ffcc] text-black hover:bg-[#00ffcc]/80 shadow-[0_0_10px_rgba(0,255,204,0.1)]'
-              }`}
+              onClick={() => setShowAddPrinterForm((prev) => !prev)}
+              className={`w-full sm:w-auto justify-center font-mono font-bold text-[10px] px-3.5 py-2 rounded-lg uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${theme.ctaSolid}`}
             >
               <Plus className="w-3.5 h-3.5" />
-              {showAddPrinterForm ? 'Close Recommender' : 'Recommend a Workshop'}
+              <span>{showAddPrinterForm ? 'Close Recommender' : 'Recommend a Workshop'}</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-4 sm:gap-6 items-center">
+          <div className="flex flex-wrap gap-4 sm:gap-5 items-center">
             <label className="flex items-center gap-2 cursor-pointer font-mono text-[10.5px] uppercase tracking-wider text-zinc-400 hover:text-white transition-colors select-none">
               <input
                 type="checkbox"
                 checked={printerTechFilter === 'screen'}
-                onChange={() => setPrinterTechFilter(prev => prev === 'screen' ? 'All' : 'screen')}
+                onChange={() =>
+                  setPrinterTechFilter((prev) => (prev === 'screen' ? 'All' : 'screen'))
+                }
                 className="sr-only"
               />
-              <span className={printerTechFilter === 'screen' ? (isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]') : 'text-zinc-600'}>
-                {printerTechFilter === 'screen' ? '☑' : '☐'}
-              </span> 
-              <span>TRADITIONAL SCREEN</span>
+              <span
+                className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[9px] ${
+                  printerTechFilter === 'screen'
+                    ? `${theme.bgSoft} ${theme.border} ${theme.text}`
+                    : 'bg-[#070709] border-white/[0.12] text-transparent'
+                }`}
+              >
+                <Check className="w-2.5 h-2.5" />
+              </span>
+              <span>Traditional Screen</span>
             </label>
+
             <label className="flex items-center gap-2 cursor-pointer font-mono text-[10.5px] uppercase tracking-wider text-zinc-400 hover:text-white transition-colors select-none">
               <input
                 type="checkbox"
                 checked={printerTechFilter === 'digital'}
-                onChange={() => setPrinterTechFilter(prev => prev === 'digital' ? 'All' : 'digital')}
+                onChange={() =>
+                  setPrinterTechFilter((prev) => (prev === 'digital' ? 'All' : 'digital'))
+                }
                 className="sr-only"
               />
-              <span className={printerTechFilter === 'digital' ? (isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]') : 'text-zinc-600'}>
-                {printerTechFilter === 'digital' ? '☑' : '☐'}
-              </span> 
-              <span>DIGITAL PRODUCTION (DTG / DTF)</span>
+              <span
+                className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[9px] ${
+                  printerTechFilter === 'digital'
+                    ? `${theme.bgSoft} ${theme.border} ${theme.text}`
+                    : 'bg-[#070709] border-white/[0.12] text-transparent'
+                }`}
+              >
+                <Check className="w-2.5 h-2.5" />
+              </span>
+              <span>Digital Production (DTG / DTF)</span>
             </label>
-            
-            <div className="w-[1px] h-4 bg-zinc-800 mx-2 hidden sm:block"></div>
-            
+
+            <div className="w-px h-4 bg-white/[0.08] hidden sm:block" />
+
             <button
               type="button"
-              onClick={() => setPrinterSortBy(prev => prev === 'proximity' ? 'rating' : 'proximity')}
+              onClick={() =>
+                setPrinterSortBy((prev) => (prev === 'proximity' ? 'rating' : 'proximity'))
+              }
+              aria-pressed={printerSortBy === 'proximity'}
               className={`font-mono text-[10.5px] uppercase tracking-wider font-bold transition-colors select-none flex items-center gap-1.5 cursor-pointer ${
                 printerSortBy === 'proximity'
-                  ? (isLabel ? 'text-[#fb923c]' : 'text-[#A855F7]')
-                  : 'text-zinc-500 hover:text-white'
+                  ? theme.text
+                  : 'text-zinc-400 hover:text-white'
               }`}
             >
-               Sort by Tour Route Proximity
+              <MapPin className="w-3.5 h-3.5" />
+              <span>
+                Sort by Tour Route Proximity
+                {resolvedTourRoute.length > 0 ? ` (${resolvedTourRoute.length})` : ''}
+              </span>
             </button>
           </div>
 
+          {printerSortBy === 'proximity' && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.06] text-[10px] font-mono text-zinc-400">
+              {resolvedTourRoute.length > 0 ? (
+                <span className="truncate">
+                  Matching upcoming tour stops:{' '}
+                  <span className={theme.text}>{resolvedTourRoute.slice(0, 6).join(' · ')}</span>
+                  {resolvedTourRoute.length > 6 ? ` +${resolvedTourRoute.length - 6} more` : ''}
+                </span>
+              ) : (
+                <span>
+                  No upcoming show cities scheduled yet — showing highest-rated workshops first.
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-              <input 
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 pointer-events-none" />
+              <input
                 type="text"
+                aria-label="Search printers by name, region, or notes"
                 placeholder="Search name, region, notes..."
                 value={printerSearchQuery}
                 onChange={(e) => setPrinterSearchQuery(e.target.value)}
-                className={`w-full bg-[#000000] border border-zinc-800 rounded-lg py-2 pl-9 pr-3 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none transition-all ${isLabel ? 'focus:border-[#f97316]' : 'focus:border-[#00ffcc]'}`}
+                className={`${inputBaseClass} pl-9 h-9`}
               />
             </div>
 
             <div>
               <select
+                aria-label="Filter by specialty"
                 value={printerSpecialtyFilter}
                 onChange={(e) => setPrinterSpecialtyFilter(e.target.value)}
-                className={`w-full bg-[#000000] border border-zinc-800 text-[11px] font-mono text-zinc-300 rounded-lg p-2 focus:outline-none cursor-pointer h-9.5 ${isLabel ? 'focus:border-[#f97316]' : ''}`}
+                className={selectBaseClass}
               >
                 <option value="All">All Specialties</option>
                 <option value="Vinyl Pressing">Vinyl Pressing</option>
                 <option value="CD / Cassette Duplication">CD / Cassette Duplication</option>
-                <option value="T-Shirts, Hoodies, Shorts (Screen-print)">T-Shirts, Hoodies, Shorts (Screen-print)</option>
-                <option value="T-Shirts, Hoodies, Shorts (DTF/DTG)">T-Shirts, Hoodies, Shorts (DTF/DTG)</option>
-                <option value="Stickers (Standard/ Holographic)">Stickers (Standard/ Holographic)</option>
+                <option value="T-Shirts, Hoodies, Shorts (Screen-print)">
+                  T-Shirts, Hoodies, Shorts (Screen-print)
+                </option>
+                <option value="T-Shirts, Hoodies, Shorts (DTF/DTG)">
+                  T-Shirts, Hoodies, Shorts (DTF/DTG)
+                </option>
+                <option value="Stickers (Standard/ Holographic)">
+                  Stickers (Standard/ Holographic)
+                </option>
                 <option value="Vinyl Logo Stickers">Vinyl Logo Stickers</option>
-                <option value="Sublimation (Wall Flags/ Accessories)">Sublimation (Wall Flags/ Accessories)</option>
+                <option value="Sublimation (Wall Flags/ Accessories)">
+                  Sublimation (Wall Flags/ Accessories)
+                </option>
                 <option value="Embroidery (Hats/ Patches)">Embroidery (Hats/ Patches)</option>
               </select>
             </div>
 
             <div>
               <select
+                aria-label="Filter by pricing band"
                 value={printerPriceFilter}
                 onChange={(e) => setPrinterPriceFilter(e.target.value)}
-                className={`w-full bg-[#000000] border border-zinc-800 text-[11px] font-mono text-zinc-300 rounded-lg p-2 focus:outline-none cursor-pointer h-9.5 ${isLabel ? 'focus:border-[#f97316]' : ''}`}
+                className={selectBaseClass}
               >
                 <option value="All">All Pricing Bands</option>
                 <option value="budget">$ Budget Supplier</option>
                 <option value="moderate">$$ Moderate Rates</option>
-                <option value="premium">$$$ Premium boutique</option>
+                <option value="premium">$$$ Premium Boutique</option>
               </select>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2">
               <select
+                aria-label="Sort suppliers"
                 value={printerSortBy}
-                onChange={(e) => setPrinterSortBy(e.target.value)}
-                className={`w-full sm:flex-1 bg-[#000000] border border-zinc-800 text-[11px] font-mono rounded-lg p-2 focus:outline-none cursor-pointer h-9.5 ${isLabel ? 'text-[#f97316] focus:border-[#f97316]' : 'text-[#00ffcc]'}`}
+                onChange={(e) =>
+                  setPrinterSortBy(
+                    e.target.value as 'rating' | 'likes' | 'name' | 'proximity'
+                  )
+                }
+                className={`${selectBaseClass} sm:flex-1 ${theme.text}`}
               >
                 <option value="rating">Sort: High Rating ★</option>
                 <option value="likes">Sort: Upvote Count</option>
                 <option value="name">Sort: Shop A-Z</option>
+                <option value="proximity">Sort: Tour Route Proximity</option>
               </select>
 
-              <div className="flex bg-[#000000] p-1 rounded-lg border border-zinc-800 h-9.5 items-center justify-around sm:justify-start">
-                {['active', 'blacklisted', 'all'].map((mode, idx) => (
-                  <button
-                    key={`${mode}-${idx}`}
-                    type="button"
-                    onClick={() => setPrinterViewMode(mode as any)}
-                    className={`px-2.5 py-1 text-[9px] font-mono uppercase font-bold rounded transition-all h-full flex items-center cursor-pointer ${
-                      printerViewMode === mode 
-                        ? mode === 'blacklisted' 
-                          ? 'bg-red-500/20 text-red-400 border border-red-500/30'
-                          : isLabel
-                            ? 'bg-[#f97316]/15 text-[#f97316] border border-[#f97316]/40'
-                            : 'bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/30 shadow-md'
-                        : 'text-zinc-500 hover:text-zinc-300'
-                    }`}
-                  >
-                    {mode === 'all' ? 'All' : mode === 'blacklisted' ? 'Blocks' : 'Active'}
-                  </button>
-                ))}
+              <div
+                role="tablist"
+                aria-label="Supplier pool filter"
+                className="flex bg-[#070709] p-1 rounded-lg border border-white/[0.08] h-9 items-center justify-around sm:justify-start gap-0.5"
+              >
+                {(['active', 'blacklisted', 'all'] as const).map((mode) => {
+                  const selected = printerViewMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setPrinterViewMode(mode)}
+                      className={`px-2.5 py-1 text-[9.5px] font-mono uppercase font-bold rounded-md transition-colors h-full flex items-center cursor-pointer border ${
+                        selected
+                          ? mode === 'blacklisted'
+                            ? 'bg-red-500/15 text-red-400 border-red-500/35'
+                            : `${theme.bgTint} ${theme.text} ${theme.border}`
+                          : 'border-transparent text-zinc-500 hover:text-zinc-200'
+                      }`}
+                    >
+                      {mode === 'all' ? 'All' : mode === 'blacklisted' ? 'Blocks' : 'Active'}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
-        </div>
+        </section>
 
         {/* Inline recommender form */}
         <AnimatePresence>
           {showAddPrinterForm && (
-            <motion.form 
+            <motion.form
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
-              onSubmit={handleAddPrinter} 
-              className="bg-[#050505] border border-[#1A1A1A] rounded-xl p-5 space-y-4 text-left overflow-hidden"
+              onSubmit={handleAddPrinter}
+              className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-5 space-y-4 text-left overflow-hidden"
             >
-              <div className="flex items-center justify-between border-b border-zinc-900 pb-2 mb-2">
-                <h4 className={`text-xs font-mono font-bold uppercase tracking-wider ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}>Introduce Verified Production Supplier</h4>
+              <div className="flex items-center justify-between border-b border-white/[0.06] pb-2.5">
+                <h2 className={`text-xs font-mono font-bold uppercase tracking-wider ${theme.text}`}>
+                  Introduce Verified Production Supplier
+                </h2>
                 <button
                   type="button"
                   onClick={() => setShowAddPrinterForm(false)}
-                  className="text-zinc-500 hover:text-white transition-colors cursor-pointer p-0.5"
+                  className="text-zinc-400 hover:text-white transition-colors cursor-pointer p-1 rounded-md hover:bg-white/[0.06]"
                   title="Close Form"
                   aria-label="Close Form"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase">Representative Name *</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    Representative Name *
+                  </label>
                   <input
                     type="text"
                     required
                     value={newPrinter.name}
-                    onChange={(e) => setNewPrinter(prev => ({ ...prev, name: e.target.value }))}
+                    onChange={(e) => setNewPrinter((prev) => ({ ...prev, name: e.target.value }))}
                     placeholder="e.g. Liam Cross"
-                    className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
+                    className={inputBaseClass}
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase">Company / Shop Name *</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    Company / Shop Name *
+                  </label>
                   <input
                     type="text"
                     required
                     value={newPrinter.company_name}
-                    onChange={(e) => setNewPrinter(prev => ({ ...prev, company_name: e.target.value }))}
+                    onChange={(e) =>
+                      setNewPrinter((prev) => ({ ...prev, company_name: e.target.value }))
+                    }
                     placeholder="e.g. Silver Screen Press"
-                    className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
+                    className={inputBaseClass}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase">Email Dispatcher *</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    Email Dispatcher *
+                  </label>
                   <input
                     type="email"
                     required
                     value={newPrinter.email}
-                    onChange={(e) => setNewPrinter(prev => ({ ...prev, email: e.target.value }))}
+                    onChange={(e) => setNewPrinter((prev) => ({ ...prev, email: e.target.value }))}
                     placeholder="sales@silverscreen.com"
-                    className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
+                    className={inputBaseClass}
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase">Phone Line</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    Phone Line
+                  </label>
                   <input
                     type="text"
                     value={newPrinter.phone}
-                    onChange={(e) => setNewPrinter(prev => ({ ...prev, phone: e.target.value }))}
+                    onChange={(e) => setNewPrinter((prev) => ({ ...prev, phone: e.target.value }))}
                     placeholder="e.g. +1-512-555-0322"
-                    className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
+                    className={inputBaseClass}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase block">Pricing Range</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    Pricing Range
+                  </label>
                   <select
                     value={newPrinter.price_range}
-                    onChange={(e) => setNewPrinter(prev => ({ ...prev, price_range: e.target.value }))}
-                    className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-[11px] font-mono text-zinc-300 focus:outline-none"
+                    onChange={(e) =>
+                      setNewPrinter((prev) => ({
+                        ...prev,
+                        price_range: e.target.value as 'budget' | 'moderate' | 'premium',
+                      }))
+                    }
+                    className={selectBaseClass}
                   >
                     <option value="budget">$ Budget Rates</option>
                     <option value="moderate">$$ Moderate Rates</option>
-                    <option value="premium">$$$$ Boutique Premium</option>
+                    <option value="premium">$$$ Boutique Premium</option>
                   </select>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase block">Initial Rating</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    Initial Rating
+                  </label>
                   <select
                     value={newPrinter.rating}
-                    onChange={(e) => setNewPrinter(prev => ({ ...prev, rating: e.target.value }))}
-                    className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-[11px] font-mono text-zinc-300 focus:outline-none"
+                    onChange={(e) => setNewPrinter((prev) => ({ ...prev, rating: e.target.value }))}
+                    className={selectBaseClass}
                   >
                     <option value="5.0">5.0 ★ Excellent</option>
                     <option value="4.5">4.5 ★ Great choice</option>
@@ -1085,46 +1135,100 @@ export default function MerchandisePrintersView({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-mono text-zinc-500 uppercase block">Region / City</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                    Region / City
+                  </label>
                   <input
                     type="text"
                     value={newPrinter.region}
-                    onChange={(e) => setNewPrinter(prev => ({ ...prev, region: e.target.value }))}
+                    onChange={(e) => setNewPrinter((prev) => ({ ...prev, region: e.target.value }))}
                     placeholder="e.g. Denver, CO"
-                    className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-xs text-white focus:outline-none"
+                    className={`${inputBaseClass} h-9`}
+                  />
+                </div>
+              </div>
+
+              {/* Production capabilities (DTG, DTF, Max Screen Colors) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#111116] border border-white/[0.06] rounded-xl p-3">
+                <label className="flex items-center gap-2 cursor-pointer font-mono text-[10.5px] uppercase tracking-wider text-zinc-300 select-none">
+                  <input
+                    type="checkbox"
+                    checked={newPrinter.offers_dtg}
+                    onChange={(e) =>
+                      setNewPrinter((prev) => ({ ...prev, offers_dtg: e.target.checked }))
+                    }
+                    className="rounded border-white/[0.15] bg-[#070709] cursor-pointer"
+                  />
+                  <span>Offers DTG Printing</span>
+                </label>
+
+                <label className="flex items-center gap-2 cursor-pointer font-mono text-[10.5px] uppercase tracking-wider text-zinc-300 select-none">
+                  <input
+                    type="checkbox"
+                    checked={newPrinter.offers_dtf}
+                    onChange={(e) =>
+                      setNewPrinter((prev) => ({ ...prev, offers_dtf: e.target.checked }))
+                    }
+                    className="rounded border-white/[0.15] bg-[#070709] cursor-pointer"
+                  />
+                  <span>Offers DTF Transfers</span>
+                </label>
+
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="new-printer-max-colors"
+                    className="text-[10px] font-mono text-zinc-400 uppercase whitespace-nowrap"
+                  >
+                    Max Screen Colors
+                  </label>
+                  <input
+                    id="new-printer-max-colors"
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={newPrinter.max_screen_colors}
+                    onChange={(e) =>
+                      setNewPrinter((prev) => ({
+                        ...prev,
+                        max_screen_colors: Math.max(0, Math.min(16, parseInt(e.target.value, 10) || 0)),
+                      }))
+                    }
+                    className="w-20 bg-[#070709] border border-white/[0.08] rounded-lg px-2 py-1 text-xs text-white font-mono tabular-nums text-center focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-mono text-zinc-500 uppercase">Tags specialties (comma-separated list)</label>
+                <label className="text-[10px] font-mono text-zinc-400 uppercase block">
+                  Specialty Tags (comma-separated)
+                </label>
                 <input
                   type="text"
                   value={newPrinter.specialties}
-                  onChange={(e) => setNewPrinter(prev => ({ ...prev, specialties: e.target.value }))}
-                  placeholder="e.g. Apparel: T-Shirts, Hoodies, Shorts (Screen-print), Stickers (Standard/ Holographic)"
-                  className="w-full bg-[#12141c] border border-zinc-800 rounded p-2 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
+                  onChange={(e) =>
+                    setNewPrinter((prev) => ({ ...prev, specialties: e.target.value }))
+                  }
+                  placeholder="e.g. T-Shirts, Hoodies, Shorts (Screen-print), Stickers (Standard/ Holographic)"
+                  className={inputBaseClass}
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-mono text-zinc-400 uppercase font-semibold">Community commentary why you recommend</label>
+                <label className="text-[10px] font-mono text-zinc-400 uppercase font-semibold block">
+                  Community Notes
+                </label>
                 <textarea
                   value={newPrinter.notes}
-                  onChange={(e) => setNewPrinter(prev => ({ ...prev, notes: e.target.value }))}
+                  onChange={(e) => setNewPrinter((prev) => ({ ...prev, notes: e.target.value }))}
                   rows={2}
-                  placeholder="Heavy cotton stock weight options, 7-day tour emergency turnaround support, precise neon colors..."
-                  className="w-full bg-[#12141c] border border-zinc-800 rounded p-2.5 text-xs text-white focus:outline-none focus:border-[#00ffcc]"
+                  placeholder="Heavy cotton stock weight options, 7-day tour emergency turnaround support, spot colors..."
+                  className={inputBaseClass}
                 />
               </div>
 
               <button
                 type="submit"
-                className={`w-full font-mono font-black text-xs py-3 rounded-lg uppercase transition-colors cursor-pointer ${
-                  isLabel
-                    ? 'bg-[#f97316] hover:bg-[#fb923c] text-black'
-                    : 'bg-[#00ffcc] text-black hover:bg-[#57ffd9]'
-                }`}
+                className={`w-full font-mono font-black text-xs py-2.5 rounded-lg uppercase tracking-wider transition-colors cursor-pointer ${theme.ctaSolid}`}
               >
                 Register Supplier into Shared Pool
               </button>
@@ -1133,93 +1237,105 @@ export default function MerchandisePrintersView({
         </AnimatePresence>
 
         {/* Database List segment */}
-        <div className="space-y-4">
-          <div className="text-left border-b border-zinc-900 pb-2 flex justify-between items-center">
-            <span className="text-xs font-mono uppercase tracking-widest text-zinc-400 font-bold tabular-nums">Registers ({filteredPrinters.length} supplier nodes)</span>
-            <span className="text-[10px] font-mono text-zinc-600">Sync is persistent</span>
+        <section aria-label="Suppliers Directory" className="space-y-4">
+          <div className="text-left border-b border-white/[0.06] pb-2 flex justify-between items-center">
+            <span className="text-xs font-mono uppercase tracking-widest text-zinc-400 font-bold tabular-nums">
+              Suppliers ({filteredPrinters.length})
+            </span>
           </div>
 
           {filteredPrinters.length === 0 ? (
-            <div className="text-center py-12 bg-[#050505] rounded-xl border border-dashed border-zinc-800">
-              <Printer className="w-8 h-8 text-zinc-800 mx-auto mb-3" />
-              <p className="text-xs text-zinc-500 font-mono">No matching suppliers registered. Refine searching guidelines.</p>
+            <div className="text-center py-12 bg-[#0a0a0d] rounded-xl border border-dashed border-white/[0.08]">
+              <Printer className="w-8 h-8 text-zinc-700 mx-auto mb-3" />
+              <p className="text-xs text-zinc-400 font-mono">
+                No matching suppliers found. Adjust your filters or recommend a new workshop.
+              </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredPrinters.map((printer, idx) => {
                 const isExpanded = expandedPrinterId === printer.id;
+                const activeDrawerTab = printerActiveTabs[printer.id] || 'reviews';
+                const onRoute =
+                  printerSortBy === 'proximity' &&
+                  isPrinterOnTourRoute(printer.region, resolvedTourRoute);
+                const printerStagedCount = stagedAssignments.filter(
+                  (a) => a.printer_id === printer.id
+                ).length;
+
                 return (
-                  <div 
+                  <article
                     key={`${printer.id}-${idx}`}
-                    className={`relative p-5 text-left transition-all duration-300 flex flex-col justify-between gap-4 group ${
-                      isLabel ? 'rounded-xl' : 'rounded-none'
-                    } border ${
+                    className={`relative p-5 text-left transition-colors flex flex-col justify-between gap-4 rounded-xl border ${
                       printer.blacklisted
-                        ? 'bg-[#000000] border-red-900/35 shadow-[inset_0_0_15px_rgba(239,68,68,0.05)]'
-                        : isLabel
-                          ? 'bg-[#050505] border-[#1A1A1A] hover:border-[#f97316]/70 overflow-hidden'
-                          : 'bg-[#000000] border-[#262626] hover:border-[#A855F7] hover:shadow-[0_0_15px_rgba(168,85,247,0.3)] overflow-hidden'
+                        ? 'bg-[#0a0a0d] border-red-900/40'
+                        : `bg-[#0d0d11] border-white/[0.08] ${theme.hoverBorder}`
                     }`}
                   >
-                    {!printer.blacklisted && !isLabel && (
-                      <div className="absolute top-0 right-0 w-24 h-24 bg-purple-500/5 rounded-bl-full pointer-events-none group-hover:bg-[#A855F7]/10 transition-colors duration-500" />
-                    )}
-                    {/* Trash can for registered entries */}
+                    {/* Delete button for custom-registered entries */}
                     {printer.id.startsWith('printer_') && (
                       <button
                         type="button"
                         onClick={() => handleDeletePrinter(printer.id)}
-                        className="absolute top-4 right-4 text-zinc-400 hover:text-red-400 cursor-pointer transition-colors"
+                        className="absolute top-4 right-4 text-zinc-500 hover:text-red-400 cursor-pointer transition-colors p-1 rounded-md hover:bg-white/[0.05]"
                         title="Remove custom recommendation"
+                        aria-label={`Remove ${printer.company_name}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
 
-                    <div className="space-y-2">
-                      <div className="flex justify-between items-start pr-5">
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <h4 className={`text-sm font-bold font-sans ${printer.blacklisted ? 'text-red-400/80 line-through' : 'text-white'}`}>
+                    <div className="space-y-3">
+                      <div className="flex justify-between items-start gap-3 pr-6">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3
+                              className={`text-sm font-bold font-sans ${
+                                printer.blacklisted
+                                  ? 'text-red-400/80 line-through'
+                                  : 'text-white'
+                              }`}
+                            >
                               {printer.company_name}
-                            </h4>
-                            <span className={`text-[8.5px] font-mono px-1.5 py-0.5 rounded font-bold uppercase tracking-wider whitespace-nowrap ${
-                              printer.blacklisted 
-                                ? 'bg-red-950 text-red-400' 
-                                : isLabel
-                                  ? 'bg-[#f97316]/15 text-[#fb923c]'
-                                  : 'bg-[#00ffcc]/10 text-[#00ffcc]'
-                            }`}>
-                              {printer.price_range === 'budget' ? '$ Budget' : printer.price_range === 'premium' ? '$$$ Premium' : '$$ Mid'}
+                            </h3>
+                            <span
+                              className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-bold uppercase tracking-wider whitespace-nowrap border ${
+                                printer.blacklisted
+                                  ? 'bg-red-950/60 border-red-500/30 text-red-400'
+                                  : theme.badge
+                              }`}
+                            >
+                              {printer.price_range === 'budget'
+                                ? '$ Budget'
+                                : printer.price_range === 'premium'
+                                  ? '$$$ Premium'
+                                  : '$$ Mid'}
                             </span>
                           </div>
-                          <p className="text-[10.5px] text-zinc-400 font-mono mt-0.5">
+                          <p className="text-[11px] text-zinc-400 font-mono mt-0.5">
                             Rep: {printer.name}
                           </p>
                         </div>
 
-                        {/* Star Rating & upvotes badges */}
-                        <div className="flex flex-col items-end shrink-0 gap-1 select-none">
-                          <div className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10.5px] font-mono text-yellow-400 tabular-nums ${isLabel ? 'bg-zinc-950 border-zinc-800' : 'bg-[#0c0617] border-purple-950/70'}`}>
-                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
+                        {/* Star Rating & upvote controls */}
+                        <div className="flex flex-col items-end shrink-0 gap-1.5 select-none">
+                          <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#111116] border border-white/[0.08] text-[10.5px] font-mono text-amber-400 tabular-nums">
+                            <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                             <span>{printer.rating ? printer.rating.toFixed(1) : '5.0'}</span>
                           </div>
                           {!printer.blacklisted && (
                             <button
                               type="button"
                               onClick={() => handleToggleLikePrinter(printer.id)}
-                              className={`flex items-center gap-1.5 text-[9px] font-mono px-1.5 py-0.5 rounded border transition-colors tabular-nums cursor-pointer ${
+                              aria-pressed={Boolean(printer.liked_by_user)}
+                              className={`flex items-center gap-1.5 text-[9.5px] font-mono px-2 py-0.5 rounded-md border transition-colors tabular-nums cursor-pointer ${
                                 printer.liked_by_user
-                                  ? isLabel
-                                    ? 'bg-[#f97316]/15 border-[#f97316] text-[#f97316]'
-                                    : 'bg-[#00ffcc]/15 border-[#00ffcc] text-[#00ffcc]'
-                                  : isLabel
-                                    ? 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
-                                    : 'bg-[#0c0617] border-purple-950/70 text-zinc-400 hover:text-white'
+                                  ? `${theme.bgTint} ${theme.border} ${theme.text}`
+                                  : 'bg-[#111116] border-white/[0.08] text-zinc-400 hover:text-white'
                               }`}
                             >
                               {printer.liked_by_user ? (
-                                <Heart className={`w-2.5 h-2.5 ${isLabel ? 'fill-[#f97316] text-[#f97316]' : 'fill-[#00ffcc] text-[#00ffcc]'}`} />
+                                <Heart className="w-2.5 h-2.5 fill-current" />
                               ) : (
                                 <ThumbsUp className="w-2.5 h-2.5" />
                               )}
@@ -1229,54 +1345,63 @@ export default function MerchandisePrintersView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {/* Region indicator */}
-                        <div className={`text-[10.5px] font-mono flex items-center gap-1 px-2 py-1 rounded border w-fit ${isLabel ? 'bg-[#000000] border-zinc-800 text-zinc-300' : 'text-purple-300 bg-[#0c0617]/50 border-purple-950/60'}`}>
-                          <MapPin className={`w-3.5 h-3.5 ${isLabel ? 'text-[#f97316]' : 'text-rose-500'}`} />
-                          <span>{printer.region || 'Austin, TX'}</span>
-                        </div>
-
-                        {/* Technology Cap Badge */}
-                        <div className={`text-[9px] font-mono font-bold uppercase tracking-widest px-2 py-1.5 rounded border ${
-                          isLabel
-                            ? 'text-[#fb923c] bg-[#f97316]/10 border-[#f97316]/30'
-                            : printer.offers_dtg || printer.offers_dtf
-                              ? 'text-cyan-400 bg-cyan-950/30 border-cyan-500/30'
-                              : 'text-amber-400 bg-amber-950/30 border-amber-500/30'
-                        }`}>
-                          {isLabel
-                            ? ((printer.offers_dtg || printer.offers_dtf)
-                                ? 'Digital: DTG / DTF'
-                                : `Screen · Max ${printer.max_screen_colors || 6} Colors`)
-                            : ((printer.offers_dtg || printer.offers_dtf) 
-                                ? '[ PRINT METHOD // DIGITAL: DTG/DTF ]' 
-                                : `[ PRINT METHOD // SCREEN: MAX ${printer.max_screen_colors || 6} COLORS ]`)}
-                        </div>
-
-                        {/* Route Proximity Badge */}
-                        {printerSortBy === 'proximity' && (ACTIVE_TOUR_ROUTE || []).some(loc => (printer.region || '').includes(loc) || loc.includes(printer.region || '')) && (
-                          <div className={`text-[9px] font-mono font-bold uppercase tracking-widest px-2 py-1.5 rounded border ${
-                            isLabel
-                              ? 'text-[#10b981] bg-[#10b981]/10 border-[#10b981]/30'
-                              : 'text-[#A855F7] bg-[#A855F7]/10 border-[#A855F7]/40 shadow-[0_0_8px_rgba(168,85,247,0.3)]'
-                          }`}>
-                            {isLabel ? 'On Tour Route' : '[ LOGISTICS // PROXIMITY: ON-ROUTE ]'}
-                          </div>
+                      {/* Clean unboxed metadata row */}
+                      <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono text-zinc-300">
+                        <span className="inline-flex items-center gap-1 text-zinc-300">
+                          <MapPin className={`w-3.5 h-3.5 ${theme.text}`} />
+                          <span>{printer.region || 'Region Unspecified'}</span>
+                        </span>
+                        <span className="text-zinc-600" aria-hidden="true">
+                          ·
+                        </span>
+                        <span
+                          className={`uppercase tracking-wider font-bold tabular-nums ${
+                            printer.offers_dtg || printer.offers_dtf
+                              ? theme.text
+                              : 'text-zinc-300'
+                          }`}
+                        >
+                          {printer.offers_dtg || printer.offers_dtf
+                            ? `Digital: ${[
+                                printer.offers_dtg ? 'DTG' : '',
+                                printer.offers_dtf ? 'DTF' : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' / ')}`
+                            : `Screen · Max ${printer.max_screen_colors ?? 6} Colors`}
+                        </span>
+                        {onRoute && (
+                          <>
+                            <span className="text-zinc-600" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="text-emerald-400 font-bold uppercase tracking-wider">
+                              On Tour Route
+                            </span>
+                          </>
+                        )}
+                        {printerStagedCount > 0 && (
+                          <>
+                            <span className="text-zinc-600" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className={`${theme.text} font-bold uppercase tracking-wider tabular-nums`}>
+                              Staged ({printerStagedCount})
+                            </span>
+                          </>
                         )}
                       </div>
 
-                      {/* Specialties tags list */}
+                      {/* Specialties list */}
                       {printer.specialties && printer.specialties.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {printer.specialties.map((spec: string, idx) => (
-                            <span 
-                              key={`${spec}-${idx}`}
-                              className={`text-[9px] font-mono font-bold uppercase rounded px-2 py-0.5 border ${
+                        <div className="flex flex-wrap gap-1.5">
+                          {printer.specialties.map((spec, sIdx) => (
+                            <span
+                              key={`${spec}-${sIdx}`}
+                              className={`text-[9px] font-mono font-semibold uppercase rounded-md px-2 py-0.5 border ${
                                 printer.blacklisted
-                                  ? 'bg-zinc-900/50 border-zinc-950 text-zinc-600'
-                                  : isLabel
-                                    ? 'bg-zinc-950 border-zinc-800 text-zinc-300'
-                                    : 'bg-[#0c0617]/80 border border-purple-950/60 text-purple-300'
+                                  ? 'bg-[#070709] border-white/[0.04] text-zinc-600'
+                                  : 'bg-[#111116] border-white/[0.06] text-zinc-300'
                               }`}
                             >
                               {spec}
@@ -1285,62 +1410,53 @@ export default function MerchandisePrintersView({
                         </div>
                       )}
 
-                      {/* Supplier notes remarks */}
+                      {/* Supplier notes */}
                       {printer.notes && (
-                        <p className={`text-[11px] font-mono italic p-2.5 rounded border leading-relaxed ${
-                          isLabel
-                            ? 'bg-[#000000] border-zinc-900 text-zinc-300'
-                            : 'text-purple-200 bg-[#0c0617]/40 border-purple-950/30'
-                        }`}>
-                          "{printer.notes}"
+                        <p className="text-[11px] font-mono text-zinc-300 bg-[#111116] border border-white/[0.06] p-2.5 rounded-lg leading-relaxed">
+                          &ldquo;{printer.notes}&rdquo;
                         </p>
                       )}
 
-                      {/* Blacklist banner alert */}
+                      {/* Blacklist banner */}
                       {printer.blacklisted && (
-                        <div className="bg-red-500/10 border border-red-500/25 rounded-lg p-3 space-y-1 mt-2">
-                          <span className="text-[9px] font-mono uppercase tracking-widest text-red-500 font-bold block flex items-center gap-1">
-                            <Ban className="w-3.5 h-3.5" /> Block Active
+                        <div className="bg-red-500/10 border border-red-500/25 rounded-lg p-3 space-y-1">
+                          <span className="text-[9.5px] font-mono uppercase tracking-widest text-red-400 font-bold flex items-center gap-1.5">
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>Block Active</span>
                           </span>
-                          <p className="text-[10.5px] font-mono text-red-300 leading-relaxed italic pl-4">
-                            "{printer.blacklist_reason || 'Missed routing delivery specifications.'}"
+                          <p className="text-[10.5px] font-mono text-red-300 leading-relaxed pl-5">
+                            &ldquo;{printer.blacklist_reason || 'Missed routing delivery specifications.'}&rdquo;
                           </p>
                         </div>
                       )}
                     </div>
 
                     {/* Bottom Actions Row */}
-                    <div className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2.5 ${isLabel ? 'border-zinc-900' : 'border-purple-950/50'}`}>
+                    <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5">
                       <div className="flex flex-wrap gap-1.5">
                         {!printer.blacklisted ? (
                           <>
-                            <a
-                              href={`mailto:${printer.email}`}
-                              className={`py-1 px-2.5 rounded text-[10px] font-mono flex items-center gap-1.5 transition-all text-left text-zinc-300 hover:text-white border ${
-                                isLabel
-                                  ? 'bg-[#000000] hover:bg-zinc-900 border-zinc-800 hover:border-[#f97316]/50'
-                                  : 'bg-[#0c0617] hover:bg-purple-950 border-purple-950/60'
-                              }`}
-                            >
-                              <Mail className={`w-3 h-3 ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`} />
-                              <span>{printer.email}</span>
-                            </a>
+                            {printer.email && (
+                              <a
+                                href={`mailto:${printer.email}`}
+                                className={`py-1 px-2.5 rounded-lg text-[10px] font-mono flex items-center gap-1.5 transition-colors text-zinc-300 hover:text-white bg-[#111116] border border-white/[0.08] ${theme.hoverBorder}`}
+                              >
+                                <Mail className={`w-3 h-3 ${theme.text}`} />
+                                <span>{printer.email}</span>
+                              </a>
+                            )}
                             {printer.phone && (
                               <a
                                 href={`tel:${printer.phone}`}
-                                className={`py-1 px-2.5 rounded text-[10px] font-mono flex items-center gap-1.5 transition-all text-left text-zinc-300 hover:text-white border ${
-                                  isLabel
-                                    ? 'bg-[#000000] hover:bg-zinc-900 border-zinc-800'
-                                    : 'bg-[#0c0617] hover:bg-purple-950 border-purple-950/60'
-                                }`}
+                                className={`py-1 px-2.5 rounded-lg text-[10px] font-mono flex items-center gap-1.5 transition-colors text-zinc-300 hover:text-white bg-[#111116] border border-white/[0.08] ${theme.hoverBorder}`}
                               >
-                                <Phone className="w-3 h-3 text-amber-500" />
-                                <span>{printer.phone}</span>
+                                <Phone className="w-3 h-3 text-amber-400" />
+                                <span className="tabular-nums">{printer.phone}</span>
                               </a>
                             )}
                           </>
                         ) : (
-                          <span className="text-[10px] font-mono text-red-500 uppercase font-black flex items-center gap-1">
+                          <span className="text-[10px] font-mono text-red-400 uppercase font-bold flex items-center gap-1">
                             Comms Locked
                           </span>
                         )}
@@ -1349,19 +1465,18 @@ export default function MerchandisePrintersView({
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {!printer.blacklisted ? (
                           <>
-                            {/* Blacklist triggers */}
                             <button
                               type="button"
                               onClick={() => {
-                                setBlacklistingId(blacklistingId === printer.id ? null : printer.id);
+                                setBlacklistingId(
+                                  blacklistingId === printer.id ? null : printer.id
+                                );
                                 setBlacklistNotes('');
                               }}
-                              className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded cursor-pointer border ${
+                              className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-lg cursor-pointer border transition-colors ${
                                 blacklistingId === printer.id
-                                  ? 'bg-red-500 text-white border-red-500'
-                                  : isLabel
-                                    ? 'bg-[#000000] border-zinc-800 text-zinc-500 hover:text-red-400 hover:border-red-900/60'
-                                    : 'bg-[#0c0617] border-purple-950/70 text-zinc-500 hover:text-red-400 hover:border-red-900/60'
+                                  ? 'bg-red-600 text-white border-red-500'
+                                  : 'bg-[#111116] border-white/[0.08] text-zinc-400 hover:text-red-400 hover:border-red-500/40'
                               }`}
                             >
                               Block
@@ -1369,39 +1484,45 @@ export default function MerchandisePrintersView({
                             <button
                               type="button"
                               onClick={() => {
-                                setExpandedPrinterId(expandedPrinterId === printer.id && (printerActiveTabs[printer.id] || 'reviews') === 'reviews' ? null : printer.id);
-                                setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'reviews' }));
+                                setExpandedPrinterId(
+                                  isExpanded && activeDrawerTab === 'reviews'
+                                    ? null
+                                    : printer.id
+                                );
+                                setPrinterActiveTabs((prev) => ({
+                                  ...prev,
+                                  [printer.id]: 'reviews',
+                                }));
                               }}
-                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded border transition-all cursor-pointer tabular-nums ${
-                                isExpanded && (printerActiveTabs[printer.id] || 'reviews') === 'reviews'
-                                  ? isLabel
-                                    ? 'bg-[#f97316]/15 border-[#f97316] text-[#f97316]'
-                                    : 'bg-[#00ffcc]/10 border-[#00ffcc] text-[#00ffcc]'
-                                  : isLabel
-                                    ? 'bg-[#000000] border-zinc-800 text-zinc-400 hover:text-white'
-                                    : 'bg-[#0c0617] border-purple-950/40 text-zinc-400 hover:text-white'
+                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded-lg border transition-colors cursor-pointer tabular-nums ${
+                                isExpanded && activeDrawerTab === 'reviews'
+                                  ? `${theme.bgTint} ${theme.border} ${theme.text}`
+                                  : 'bg-[#111116] border-white/[0.08] text-zinc-400 hover:text-white'
                               }`}
                             >
-                              <MessageSquare className={`w-3.5 h-3.5 ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`} />
+                              <MessageSquare className={`w-3.5 h-3.5 ${theme.text}`} />
                               <span>Reviews ({printer.reviews?.length || 0})</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => {
-                                setExpandedPrinterId(expandedPrinterId === printer.id && (printerActiveTabs[printer.id] || 'reviews') === 'gallery' ? null : printer.id);
-                                setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'gallery' }));
+                                setExpandedPrinterId(
+                                  isExpanded && activeDrawerTab === 'gallery'
+                                    ? null
+                                    : printer.id
+                                );
+                                setPrinterActiveTabs((prev) => ({
+                                  ...prev,
+                                  [printer.id]: 'gallery',
+                                }));
                               }}
-                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded border transition-all cursor-pointer tabular-nums ${
-                                isExpanded && (printerActiveTabs[printer.id] || 'reviews') === 'gallery'
-                                  ? isLabel
-                                    ? 'bg-[#f97316]/15 border-[#f97316] text-[#fb923c]'
-                                    : 'bg-purple-500/10 border-[#A855F7] text-purple-300'
-                                  : isLabel
-                                    ? 'bg-[#000000] border-zinc-800 text-zinc-400 hover:text-white'
-                                    : 'bg-[#0c0617] border-purple-950/40 text-zinc-400 hover:text-white'
+                              className={`text-[10px] font-mono font-bold flex items-center gap-1.5 py-1 px-2.5 rounded-lg border transition-colors cursor-pointer tabular-nums ${
+                                isExpanded && activeDrawerTab === 'gallery'
+                                  ? `${theme.bgTint} ${theme.border} ${theme.text}`
+                                  : 'bg-[#111116] border-white/[0.08] text-zinc-400 hover:text-white'
                               }`}
                             >
-                              <Camera className={`w-3.5 h-3.5 ${isLabel ? 'text-[#fb923c]' : 'text-[#A855F7]'}`} />
+                              <Camera className={`w-3.5 h-3.5 ${theme.text}`} />
                               <span>Gallery ({printer.finished_works?.length || 0})</span>
                             </button>
                           </>
@@ -1409,7 +1530,7 @@ export default function MerchandisePrintersView({
                           <button
                             type="button"
                             onClick={() => handleUnblacklistPrinter(printer.id)}
-                            className="bg-red-500/15 border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-white px-2.5 py-1 text-[10px] font-mono font-bold rounded cursor-pointer"
+                            className="bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-600 hover:text-white px-2.5 py-1 text-[10px] font-mono font-bold rounded-lg cursor-pointer transition-colors"
                           >
                             Restore Shop
                           </button>
@@ -1419,37 +1540,37 @@ export default function MerchandisePrintersView({
 
                     {/* Inline blacklisting description form */}
                     {blacklistingId === printer.id && (
-                      <form 
+                      <form
                         onSubmit={(e) => {
                           e.preventDefault();
                           handleBlacklistPrinter(printer.id, blacklistNotes);
                         }}
-                        className="bg-red-950/20 p-3.5 border border-red-900/30 rounded-lg space-y-2 mt-2 w-full animate-slide-down"
+                        className="bg-[#111116] p-3.5 border border-red-500/30 rounded-xl space-y-2.5 w-full"
                       >
-                        <span className="text-[9px] font-mono uppercase tracking-widest text-red-400 block font-bold text-left">
-                          Reason for blacklisting:
+                        <span className="text-[9.5px] font-mono uppercase tracking-widest text-red-400 block font-bold text-left">
+                          Reason for blacklisting
                         </span>
-                        <textarea 
+                        <textarea
                           required
                           rows={2}
                           value={blacklistNotes}
                           onChange={(e) => setBlacklistNotes(e.target.value)}
-                          placeholder="Why is this supplier blacklisted? Missed routing schedule or poor garments?"
-                          className="w-full bg-black/50 border border-red-900/30 rounded p-2 text-xs text-zinc-300 font-mono resize-none focus:outline-none"
+                          placeholder="Missed routing schedule, print misalignment, or communication failure..."
+                          className="w-full bg-[#070709] border border-white/[0.08] rounded-lg p-2 text-xs text-zinc-200 font-mono resize-none focus:outline-none focus:border-red-500/60"
                         />
                         <div className="flex justify-end gap-2 text-xs">
                           <button
                             type="button"
                             onClick={() => setBlacklistingId(null)}
-                            className="bg-zinc-900 text-zinc-400 px-2 py-1 rounded"
+                            className="bg-[#0a0a0d] border border-white/[0.08] text-zinc-400 hover:text-white px-2.5 py-1 rounded-lg font-mono text-[10px] uppercase cursor-pointer"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
-                            className="bg-red-600 hover:bg-red-500 text-white font-mono px-3 py-1 rounded uppercase font-bold"
+                            className="bg-red-600 hover:bg-red-500 text-white font-mono text-[10px] px-3 py-1 rounded-lg uppercase font-bold cursor-pointer"
                           >
-                            Blacklist 🚫
+                            Confirm Block
                           </button>
                         </div>
                       </form>
@@ -1457,80 +1578,130 @@ export default function MerchandisePrintersView({
 
                     {/* Feedback / Gallery Drawer Container */}
                     {isExpanded && (
-                      <div className="bg-zinc-950/60 p-4 rounded-lg border border-zinc-900 space-y-4 mt-2 w-full text-left">
-                        {/* Tab Headers switcher inside expanding drawer */}
-                        <div className="flex border-b border-zinc-900 pb-2 items-center justify-between">
-                          <div className="flex gap-2">
+                      <div className="bg-[#0a0a0d] p-4 rounded-xl border border-white/[0.08] space-y-4 w-full text-left">
+                        {/* Tab Headers switcher */}
+                        <div className="flex border-b border-white/[0.06] pb-2.5 items-center justify-between gap-2 flex-wrap">
+                          <div
+                            role="tablist"
+                            aria-label={`${printer.company_name} details tabs`}
+                            className="flex gap-1.5"
+                          >
                             <button
                               type="button"
-                              onClick={() => setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'reviews' }))}
-                              className={`text-[10px] font-mono uppercase tracking-wider font-bold py-1 px-3.5 rounded border transition-all cursor-pointer ${
-                                (printerActiveTabs[printer.id] || 'reviews') === 'reviews'
-                                  ? (isLabel ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#00ffcc] text-black border-[#00ffcc]')
-                                  : 'bg-[#000000] text-zinc-400 border-zinc-900 hover:text-white'
+                              role="tab"
+                              aria-selected={activeDrawerTab === 'reviews'}
+                              onClick={() =>
+                                setPrinterActiveTabs((prev) => ({
+                                  ...prev,
+                                  [printer.id]: 'reviews',
+                                }))
+                              }
+                              className={`text-[10px] font-mono uppercase tracking-wider font-bold py-1 px-3 rounded-lg border transition-colors cursor-pointer tabular-nums ${
+                                activeDrawerTab === 'reviews'
+                                  ? `${theme.bgTint} ${theme.border} ${theme.text}`
+                                  : 'bg-[#111116] text-zinc-400 border-white/[0.06] hover:text-white'
                               }`}
                             >
                               Verification Logs ({printer.reviews?.length || 0})
                             </button>
                             <button
                               type="button"
-                              onClick={() => setPrinterActiveTabs(prev => ({ ...prev, [printer.id]: 'gallery' }))}
-                              className={`text-[10px] font-mono uppercase tracking-wider font-bold py-1 px-3.5 rounded border transition-all cursor-pointer ${
-                                (printerActiveTabs[printer.id] || 'reviews') === 'gallery'
-                                  ? (isLabel ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#A855F7] text-black border-[#A855F7]')
-                                  : 'bg-[#000000] text-zinc-400 border-zinc-900 hover:text-white'
+                              role="tab"
+                              aria-selected={activeDrawerTab === 'gallery'}
+                              onClick={() =>
+                                setPrinterActiveTabs((prev) => ({
+                                  ...prev,
+                                  [printer.id]: 'gallery',
+                                }))
+                              }
+                              className={`text-[10px] font-mono uppercase tracking-wider font-bold py-1 px-3 rounded-lg border transition-colors cursor-pointer tabular-nums ${
+                                activeDrawerTab === 'gallery'
+                                  ? `${theme.bgTint} ${theme.border} ${theme.text}`
+                                  : 'bg-[#111116] text-zinc-400 border-white/[0.06] hover:text-white'
                               }`}
                             >
                               Finished Work Gallery ({printer.finished_works?.length || 0})
                             </button>
                           </div>
-                          
-                          {/* Indicator */}
-                          <span className="text-[9px] font-mono text-zinc-600 uppercase tracking-widest hidden sm:inline">
-                            {(printerActiveTabs[printer.id] || 'reviews') === 'reviews' ? 'Supplier Audits' : 'Crowd-Sourced Proof'}
+
+                          <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-widest hidden sm:inline">
+                            {activeDrawerTab === 'reviews'
+                              ? 'Supplier Audits'
+                              : 'Crowd-Sourced Proof'}
                           </span>
                         </div>
 
                         {/* REVIEWS TAB */}
-                        {(printerActiveTabs[printer.id] || 'reviews') === 'reviews' && (
+                        {activeDrawerTab === 'reviews' && (
                           <div className="space-y-3">
-                            {(!printer.reviews || printer.reviews.length === 0) ? (
-                              <p className="text-[10.51px] font-mono text-zinc-550 italic text-center py-2 font-light">No comments found. Be the first tour manager to verify!</p>
+                            {!printer.reviews || printer.reviews.length === 0 ? (
+                              <p className="text-[11px] font-mono text-zinc-500 text-center py-2">
+                                No verification logs yet. Be the first tour manager to verify.
+                              </p>
                             ) : (
                               <div className="space-y-2 max-h-52 overflow-y-auto scrollbar-barely-visible pr-1">
-                                {printer.reviews.map((rev: any, rIdx: number) => (
-                                  <div key={`printer-rev-${rIdx}`} className="bg-black/30 border border-zinc-900 p-2.5 rounded-lg text-left text-xs">
-                                    <div className="flex justify-between items-center text-[9px] font-mono text-zinc-500">
+                                {printer.reviews.map((rev, rIdx) => (
+                                  <div
+                                    key={`printer-rev-${rIdx}`}
+                                    className="bg-[#111116] border border-white/[0.06] p-2.5 rounded-lg text-left text-xs space-y-1"
+                                  >
+                                    <div className="flex justify-between items-center text-[9.5px] font-mono text-zinc-500">
                                       <span className="text-white font-bold">{rev.name}</span>
-                                      <span>{rev.date}</span>
+                                      <span className="tabular-nums">{rev.date}</span>
                                     </div>
-                                    <div className="flex items-center gap-0.5 py-0.5 select-none">
+                                    <div className="flex items-center gap-0.5 select-none">
                                       {Array.from({ length: 5 }).map((_, st) => (
-                                        <Star key={`rev-star-${printer.id}-${rIdx}-${st}`} className={`w-2.5 h-2.5 ${st < rev.rating ? 'text-yellow-400 fill-yellow-400' : 'text-zinc-700'}`} />
+                                        <Star
+                                          key={`rev-star-${printer.id}-${rIdx}-${st}`}
+                                          className={`w-2.5 h-2.5 ${
+                                            st < rev.rating
+                                              ? 'text-amber-400 fill-amber-400'
+                                              : 'text-zinc-700'
+                                          }`}
+                                        />
                                       ))}
                                     </div>
-                                    <p className="text-[10.5px] italic font-mono text-zinc-300">"{rev.text}"</p>
+                                    <p className="text-[10.5px] font-mono text-zinc-300">
+                                      &ldquo;{rev.text}&rdquo;
+                                    </p>
                                   </div>
                                 ))}
                               </div>
                             )}
 
-                            {/* Add Review input block */}
-                            <form onSubmit={(e) => handleAddReview(e, printer.id)} className="space-y-2 pt-3 border-t border-zinc-900">
-                              <span className={`text-[9.5px] font-mono uppercase tracking-wider block font-bold ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}>Write Verification Log</span>
-                              <div className="grid grid-cols-2 gap-2">
+                            {/* Add Review form */}
+                            <form
+                              onSubmit={(e) => handleAddReview(e, printer.id)}
+                              className="space-y-2 pt-3 border-t border-white/[0.06]"
+                            >
+                              <span
+                                className={`text-[9.5px] font-mono uppercase tracking-wider block font-bold ${theme.text}`}
+                              >
+                                Write Verification Log
+                              </span>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <input
                                   type="text"
                                   required
                                   placeholder="Owner / Tour Lead"
                                   value={newReviewForm.name}
-                                  onChange={(e) => setNewReviewForm(prev => ({ ...prev, name: e.target.value }))}
-                                  className={`bg-black/50 border border-zinc-800 rounded p-1.5 text-xs text-white focus:outline-none ${isLabel ? 'focus:border-[#f97316]' : 'focus:border-[#00ffcc]'}`}
+                                  onChange={(e) =>
+                                    setNewReviewForm((prev) => ({
+                                      ...prev,
+                                      name: e.target.value,
+                                    }))
+                                  }
+                                  className={inputBaseClass}
                                 />
                                 <select
                                   value={newReviewForm.rating}
-                                  onChange={(e) => setNewReviewForm(prev => ({ ...prev, rating: parseInt(e.target.value, 10) }))}
-                                  className={`bg-zinc-900 border border-zinc-800 p-1.5 rounded text-[11px] font-mono cursor-pointer ${isLabel ? 'text-[#f97316]' : 'text-[#00ffcc]'}`}
+                                  onChange={(e) =>
+                                    setNewReviewForm((prev) => ({
+                                      ...prev,
+                                      rating: parseInt(e.target.value, 10),
+                                    }))
+                                  }
+                                  className={`${selectBaseClass} ${theme.text}`}
                                 >
                                   <option value="5">★★★★★ 5/5 Stars</option>
                                   <option value="4">★★★★☆ 4/5 Stars</option>
@@ -1542,16 +1713,17 @@ export default function MerchandisePrintersView({
                                 rows={2}
                                 placeholder="Garment weight, pressing quality, turnaround comments..."
                                 value={newReviewForm.text}
-                                onChange={(e) => setNewReviewForm(prev => ({ ...prev, text: e.target.value }))}
-                                className={`w-full bg-black/50 border border-zinc-800 rounded p-2 text-xs text-zinc-300 font-mono resize-none focus:outline-none ${isLabel ? 'focus:border-[#f97316]' : 'focus:border-[#00ffcc]'}`}
+                                onChange={(e) =>
+                                  setNewReviewForm((prev) => ({
+                                    ...prev,
+                                    text: e.target.value,
+                                  }))
+                                }
+                                className={`${inputBaseClass} resize-none`}
                               />
                               <button
                                 type="submit"
-                                className={`w-full py-1.5 text-[9.5px] font-mono font-bold rounded uppercase tracking-wider transition-all cursor-pointer border ${
-                                  isLabel
-                                    ? 'bg-[#f97316]/10 border-[#f97316]/30 text-[#f97316] hover:bg-[#f97316] hover:text-black'
-                                    : 'bg-[#00ffcc]/10 border-[#00ffcc]/30 text-[#00ffcc] hover:bg-[#00ffcc] hover:text-black'
-                                }`}
+                                className={`w-full py-1.5 text-[10px] font-mono font-bold rounded-lg uppercase tracking-wider transition-colors cursor-pointer border ${theme.bgSoft} ${theme.border} ${theme.text} hover:opacity-90`}
                               >
                                 Submit Verification
                               </button>
@@ -1560,36 +1732,41 @@ export default function MerchandisePrintersView({
                         )}
 
                         {/* GALLERY TAB */}
-                        {(printerActiveTabs[printer.id] || 'reviews') === 'gallery' && (
+                        {activeDrawerTab === 'gallery' && (
                           <div className="space-y-4">
-                            {/* Gallery Header Row */}
-                            <div className="flex items-center justify-between">
-                              <span className="text-[9.5px] font-mono text-zinc-400 uppercase tracking-widest text-left">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[9.5px] font-mono text-zinc-400 uppercase tracking-widest tabular-nums">
                                 Showing {printer.finished_works?.length || 0} production proofs
                               </span>
-                              
+
                               <button
                                 type="button"
-                                onClick={() => setShowAddWorkFormId(showAddWorkFormId === printer.id ? null : printer.id)}
-                                className={`text-[9.5px] font-mono font-bold px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 border ${
-                                  isLabel
-                                    ? 'bg-[#f97316]/10 border-[#f97316]/30 text-[#f97316] hover:bg-[#f97316] hover:text-black'
-                                    : 'bg-[#A855F7]/10 border-[#A855F7]/30 text-[#A855F7] hover:bg-[#A855F7] hover:text-black'
-                                }`}
+                                onClick={() =>
+                                  setShowAddWorkFormId(
+                                    showAddWorkFormId === printer.id ? null : printer.id
+                                  )
+                                }
+                                className={`text-[9.5px] font-mono font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 border ${theme.bgSoft} ${theme.border} ${theme.text}`}
                               >
                                 <Camera className="w-3 h-3" />
-                                <span>{showAddWorkFormId === printer.id ? 'Hide Upload Form' : 'Share Finished Work'}</span>
+                                <span>
+                                  {showAddWorkFormId === printer.id
+                                    ? 'Hide Upload Form'
+                                    : 'Share Finished Work'}
+                                </span>
                               </button>
                             </div>
 
-                            {/* Log Finished Work Form Section */}
+                            {/* Log Finished Work Form */}
                             {showAddWorkFormId === printer.id && (
-                              <form 
+                              <form
                                 onSubmit={(e) => handleAddFinishedWork(e, printer.id)}
-                                className="border border-[#A855F7]/20 bg-[#000000]/45 p-3 rounded-lg space-y-3.5 text-left animate-slide-down"
+                                className="border border-white/[0.08] bg-[#111116] p-3.5 rounded-xl space-y-3.5 text-left"
                               >
-                                <span className="text-[10px] font-mono font-bold text-[#A855F7] uppercase tracking-wider block border-b border-zinc-900 pb-1">
-                                  Submit Real Merch Proof Photo (Crowd Sourced)
+                                <span
+                                  className={`text-[10px] font-mono font-bold uppercase tracking-wider block border-b border-white/[0.06] pb-1.5 ${theme.text}`}
+                                >
+                                  Submit Merch Proof Photo
                                 </span>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1602,33 +1779,56 @@ export default function MerchandisePrintersView({
                                       required
                                       placeholder="e.g. Iron Sentinel Tour"
                                       value={newWorkForm.submittedBy}
-                                      onChange={(e) => setNewWorkForm(prev => ({ ...prev, submittedBy: e.target.value }))}
-                                      className="w-full bg-black/50 border border-zinc-800 rounded p-1.5 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                                      onChange={(e) =>
+                                        setNewWorkForm((prev) => ({
+                                          ...prev,
+                                          submittedBy: e.target.value,
+                                        }))
+                                      }
+                                      className={inputBaseClass}
                                     />
                                   </div>
                                   <div>
                                     <label className="text-[9px] font-mono uppercase text-zinc-400 block mb-1">
                                       Photo Source Type
                                     </label>
-                                    <div className="flex gap-2 text-xs font-mono font-light mr-1">
+                                    <div
+                                      role="tablist"
+                                      aria-label="Proof photo source"
+                                      className="flex gap-1.5 text-xs font-mono"
+                                    >
                                       <button
                                         type="button"
-                                        onClick={() => setNewWorkForm(prev => ({ ...prev, urlType: 'preset' }))}
-                                        className={`flex-1 py-1 rounded border text-[10px] cursor-pointer uppercase font-bold ${
+                                        role="tab"
+                                        aria-selected={newWorkForm.urlType === 'preset'}
+                                        onClick={() =>
+                                          setNewWorkForm((prev) => ({
+                                            ...prev,
+                                            urlType: 'preset',
+                                          }))
+                                        }
+                                        className={`flex-1 py-1.5 rounded-lg border text-[10px] cursor-pointer uppercase font-bold transition-colors ${
                                           newWorkForm.urlType === 'preset'
-                                            ? 'bg-[#A855F7] text-black border-[#A855F7]'
-                                            : 'bg-[#0c0617] text-zinc-400 border-zinc-900 hover:text-white'
+                                            ? `${theme.bgTint} ${theme.border} ${theme.text}`
+                                            : 'bg-[#070709] text-zinc-400 border-white/[0.08] hover:text-white'
                                         }`}
                                       >
                                         Template Mockup
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => setNewWorkForm(prev => ({ ...prev, urlType: 'custom' }))}
-                                        className={`flex-1 py-1 rounded border text-[10px] cursor-pointer uppercase font-bold ${
+                                        role="tab"
+                                        aria-selected={newWorkForm.urlType === 'custom'}
+                                        onClick={() =>
+                                          setNewWorkForm((prev) => ({
+                                            ...prev,
+                                            urlType: 'custom',
+                                          }))
+                                        }
+                                        className={`flex-1 py-1.5 rounded-lg border text-[10px] cursor-pointer uppercase font-bold transition-colors ${
                                           newWorkForm.urlType === 'custom'
-                                            ? 'bg-[#A855F7] text-black border-[#A855F7]'
-                                            : 'bg-[#0c0617] text-zinc-400 border-zinc-900 hover:text-white'
+                                            ? `${theme.bgTint} ${theme.border} ${theme.text}`
+                                            : 'bg-[#070709] text-zinc-400 border-white/[0.08] hover:text-white'
                                         }`}
                                       >
                                         Custom Web URL
@@ -1637,45 +1837,53 @@ export default function MerchandisePrintersView({
                                   </div>
                                 </div>
 
-                                {/* Preset Selector */}
                                 {newWorkForm.urlType === 'preset' && (
                                   <div className="space-y-1.5">
                                     <label className="text-[9px] font-mono uppercase text-zinc-400 block">
-                                      Select Mockup Template:
+                                      Select Mockup Template
                                     </label>
                                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                                      {presetWorkPhotos.map((preset, idx) => (
-                                        <button
-                                          key={`printer-item-${idx}`}
-                                          type="button"
-                                          onClick={() => setNewWorkForm(prev => ({ ...prev, presetIdx: idx }))}
-                                          className={`relative p-1 rounded border text-left flex flex-col items-center justify-between text-center overflow-hidden h-20 group transition-all cursor-pointer ${
-                                            newWorkForm.presetIdx === idx
-                                              ? 'border-[#A855F7] bg-[#A855F7]/10'
-                                              : 'border-zinc-850 bg-black/30 hover:border-zinc-700'
-                                          }`}
-                                        >
-                                          <img 
-                                            src={preset.url} 
-                                            alt={preset.name}
-                                            referrerPolicy="no-referrer"
-                                            className="w-full h-11 object-cover rounded opacity-75 group-hover:opacity-100 transition-opacity" 
-                                          />
-                                          <span className="text-[7.5px] font-mono leading-none tracking-tight block truncate w-full mt-1">
-                                            {preset.name}
-                                          </span>
-                                          {newWorkForm.presetIdx === idx && (
-                                            <div className="absolute top-0 right-0 bg-[#A855F7] text-black text-[6px] px-1 rounded-bl font-black">
-                                              ✓
-                                            </div>
-                                          )}
-                                        </button>
-                                      ))}
+                                      {PRESET_WORK_PHOTOS.map((preset, pIdx) => {
+                                        const isFailed = Boolean(failedImageUrls[preset.url]);
+                                        return (
+                                          <button
+                                            key={`preset-${pIdx}`}
+                                            type="button"
+                                            onClick={() =>
+                                              setNewWorkForm((prev) => ({
+                                                ...prev,
+                                                presetIdx: pIdx,
+                                              }))
+                                            }
+                                            className={`relative p-1 rounded-lg border text-left flex flex-col items-center justify-between text-center overflow-hidden h-20 group transition-colors cursor-pointer ${
+                                              newWorkForm.presetIdx === pIdx
+                                                ? `${theme.border} ${theme.bgSoft}`
+                                                : 'border-white/[0.08] bg-[#070709] hover:border-white/[0.2]'
+                                            }`}
+                                          >
+                                            {isFailed ? (
+                                              <div className="w-full h-11 rounded bg-[#111116] flex items-center justify-center">
+                                                <ImageIcon className="w-4 h-4 text-zinc-600" />
+                                              </div>
+                                            ) : (
+                                              <img
+                                                src={preset.url}
+                                                alt={preset.name}
+                                                referrerPolicy="no-referrer"
+                                                onError={() => markImageFailed(preset.url)}
+                                                className="w-full h-11 object-cover rounded opacity-80 group-hover:opacity-100 transition-opacity"
+                                              />
+                                            )}
+                                            <span className="text-[8px] font-mono leading-none tracking-tight block truncate w-full mt-1 text-zinc-300">
+                                              {preset.name}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
                                     </div>
                                   </div>
                                 )}
 
-                                {/* Custom URL Field */}
                                 {newWorkForm.urlType === 'custom' && (
                                   <div>
                                     <label className="text-[9px] font-mono uppercase text-zinc-400 block mb-1">
@@ -1684,25 +1892,35 @@ export default function MerchandisePrintersView({
                                     <input
                                       type="url"
                                       required
-                                      placeholder="https://images.unsplash.com/... or search engine image URL"
+                                      placeholder="https://..."
                                       value={newWorkForm.customUrl}
-                                      onChange={(e) => setNewWorkForm(prev => ({ ...prev, customUrl: e.target.value }))}
-                                      className="w-full bg-black/50 border border-zinc-800 rounded p-1.5 text-xs text-zinc-355 focus:outline-none focus:border-[#A855F7] font-mono"
+                                      onChange={(e) =>
+                                        setNewWorkForm((prev) => ({
+                                          ...prev,
+                                          customUrl: e.target.value,
+                                        }))
+                                      }
+                                      className={inputBaseClass}
                                     />
                                   </div>
                                 )}
 
                                 <div>
                                   <label className="text-[9px] font-mono uppercase text-zinc-400 block mb-1">
-                                    Merch Proof Description * (Details of printing weight, alignment quality etc.)
+                                    Merch Proof Description *
                                   </label>
                                   <textarea
                                     required
                                     rows={2}
-                                    placeholder="e.g. 100% thick heavy fabric. Screen print layout registration is beautifully aligned, no pixelation at all."
+                                    placeholder="Fabric weight, ink registration, print alignment quality..."
                                     value={newWorkForm.description}
-                                    onChange={(e) => setNewWorkForm(prev => ({ ...prev, description: e.target.value }))}
-                                    className="w-full bg-black/50 border border-zinc-800 rounded p-2 text-xs text-zinc-350 font-mono resize-none focus:outline-none focus:border-[#A855F7]"
+                                    onChange={(e) =>
+                                      setNewWorkForm((prev) => ({
+                                        ...prev,
+                                        description: e.target.value,
+                                      }))
+                                    }
+                                    className={`${inputBaseClass} resize-none`}
                                   />
                                 </div>
 
@@ -1710,78 +1928,88 @@ export default function MerchandisePrintersView({
                                   <button
                                     type="button"
                                     onClick={() => setShowAddWorkFormId(null)}
-                                    className="px-3 py-1 bg-zinc-900 border border-zinc-850 text-zinc-400 hover:text-white rounded font-mono uppercase text-[10px]"
+                                    className="px-3 py-1.5 bg-[#0a0a0d] border border-white/[0.08] text-zinc-400 hover:text-white rounded-lg font-mono uppercase text-[10px] cursor-pointer"
                                   >
                                     Cancel
                                   </button>
                                   <button
                                     type="submit"
-                                    className="px-4 py-1 bg-[#A855F7] text-black hover:bg-[#b067fa] rounded font-mono uppercase text-[10px] font-bold"
+                                    className={`px-4 py-1.5 rounded-lg font-mono uppercase text-[10px] font-bold cursor-pointer transition-colors ${theme.ctaSolid}`}
                                   >
-                                    Publish Finished Design
+                                    Publish Proof
                                   </button>
                                 </div>
                               </form>
                             )}
 
                             {/* Gallery List of Proofs */}
-                            {(!printer.finished_works || printer.finished_works.length === 0) ? (
-                              <div className="py-6 text-center bg-black/20 rounded-lg border border-zinc-900 border-dashed">
-                                <ImageIcon className="w-6 h-6 text-zinc-800 mx-auto mb-2" />
-                                <p className="text-[10.51px] font-mono text-zinc-550 italic">No proof photos shared yet. Submit yours above to help other tours!</p>
+                            {!printer.finished_works || printer.finished_works.length === 0 ? (
+                              <div className="py-6 text-center bg-[#111116] rounded-xl border border-dashed border-white/[0.08]">
+                                <ImageIcon className="w-6 h-6 text-zinc-700 mx-auto mb-2" />
+                                <p className="text-[11px] font-mono text-zinc-500">
+                                  No proof photos shared yet. Share one above to help other tours.
+                                </p>
                               </div>
                             ) : (
                               <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                                {printer.finished_works.map((work: any, idx) => (
-                                  <div 
-                                    key={`${work.id}-${idx}`}
-                                    onClick={() => setActiveLightboxPhoto({ printerId: printer.id, photo: work })}
-                                    className="group relative bg-[#0c0617]/50 border border-zinc-900 hover:border-[#A855F7]/30 rounded-lg overflow-hidden flex flex-col justify-between transition-all duration-300 cursor-pointer shadow-lg hover:shadow-[#A855F7]/10"
-                                  >
-                                    {/* Thumbnail Image display */}
-                                    <div className="relative aspect-video overflow-hidden bg-black/40">
-                                      <img 
-                                        src={work.url} 
-                                        alt={work.description}
-                                        referrerPolicy="no-referrer"
-                                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" 
-                                      />
-                                      {/* View/Eye Overlay */}
-                                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                                        <span className="bg-black/95 text-[8.5px] font-mono text-zinc-300 font-bold uppercase tracking-wider px-2 py-1 rounded border border-zinc-800 flex items-center gap-1">
-                                          <Eye className="w-3 h-3 text-[#A855F7]" />
-                                          <span>Inspect proof</span>
-                                        </span>
-                                      </div>
-                                    </div>
-
-                                    {/* Info Panel Summary */}
-                                    <div className="p-2 space-y-1 bg-black/35 flex-grow flex flex-col justify-between">
-                                      <p className="text-[10px] text-zinc-300 font-mono italic tracking-wide line-clamp-2 leading-relaxed text-left flex-grow">
-                                        "{work.description}"
-                                      </p>
-                                      
-                                      <div className="flex justify-between items-center pt-1 border-t border-zinc-900/60 text-[8.5px] font-mono text-zinc-500">
-                                        <div className="flex items-center gap-1.5 truncate pr-2">
-                                          <span className="w-1 h-1 rounded-full bg-[#A855F7]" />
-                                          <span className="font-bold text-zinc-400 truncate">{work.submittedBy}</span>
+                                {printer.finished_works.map((work, wIdx) => {
+                                  const isFailed = Boolean(failedImageUrls[work.url]);
+                                  return (
+                                    <div
+                                      key={`${work.id}-${wIdx}`}
+                                      onClick={() =>
+                                        setActiveLightboxPhoto({
+                                          printerId: printer.id,
+                                          photo: work,
+                                        })
+                                      }
+                                      className={`group relative bg-[#111116] border border-white/[0.08] ${theme.hoverBorder} rounded-xl overflow-hidden flex flex-col justify-between transition-colors cursor-pointer`}
+                                    >
+                                      <div className="relative aspect-video overflow-hidden bg-[#070709] flex items-center justify-center">
+                                        {isFailed ? (
+                                          <ImageIcon className="w-6 h-6 text-zinc-700" />
+                                        ) : (
+                                          <img
+                                            src={work.url}
+                                            alt={work.description}
+                                            referrerPolicy="no-referrer"
+                                            onError={() => markImageFailed(work.url)}
+                                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                          />
+                                        )}
+                                        <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                          <span className="bg-[#0a0a0d] text-[8.5px] font-mono text-zinc-200 font-bold uppercase tracking-wider px-2 py-1 rounded-md border border-white/[0.12] flex items-center gap-1">
+                                            <Eye className={`w-3 h-3 ${theme.text}`} />
+                                            <span>Inspect</span>
+                                          </span>
                                         </div>
-                                        {/* Direct Likes/Upvoting heart */}
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleLikeFinishedWork(printer.id, work.id);
-                                          }}
-                                          className="flex items-center gap-1 text-[#ef4444] hover:bg-[#ef4444]/15 hover:scale-105 transition-all text-[9.5px] px-1 py-0.5 rounded cursor-pointer shrink-0 border border-transparent hover:border-[#ef4444]/20"
-                                        >
-                                          <Heart className="w-2.5 h-2.5 fill-[#ef4444] text-[#ef4444]" />
-                                          <span>{work.likes || 0}</span>
-                                        </button>
+                                      </div>
+
+                                      <div className="p-2 space-y-1.5 flex-grow flex flex-col justify-between">
+                                        <p className="text-[10px] text-zinc-300 font-mono line-clamp-2 leading-relaxed text-left flex-grow">
+                                          &ldquo;{work.description}&rdquo;
+                                        </p>
+
+                                        <div className="flex justify-between items-center pt-1.5 border-t border-white/[0.06] text-[8.5px] font-mono text-zinc-500">
+                                          <span className="font-bold text-zinc-400 truncate pr-2">
+                                            {work.submittedBy}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleLikeFinishedWork(printer.id, work.id);
+                                            }}
+                                            className="flex items-center gap-1 text-red-400 hover:bg-red-500/15 transition-colors text-[9.5px] px-1.5 py-0.5 rounded cursor-pointer shrink-0 tabular-nums"
+                                          >
+                                            <Heart className="w-2.5 h-2.5 fill-red-400 text-red-400" />
+                                            <span>{work.likes || 0}</span>
+                                          </button>
+                                        </div>
                                       </div>
                                     </div>
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
@@ -1789,69 +2017,91 @@ export default function MerchandisePrintersView({
                       </div>
                     )}
 
-                    {/* ALLIANCE STAGING UI */}
+                    {/* ALLIANCE STAGING UI (persists to scoped Creative Alliance storage) */}
                     {!isLabel && isExpanded && stagingAlliancePrinterId !== printer.id && (
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setStagingAlliancePrinterId(printer.id);
                         }}
-                        className="w-full mt-2 font-mono text-[10px] font-bold uppercase tracking-widest bg-[#000000] text-[#A855F7] border border-[#262626] hover:border-[#A855F7] py-2 transition-colors cursor-pointer"
+                        className={`w-full font-mono text-[10px] font-bold uppercase tracking-widest bg-[#111116] border border-white/[0.08] ${theme.text} ${theme.hoverBorder} py-2 rounded-lg transition-colors cursor-pointer`}
                       >
-                        [ STAGE FOR ALLIANCE PRODUCTION ]
+                        Stage for Alliance Production
                       </button>
                     )}
 
                     {isExpanded && stagingAlliancePrinterId === printer.id && (
-                      <div className="bg-[#000000] p-3 border border-[#A855F7]/40 space-y-3 mt-2">
-                        <span className="text-[10px] font-mono text-[#A855F7] font-bold uppercase tracking-widest block border-b border-[#262626] pb-1">
+                      <div className="bg-[#111116] p-3.5 border border-white/[0.08] rounded-xl space-y-3">
+                        <span
+                          className={`text-[10px] font-mono font-bold uppercase tracking-widest block border-b border-white/[0.06] pb-1.5 ${theme.text}`}
+                        >
                           Select Project Ledger
                         </span>
                         <select
-                          className="w-full bg-[#000000] border border-[#262626] font-mono text-[10px] text-white p-2 outline-none focus:border-[#A855F7] cursor-pointer"
+                          aria-label="Select Creative Alliance project"
+                          className={selectBaseClass}
                           value={selectedAllianceId}
                           onChange={(e) => setSelectedAllianceId(e.target.value)}
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <option value="">[ SELECT ALLIANCE PROJECT ]</option>
+                          <option value="">Select Alliance Project</option>
                           {alliances.map((a, aIdx) => (
-                            <option key={`alliance-${printer.id}-${a.id}-${aIdx}`} value={a.id}>{a.project_name || a.id}</option>
+                            <option
+                              key={`alliance-${printer.id}-${a.id}-${aIdx}`}
+                              value={a.id}
+                            >
+                              {a.project_name || a.id}
+                            </option>
                           ))}
-                          {alliances.length === 0 && <option value="mock" disabled>No active alliances found locally</option>}
+                          {alliances.length === 0 && (
+                            <option value="standalone_run">
+                              Standalone Merch Run (No Saved Alliances)
+                            </option>
+                          )}
                         </select>
                         <div className="flex gap-2">
                           <button
-                            onClick={(e) => { e.stopPropagation(); setStagingAlliancePrinterId(null); }}
-                            className="flex-1 bg-[#000000] text-zinc-500 border border-[#262626] font-mono text-[10px] uppercase font-bold py-2 cursor-pointer hover:text-white transition-colors"
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setStagingAlliancePrinterId(null);
+                            }}
+                            className="flex-1 bg-[#0a0a0d] text-zinc-400 border border-white/[0.08] font-mono text-[10px] uppercase font-bold py-2 rounded-lg cursor-pointer hover:text-white transition-colors"
                           >
                             Cancel
                           </button>
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleStageAlliance(printer);
                             }}
                             disabled={!selectedAllianceId && alliances.length > 0}
-                            className={`flex-1 font-mono text-[10px] uppercase font-bold py-2 transition-colors cursor-pointer border ${selectedAllianceId || alliances.length === 0 ? 'bg-[#A855F7] text-black border-[#A855F7] hover:bg-[#b97bf8]' : 'bg-[#000000] border-[#262626] text-zinc-500'}`}
+                            className={`flex-1 font-mono text-[10px] uppercase font-bold py-2 rounded-lg transition-colors cursor-pointer ${
+                              selectedAllianceId || alliances.length === 0
+                                ? theme.ctaSolid
+                                : 'bg-[#0a0a0d] border border-white/[0.06] text-zinc-600 cursor-not-allowed'
+                            }`}
                           >
-                            EXECUTE ROUTING
+                            Save Routing
                           </button>
                         </div>
                       </div>
                     )}
-                  </div>
+                  </article>
                 );
               })}
             </div>
           )}
-        </div>
+        </section>
       </div>
 
-      {/* Urgent reorder config and dispatch email modal popover overlay */}
+      {/* Urgent reorder config and dispatch email modal */}
       <AnimatePresence>
         {reorderItem && (
           <>
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -1859,137 +2109,251 @@ export default function MerchandisePrintersView({
                 setReorderItem(null);
                 setSelectedPrinterForReorder(null);
               }}
-              className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 animate-fade-in"
+              className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50"
             />
             <motion.div
-              initial={{ opacity: 0, y: 50, scale: 0.95 }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="reorder-modal-title"
+              initial={{ opacity: 0, y: 24, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0e1017] border-2 border-[#00ffcc]/60 w-full max-w-lg rounded-2xl overflow-hidden z-50 flex flex-col shadow-2xl mx-auto"
+              exit={{ opacity: 0, y: 16, scale: 0.97 }}
+              className="fixed left-4 right-4 top-1/2 -translate-y-1/2 bg-[#0d0d11] border border-white/[0.12] w-full max-w-lg max-h-[90vh] rounded-2xl overflow-hidden z-50 flex flex-col shadow-2xl mx-auto"
             >
               {/* Header */}
-              <div className="bg-[#12141d] border-b border-zinc-800 px-5 py-4 flex items-center justify-between">
-                <div className="flex items-center gap-2.5 text-left">
-                  <AlertCircle className="w-5 h-5 text-red-500 animate-pulse" />
-                  <div>
-                    <h3 className="text-sm font-black text-white font-mono uppercase tracking-wider">Configure Batch Re-Order Run</h3>
-                    <p className="text-[10px] text-zinc-400 font-mono">Formulate requisition package for: {reorderItem.name}</p>
+              <div className="bg-[#0a0a0d] border-b border-white/[0.08] px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 text-left min-w-0">
+                  <AlertCircle className="w-5 h-5 text-red-500 shrink-0" />
+                  <div className="min-w-0">
+                    <h2
+                      id="reorder-modal-title"
+                      className="text-sm font-black text-white font-mono uppercase tracking-wider truncate"
+                    >
+                      Configure Batch Re-Order &amp; Quick Quote
+                    </h2>
+                    <p className="text-[10px] text-zinc-400 font-mono truncate">
+                      Requisition package for: {reorderItem.name}
+                    </p>
                   </div>
                 </div>
                 <button
                   type="button"
+                  aria-label="Close reorder modal"
                   onClick={() => {
                     setReorderItem(null);
                     setSelectedPrinterForReorder(null);
                   }}
-                  className="text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 rounded-lg p-1.5 transition-colors cursor-pointer"
+                  className="text-zinc-400 hover:text-white bg-[#111116] border border-white/[0.08] rounded-lg p-1.5 transition-colors cursor-pointer"
                 >
-                  ✕
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Body */}
-              <div className="p-5 space-y-4 text-left">
-                {/* Visual statistics */}
-                <div className="grid grid-cols-2 gap-3 bg-zinc-950 p-3.5 rounded-xl border border-zinc-900 text-left">
+              <div className="p-5 space-y-4 text-left overflow-y-auto">
+                <div className="grid grid-cols-2 gap-3 bg-[#111116] p-3.5 rounded-xl border border-white/[0.06] text-left">
                   <div className="space-y-1">
-                    <span className="text-[9px] font-mono text-zinc-500 uppercase block">Current stock count</span>
-                    <span className="text-sm font-bold text-red-400 font-mono">{reorderItem.table_stock + reorderItem.van_stock} pcs left</span>
+                    <span className="text-[9px] font-mono text-zinc-500 uppercase block">
+                      Current stock count
+                    </span>
+                    <span className="text-sm font-bold text-red-400 font-mono tabular-nums">
+                      {(reorderItem.table_stock || 0) + (reorderItem.van_stock || 0)} pcs left
+                    </span>
                   </div>
-                  <div className="space-y-1 border-l border-zinc-900 pl-3">
-                    <span className="text-[9px] font-mono text-zinc-500 uppercase block">Capacity Limit</span>
-                    <span className="text-sm font-semibold text-zinc-400 font-mono">10% of {reorderItem.initial_batch_size || 100} run</span>
+                  <div className="space-y-1 border-l border-white/[0.06] pl-3">
+                    <span className="text-[9px] font-mono text-zinc-500 uppercase block">
+                      Capacity Limit
+                    </span>
+                    <span className="text-sm font-semibold text-zinc-300 font-mono tabular-nums">
+                      10% of {reorderItem.initial_batch_size || 100} run
+                    </span>
                   </div>
                 </div>
 
-                {/* Printer selection */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold text-left block">Select Merchandise Printer Supplier</label>
-                  {printers.filter(p => !p.blacklisted).length === 0 ? (
-                    <div className="bg-zinc-900/50 p-3 rounded-lg border border-zinc-800 text-center space-y-2">
-                      <p className="text-[10px] font-mono text-zinc-500">No active printers configured. Register your first supplier contact.</p>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold block">
+                    Select Merchandise Printer Supplier
+                  </label>
+                  {printers.filter((p) => !p.blacklisted).length === 0 ? (
+                    <div className="bg-[#111116] p-3 rounded-xl border border-white/[0.08] text-center space-y-2">
+                      <p className="text-[10px] font-mono text-zinc-400">
+                        No active printers configured. Register your first supplier contact.
+                      </p>
                       <button
                         type="button"
                         onClick={() => {
                           setReorderItem(null);
                           setShowAddPrinterForm(true);
                         }}
-                        className="bg-[#00ffcc]/15 text-[#00ffcc] border border-[#00ffcc]/30 py-1 px-3 rounded text-[9.5px] font-mono uppercase font-black hover:bg-[#00ffcc]/30 cursor-pointer"
+                        className={`py-1.5 px-3 rounded-lg text-[9.5px] font-mono uppercase font-bold cursor-pointer border ${theme.bgSoft} ${theme.border} ${theme.text}`}
                       >
                         Register Workshop Now
                       </button>
                     </div>
                   ) : (
                     <select
+                      aria-label="Select merchandise printer supplier"
                       value={selectedPrinterForReorder ? selectedPrinterForReorder.id : ''}
                       onChange={(e) => {
-                        const ptr = printers.find(p => p.id === e.target.value);
-                        setSelectedPrinterForReorder(ptr || null);
+                        const ptr = printers.find((p) => p.id === e.target.value) || null;
+                        setSelectedPrinterForReorder(ptr);
+                        rebuildReorderBrief(reorderItem, {
+                          supplierName: ptr?.company_name,
+                        });
                       }}
-                      className="w-full bg-[#12141d] border border-zinc-800 rounded p-2 text-sm text-zinc-200 font-mono focus:border-[#00ffcc] focus:ring-1 focus:ring-[#00ffcc]"
+                      className={selectBaseClass}
                     >
-                      {printers.filter(p => !p.blacklisted).map((p, pIdx) => (
-                        <option key={`${p.id}-${pIdx}`} value={p.id} className="font-mono">
-                          {p.company_name} ({p.name}) - {p.region}
-                        </option>
-                      ))}
+                      {printers
+                        .filter((p) => !p.blacklisted)
+                        .map((p, pIdx) => (
+                          <option key={`${p.id}-${pIdx}`} value={p.id}>
+                            {p.company_name} ({p.name})
+                            {p.region ? ` — ${p.region}` : ''}
+                          </option>
+                        ))}
                     </select>
                   )}
                 </div>
 
-                {/* Reorder volume */}
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold text-left block">Batch Volume (Pcs)</label>
-                  <input
-                    type="number"
-                    min="5"
-                    step="5"
-                    value={reorderQuantity}
-                    onChange={(e) => {
-                      const val = parseInt(e.target.value) || 0;
-                      setReorderQuantity(val);
-                      setReorderDraftNotes(`Hi! We are running low on the "${reorderItem.name}" standard apparel item. We currently only have ${reorderItem.table_stock + reorderItem.van_stock} units left. We want to place an urgent order of ${val} units. Let us know the estimate. Cheers!`);
-                    }}
-                    className="w-full bg-zinc-950 border border border-zinc-800 rounded p-2 text-sm text-white font-mono focus:border-[#00ffcc]"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold block">
+                      Batch Volume (Pcs)
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      step={5}
+                      value={reorderQuantity}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value, 10) || 0;
+                        setReorderQuantity(val);
+                        rebuildReorderBrief(reorderItem, { quantity: val });
+                      }}
+                      className={`${inputBaseClass} tabular-nums text-sm`}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold block">
+                      Target Deadline (Optional)
+                    </label>
+                    <input
+                      type="date"
+                      aria-label="Target deadline date"
+                      value={reorderDeadlineDate}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setReorderDeadlineDate(val);
+                        rebuildReorderBrief(reorderItem, { deadlineDate: val });
+                      }}
+                      className={`${inputBaseClass} tabular-nums [color-scheme:dark]`}
+                    />
+                  </div>
                 </div>
 
-                {/* Auto Draft text box */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold block">
+                      Garment / Format (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Garment or format spec"
+                      placeholder="e.g. Heavyweight Tee, 180g LP, 18x24 Poster"
+                      value={reorderFormatSpec}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setReorderFormatSpec(val);
+                        rebuildReorderBrief(reorderItem, { formatSpec: val });
+                      }}
+                      className={inputBaseClass}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold block">
+                      Print Colors (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Print colors spec"
+                      placeholder="e.g. 4-color front + 1-color back"
+                      value={reorderPrintColors}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setReorderPrintColors(val);
+                        rebuildReorderBrief(reorderItem, { printColors: val });
+                      }}
+                      className={inputBaseClass}
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold text-left block">Auto Drafted Email Body</label>
+                  <label className="text-[10px] font-mono text-zinc-400 uppercase font-bold block">
+                    Drafted Quote Brief
+                  </label>
                   <textarea
-                    rows={4}
+                    rows={5}
                     value={reorderDraftNotes}
                     onChange={(e) => setReorderDraftNotes(e.target.value)}
-                    className="w-full bg-zinc-950 border border border-zinc-800 rounded p-2.5 text-xs text-zinc-300 font-mono resize-y"
+                    className={`${inputBaseClass} resize-y`}
                   />
                 </div>
               </div>
 
               {/* Footer */}
-              <div className="bg-[#12141d] border-t border-zinc-800 px-5 py-4 flex gap-3 justify-end">
+              <div className="bg-[#0a0a0d] border-t border-white/[0.08] px-5 py-4 flex flex-wrap gap-2.5 justify-end shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     setReorderItem(null);
                     setSelectedPrinterForReorder(null);
                   }}
-                  className="bg-zinc-950 border border-zinc-850 hover:bg-zinc-900 text-zinc-400 font-mono text-[10px] uppercase font-bold px-4 py-2.5 rounded-lg cursor-pointer"
+                  className="bg-[#111116] border border-white/[0.08] hover:bg-zinc-900 text-zinc-300 font-mono text-[10px] uppercase font-bold px-3.5 py-2.5 rounded-lg cursor-pointer transition-colors"
                 >
-                  Cancel Re-order
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyQuoteBrief}
+                  className={`inline-flex items-center gap-1.5 font-mono font-bold text-[10px] uppercase tracking-wider px-4 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                    copiedQuoteBrief
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : `bg-[#111116] ${theme.border} ${theme.text} hover:bg-white/[0.05]`
+                  }`}
+                >
+                  {copiedQuoteBrief ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Copied Brief</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Quote Brief</span>
+                    </>
+                  )}
                 </button>
                 {selectedPrinterForReorder && (
                   <a
-                    href={`mailto:${selectedPrinterForReorder.email}?subject=${encodeURIComponent(`Urgent Re-order Request: ${reorderItem.name}`)}&body=${encodeURIComponent(reorderDraftNotes)}`}
+                    href={`mailto:${selectedPrinterForReorder.email}?subject=${encodeURIComponent(
+                      `Urgent Re-order Request: ${reorderItem.name}`
+                    )}&body=${encodeURIComponent(reorderDraftNotes)}`}
                     onClick={() => {
-                      addLog(`Launched email dispatcher to reorder ${reorderQuantity}x "${reorderItem.name}" from ${selectedPrinterForReorder.company_name}.`);
-                      triggerNotification(`Reorder email drafted to send to ${selectedPrinterForReorder.company_name}!`);
+                      addLog(
+                        `Launched email dispatcher to reorder ${reorderQuantity}x "${reorderItem.name}" from ${selectedPrinterForReorder.company_name}.`
+                      );
+                      triggerNotification(
+                        `Reorder email drafted for ${selectedPrinterForReorder.company_name}.`
+                      );
                       setReorderItem(null);
                       setSelectedPrinterForReorder(null);
                     }}
-                    className="bg-[#00ffcc] text-black font-mono font-black text-[10px] uppercase tracking-wider px-5 py-2.5 rounded-lg text-center hover:bg-[#57ffd9] transition-colors cursor-pointer"
+                    className={`font-mono font-black text-[10px] uppercase tracking-wider px-5 py-2.5 rounded-lg text-center transition-colors cursor-pointer ${theme.ctaSolid}`}
                   >
-                    Open Mail App ✉
+                    Open Mail App
                   </a>
                 )}
               </div>
@@ -1998,7 +2362,7 @@ export default function MerchandisePrintersView({
         )}
       </AnimatePresence>
 
-      {/* Lightbox Modal for viewing crowd-sourced photos in detailed scale */}
+      {/* Lightbox Modal for viewing crowd-sourced proof photos */}
       <AnimatePresence>
         {activeLightboxPhoto && (
           <>
@@ -2007,99 +2371,115 @@ export default function MerchandisePrintersView({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setActiveLightboxPhoto(null)}
-              className="fixed inset-0 bg-black/90 backdrop-blur-md z-50 flex items-center justify-center p-4 cursor-zoom-out"
+              className="fixed inset-0 bg-black/90 backdrop-blur-md z-50 cursor-zoom-out"
             />
             <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 15 }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="proof-lightbox-title"
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 15 }}
-              className="fixed inset-4 sm:inset-x-auto sm:inset-y-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 w-full max-w-4xl max-h-[90vh] bg-zinc-950 border border-zinc-850 rounded-2xl overflow-hidden z-50 flex flex-col shadow-2xl"
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              className="fixed inset-4 sm:inset-x-auto sm:inset-y-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 w-full max-w-4xl max-h-[90vh] bg-[#0d0d11] border border-white/[0.12] rounded-2xl overflow-hidden z-50 flex flex-col shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Header bar of lightbox */}
-              <div className="bg-black/80 px-4 py-3 flex items-center justify-between border-b border-zinc-900 shrink-0">
-                <div className="flex items-center gap-2 text-left">
-                  <div className="w-1.5 h-1.5 rounded-full bg-[#A855F7] animate-ping" />
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400 font-bold">
-                    Production Proof Verification Card
-                  </span>
-                </div>
+              {/* Header */}
+              <div className="bg-[#0a0a0d] px-4 py-3 flex items-center justify-between border-b border-white/[0.08] shrink-0">
+                <span
+                  id="proof-lightbox-title"
+                  className="text-[10px] font-mono uppercase tracking-widest text-zinc-300 font-bold"
+                >
+                  Production Proof Verification
+                </span>
                 <button
                   type="button"
                   onClick={() => setActiveLightboxPhoto(null)}
-                  className="text-zinc-500 hover:text-white hover:bg-zinc-900 border border-transparent hover:border-zinc-800 rounded-lg p-1.5 transition-all cursor-pointer text-xs font-mono font-bold"
+                  className="text-zinc-400 hover:text-white bg-[#111116] border border-white/[0.08] rounded-lg px-2.5 py-1 transition-colors cursor-pointer text-[10px] font-mono font-bold"
                 >
                   Close [ESC]
                 </button>
               </div>
 
-              {/* Heavy media container content */}
-              <div className="flex-grow overflow-y-auto bg-black flex flex-col md:flex-row items-stretch select-none md:max-h-[60vh]">
-                {/* Visual Showcase Side */}
-                <div className="flex-grow bg-black/50 relative flex items-center justify-center min-h-[250px] md:min-h-[400px]">
-                  <img 
-                    src={activeLightboxPhoto.photo.url} 
-                    alt={activeLightboxPhoto.photo.description}
-                    referrerPolicy="no-referrer"
-                    className="max-w-full max-h-[50vh] md:max-h-[58vh] object-contain" 
-                  />
+              {/* Body */}
+              <div className="flex-grow overflow-y-auto bg-[#070709] flex flex-col md:flex-row items-stretch select-none md:max-h-[60vh]">
+                <div className="flex-grow bg-[#070709] relative flex items-center justify-center min-h-[240px] md:min-h-[380px] p-4">
+                  {failedImageUrls[activeLightboxPhoto.photo.url] ? (
+                    <div className="flex flex-col items-center gap-2 text-zinc-500">
+                      <ImageIcon className="w-10 h-10" />
+                      <span className="text-[10px] font-mono uppercase">
+                        Preview image unavailable
+                      </span>
+                    </div>
+                  ) : (
+                    <img
+                      src={activeLightboxPhoto.photo.url}
+                      alt={activeLightboxPhoto.photo.description}
+                      referrerPolicy="no-referrer"
+                      onError={() => markImageFailed(activeLightboxPhoto.photo.url)}
+                      className="max-w-full max-h-[50vh] md:max-h-[58vh] object-contain rounded-lg"
+                    />
+                  )}
                 </div>
 
-                {/* Info and interaction panel side */}
-                <div className="w-full md:w-80 bg-zinc-950 p-5 flex flex-col justify-between border-t md:border-t-0 md:border-l border-zinc-900 text-left">
+                <div className="w-full md:w-80 bg-[#0d0d11] p-5 flex flex-col justify-between border-t md:border-t-0 md:border-l border-white/[0.08] text-left">
                   <div className="space-y-4">
-                    {/* Contributor badge */}
                     <div className="space-y-1">
-                      <span className="text-[9px] font-mono uppercase text-zinc-500 block">Verified Provider</span>
-                      <p className="text-sm font-bold text-white font-mono flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded bg-purple-500 shrink-0" />
+                      <span className="text-[9px] font-mono uppercase text-zinc-500 block">
+                        Verified Provider
+                      </span>
+                      <p className="text-sm font-bold text-white font-mono">
                         {activeLightboxPhoto.photo.submittedBy}
                       </p>
                     </div>
 
-                    {/* Timestamp log */}
                     <div className="space-y-1">
-                      <span className="text-[9px] font-mono uppercase text-[#A855F7] block">Proof Log Date</span>
-                      <p className="text-[11px] text-zinc-300 font-mono">
+                      <span className={`text-[9px] font-mono uppercase block ${theme.text}`}>
+                        Proof Log Date
+                      </span>
+                      <p className="text-[11px] text-zinc-300 font-mono tabular-nums">
                         {activeLightboxPhoto.photo.date || 'Live Session Proof'}
                       </p>
                     </div>
 
-                    {/* Description memo */}
                     <div className="space-y-1">
-                      <span className="text-[9px] font-mono uppercase text-zinc-550 block">Auditor Specifications</span>
-                      <p className="text-[11.5px] italic text-zinc-300 font-mono leading-relaxed bg-black/40 p-3 rounded border border-zinc-900">
-                        "{activeLightboxPhoto.photo.description}"
+                      <span className="text-[9px] font-mono uppercase text-zinc-500 block">
+                        Auditor Specifications
+                      </span>
+                      <p className="text-[11.5px] text-zinc-300 font-mono leading-relaxed bg-[#111116] p-3 rounded-lg border border-white/[0.06]">
+                        &ldquo;{activeLightboxPhoto.photo.description}&rdquo;
                       </p>
                     </div>
                   </div>
 
-                  {/* High Quality verification count + direct upvoting block */}
-                  <div className="pt-4 border-t border-zinc-900 mt-4 md:mt-0 flex items-center justify-between">
+                  <div className="pt-4 border-t border-white/[0.08] mt-4 md:mt-0 flex items-center justify-between gap-2">
                     <div className="space-y-0.5">
-                      <span className="text-[8px] font-mono uppercase text-zinc-650 block">Legitimacy approvals</span>
-                      <span className="text-xs font-mono font-bold text-zinc-400">
-                        {activeLightboxPhoto.photo.likes || 0} tour managers vouched
+                      <span className="text-[8.5px] font-mono uppercase text-zinc-500 block">
+                        Approvals
+                      </span>
+                      <span className="text-xs font-mono font-bold text-zinc-300 tabular-nums">
+                        {activeLightboxPhoto.photo.likes || 0} vouched
                       </span>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => {
-                        handleLikeFinishedWork(activeLightboxPhoto.printerId, activeLightboxPhoto.photo.id);
-                        // update locally displayed statistics
-                        setActiveLightboxPhoto(prev => {
+                        handleLikeFinishedWork(
+                          activeLightboxPhoto.printerId,
+                          activeLightboxPhoto.photo.id
+                        );
+                        setActiveLightboxPhoto((prev) => {
                           if (!prev) return null;
                           return {
                             ...prev,
                             photo: {
                               ...prev.photo,
-                              likes: (prev.photo.likes || 0) + 1
-                            }
+                              likes: (prev.photo.likes || 0) + 1,
+                            },
                           };
                         });
                       }}
-                      className="bg-red-500 hover:bg-red-600 active:scale-95 text-white font-mono font-black text-[9.5px] uppercase tracking-wider py-2 px-3.5 rounded-lg flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+                      className="bg-red-600 hover:bg-red-500 text-white font-mono font-bold text-[10px] uppercase tracking-wider py-2 px-3.5 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Heart className="w-3.5 h-3.5 fill-white text-white" />
                       <span>Approve Proof</span>

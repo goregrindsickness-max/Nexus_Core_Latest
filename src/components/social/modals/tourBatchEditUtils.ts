@@ -7,9 +7,18 @@ import {
 import {
   getEffectiveShowEndDate,
   getEffectiveShowStartDate,
+  isShowPastOrEnded,
   parseShowExtraNotes,
 } from '../../../utils/showDisplayUtils';
 import { getShowTicketTiers } from '../../../utils/socialFeedUtils';
+import {
+  areSameCanonicalStop,
+  deduplicateCanonicalShows,
+  extractCanonicalTourId,
+  extractCanonicalTourSlug,
+  hasOverlappingHeadlinerToken,
+  resolveCanonicalTourGroupMeta,
+} from '../../../utils/canonicalTourStopUtils';
 
 export type TourPosterApplyMode = 'overwrite-all' | 'fill-missing';
 
@@ -214,48 +223,21 @@ function buildGroupKeyForShow(show: any): {
   tourName: string;
   hasExplicitTour: boolean;
 } | null {
-  const headliner = extractShowHeadliner(show);
-  const tourName = extractShowTourName(show);
-  const rawSlug = String(show?.tour_group_slug || '').trim().toLowerCase();
+  const eraBucket = isShowPastOrEnded(show) ? 'past' : 'upcoming';
+  const meta = resolveCanonicalTourGroupMeta(show, { eraBucket });
+  if (!meta) return null;
 
-  if (!headliner && !tourName && !rawSlug) return null;
+  const headliner = extractShowHeadliner(show) || meta.headliner;
+  const tourName = extractShowTourName(show) || meta.tourName;
+  const tourGroupSlug = meta.tourGroupSlug || buildTourGroupSlug(headliner, tourName);
 
-  const normHeadliner = normalizeKeyPart(headliner);
-  const normTour = normalizeKeyPart(tourName);
-
-  if (rawSlug) {
-    return {
-      key: `slug:${rawSlug}`,
-      tourGroupSlug: rawSlug,
-      headliner: headliner || tourName,
-      tourName: tourName || `${headliner} Tour`,
-      hasExplicitTour: true,
-    };
-  }
-
-  if (normTour) {
-    const slug = buildTourGroupSlug(headliner, tourName);
-    return {
-      key: `tour:${normHeadliner}|${normTour}`,
-      tourGroupSlug: slug,
-      headliner: headliner || tourName,
-      tourName,
-      hasExplicitTour: true,
-    };
-  }
-
-  if (normHeadliner) {
-    const slug = buildTourGroupSlug(headliner, `${headliner} Tour`);
-    return {
-      key: `hl:${normHeadliner}`,
-      tourGroupSlug: slug,
-      headliner,
-      tourName: `${headliner} Tour`,
-      hasExplicitTour: false,
-    };
-  }
-
-  return null;
+  return {
+    key: meta.key,
+    tourGroupSlug,
+    headliner,
+    tourName,
+    hasExplicitTour: meta.hasExplicitTour,
+  };
 }
 
 function buildTourGroupFromBucket(
@@ -265,19 +247,26 @@ function buildTourGroupFromBucket(
   tourName: string,
   rawShows: any[]
 ): ExistingTourGroup {
-  // Deduplicate stops by existingShowId or (date + city + venue)
+  // Collapse duplicate stops canonically across distinct UUIDs (preserving richest fields)
+  const canonicalShows = deduplicateCanonicalShows(rawShows, {
+    allowVenueHeadlinerFallback: true,
+  });
+
   const dedupedStops: HydratedTourStop[] = [];
   const seenIds = new Set<string>();
-  const seenSigs = new Set<string>();
 
-  for (const show of rawShows) {
+  for (const show of canonicalShows) {
     const hydrated = hydrateTourStopFromShow(show);
     const idKey = hydrated.existingShowId ? hydrated.existingShowId.toLowerCase() : '';
-    const sigKey = `${hydrated.show_date}|${hydrated.city.toLowerCase()}|${hydrated.venue_name.toLowerCase()}`;
     if (idKey && seenIds.has(idKey)) continue;
-    if (!idKey && seenSigs.has(sigKey)) continue;
+
+    // Also guard against any hydrated stop colliding canonically regardless of UUID presence
+    const hasCanonicalDuplicate = dedupedStops.some((existing) =>
+      areSameCanonicalStop(existing, hydrated, { allowVenueHeadlinerFallback: true })
+    );
+    if (hasCanonicalDuplicate) continue;
+
     if (idKey) seenIds.add(idKey);
-    seenSigs.add(sigKey);
     dedupedStops.push(hydrated);
   }
 
@@ -432,61 +421,89 @@ export function findMatchingTourGroupForShow(
   allShows: any[]
 ): ExistingTourGroup | null {
   if (!targetShow || typeof targetShow !== 'object') return null;
-  const targetInfo = buildGroupKeyForShow(targetShow);
+
+  const targetIsPast = isShowPastOrEnded(targetShow);
+  const canonicalAll = Array.isArray(allShows)
+    ? deduplicateCanonicalShows([targetShow, ...allShows], {
+        allowVenueHeadlinerFallback: true,
+      })
+    : [targetShow];
+
+  const resolvedTarget =
+    canonicalAll.find(
+      (s) =>
+        (targetShow.id &&
+          s.id &&
+          String(s.id).trim().toLowerCase() === String(targetShow.id).trim().toLowerCase()) ||
+        areSameCanonicalStop(s, targetShow, { allowVenueHeadlinerFallback: true })
+    ) || targetShow;
+
+  const targetInfo = buildGroupKeyForShow(resolvedTarget);
   if (!targetInfo) return null;
 
-  const targetId = String(targetShow.id || '').trim().toLowerCase();
-  const targetSlug = String(targetShow.tour_group_slug || '').trim().toLowerCase();
-  const targetHeadlinerNorm = normalizeKeyPart(targetInfo.headliner);
-  const targetTourNorm = normalizeKeyPart(extractShowTourName(targetShow));
+  const targetId = String(resolvedTarget.id || '').trim().toLowerCase();
+  const targetSlug = extractCanonicalTourSlug(resolvedTarget);
+  const targetTourId = extractCanonicalTourId(resolvedTarget);
+  const targetHeadliner = extractShowHeadliner(resolvedTarget);
+  const targetHeadlinerNorm = normalizeKeyPart(targetHeadliner);
+  const targetTourNorm = normalizeKeyPart(extractShowTourName(resolvedTarget));
 
-  const matchedShows: any[] = [targetShow];
+  const matchedShows: any[] = [resolvedTarget];
   const seenIds = new Set<string>(targetId ? [targetId] : []);
 
-  if (Array.isArray(allShows)) {
-    for (const candidate of allShows) {
-      if (!candidate || typeof candidate !== 'object') continue;
-      const candId = String(candidate.id || '').trim().toLowerCase();
-      if (candId && seenIds.has(candId)) continue;
+  for (const candidate of canonicalAll) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const candId = String(candidate.id || '').trim().toLowerCase();
+    if (candId && seenIds.has(candId)) continue;
 
-      const candSlug = String(candidate.tour_group_slug || '').trim().toLowerCase();
-      const candHeadlinerNorm = normalizeKeyPart(extractShowHeadliner(candidate));
-      const candTourNorm = normalizeKeyPart(extractShowTourName(candidate));
+    const candIsPast = isShowPastOrEnded(candidate);
+    const candSlug = extractCanonicalTourSlug(candidate);
+    const candTourId = extractCanonicalTourId(candidate);
+    const candHeadliner = extractShowHeadliner(candidate);
+    const candHeadlinerNorm = normalizeKeyPart(candHeadliner);
+    const candTourNorm = normalizeKeyPart(extractShowTourName(candidate));
 
-      let isMatch = false;
-      if (targetSlug && candSlug && targetSlug === candSlug) {
-        isMatch = true;
-      } else if (
-        targetTourNorm &&
-        candTourNorm &&
-        targetTourNorm === candTourNorm &&
-        (!targetHeadlinerNorm || !candHeadlinerNorm || targetHeadlinerNorm === candHeadlinerNorm)
-      ) {
-        isMatch = true;
-      } else if (
-        !targetTourNorm &&
-        !candTourNorm &&
-        targetHeadlinerNorm &&
-        candHeadlinerNorm === targetHeadlinerNorm
-      ) {
-        // Group same-headliner untitled stops within 120 days of each other as one tour run
-        const tDate = getEffectiveShowStartDate(targetShow);
-        const cDate = getEffectiveShowStartDate(candidate);
-        if (tDate && cDate) {
-          const diffDays = Math.abs(
-            (new Date(`${cDate}T12:00:00Z`).getTime() - new Date(`${tDate}T12:00:00Z`).getTime()) /
-              (1000 * 60 * 60 * 24)
-          );
-          if (Number.isFinite(diffDays) && diffDays <= 120) {
-            isMatch = true;
-          }
+    let isMatch = false;
+    if (targetSlug && candSlug && targetSlug === candSlug) {
+      isMatch = candIsPast === targetIsPast;
+    } else if (targetTourId && candTourId && targetTourId === candTourId) {
+      isMatch = candIsPast === targetIsPast;
+    } else if (
+      targetTourNorm &&
+      candTourNorm &&
+      targetTourNorm === candTourNorm &&
+      candIsPast === targetIsPast &&
+      (!targetHeadlinerNorm ||
+        !candHeadlinerNorm ||
+        targetHeadlinerNorm === candHeadlinerNorm ||
+        hasOverlappingHeadlinerToken(targetHeadliner, candHeadliner))
+    ) {
+      isMatch = true;
+    } else if (
+      !targetTourNorm &&
+      !candTourNorm &&
+      candIsPast === targetIsPast &&
+      targetHeadlinerNorm &&
+      (candHeadlinerNorm === targetHeadlinerNorm ||
+        hasOverlappingHeadlinerToken(targetHeadliner, candHeadliner))
+    ) {
+      // Group same-headliner untitled stops within 120 days of each other as one tour run
+      const tDate = getEffectiveShowStartDate(resolvedTarget);
+      const cDate = getEffectiveShowStartDate(candidate);
+      if (tDate && cDate) {
+        const diffDays = Math.abs(
+          (new Date(`${cDate}T12:00:00Z`).getTime() - new Date(`${tDate}T12:00:00Z`).getTime()) /
+            (1000 * 60 * 60 * 24)
+        );
+        if (Number.isFinite(diffDays) && diffDays <= 120) {
+          isMatch = true;
         }
       }
+    }
 
-      if (isMatch) {
-        if (candId) seenIds.add(candId);
-        matchedShows.push(candidate);
-      }
+    if (isMatch) {
+      if (candId) seenIds.add(candId);
+      matchedShows.push(candidate);
     }
   }
 

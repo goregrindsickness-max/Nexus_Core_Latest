@@ -7,6 +7,10 @@ import { UniversalSocialFeed } from '../social/UniversalSocialFeed';
 import { saveInventoryItem, deleteInventoryItem } from '../../services/inventoryService';
 import { filterOffersForBand } from '../../utils/routingOffersHelpers';
 import { readBandStorefrontConfig } from '../../services/shopCommerceService';
+import {
+  extractUpcomingTourCities,
+  stagePendingPrinterReorderIntent,
+} from '../../services/merchPrintersService';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 
 const InventoryView = lazyWithRetry(() => import('../portals/Band/InventoryView'));
@@ -339,7 +343,12 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
               setTransferPreselectedId(itemId || null);
               setIsTransferModalOpen(true);
             }}
-            onNavigateToPrinters={() => setActiveTab('merchandise-printers')}
+            onNavigateToPrinters={(reorderItem) => {
+              if (reorderItem) {
+                stagePendingPrinterReorderIntent(reorderItem);
+              }
+              setActiveTab('merchandise-printers');
+            }}
             onGoToPublicStore={() => {
               setIsPublicStorefrontOpen(true);
             }}
@@ -735,6 +744,8 @@ export const MainTabRouter: React.FC<MainTabRouterProps> = (props) => {
             triggerNotification={triggerNotification}
             addLog={addLog}
             inventory={filteredInventory}
+            userId={userProfile?.id || null}
+            tourRouteCities={extractUpcomingTourCities(filteredShows || shows)}
           />
         </div>
       );

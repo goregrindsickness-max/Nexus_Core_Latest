@@ -687,3 +687,97 @@ export function extractVenueSocialLinks(socialLinks: unknown): VenueSocialLinkIt
   return results;
 }
 
+export { isVenueClaimedOrLocked } from '../services/blackBookBackfillService';
+import { isVenueClaimedOrLocked as checkVenueClaimedOrLocked } from '../services/blackBookBackfillService';
+
+export interface BlackBookEditActor {
+  userId?: string | null;
+  isAdmin?: boolean;
+  ownedEntityIds?: string[] | Set<string>;
+}
+
+export interface BlackBookEditPermissionResult {
+  allowed: boolean;
+  isLocked: boolean;
+  reason: 'unlocked_community' | 'owner_or_admin' | 'claimed_locked';
+}
+
+function normalizeOwnerIdentifier(raw?: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^(user|band|promoter|creative|label|festival|venue):/i, '')
+    .toLowerCase();
+}
+
+/**
+ * Enforces Black Book community-edit vs. claimed/locked permissions:
+ * - Unlocked / unclaimed stubs: community additions & edits are allowed.
+ * - Claimed / locked cards (`is_locked`, `locked_by`, `claimed_by`, `claimed_by_user_id`,
+ *   `claim_status` = 'claimed'|'verified', or `status` = 'claimed'): only the claiming owner
+ *   (or an admin) may edit or delete; non-owners are blocked.
+ */
+export function canUserEditBlackBookVenue(
+  venue: any,
+  actor?: BlackBookEditActor | null
+): BlackBookEditPermissionResult {
+  const locked = checkVenueClaimedOrLocked(venue);
+  if (!locked) {
+    return {
+      allowed: true,
+      isLocked: false,
+      reason: 'unlocked_community',
+    };
+  }
+
+  if (actor?.isAdmin) {
+    return {
+      allowed: true,
+      isLocked: true,
+      reason: 'owner_or_admin',
+    };
+  }
+
+  const actorIds = new Set<string>();
+  const cleanUserId = normalizeOwnerIdentifier(actor?.userId);
+  if (cleanUserId) actorIds.add(cleanUserId);
+
+  if (actor?.ownedEntityIds) {
+    const iterable =
+      actor.ownedEntityIds instanceof Set
+        ? Array.from(actor.ownedEntityIds)
+        : Array.isArray(actor.ownedEntityIds)
+          ? actor.ownedEntityIds
+          : [];
+    for (const id of iterable) {
+      const clean = normalizeOwnerIdentifier(id);
+      if (clean) actorIds.add(clean);
+    }
+  }
+
+  if (actorIds.size > 0 && venue && typeof venue === 'object') {
+    const venueOwnerCandidates = [
+      venue.claimed_by,
+      venue.claimed_by_user_id,
+      venue.locked_by,
+      venue.promoter_id,
+    ];
+    for (const candidate of venueOwnerCandidates) {
+      const cleanCandidate = normalizeOwnerIdentifier(candidate);
+      if (cleanCandidate && actorIds.has(cleanCandidate)) {
+        return {
+          allowed: true,
+          isLocked: true,
+          reason: 'owner_or_admin',
+        };
+      }
+    }
+  }
+
+  return {
+    allowed: false,
+    isLocked: true,
+    reason: 'claimed_locked',
+  };
+}
+
+

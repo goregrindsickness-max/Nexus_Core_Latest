@@ -4,7 +4,8 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Barcode from 'react-barcode';
 import { InteractiveCropperModal } from "../../InteractiveCropperModal";
-import { uploadBase64ToStorage, resolveZipCode, autoArchiveProfileAssets, getSupabase, extractGlobalProfilePayload, executeSanitizedProfileUpsert, sanitizeBandPayload, executeWithSchemaResilience } from "../../../supabase";
+import { uploadBase64ToStorage, resolveZipCode, getSupabase, sanitizeBandPayload, executeWithSchemaResilience } from "../../../supabase";
+import { autoArchiveProfileAssets, extractGlobalProfilePayload, executeSanitizedProfileUpsert } from "../../../services/profileService";
 import { getRoleBorderAndGlowClass } from "../utils/socialUtils";
 import {
   resolveBandLogo,

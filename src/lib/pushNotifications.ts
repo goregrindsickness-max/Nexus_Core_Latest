@@ -411,8 +411,29 @@ class DevicePushManager {
     return 'unsupported';
   }
 
+  private isNativeCapacitorShell(): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+      if (Capacitor.isNativePlatform()) return true;
+      const proto = window.location?.protocol || '';
+      const origin = window.location?.origin || '';
+      const port = window.location?.port || '';
+      return (
+        proto === 'capacitor:' ||
+        proto === 'ionic:' ||
+        proto === 'file:' ||
+        ((origin === 'https://localhost' || origin === 'http://localhost') && !port)
+      );
+    } catch {
+      return false;
+    }
+  }
+
   public async registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+      return null;
+    }
+    if (this.isNativeCapacitorShell()) {
       return null;
     }
     try {
@@ -427,6 +448,7 @@ class DevicePushManager {
 
   private async initServiceWorker() {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (this.isNativeCapacitorShell()) return;
     try {
       this.registration = await navigator.serviceWorker.getRegistration();
       if (!this.registration) {
@@ -440,6 +462,9 @@ class DevicePushManager {
 
   public async subscribeToPushServer(userInfo?: { id?: string; email?: string; sendWelcome?: boolean }): Promise<PushSubscription | null> {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      return null;
+    }
+    if (this.isNativeCapacitorShell()) {
       return null;
     }
 

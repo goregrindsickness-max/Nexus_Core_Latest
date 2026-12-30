@@ -13,7 +13,6 @@ import {
   uploadBase64ToStorage,
   executeWithSchemaResilience,
   formatCreativePayload,
-  extractGlobalProfilePayload,
   autoSyncCreativeProfile,
   fetchCreativeProfileCached,
   invalidateCreativeProfileCache,
@@ -22,6 +21,7 @@ import {
   creativeCategoryToProtocolKind,
   generateUUID,
 } from '../../../supabase';
+import { extractGlobalProfilePayload } from '../../../services/profileService';
 import { cachedSupabaseQuery, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { compressImageViaCanvas } from '../../../lib/uploadGuard';
 import CreativeSettingsTab from './CreativeSettingsTab';

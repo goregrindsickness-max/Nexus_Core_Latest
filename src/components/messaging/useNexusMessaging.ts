@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { getSupabase, normalizeLoadedProfile } from '../../supabase';
+import { getSupabase } from '../../supabase';
+import { normalizeLoadedProfile } from '../../services/profileService';
 import { extractUUID } from '../../utils/socialFeedUtils';
 import { getValidUserId, sendDirectMessage, openFloatingChat, useChatStore } from '../../store/useChatStore';
 import { markChatAsRead } from '../../lib/chat';

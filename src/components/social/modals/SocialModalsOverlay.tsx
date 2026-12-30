@@ -31,7 +31,8 @@ import { InteractiveCropperModal } from '../../InteractiveCropperModal';
 import { MetalArchivesImportModal } from './MetalArchivesImportModal';
 import { profileStore } from '../../../utils/indexedDB';
 import { isClientAdmin } from '../../../utils/apiConfig';
-import { uploadBase64ToStorage, normalizeLoadedProfile as defaultNormalizeLoadedProfile, sanitizeCreativePayload, formatCreativePayload, extractGlobalProfilePayload, executeWithSchemaResilience, sanitizeBandPayload, executeSanitizedProfileUpsert } from '../../../supabase';
+import { uploadBase64ToStorage, sanitizeCreativePayload, formatCreativePayload, executeWithSchemaResilience, sanitizeBandPayload } from '../../../supabase';
+import { normalizeLoadedProfile as defaultNormalizeLoadedProfile, extractGlobalProfilePayload, executeSanitizedProfileUpsert } from '../../../services/profileService';
 import { FeedItem } from '../../../data/socialFeedMockData';
 
 const EMPTY_FEED_ARRAY: any[] = [];

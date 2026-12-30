@@ -7,6 +7,7 @@ import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { syncBandDiscographyToPhysicalAndDigital } from '../../../services/discographySyncService';
 import { getScopedLabelCatalogKey } from '../../../services/labelService';
 import { deduplicateCatalogReleases } from '../../../services/releasesService';
+import { stagePendingPrinterReorderIntent } from '../../../services/merchPrintersService';
 import {
   Truck,
   ChevronDown,
@@ -498,7 +499,12 @@ export default function MerchWorkspaceWrapper({
           onOpenTransferModal={(itemId) => {
             onOpenTransferModal(itemId);
           }}
-          onNavigateToPrinters={() => setActiveTab('merchandise-printers')}
+          onNavigateToPrinters={(reorderItem) => {
+            if (reorderItem) {
+              stagePendingPrinterReorderIntent(reorderItem);
+            }
+            setActiveTab('merchandise-printers');
+          }}
           onGoToPublicStore={() => {
             setIsPublicStorefrontOpen(true);
           }}

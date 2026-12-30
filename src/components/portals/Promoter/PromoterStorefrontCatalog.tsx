@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import {
   ShoppingBag,
   Ticket,
@@ -15,6 +15,7 @@ import {
   Tag,
   Eye,
   EyeOff,
+  Printer,
 } from 'lucide-react';
 import { StorefrontTicketItem } from '../../../types';
 import { StorefrontSelectableEvent } from '../../sales/PublicStorefront';
@@ -29,6 +30,16 @@ import {
   getCurrencySymbol,
   isZeroDecimalCurrency,
 } from '../../../utils/localePreferences';
+import { lazyWithRetry } from '../../../utils/lazyWithRetry';
+import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+import {
+  extractUpcomingTourCities,
+  normalizePromoterMerchToInventoryItems,
+} from '../../../services/merchPrintersService';
+
+const MerchandisePrintersView = lazyWithRetry(
+  () => import('../Band/MerchandisePrintersView')
+);
 
 export interface PromoterMerchItem {
   id: string;
@@ -103,10 +114,15 @@ export default function PromoterStorefrontCatalog({
 }: PromoterStorefrontCatalogProps) {
   const currencySymbol = getCurrencySymbol(activeCurrency);
   const isZeroDecimal = isZeroDecimalCurrency(activeCurrency);
+  const promoterTheme = useMemo(
+    () => resolveObsidianWorkspaceTheme('promoter', 'promoter'),
+    []
+  );
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'events' | 'bundles' | 'merch'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [isPrintersModalOpen, setIsPrintersModalOpen] = useState(false);
 
   // Local + cloud promoter merch catalog
   const [merchItems, setMerchItems] = useState<PromoterMerchItem[]>([]);
@@ -172,6 +188,27 @@ export default function PromoterStorefrontCatalog({
   useEffect(() => {
     loadStorefrontState();
   }, [storefrontScopeId, availableEvents.length, ticketingEventId]);
+
+  useEffect(() => {
+    if (!isPrintersModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPrintersModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPrintersModalOpen]);
+
+  const promoterPrinterInventory = useMemo(
+    () => normalizePromoterMerchToInventoryItems(merchItems),
+    [merchItems]
+  );
+
+  const promoterTourCities = useMemo(
+    () => extractUpcomingTourCities(shows),
+    [shows]
+  );
 
   const showById = useMemo(() => {
     const map = new Map<string, any>();
@@ -598,7 +635,15 @@ export default function PromoterStorefrontCatalog({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsPrintersModalOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111116] hover:bg-amber-500/10 border ${promoterTheme.border} ${promoterTheme.hoverBorder} ${promoterTheme.text} font-mono text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap transition-colors`}
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span>Find Printer (Posters / Merch)</span>
+            </button>
             <button
               type="button"
               onClick={handleCopyStorefrontLink}
@@ -1465,6 +1510,39 @@ export default function PromoterStorefrontCatalog({
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* PROMOTER MERCHANDISE & POSTER PRINTERS MODAL */}
+      {isPrintersModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Promoter Merchandise and Poster Printers"
+          className="fixed inset-0 z-[130] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+          onClick={() => setIsPrintersModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-5xl h-[90vh] bg-[#070709] border border-white/[0.12] rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center text-xs font-mono uppercase tracking-wider text-zinc-400">
+                  Loading Print Suppliers Directory...
+                </div>
+              }
+            >
+              <MerchandisePrintersView
+                variant="promoter"
+                onBack={() => setIsPrintersModalOpen(false)}
+                inventory={promoterPrinterInventory}
+                tourRouteCities={promoterTourCities}
+                userId={storefrontScopeId}
+                triggerNotification={triggerNotification}
+                addLog={() => {}}
+              />
+            </Suspense>
           </div>
         </div>
       )}

@@ -1,4 +1,5 @@
-import { getSupabase, executeSanitizedProfileUpsert } from '../../../supabase';
+import { getSupabase } from '../../../supabase';
+import { executeSanitizedProfileUpsert } from '../../../services/profileService';
 
 export const generateUUID = (): string => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {

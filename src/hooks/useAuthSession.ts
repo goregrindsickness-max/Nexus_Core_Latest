@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getSupabase, normalizeLoadedProfile, syncPromoterProfileToSupabase, generateUUID } from '../supabase';
+import { getSupabase, syncPromoterProfileToSupabase, generateUUID } from '../supabase';
+import { normalizeLoadedProfile } from '../services/profileService';
 import { useSessionStore } from '../store/useSessionStore';
 import { profileStore } from '../utils/indexedDB';
 import { safeSetLocalStorageItem } from '../lib/storageManager';

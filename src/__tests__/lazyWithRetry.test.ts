@@ -1,9 +1,14 @@
+import fs from 'fs';
+import path from 'path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CHUNK_RELOAD_COOLDOWN_MS,
   CHUNK_RELOAD_GUARD_KEY,
   canAttemptChunkReload,
+  clearOutdatedBrowserCaches,
+  extractChunkErrorDetails,
   importWithRetry,
+  isCapacitorNativeRuntime,
   isChunkLoadError,
   recoverFromChunkLoadError,
 } from '../utils/lazyWithRetry';
@@ -11,6 +16,7 @@ import {
 describe('lazyWithRetry & Stale Chunk Auto-Recovery', () => {
   beforeEach(() => {
     sessionStorage.clear();
+    delete (window as any).Capacitor;
     vi.restoreAllMocks();
   });
 
@@ -36,13 +42,27 @@ describe('lazyWithRetry & Stale Chunk Auto-Recovery', () => {
     expect(isChunkLoadError(null)).toBe(false);
   });
 
+  it('extracts error message and failing chunk URL for diagnostics', () => {
+    const details = extractChunkErrorDetails(
+      new TypeError('Failed to fetch dynamically imported module: https://localhost/assets/UniversalSocialFeed-Ab12Cd34.js')
+    );
+    expect(details.message).toContain('UniversalSocialFeed-Ab12Cd34.js');
+    expect(details.failingUrl).toBe('https://localhost/assets/UniversalSocialFeed-Ab12Cd34.js');
+
+    const relativeDetails = extractChunkErrorDetails(
+      new Error('Error loading /assets/EventsDirectoryModal-xyz987.js')
+    );
+    expect(relativeDetails.failingUrl).toBe('/assets/EventsDirectoryModal-xyz987.js');
+  });
+
   it('retries a failed chunk import once and succeeds without reloading if retry resolves', async () => {
     const reloadSpy = vi.fn();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     let calls = 0;
     const importer = vi.fn(async () => {
       calls += 1;
       if (calls === 1) {
-        throw new TypeError('Failed to fetch dynamically imported module');
+        throw new TypeError('Failed to fetch dynamically imported module: https://localhost/assets/SettingsView-111.js');
       }
       return { default: () => null };
     });
@@ -56,6 +76,12 @@ describe('lazyWithRetry & Stale Chunk Auto-Recovery', () => {
     expect(mod.default).toBeTypeOf('function');
     expect(reloadSpy).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY)).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[lazyWithRetry] Initial chunk load failed; retrying once:',
+      expect.objectContaining({
+        failingUrl: 'https://localhost/assets/SettingsView-111.js',
+      })
+    );
   });
 
   it('clears Cache Storage, records sessionStorage guard, and reloads once when retry also fails', async () => {
@@ -80,6 +106,26 @@ describe('lazyWithRetry & Stale Chunk Auto-Recovery', () => {
     expect(deleteSpy).toHaveBeenCalledWith('stale-html-cache');
     expect(reloadSpy).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY)).toBe(String(now));
+  });
+
+  it('unregisters stray service workers instead of updating them inside Capacitor native runtime', async () => {
+    (window as any).Capacitor = { isNativePlatform: () => true };
+    expect(isCapacitorNativeRuntime()).toBe(true);
+
+    const unregisterSpy = vi.fn(async () => true);
+    const updateSpy = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        controller: null,
+        getRegistrations: vi.fn(async () => [{ unregister: unregisterSpy, update: updateSpy }]),
+      },
+    });
+
+    await clearOutdatedBrowserCaches();
+
+    expect(unregisterSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 
   it('enforces the 15-second cooldown guard to prevent reload loops and re-allows after cooldown', async () => {
@@ -140,4 +186,14 @@ describe('lazyWithRetry & Stale Chunk Auto-Recovery', () => {
     expect(importer).toHaveBeenCalledTimes(1);
     expect(reloadSpy).not.toHaveBeenCalled();
   });
+
+  it('guards index.html boot notice with immediate Capacitor SW purge and collapsible diagnostics', () => {
+    const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    expect(html).toContain('isCapacitorNativeShell()');
+    expect(html).toContain('clearSwAndBrowserCachesOnly()');
+    expect(html).toContain("document.createElement('details')");
+    expect(html).toContain('Technical details');
+    expect(html).toContain('attemptSingleShotBootRetry');
+  });
 });
+

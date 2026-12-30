@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Users, Search, Music, Briefcase, Sparkles, Building2, Ticket, Layers, ArrowUpRight, UserCheck, UserPlus } from 'lucide-react';
-import { normalizeLoadedProfile as defaultNormalizeLoadedProfile } from '../../../supabase';
+import { normalizeLoadedProfile as defaultNormalizeLoadedProfile } from '../../../services/profileService';
 import { isPersonalProfileTarget, normalizeUuid } from '../../../utils/profileTimelineAndFollows';
 import { isProfileFollowedGlobally, FOLLOW_EVENT_NAME } from '../../../utils/followSyncService';
 

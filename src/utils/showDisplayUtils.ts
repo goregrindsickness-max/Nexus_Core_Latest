@@ -1,4 +1,9 @@
 import { readStoredLocalePreferences } from './localePreferences';
+import {
+  deduplicateCanonicalShows,
+  findCanonicalMatchingShow,
+  resolveCanonicalTourGroupMeta,
+} from './canonicalTourStopUtils';
 
 export interface TourLike {
   id?: string;
@@ -342,21 +347,25 @@ export function findMatchingExistingShowForBatchStop(
   existingShows: any[],
   headliner: string,
   showDate: string,
-  city?: string
+  city?: string,
+  venueName?: string
 ): any | undefined {
   const hLower = String(headliner || '').toLowerCase().trim();
   const dLower = String(showDate || '').split('T')[0].toLowerCase().trim();
-  const cLower = String(city || '').toLowerCase().trim();
   if (!hLower || !dLower || !Array.isArray(existingShows)) return undefined;
 
-  return existingShows.find((val) => {
-    if (!val || typeof val !== 'object') return false;
-    const h = String(val.headliner || val.band_name || val.name || '').toLowerCase().trim();
-    const d = String(val.date || val.show_date || '').split('T')[0].toLowerCase().trim();
-    if (h !== hLower || d !== dLower) return false;
-    const valCity = String(val.city || '').toLowerCase().trim();
-    return !cLower || !valCity || valCity === cLower;
-  });
+  return findCanonicalMatchingShow(
+    existingShows,
+    {
+      headliner,
+      show_date: showDate,
+      date: showDate,
+      city,
+      venue_name: venueName,
+      venue: venueName,
+    },
+    { allowVenueHeadlinerFallback: true }
+  );
 }
 
 function parseDateToLocal(val?: string | null): Date | null {
@@ -1315,18 +1324,93 @@ export function calculateShowDistanceMiles(
   return 99999;
 }
 
+export const UPCOMING_CAROUSEL_MAX_FEATURED = 50;
+
+const FESTIVAL_KEYWORD_REGEX =
+  /\b(festival|fest|open air|metalfest|deathfest|thrashfest|doomfest|grindfest|blackfest)\b/i;
+
+/**
+ * Returns true when a show represents a festival listing via explicit flags
+ * (`is_festival`, `isMultiDayFest`), category/format/show_type metadata,
+ * multi-day span, or festival-specific title keywords (excluding regular tours).
+ */
+export function isUpcomingFestivalShow(show: any): boolean {
+  if (!show || typeof show !== 'object') return false;
+  const extra = parseShowExtraNotes(show);
+
+  if (
+    show.is_festival === true ||
+    extra.is_festival === true ||
+    show.isFestival === true ||
+    extra.isFestival === true ||
+    show.isMultiDayFest === true ||
+    extra.isMultiDayFest === true
+  ) {
+    return true;
+  }
+
+  const categoryCandidates = [
+    show.show_type,
+    extra.show_type,
+    show.category,
+    extra.category,
+    show.event_type,
+    extra.event_type,
+    show.event_scope,
+    extra.event_scope,
+    show.format,
+    extra.format,
+  ];
+  for (const raw of categoryCandidates) {
+    const norm = String(raw || '').toLowerCase().trim();
+    if (
+      norm === 'festival' ||
+      norm === 'fest' ||
+      norm === 'multi_day' ||
+      norm === 'multiday' ||
+      norm.includes('festival')
+    ) {
+      return true;
+    }
+  }
+
+  if (isMultiDayShow(show)) {
+    return true;
+  }
+
+  const titleCandidates = [
+    show.festival_name,
+    extra.festival_name,
+    show.show_name,
+    show.name,
+  ];
+  for (const raw of titleCandidates) {
+    const text = String(raw || '').trim();
+    if (!text) continue;
+    if (/\btour\b/i.test(text)) continue;
+    if (FESTIVAL_KEYWORD_REGEX.test(text)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function buildUpcomingShowsAndCities<T extends Record<string, any>>(params: {
   liveEvents: T[];
   userProfile?: any;
   selectedCity?: string;
   gpsCoords?: GeoCoords | null;
   activeTours?: TourLike[];
+  maxFeatured?: number;
 }): {
   allValidUpcomingGigs: T[];
   availableCities: string[];
   cityCounts: Record<string, number>;
   featuredByProximityGigs: T[];
   filteredGigs: T[];
+  totalFeaturedCount: number;
+  totalFilteredCount: number;
 } {
   const {
     liveEvents = [],
@@ -1334,10 +1418,10 @@ export function buildUpcomingShowsAndCities<T extends Record<string, any>>(param
     selectedCity = 'ALL',
     gpsCoords,
     activeTours = [],
+    maxFeatured = UPCOMING_CAROUSEL_MAX_FEATURED,
   } = params;
 
-  const allValidUpcomingGigs: T[] = [];
-  const citySet = new Map<string, { display: string; count: number; minMiles: number }>();
+  const rawValidUpcomingGigs: T[] = [];
 
   for (const gig of liveEvents) {
     if (!gig) continue;
@@ -1365,8 +1449,20 @@ export function buildUpcomingShowsAndCities<T extends Record<string, any>>(param
       distanceMiles,
     } as T;
 
-    allValidUpcomingGigs.push(enrichedGig);
+    rawValidUpcomingGigs.push(enrichedGig);
+  }
 
+  const dedupedUpcomingGigs = deduplicateCanonicalShows(rawValidUpcomingGigs, {
+    allowVenueHeadlinerFallback: true,
+  });
+
+  const citySet = new Map<string, { display: string; count: number; minMiles: number }>();
+  for (const gig of dedupedUpcomingGigs) {
+    const formattedCity = formatShowCityLabel(gig) || String(gig.city || '').trim();
+    const distanceMiles =
+      typeof gig.distanceMiles === 'number'
+        ? gig.distanceMiles
+        : calculateShowDistanceMiles(gig, userProfile, gpsCoords);
     if (formattedCity) {
       const normCity = formattedCity.toLowerCase().trim();
       const existing = citySet.get(normCity);
@@ -1399,20 +1495,55 @@ export function buildUpcomingShowsAndCities<T extends Record<string, any>>(param
     cityCounts[c.display] = c.count;
   });
 
-  const groupAndPickBestStop = (sourceGigs: T[]): T[] => {
+  const effectiveLimit = Math.max(1, maxFeatured);
+  const localRadiusMiles =
+    readStoredLocalePreferences().distanceUnit === 'km' ? 200 / 1.60934 : 120;
+
+  const compareByProximityAndDate = (a: T, b: T): number => {
+    const distA = calculateShowDistanceMiles(a, userProfile, gpsCoords);
+    const distB = calculateShowDistanceMiles(b, userProfile, gpsCoords);
+    if (a.isFollowed && !b.isFollowed) return -1;
+    if (!a.isFollowed && b.isFollowed) return 1;
+    if (Math.abs(distA - distB) > 0.5) return distA - distB;
+    return String(a.rawDate || a.show_date || a.date || '').localeCompare(
+      String(b.rawDate || b.show_date || b.date || '')
+    );
+  };
+
+  const compareFestivals = (a: T, b: T): number => {
+    const distA = calculateShowDistanceMiles(a, userProfile, gpsCoords);
+    const distB = calculateShowDistanceMiles(b, userProfile, gpsCoords);
+    const aIsLocal = distA <= localRadiusMiles;
+    const bIsLocal = distB <= localRadiusMiles;
+    if (aIsLocal !== bIsLocal) return aIsLocal ? -1 : 1;
+    if (a.isFollowed && !b.isFollowed) return -1;
+    if (!a.isFollowed && b.isFollowed) return 1;
+    const dateCmp = String(a.rawDate || a.show_date || a.date || '').localeCompare(
+      String(b.rawDate || b.show_date || b.date || '')
+    );
+    if (dateCmp !== 0) return dateCmp;
+    return distA - distB;
+  };
+
+  const groupAndPickBestStop = (
+    sourceGigs: T[],
+    options: { includeRemoteFestivals: boolean }
+  ): { items: T[]; totalCount: number } => {
     const tourGroups = new Map<string, T[]>();
 
     for (const gig of sourceGigs) {
       const gigId = String(gig.id || '').trim();
+      const groupMeta = resolveCanonicalTourGroupMeta(gig, { eraBucket: 'upcoming' });
       const h = String(gig.headliner || gig.name || '').toLowerCase().trim();
-      const tourKey = gig.tour_id || gig.tour_name || (h ? h : `gig-${gigId}`);
+      const tourKey = groupMeta?.key || gig.tour_id || gig.tour_name || (h ? h : `gig-${gigId}`);
       const group = tourGroups.get(tourKey) || [];
       group.push(gig);
       tourGroups.set(tourKey, group);
     }
 
-    const featured: T[] = [];
-    for (const [, gigs] of tourGroups) {
+    const featuredRaw: T[] = [];
+    for (const [, rawGigs] of tourGroups) {
+      const gigs = deduplicateCanonicalShows(rawGigs, { allowVenueHeadlinerFallback: true });
       if (gigs.length === 0) continue;
       const sharedFlyer = gigs
         .map((g) => g.flyer_url || g.flyerUrl || g.image_url || g.cover_url)
@@ -1428,7 +1559,7 @@ export function buildUpcomingShowsAndCities<T extends Record<string, any>>(param
       });
 
       const best = gigs[0];
-      featured.push({
+      featuredRaw.push({
         ...best,
         ...(sharedFlyer && !(best.flyer_url || best.flyerUrl)
           ? { flyer_url: sharedFlyer, flyerUrl: sharedFlyer }
@@ -1438,47 +1569,98 @@ export function buildUpcomingShowsAndCities<T extends Record<string, any>>(param
       });
     }
 
-    const localRadiusMiles =
-      readStoredLocalePreferences().distanceUnit === 'km' ? 200 / 1.60934 : 120;
-
-    featured.sort((a, b) => {
-      const distA = calculateShowDistanceMiles(a, userProfile, gpsCoords);
-      const distB = calculateShowDistanceMiles(b, userProfile, gpsCoords);
-      // Prioritize local/nearby shows (within 120 mi or 200 km) first
-      const aIsLocal = distA <= localRadiusMiles;
-      const bIsLocal = distB <= localRadiusMiles;
-      if (aIsLocal !== bIsLocal) return aIsLocal ? -1 : 1;
-      if (a.isFollowed && !b.isFollowed) return -1;
-      if (!a.isFollowed && b.isFollowed) return 1;
-      if (Math.abs(distA - distB) > 0.5) return distA - distB;
-      return String(a.rawDate || a.show_date || a.date || '').localeCompare(
-        String(b.rawDate || b.show_date || b.date || '')
-      );
+    const featured = deduplicateCanonicalShows(featuredRaw, {
+      allowVenueHeadlinerFallback: true,
     });
+    const totalCount = featured.length;
 
-    return featured;
+    if (!options.includeRemoteFestivals) {
+      featured.sort((a, b) => {
+        const distA = calculateShowDistanceMiles(a, userProfile, gpsCoords);
+        const distB = calculateShowDistanceMiles(b, userProfile, gpsCoords);
+        const aIsLocal = distA <= localRadiusMiles;
+        const bIsLocal = distB <= localRadiusMiles;
+        if (aIsLocal !== bIsLocal) return aIsLocal ? -1 : 1;
+        return compareByProximityAndDate(a, b);
+      });
+      return { items: featured.slice(0, effectiveLimit), totalCount };
+    }
+
+    // Partition into nearest local shows, upcoming festivals (guaranteed inclusion even outside radius),
+    // and regional/distant shows so neither local gigs nor festivals get buried.
+    const localShows: T[] = [];
+    const festivals: T[] = [];
+    const regionalShows: T[] = [];
+
+    for (const gig of featured) {
+      if (isUpcomingFestivalShow(gig)) {
+        festivals.push(gig);
+      } else {
+        const dist = calculateShowDistanceMiles(gig, userProfile, gpsCoords);
+        if (dist <= localRadiusMiles) {
+          localShows.push(gig);
+        } else {
+          regionalShows.push(gig);
+        }
+      }
+    }
+
+    localShows.sort(compareByProximityAndDate);
+    festivals.sort(compareFestivals);
+    regionalShows.sort(compareByProximityAndDate);
+
+    // Always reserve slots for upcoming festivals (up to effectiveLimit), filling all remaining slots
+    // with nearest local shows first, then nearest regional shows.
+    const selectedFestivals = festivals.slice(0, effectiveLimit);
+    const remainingForNonFest = Math.max(0, effectiveLimit - selectedFestivals.length);
+    const selectedLocal = localShows.slice(0, remainingForNonFest);
+    const remainingForRegional = Math.max(0, remainingForNonFest - selectedLocal.length);
+    const selectedRegional = regionalShows.slice(0, remainingForRegional);
+
+    // Balanced ordering: lead with up to 3 nearest local shows, then surface up to 3 soonest festivals
+    // right beside them (preventing either group from burying the other), followed by remaining local
+    // shows, remaining festivals, and nearest regional shows.
+    const leadLocalCount = Math.min(3, selectedLocal.length);
+    const leadFestCount = Math.min(3, selectedFestivals.length);
+
+    const ordered = [
+      ...selectedLocal.slice(0, leadLocalCount),
+      ...selectedFestivals.slice(0, leadFestCount),
+      ...selectedLocal.slice(leadLocalCount),
+      ...selectedFestivals.slice(leadFestCount),
+      ...selectedRegional,
+    ].slice(0, effectiveLimit);
+
+    return { items: ordered, totalCount };
   };
 
-  const featuredByProximityGigs = groupAndPickBestStop(allValidUpcomingGigs);
+  const featuredResult = groupAndPickBestStop(dedupedUpcomingGigs, {
+    includeRemoteFestivals: true,
+  });
+  const featuredByProximityGigs = featuredResult.items;
+  const totalFeaturedCount = featuredResult.totalCount;
 
   const normalizedFilter = String(selectedCity || 'ALL').trim().toLowerCase();
-  const filteredGigs =
-    !normalizedFilter || normalizedFilter === 'all'
-      ? featuredByProximityGigs
-      : groupAndPickBestStop(
-          allValidUpcomingGigs.filter((g) =>
-            String(g.city || '')
-              .toLowerCase()
-              .includes(normalizedFilter)
-          )
-        );
+  const isAllCities = !normalizedFilter || normalizedFilter === 'all';
+  const filteredResult = isAllCities
+    ? featuredResult
+    : groupAndPickBestStop(
+        dedupedUpcomingGigs.filter((g) =>
+          String(g.city || '')
+            .toLowerCase()
+            .includes(normalizedFilter)
+        ),
+        { includeRemoteFestivals: false }
+      );
 
   return {
-    allValidUpcomingGigs,
+    allValidUpcomingGigs: dedupedUpcomingGigs,
     availableCities,
     cityCounts,
     featuredByProximityGigs,
-    filteredGigs,
+    filteredGigs: filteredResult.items,
+    totalFeaturedCount,
+    totalFilteredCount: filteredResult.totalCount,
   };
 }
 

@@ -10,6 +10,8 @@ import {
   isMultiDayShow,
   getMultiDaySpanDays,
   buildUpcomingShowsAndCities,
+  isUpcomingFestivalShow,
+  UPCOMING_CAROUSEL_MAX_FEATURED,
   type GeoCoords,
 } from '../../utils/showDisplayUtils';
 import { tourPackageManager } from '../../lib/tourPackageManager';
@@ -26,6 +28,12 @@ export interface LiveTonightGig {
   show_name?: string;
   festival_name?: string;
   tour_name?: string;
+  is_festival?: boolean;
+  isFestival?: boolean;
+  isMultiDayFest?: boolean;
+  show_type?: string;
+  category?: string;
+  format?: string;
   venue: string;
   time: string;
   date?: string;
@@ -166,6 +174,8 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
     availableCities,
     cityCounts,
     filteredGigs,
+    totalFeaturedCount,
+    totalFilteredCount,
   } = useMemo(() => {
     return buildUpcomingShowsAndCities<LiveTonightGig>({
       liveEvents,
@@ -173,8 +183,20 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
       selectedCity,
       gpsCoords,
       activeTours: tourPackageManager.getAllTours(),
+      maxFeatured: UPCOMING_CAROUSEL_MAX_FEATURED,
     });
   }, [liveEvents, userProfile, selectedCity, gpsCoords]);
+
+  const isAllCitiesFilter = !selectedCity || selectedCity.trim().toLowerCase() === 'all';
+  const totalUpcomingForView = isAllCitiesFilter
+    ? Math.max(totalFeaturedCount, allValidUpcomingGigs.length)
+    : totalFilteredCount;
+  const overflowCount = Math.max(
+    0,
+    (isAllCitiesFilter ? totalFeaturedCount : totalFilteredCount) - filteredGigs.length
+  );
+  const showSeeAllTrailingCard =
+    Boolean(onOpenMapModal) && totalUpcomingForView > UPCOMING_CAROUSEL_MAX_FEATURED;
 
   const getGigCountdownBadge = (gig: LiveTonightGig) => {
     const dateStr = (gig.date || '').toLowerCase().trim();
@@ -546,6 +568,12 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                             </span>
                           )}
 
+                          {isUpcomingFestivalShow(gig) && !isMultiDayShow(gig) && (
+                            <span className="text-[8px] font-mono font-bold px-1.5 py-0.2 rounded border bg-amber-950/70 border-amber-500/50 text-amber-300 shrink-0 whitespace-nowrap uppercase">
+                              Fest
+                            </span>
+                          )}
+
                           {(gig.date || gig.rawDate) && (!countdownBadge || isMultiDayShow(gig)) && (
                             <span className={`text-[8.5px] font-mono font-bold px-1.5 py-0.2 rounded border shrink-0 whitespace-nowrap ${
                               isMultiDayShow(gig)
@@ -591,6 +619,38 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
                     </div>
                   );
                 })}
+
+                {showSeeAllTrailingCard && onOpenMapModal && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenMapModal();
+                    }}
+                    className={`w-[168px] sm:w-[184px] shrink-0 bg-[#0d0d11] hover:bg-[#111116] border rounded-xl px-3 py-2 flex flex-col items-center justify-center gap-1 text-center transition-colors cursor-pointer group ${
+                      isBand
+                        ? 'border-white/[0.08] hover:border-[#39ff14]/60 text-[#39ff14]'
+                        : isLabel
+                        ? 'border-white/[0.08] hover:border-orange-400/60 text-orange-400'
+                        : isPromoter
+                        ? 'border-white/[0.08] hover:border-amber-400/60 text-amber-400'
+                        : isCreative
+                        ? 'border-white/[0.08] hover:border-pink-400/60 text-pink-400'
+                        : isFan
+                        ? 'border-white/[0.08] hover:border-cyan-400/60 text-cyan-400'
+                        : 'border-white/[0.08] hover:border-purple-400/60 text-purple-300'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono font-black uppercase tracking-wider whitespace-nowrap">
+                      <span>See All Events →</span>
+                    </span>
+                    <span className="text-[9.5px] font-mono text-zinc-400 tabular-nums">
+                      {overflowCount > 0
+                        ? `+${overflowCount} more • ${allValidUpcomingGigs.length} dates`
+                        : `${allValidUpcomingGigs.length} upcoming dates`}
+                    </span>
+                  </button>
+                )}
               </div>
               </div>
             )}

@@ -1,4 +1,13 @@
-import { useSessionStore } from '../store/useSessionStore';
+type BirthdayChecklistNotifier = (payload: { userKey?: string; source?: string }) => void;
+let birthdayChecklistNotifier: BirthdayChecklistNotifier | null = null;
+
+/**
+ * Registers the session store checklist notifier without creating a circular
+ * static module dependency between birthdayUtils -> useSessionStore -> profileService -> birthdayUtils.
+ */
+export function registerBirthdayChecklistNotifier(notifier: BirthdayChecklistNotifier): void {
+  birthdayChecklistNotifier = notifier;
+}
 
 export interface BirthdayMonthOption {
   value: number;
@@ -354,8 +363,8 @@ export function saveBirthdayPrefsToStorage(
     }
   }
 
-  if (!customStorage) {
-    useSessionStore.getState().notifyOnboardingChecklistUpdated({
+  if (!customStorage && birthdayChecklistNotifier) {
+    birthdayChecklistNotifier({
       userKey: primaryKey,
       source: 'birthday',
     });

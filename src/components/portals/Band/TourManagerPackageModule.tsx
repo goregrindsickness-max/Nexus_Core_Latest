@@ -65,6 +65,7 @@ import {
   deriveLineupBandIds
 } from '../../../lib/tourPackageManager';
 import { searchBlackBookVenues, isVenueInBlackBook, saveVenueToBlackBook, VenueResult } from '../../../services/venueSearchService';
+import { upsertVenueStubFromShow, upsertVenueStubsFromTourStops } from '../../../services/venueStubService';
 import { formatTimeTo12Hour } from '../../../lib/timeUtils';
 import { ItineraryTab } from './tourPackage/ItineraryTab';
 import { LineupBandsTab } from './tourPackage/LineupBandsTab';
@@ -477,6 +478,17 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
       setSaveSuccessAnimation(true);
       setTimeout(() => setSaveSuccessAnimation(false), 2500);
 
+      // Non-blocking idempotent Black Book stub upsert for every valid stop in this tour
+      if (Array.isArray(saved.stops) && saved.stops.length > 0) {
+        void upsertVenueStubsFromTourStops(saved.stops, {
+          userId: saved.creator_id || currentTour?.creator_id,
+          source: 'community_show_seed',
+          preferLocalCache: true,
+        }).catch((stubErr) => {
+          console.warn('[TourManagerPackageModule] Non-blocking Black Book venue stub warning:', stubErr);
+        });
+      }
+
       // Dispatch global event so all map/itinerary modules synchronize
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('tourPackageUpdated', { detail: saved }));
@@ -785,20 +797,39 @@ export const TourManagerPackageModule: React.FC<TourManagerPackageModuleProps> =
     if (!newStopVenue.trim() || !newStopCity.trim()) return;
 
     let linkedBbId = newStopBlackBookVenueId;
-    if (newStopSaveToBlackBook) {
-      const alreadyIn = await isVenueInBlackBook(newStopVenue.trim(), newStopCity.trim());
-      if (!alreadyIn) {
-        const saved = saveVenueToBlackBook({
-          name: newStopVenue.trim(),
+    try {
+      const stubRes = await upsertVenueStubFromShow(
+        {
+          venueName: newStopVenue.trim(),
           city: newStopCity.trim(),
           state: newStopState.trim(),
-          capacity: Number(newStopCapacity) || 500,
-          contactName: newStopContact.trim(),
-          contactPhone: newStopPhone.trim(),
-          parkingNotes: newStopParking.trim()
-        });
-        linkedBbId = saved.id;
+          capacity: Number(newStopCapacity) || undefined,
+          blackBookVenueId: newStopBlackBookVenueId,
+        },
+        {
+          userId: currentTour?.creator_id,
+          source: 'community_show_seed',
+        }
+      );
+      if (stubRes.venueId) {
+        linkedBbId = stubRes.venueId;
+      } else if (newStopSaveToBlackBook) {
+        const alreadyIn = await isVenueInBlackBook(newStopVenue.trim(), newStopCity.trim());
+        if (!alreadyIn) {
+          const saved = saveVenueToBlackBook({
+            name: newStopVenue.trim(),
+            city: newStopCity.trim(),
+            state: newStopState.trim(),
+            capacity: Number(newStopCapacity) || 500,
+            contactName: newStopContact.trim(),
+            contactPhone: newStopPhone.trim(),
+            parkingNotes: newStopParking.trim()
+          });
+          linkedBbId = saved.id;
+        }
       }
+    } catch (stubErr) {
+      console.warn('[TourManagerPackageModule] Non-blocking add-stop venue stub warning:', stubErr);
     }
 
     const newStop: TourPackageStop = {

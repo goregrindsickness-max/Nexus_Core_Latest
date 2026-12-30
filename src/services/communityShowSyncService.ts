@@ -12,6 +12,11 @@ import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
 import { useShowsStore } from '../store/useShowsStore';
 import { showsStore } from '../utils/indexedDB';
 import { isShowEmbargoedOrDraft } from '../utils/showDisplayUtils';
+import {
+  areSameCanonicalStop,
+  isShowInCanonicalDeletedSet,
+} from '../utils/canonicalTourStopUtils';
+import { upsertVenueStubFromShow, upsertVenueStubsFromTourStops } from './venueStubService';
 
 const EXTENDED_SHOWS_KEY = 'nexus_core_shows_extended';
 const CREATED_SHOW_IDS_KEY = 'nexus_created_show_ids';
@@ -156,7 +161,12 @@ export interface SyncCommunityShowsBatchResult {
  */
 export async function syncCommunityShowToCloud(
   rawShow: any,
-  options?: { userProfileId?: string; skipOfflineQueue?: boolean; deferInvalidation?: boolean }
+  options?: {
+    userProfileId?: string;
+    skipOfflineQueue?: boolean;
+    deferInvalidation?: boolean;
+    skipVenueStub?: boolean;
+  }
 ): Promise<SyncCommunityShowResult> {
   const showId = ensureUUID(rawShow?.id || generateUUID());
   const sb = getSupabase();
@@ -280,6 +290,14 @@ export async function syncCommunityShowToCloud(
     if (!options?.deferInvalidation) {
       useShowsStore.getState().invalidateShows('community');
     }
+    if (!options?.skipVenueStub) {
+      void upsertVenueStubFromShow(enrichedShow, {
+        userId: resolvedCreatorId,
+        source: 'community_show_seed',
+      }).catch((stubErr) => {
+        console.warn('[CommunityShowSync] Non-blocking Black Book venue stub warning:', stubErr);
+      });
+    }
     return {
       synced: true,
       error: null,
@@ -319,6 +337,7 @@ export async function syncCommunityShowsBatchToCloud(
     skipOfflineQueue?: boolean;
     chunkSize?: number;
     deferInvalidation?: boolean;
+    skipVenueStub?: boolean;
   }
 ): Promise<SyncCommunityShowsBatchResult> {
   const validShows = Array.isArray(rawShows) ? rawShows.filter((s) => s && typeof s === 'object') : [];
@@ -331,6 +350,7 @@ export async function syncCommunityShowsBatchToCloud(
       userProfileId: options?.userProfileId,
       skipOfflineQueue: options?.skipOfflineQueue,
       deferInvalidation: options?.deferInvalidation,
+      skipVenueStub: options?.skipVenueStub,
     });
     return {
       total: 1,
@@ -563,6 +583,19 @@ export async function syncCommunityShowsBatchToCloud(
     useShowsStore.getState().invalidateShows('community');
   }
 
+  if (!options?.skipVenueStub && prepared.length > 0) {
+    void upsertVenueStubsFromTourStops(
+      prepared.map((item) => item.enrichedShow),
+      {
+        userId: authUserId || options?.userProfileId,
+        source: 'community_show_seed',
+        preferLocalCache: true,
+      }
+    ).catch((stubErr) => {
+      console.warn('[CommunityShowSync] Non-blocking batch Black Book venue stub warning:', stubErr);
+    });
+  }
+
   return {
     total: prepared.length,
     syncedCount,
@@ -726,13 +759,11 @@ export async function reconcilePendingCommunityShows(
   void cleanupRetiredShowsFromCloudOnce();
 
   const remoteIds = new Set<string>();
-  const remoteSignatures = new Set<string>();
+  const validRemoteShows: any[] = [];
   for (const s of remoteShows || []) {
-    if (!s) continue;
+    if (!s || typeof s !== 'object') continue;
     if (s.id) remoteIds.add(String(s.id).toLowerCase().trim());
-    const h = String(s.headliner || s.band_name || s.name || s.show_name || '').toLowerCase().trim();
-    const d = String(s.date || s.show_date || '').toLowerCase().trim();
-    if (h && d) remoteSignatures.add(`${h}__${d}`);
+    validRemoteShows.push(s);
   }
 
   const extendedMap = safeReadExtendedMap();
@@ -770,20 +801,18 @@ export async function reconcilePendingCommunityShows(
 
   const toSync: any[] = [];
   for (const [uid, candidate] of candidatesById.entries()) {
-    const h = String(candidate.headliner || candidate.band_name || candidate.name || candidate.show_name || '')
-      .toLowerCase()
-      .trim();
-    const d = String(candidate.date || candidate.show_date || '').toLowerCase().trim();
-    const sig = h && d ? `${h}__${d}` : '';
-
     if (
       RETIRED_CLEANUP_SHOW_ID_SET.has(uid.toLowerCase()) ||
-      deletedShowIds.has(uid.toLowerCase()) ||
-      (sig && deletedShowIds.has(sig))
+      isShowInCanonicalDeletedSet({ ...candidate, id: uid }, deletedShowIds)
     ) {
       continue;
     }
-    if (remoteIds.has(uid.toLowerCase()) || (sig && remoteSignatures.has(sig))) {
+    const alreadyExistsRemotely =
+      remoteIds.has(uid.toLowerCase()) ||
+      validRemoteShows.some((remote) =>
+        areSameCanonicalStop(remote, candidate, { allowVenueHeadlinerFallback: true })
+      );
+    if (alreadyExistsRemotely) {
       // Already confirmed in Supabase — clear stale pending flag if present
       if (candidate._pendingCloudSync) {
         markExtendedSyncState(uid, candidate, false);

@@ -33,16 +33,19 @@ import {
   Flag,
   BadgeCheck,
   FileText,
+  Lock,
 } from 'lucide-react';
 import { Band, UserReview } from '../../../types';
 import TalentBuyerRow, { ResolvedBuyerRecord } from './TalentBuyerRow';
 import {
   buildVenueContactAction,
   buildVenueGoogleMapsUrl,
+  canUserEditBlackBookVenue,
   computeVenueGenreFit,
   extractVenueSocialLinks,
   formatVenueAgePolicy,
   getVenueContactFreshness,
+  isVenueClaimedOrLocked,
   getVenueDistanceMiles,
   getVenueOperationalStatus,
   normalizeSafeExternalUrl,
@@ -222,10 +225,19 @@ export default function VenueReputationCard({
   const isCriticalReputation = hasDbFlag || paymentDefaultsCount >= 2;
   const isBlacklisted = Boolean(venue.is_blacklisted);
   const isStandbyOpen = Boolean(venue.is_standby_open);
+  const isClaimedLocked = isVenueClaimedOrLocked(venue);
+  const editPermission = useMemo(
+    () => canUserEditBlackBookVenue(venue, { userId: userId ?? null }),
+    [venue, userId]
+  );
+  const canEditThisVenue = editPermission.allowed;
   const isCommunityStub = Boolean(
-    venue.status === 'unclaimed' ||
-      venue.status === 'unverified-stub' ||
-      venue.source === 'auto_show_entry'
+    !isClaimedLocked &&
+      (venue.status === 'unclaimed' ||
+        venue.status === 'unverified-stub' ||
+        venue.source === 'auto_show_entry' ||
+        venue.source === 'community_show_seed' ||
+        venue.needs_enrichment === true)
   );
 
   const entries =
@@ -271,9 +283,10 @@ export default function VenueReputationCard({
   const normalizedClaimStatus = String(venue.claim_status ?? '').trim().toLowerCase();
   const isClaimPending = claimPending || normalizedClaimStatus === 'pending';
   const isClaimVerified =
-    normalizedClaimStatus === 'claimed' || normalizedClaimStatus === 'verified';
+    isClaimedLocked || normalizedClaimStatus === 'claimed' || normalizedClaimStatus === 'verified';
   const showUpkeepBar =
-    isCommunityStub || normalizedClaimStatus === 'unclaimed' || closureReportPending || isClaimPending;
+    !isClaimedLocked &&
+    (isCommunityStub || normalizedClaimStatus === 'unclaimed' || closureReportPending || isClaimPending);
 
   const genreFitResult = useMemo(
     () => computeVenueGenreFit(venue, activeBand),
@@ -1092,7 +1105,7 @@ export default function VenueReputationCard({
                     Directory Controls
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
-                    {onEditVenue && (
+                    {onEditVenue && canEditThisVenue && (
                       <button
                         type="button"
                         onClick={() => onEditVenue(venue)}
@@ -1101,6 +1114,16 @@ export default function VenueReputationCard({
                         <Edit2 className="w-3 h-3 text-purple-300" />
                         <span>Edit Place</span>
                       </button>
+                    )}
+
+                    {isClaimedLocked && !canEditThisVenue && (
+                      <span
+                        title="Claimed and locked by verified venue owner — use Suggest Correction to propose updates."
+                        className="px-2.5 py-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-300 font-mono text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Lock className="w-3 h-3" />
+                        <span>Claimed · Locked</span>
+                      </span>
                     )}
 
                     {onToggleBlacklist && (
@@ -1133,7 +1156,7 @@ export default function VenueReputationCard({
                       </button>
                     )}
 
-                    {onDeleteVenue && (
+                    {onDeleteVenue && canEditThisVenue && (
                       <button
                         type="button"
                         onClick={() => onDeleteVenue(venue.id, venue.name, venue)}

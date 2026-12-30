@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { profileStore } from '../utils/indexedDB';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
-import { getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, sanitizeCreativePayload, formatCreativePayload, extractGlobalProfilePayload, sanitizeBandPayload, ensureValidSupabaseAuthSession } from '../supabase';
+import { getSupabase, executeWithSchemaResilience, sanitizeCreativePayload, formatCreativePayload, sanitizeBandPayload, ensureValidSupabaseAuthSession } from '../supabase';
+import { executeSanitizedProfileUpsert, extractGlobalProfilePayload } from '../services/profileService';
 import { 
   resolveBandLogo, 
   resolveBandCover, 

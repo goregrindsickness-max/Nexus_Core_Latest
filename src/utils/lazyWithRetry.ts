@@ -62,12 +62,53 @@ export function markChunkReloadAttempted(now: number = Date.now()): void {
   }
 }
 
+export function isCapacitorNativeRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const cap = (window as any).Capacitor;
+    if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      return true;
+    }
+    const proto = window.location?.protocol || '';
+    const origin = window.location?.origin || '';
+    const port = window.location?.port || '';
+    return (
+      proto === 'capacitor:' ||
+      proto === 'ionic:' ||
+      proto === 'file:' ||
+      ((origin === 'https://localhost' || origin === 'http://localhost') && !port)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function extractChunkErrorDetails(error: unknown): {
+  message: string;
+  failingUrl?: string;
+} {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && error !== null && typeof (error as any).message === 'string'
+      ? (error as any).message
+      : String(error ?? 'Unknown chunk load error');
+
+  const urlMatch = message.match(/(?:https?:\/\/[^\s"'()]+|\/assets\/[^\s"'()]+)/i);
+  return {
+    message,
+    failingUrl: urlMatch ? urlMatch[0] : undefined,
+  };
+}
+
 /**
- * Clears outdated Cache Storage entries and nudges any registered Service Worker to check for updates.
+ * Clears outdated Cache Storage entries and either unregisters stray Service Workers in Capacitor native
+ * or nudges registered web Service Workers to check for updates.
  */
 export async function clearOutdatedBrowserCaches(): Promise<void> {
   if (typeof window === 'undefined') return;
 
+  const isNative = isCapacitorNativeRuntime();
   const tasks: Promise<unknown>[] = [];
 
   try {
@@ -99,6 +140,9 @@ export async function clearOutdatedBrowserCaches(): Promise<void> {
             .then((regs) =>
               Promise.allSettled(
                 regs.map((reg) => {
+                  if (isNative) {
+                    return typeof reg.unregister === 'function' ? reg.unregister() : Promise.resolve();
+                  }
                   if (reg.waiting) {
                     try {
                       reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -141,6 +185,9 @@ export async function recoverFromChunkLoadError(
   if (!isChunkLoadError(error)) return false;
   if (typeof window === 'undefined') return false;
 
+  const details = extractChunkErrorDetails(error);
+  console.error('[lazyWithRetry] Recovering from chunk load error:', details);
+
   const now = options?.now ?? Date.now();
   if (!canAttemptChunkReload(now)) {
     return false;
@@ -177,12 +224,17 @@ export async function importWithRetry<T>(
       throw firstError;
     }
 
+    const firstDetails = extractChunkErrorDetails(firstError);
+    console.warn('[lazyWithRetry] Initial chunk load failed; retrying once:', firstDetails);
+
     await new Promise<void>((resolve) => setTimeout(resolve, retryDelayMs));
 
     try {
       return await importer();
     } catch (secondError) {
       if (isChunkLoadError(secondError)) {
+        const secondDetails = extractChunkErrorDetails(secondError);
+        console.error('[lazyWithRetry] Retry chunk load failed:', secondDetails);
         const reloaded = await recoverFromChunkLoadError(secondError, {
           now: options?.now,
           reloadFn: options?.reloadFn,

@@ -41,7 +41,8 @@ import {
   MessageSquare,
   AlertTriangle
 } from 'lucide-react';
-import { getSupabase, RETIRED_CLEANUP_SHOW_ID_SET } from '../../../supabase';
+import { getSupabase } from '../../../supabase';
+import { RETIRED_CLEANUP_SHOW_ID_SET } from '../../../services/communityShowSyncService';
 import { fetchCachedShowsList, getLastShowsLoadError, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import {
   getEgressCircuitBreakerSnapshot,
@@ -79,6 +80,14 @@ import {
   getEffectiveFestivalName,
   isMultiDayFestivalShow,
 } from '../../../utils/festivalDisplayHelpers';
+import {
+  areSameCanonicalStop,
+  buildCanonicalDeletionKeys,
+  deduplicateCanonicalShows,
+  isShowInCanonicalDeletedSet,
+  mergeCanonicalShowRecords,
+  resolveCanonicalTourGroupMeta,
+} from '../../../utils/canonicalTourStopUtils';
 import { tourPackageManager } from '../../../lib/tourPackageManager';
 import { authFetch } from '../../../utils/apiConfig';
 import {
@@ -653,48 +662,50 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
     setDeleteConfirmId(null);
     const showTitle = evt.headliner || evt.title || evt.name || 'this archived show';
-    const hStr = String(evt.headliner || evt.title || evt.name || '').toLowerCase().trim();
-    const dStr = String(evt.date || evt.rawDate || '').toLowerCase().trim();
-    const sig = `${hStr}__${dStr}`;
+    const deletionKeys = buildCanonicalDeletionKeys(evt);
 
     // 1. Delete from IndexedDB store
     try {
       if (showId) await showsStore.removeItem(showId);
     } catch (_) {}
 
-    // 2. Persistent localStorage blacklists
+    // 2. Persistent localStorage blacklists (strictly by ID and canonical date|city|venue stop key)
     try {
       const rawDel = localStorage.getItem('nexus_deleted_community_shows');
       const delList: string[] = rawDel ? JSON.parse(rawDel) : [];
-      if (showId && !delList.includes(showId)) delList.push(showId);
-      if (sig && !delList.includes(sig)) delList.push(sig);
-      if (hStr && !delList.includes(hStr)) delList.push(hStr);
+      for (const k of deletionKeys) {
+        if (!delList.includes(k)) delList.push(k);
+      }
       localStorage.setItem('nexus_deleted_community_shows', JSON.stringify(delList));
 
       const rawPromDel = localStorage.getItem('nexus_promoter_deleted_shows');
       const promDelList: string[] = rawPromDel ? JSON.parse(rawPromDel) : [];
-      if (showId && !promDelList.includes(showId)) promDelList.push(showId);
-      if (sig && !promDelList.includes(sig)) promDelList.push(sig);
+      for (const k of deletionKeys) {
+        if (!promDelList.includes(k)) promDelList.push(k);
+      }
       localStorage.setItem('nexus_promoter_deleted_shows', JSON.stringify(promDelList));
     } catch (_) {}
 
-    // 3. Delete from Supabase shows table
+    // 3. Delete strictly this show ID from Supabase shows table (never wipe entire headliner)
     try {
       const sb = getSupabase();
-      if (sb) {
-        if (showId) await sb.from('shows').delete().eq('id', showId);
-        if (hStr) await sb.from('shows').delete().eq('headliner', evt.headliner || evt.title);
+      if (sb && showId) {
+        await sb.from('shows').delete().eq('id', showId);
       }
     } catch (_) {}
 
-    // 4. Remove from internal React state
-    setLocalImportedShows(prev => prev.filter(s => s.id !== showId && String(s.headliner || '').toLowerCase().trim() !== hStr));
+    // 4. Remove only this exact stop from internal React state
+    const isTargetStop = (s: any) =>
+      (showId && String(s?.id || '') === String(showId)) ||
+      areSameCanonicalStop(s, evt, { allowVenueHeadlinerFallback: false });
+
+    setLocalImportedShows(prev => prev.filter(s => !isTargetStop(s)));
 
     if (setLiveEvents) {
-      setLiveEvents((prev: any[]) => prev.filter((s: any) => s.id !== showId && String(s.headliner || '').toLowerCase().trim() !== hStr));
+      setLiveEvents((prev: any[]) => prev.filter((s: any) => !isTargetStop(s)));
     }
     if (setShows) {
-      setShows((prev: any[]) => prev.filter((s: any) => s.id !== showId && String(s.headliner || '').toLowerCase().trim() !== hStr));
+      setShows((prev: any[]) => prev.filter((s: any) => !isTargetStop(s)));
     }
 
     // 5. Trigger prop handlers if passed
@@ -813,43 +824,17 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         }
       } catch (_) {}
 
-      // 4. Deduplicate extracted shows by id or headliner + date, merging attached flyers from any duplicate copy
-      const dedupedShows: any[] = [];
-      const sigToIndexMap = new Map<string, number>();
-
+      // 4. Deduplicate extracted shows canonically by id or (date | city | venue + co-headliner fallback),
+      //    preserving canonical tour_group_slug anchor and richer fields (flyer, address, price, support)
+      const normalizedCandidates: any[] = [];
       allExtractedShows.forEach((s, idx) => {
         if (!s || isEmbargoedShow(s)) return;
         const rawId = String(s.id || '').toLowerCase().trim();
         if (rawId && RETIRED_CLEANUP_SHOW_ID_SET.has(rawId)) return;
-        const normalized = normalizeShowToEventDirectoryItem(s, idx);
-        const sId = String(normalized.id || s.id || '').toLowerCase().trim();
-        const sH = String(normalized.headliner || s.headliner || s.band_name || s.name || s.show_name || '').toLowerCase().trim();
-        const sD = String(normalized.rawDate || s.date || s.show_date || '').toLowerCase().trim();
-        const idSig = sId ? `id_${sId}` : '';
-        const hdSig = sH && sD ? `h_${sH}__${sD}` : '';
-
-        const existingIdx =
-          (idSig && sigToIndexMap.has(idSig) ? sigToIndexMap.get(idSig) : undefined) ??
-          (hdSig && sigToIndexMap.has(hdSig) ? sigToIndexMap.get(hdSig) : undefined);
-
-        if (existingIdx === undefined) {
-          const newIdx = dedupedShows.length;
-          dedupedShows.push(normalized);
-          if (idSig) sigToIndexMap.set(idSig, newIdx);
-          if (hdSig) sigToIndexMap.set(hdSig, newIdx);
-        } else {
-          const existing = dedupedShows[existingIdx];
-          if (!existing.flyerUrl && normalized.flyerUrl) {
-            existing.flyerUrl = normalized.flyerUrl;
-            existing.flyer_url = normalized.flyerUrl;
-          }
-          if ((!existing.support || existing.support.length === 0) && normalized.support?.length > 0) {
-            existing.support = normalized.support;
-          }
-          if (!existing.ticketUrl && normalized.ticketUrl) {
-            existing.ticketUrl = normalized.ticketUrl;
-          }
-        }
+        normalizedCandidates.push(normalizeShowToEventDirectoryItem(s, idx));
+      });
+      const dedupedShows = deduplicateCanonicalShows(normalizedCandidates, {
+        allowVenueHeadlinerFallback: true,
       });
 
       setLocalImportedShows(dedupedShows);
@@ -912,21 +897,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     const rawList = (liveEvents && liveEvents.length > 0) ? liveEvents.filter(e => !isEmbargoedShow(e)) : [];
     
     // Merge liveEvents with localImportedShows, props.shows, and extended localStorage metadata
-    const combined = [...rawList];
-    const sigToCombinedIdx = new Map<string, number>();
+    // using canonical (date | city | venue + co-headliner fallback) deduplication
+    const candidatesToMerge: any[] = [...rawList];
 
-    const registerOrMergeShow = (candidate: any) => {
+    const collectCandidate = (candidate: any) => {
       if (!candidate || isEmbargoedShow(candidate)) return;
-      const idStr = String(candidate.id || '').toLowerCase().trim();
-      const hStr = String(candidate.headliner || candidate.title || candidate.name || '').toLowerCase().trim();
-      const dStr = String(candidate.rawDate || candidate.show_date || candidate.date || '').toLowerCase().trim();
-      const idKey = idStr ? `id_${idStr}` : '';
-      const sigKey = hStr && dStr ? `sig_${hStr}_${dStr}` : '';
-
-      const existingIdx =
-        (idKey && sigToCombinedIdx.has(idKey) ? sigToCombinedIdx.get(idKey) : undefined) ??
-        (sigKey && sigToCombinedIdx.has(sigKey) ? sigToCombinedIdx.get(sigKey) : undefined);
-
       const candFlyer = candidate.flyerUrl || candidate.flyer_url || candidate.image_url || candidate.cover_url || candidate.image || candidate.thumbnail || '';
       const validCandFlyer =
         candFlyer &&
@@ -935,42 +910,14 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         !String(candFlyer).includes('photo-1516450360452-9312f5e86fc7')
           ? String(candFlyer).trim()
           : '';
-
-      if (existingIdx === undefined) {
-        const nextIdx = combined.length;
-        combined.push(validCandFlyer ? { ...candidate, flyerUrl: validCandFlyer, flyer_url: validCandFlyer } : candidate);
-        if (idKey) sigToCombinedIdx.set(idKey, nextIdx);
-        if (sigKey) sigToCombinedIdx.set(sigKey, nextIdx);
-      } else {
-        const target = combined[existingIdx];
-        const targetFlyer = target.flyerUrl || target.flyer_url || '';
-        const hasValidTargetFlyer =
-          targetFlyer &&
-          !String(targetFlyer).includes('photo-1514525253161-7a46d19cd819') &&
-          !String(targetFlyer).includes('photo-1470225620780-dba8ba36b745') &&
-          !String(targetFlyer).includes('photo-1516450360452-9312f5e86fc7');
-        if (!hasValidTargetFlyer && validCandFlyer) {
-          combined[existingIdx] = {
-            ...target,
-            flyerUrl: validCandFlyer,
-            flyer_url: validCandFlyer,
-          };
-        }
-      }
+      candidatesToMerge.push(
+        validCandFlyer ? { ...candidate, flyerUrl: validCandFlyer, flyer_url: validCandFlyer } : candidate
+      );
     };
-
-    // Index initial liveEvents
-    combined.forEach((evt, i) => {
-      const idStr = String(evt.id || '').toLowerCase().trim();
-      const hStr = String(evt.headliner || evt.title || evt.name || '').toLowerCase().trim();
-      const dStr = String(evt.rawDate || evt.show_date || evt.date || '').toLowerCase().trim();
-      if (idStr) sigToCombinedIdx.set(`id_${idStr}`, i);
-      if (hStr && dStr) sigToCombinedIdx.set(`sig_${hStr}_${dStr}`, i);
-    });
 
     // Merge locally imported shows
     localImportedShows.forEach((showItem) => {
-      registerOrMergeShow(showItem);
+      collectCandidate(showItem);
     });
 
     // Merge shows from props.shows
@@ -978,7 +925,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       shows.forEach((s, idx) => {
         if (isEmbargoedShow(s)) return;
         const normalized = normalizeShowToEventDirectoryItem(s, idx, userProfile, promoterProfile);
-        registerOrMergeShow(normalized);
+        collectCandidate(normalized);
       });
     }
 
@@ -990,7 +937,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         if (parsedExt && typeof parsedExt === 'object') {
           Object.values(parsedExt).forEach((extShow: any, idx: number) => {
             if (extShow && !isEmbargoedShow(extShow)) {
-              registerOrMergeShow(normalizeShowToEventDirectoryItem(extShow, idx, userProfile, promoterProfile));
+              collectCandidate(normalizeShowToEventDirectoryItem(extShow, idx, userProfile, promoterProfile));
             }
           });
         }
@@ -999,10 +946,14 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
     // Add curated items not yet in list
     DEFAULT_CURATED_EVENTS.forEach(curated => {
-      registerOrMergeShow(curated);
+      collectCandidate(curated);
     });
 
-    // Load deleted show blacklist
+    const combined = deduplicateCanonicalShows(candidatesToMerge, {
+      allowVenueHeadlinerFallback: true,
+    });
+
+    // Load deleted show blacklist (matched strictly by ID or canonical stop:date|city|venue)
     let deletedSet = new Set<string>();
     try {
       const rawDel = localStorage.getItem('nexus_deleted_community_shows');
@@ -1014,16 +965,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     const isDeleted = (evt: any) => {
       if (!evt) return true;
       const idStr = String(evt.id || '').toLowerCase().trim();
-      const hStr = String(evt.headliner || evt.title || evt.name || '').toLowerCase().trim();
-      const dStr = String(evt.date || evt.rawDate || '').toLowerCase().trim();
-      const sig = `${hStr}__${dStr}`;
-      const sig2 = `h_${hStr}__${dStr}`;
-
-      if (idStr && deletedSet.has(idStr)) return true;
-      if (sig && deletedSet.has(sig)) return true;
-      if (sig2 && deletedSet.has(sig2)) return true;
-      if (hStr && deletedSet.has(hStr)) return true;
-      return false;
+      if (idStr && RETIRED_CLEANUP_SHOW_ID_SET.has(idStr)) return true;
+      return isShowInCanonicalDeletedSet(evt, deletedSet);
     };
 
     return combined
@@ -1289,13 +1232,18 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         if (p.length > 3 && !isGeneric(p)) tourName = p;
       }
 
-      if (!isGeneric(tourName)) {
-        const key = tourName!.trim().toLowerCase();
+      const canonicalMeta = resolveCanonicalTourGroupMeta(evt, { eraBucket: 'past' });
+      const resolvedTourTitle = canonicalMeta?.hasExplicitTour
+        ? canonicalMeta.tourName
+        : (!isGeneric(tourName) ? tourName!.trim() : '');
+
+      if (resolvedTourTitle) {
+        const key = canonicalMeta?.hasExplicitTour ? canonicalMeta.key : resolvedTourTitle.toLowerCase();
         if (!tourMap.has(key)) {
           tourMap.set(key, {
             id: `arch_tour_${key.replace(/[^a-z0-9]/g, '_')}`,
-            tourName: tourName!.trim(),
-            headliner: (!isGeneric(evt.headliner) ? evt.headliner : (extraNotes.headliner || tourName!.trim())),
+            tourName: resolvedTourTitle,
+            headliner: (!isGeneric(evt.headliner) ? evt.headliner : (extraNotes.headliner || resolvedTourTitle)),
             supportBands: Array.isArray(evt.support) ? [...evt.support] : [],
             flyerUrl: evt.flyerUrl || evt.flyer_url,
             genre: evt.genre || 'Extreme Metal / Archive Tour',
@@ -1303,18 +1251,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           });
         }
         const entry = tourMap.get(key)!;
-        const stopCityLower = String(evt.city || '').toLowerCase().trim();
-        const stopDateLower = String(evt.rawDate || evt.date || evt.show_date || '').toLowerCase().trim();
+        const dupIdx = entry.stops.findIndex(existing =>
+          (existing.id && evt.id && existing.id === evt.id) ||
+          areSameCanonicalStop(existing, evt, { allowVenueHeadlinerFallback: true })
+        );
 
-        const isDuplicateStop = entry.stops.some(existing => {
-          if (existing.id && evt.id && existing.id === evt.id) return true;
-          const exCity = String(existing.city || '').toLowerCase().trim();
-          const exDate = String(existing.rawDate || existing.date || existing.show_date || '').toLowerCase().trim();
-          return exCity && exDate && exCity === stopCityLower && exDate === stopDateLower;
-        });
-
-        if (!isDuplicateStop) {
+        if (dupIdx === -1) {
           entry.stops.push(evt);
+        } else {
+          entry.stops[dupIdx] = mergeCanonicalShowRecords(entry.stops[dupIdx], evt);
         }
         if (Array.isArray(evt.support)) {
           evt.support.forEach((b: string) => {
@@ -1517,13 +1462,18 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         if (p.length > 3 && !isGeneric(p)) tourName = p;
       }
 
-      if (!isGeneric(tourName)) {
-        const key = tourName!.trim().toLowerCase();
+      const canonicalMeta = resolveCanonicalTourGroupMeta(evt, { eraBucket: 'upcoming' });
+      const resolvedTourTitle = canonicalMeta?.hasExplicitTour
+        ? canonicalMeta.tourName
+        : (!isGeneric(tourName) ? tourName!.trim() : '');
+
+      if (resolvedTourTitle) {
+        const key = canonicalMeta?.hasExplicitTour ? canonicalMeta.key : resolvedTourTitle.toLowerCase();
         if (!tourMap.has(key)) {
           tourMap.set(key, {
             id: `tour_${key.replace(/[^a-z0-9]/g, '_')}`,
-            tourName: tourName!.trim(),
-            headliner: (!isGeneric(evt.headliner) ? evt.headliner : (extraNotes.headliner || tourName!.trim())),
+            tourName: resolvedTourTitle,
+            headliner: (!isGeneric(evt.headliner) ? evt.headliner : (extraNotes.headliner || resolvedTourTitle)),
             supportBands: Array.isArray(evt.support) ? [...evt.support] : [],
             flyerUrl: evt.flyerUrl || evt.flyer_url,
             genre: evt.genre || 'Extreme Metal / Touring',
@@ -1531,18 +1481,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           });
         }
         const entry = tourMap.get(key)!;
-        const stopCityLower = String(evt.city || '').toLowerCase().trim();
-        const stopDateLower = String(evt.rawDate || evt.date || evt.show_date || '').toLowerCase().trim();
+        const dupIdx = entry.stops.findIndex(existing =>
+          (existing.id && evt.id && existing.id === evt.id) ||
+          areSameCanonicalStop(existing, evt, { allowVenueHeadlinerFallback: true })
+        );
 
-        const isDuplicateStop = entry.stops.some(existing => {
-          if (existing.id && evt.id && existing.id === evt.id) return true;
-          const exCity = String(existing.city || '').toLowerCase().trim();
-          const exDate = String(existing.rawDate || existing.date || existing.show_date || '').toLowerCase().trim();
-          return exCity && exDate && exCity === stopCityLower && exDate === stopDateLower;
-        });
-
-        if (!isDuplicateStop) {
+        if (dupIdx === -1) {
           entry.stops.push(evt);
+        } else {
+          entry.stops[dupIdx] = mergeCanonicalShowRecords(entry.stops[dupIdx], evt);
         }
         if (Array.isArray(evt.support)) {
           evt.support.forEach((b: string) => {
@@ -1574,7 +1521,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     });
 
     // Build the final single shows list: Standalone shows + the closest tour stop for every tour package
-    const combinedSingleShows = [...standaloneSingleShows];
+    const combinedSingleShowsRaw = [...standaloneSingleShows];
 
     tours.forEach(tour => {
       if (tour.stops.length === 0) return;
@@ -1610,7 +1557,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
       if (bestStop) {
         const resolvedBestFlyer = bestStop.flyerUrl || bestStop.flyer_url || tour.flyerUrl || '';
-        combinedSingleShows.push({
+        combinedSingleShowsRaw.push({
           ...bestStop,
           flyerUrl: resolvedBestFlyer,
           flyer_url: resolvedBestFlyer,
@@ -1624,6 +1571,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           otherTourStopsCount: Math.max(0, tour.stops.length - 1)
         });
       }
+    });
+
+    // Final-pass canonical stop deduplication so proximity selection never emits two cards for the same night
+    const combinedSingleShows = deduplicateCanonicalShows(combinedSingleShowsRaw, {
+      allowVenueHeadlinerFallback: true,
     });
 
     // Chronologically sort all single shows & closest tour stops

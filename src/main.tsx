@@ -11,6 +11,8 @@ import './focus-overrides.css';
 import { bugMonitor } from './services/bugMonitorService';
 import {
   canAttemptChunkReload,
+  extractChunkErrorDetails,
+  isCapacitorNativeRuntime,
   markChunkReloadAttempted,
   recoverFromChunkLoadError,
 } from './utils/lazyWithRetry';
@@ -30,23 +32,20 @@ try {
 
 const isViteDev = Boolean(typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV);
 
-// Immediate Service Worker update activation for production PWAs; unregister leftover SWs in dev mode
+// Immediate Service Worker update activation for production PWAs; unregister leftover SWs & caches in dev / Capacitor shells
 try {
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-    const isNativeCapacitor = Boolean(
-      ((window as any).Capacitor &&
-        typeof (window as any).Capacitor.isNativePlatform === 'function' &&
-        (window as any).Capacitor.isNativePlatform()) ||
-      window.location.protocol === 'capacitor:' ||
-      window.location.protocol === 'ionic:' ||
-      window.location.protocol === 'file:' ||
-      (window.location.origin === 'https://localhost' && !window.location.port)
-    );
+    const isNativeCapacitor = isCapacitorNativeRuntime();
 
     if (isViteDev || isNativeCapacitor) {
       if (typeof navigator.serviceWorker.getRegistrations === 'function') {
         navigator.serviceWorker.getRegistrations()
           .then((regs) => regs.forEach((reg) => reg.unregister().catch(() => {})))
+          .catch(() => {});
+      }
+      if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+        window.caches.keys()
+          .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
           .catch(() => {});
       }
     } else {
@@ -70,8 +69,10 @@ try {
     window.addEventListener('vite:preloadError', (event: Event) => {
       const preloadEvent = event as Event & { payload?: unknown };
       event.preventDefault();
+      const details = extractChunkErrorDetails(preloadEvent.payload);
+      console.error('[Nexus Core] vite:preloadError:', details, preloadEvent.payload);
       if (isViteDev) {
-        console.warn('[Vite dev preload notice] Dynamic module load interrupted:', preloadEvent.payload);
+        console.warn('[Vite dev preload notice] Dynamic module load interrupted:', details);
         return;
       }
       void recoverFromChunkLoadError(

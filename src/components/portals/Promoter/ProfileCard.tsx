@@ -13,7 +13,8 @@ import {
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
-import { normalizeLoadedProfile, getSupabase, ensureValidSupabaseAuthSession, executeWithSchemaResilience } from '../../../supabase';
+import { getSupabase, ensureValidSupabaseAuthSession, executeWithSchemaResilience } from '../../../supabase';
+import { normalizeLoadedProfile } from '../../../services/profileService';
 import { BAND_DETAIL_COLUMNS, selectProfilesSafe, selectPromotersSafe, cachedSupabaseQuery, fetchCachedShowsList, fetchCachedFollowCounts, invalidateSupabaseQueryCache, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
 import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { resolvePromoterHandle, resolvePromoterLogo, formatCleanLocation } from '../../../utils/bandProfileUtils';

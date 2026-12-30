@@ -116,7 +116,9 @@ import {
 } from '../../lib/egressCircuitBreaker';
 import { isTransientUpstreamError } from '../../services/offlineSyncService';
 import { supabase } from '../../lib/supabaseClient';
-import { getSupabase, ensureValidSupabaseAuthSession, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows, RETIRED_CLEANUP_SHOW_ID_SET } from '../../supabase';
+import { getSupabase, ensureValidSupabaseAuthSession, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID } from '../../supabase';
+import { normalizeLoadedProfile } from '../../services/profileService';
+import { syncCommunityShowToCloud, reconcilePendingCommunityShows, RETIRED_CLEANUP_SHOW_ID_SET } from '../../services/communityShowSyncService';
 import {
   BAND_CARD_COLUMNS,
   BAND_DETAIL_COLUMNS,
@@ -147,7 +149,7 @@ import {
 } from '../../utils/profileTimelineAndFollows';
 import { hasRegisteredWorkspace } from '../../types';
 import { tourPackageManager } from '../../lib/tourPackageManager';
-import { ensureBlackBookVenueStub, isPlaceholderVenueNameClient } from '../../services/venueStubService';
+import { upsertVenueStubFromShow, isPlaceholderVenueNameClient } from '../../services/venueStubService';
 import { MASTER_GENRES } from '../../constants/genres';
 import MarqueeText from '../MarqueeText';
 import { getProfileGlowInfo } from '../../utils/profileGlow';
@@ -440,17 +442,21 @@ export function UniversalSocialFeed({
 
     if (rawVenueName && rawVenueCity && !isPlaceholderVenueNameClient(rawVenueName)) {
       try {
-        const stubRes = await ensureBlackBookVenueStub({
-          name: rawVenueName,
-          city: rawVenueCity,
-          state: payload.state_province || payload.state,
-          country: payload.country,
-          address: payload.venue_address,
-          capacity: payload.capacity,
-          userId: currentUserId,
-          existingVenueId: payload.venue_id,
-          source: 'auto_show_entry',
-        });
+        const stubRes = await upsertVenueStubFromShow(
+          {
+            venue_name: rawVenueName,
+            city: rawVenueCity,
+            state_province: payload.state_province || payload.state,
+            country: payload.country,
+            venue_address: payload.venue_address,
+            capacity: payload.capacity,
+            venue_id: payload.venue_id,
+          },
+          {
+            userId: currentUserId,
+            source: 'community_show_seed',
+          }
+        );
         if (stubRes.venueId) {
           resolvedVenueId = stubRes.venueId;
           resolvedVenueSource = stubRes.created ? 'auto-stubbed' : 'matched-blackbook';
@@ -576,6 +582,7 @@ export function UniversalSocialFeed({
 
     const syncResult = await syncCommunityShowToCloud(newShow, {
       userProfileId: currentUserId,
+      skipVenueStub: true,
     });
 
     const stubNote = stubCreatedForShow

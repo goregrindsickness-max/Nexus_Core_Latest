@@ -18,7 +18,8 @@ import {
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
-import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert, upsertBandToDatabase, generateUUID, verifyAndResyncBandLogo } from '../../../supabase';
+import { getSupabase, executeWithSchemaResilience, upsertBandToDatabase, generateUUID, verifyAndResyncBandLogo } from '../../../supabase';
+import { normalizeLoadedProfile, executeSanitizedProfileUpsert } from '../../../services/profileService';
 import { BAND_DETAIL_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList, selectProfilesSafe } from '../../../lib/supabaseQueryCache';
 import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, isFallbackPersonalCover, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';

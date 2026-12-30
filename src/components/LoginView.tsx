@@ -33,7 +33,8 @@ import {
   getEgressCircuitBreakerSnapshot,
   subscribeEgressCircuitBreaker,
 } from '../lib/egressCircuitBreaker';
-import { sanitizeProfilePayload, sanitizeProfileUpsertPayload, executeSanitizedProfileUpsert, isValidStorageOrImageUrl, sanitizeBandPayload, sanitizeCreativePayload, autoSyncCreativeProfile, autoSyncPromoterProfile } from '../supabase';
+import { isValidStorageOrImageUrl, sanitizeBandPayload, sanitizeCreativePayload, autoSyncCreativeProfile, autoSyncPromoterProfile } from '../supabase';
+import { sanitizeProfilePayload, sanitizeProfileUpsertPayload, executeSanitizedProfileUpsert } from '../services/profileService';
 const getSupabase = () => supabase;
 import {
   uploadBase64ToStorage,

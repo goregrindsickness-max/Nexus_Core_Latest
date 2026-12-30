@@ -118,7 +118,13 @@ export function mapVenueRowToCard(row: any): VenueCardRecord {
     social_links: row?.social_links ?? null,
     contact_verified_at: row?.contact_verified_at ?? null,
     last_show_at: row?.last_show_at ?? null,
+    status: row?.status ?? null,
     claim_status: row?.claim_status ?? null,
+    metal_friendly: typeof row?.metal_friendly === 'boolean' ? row.metal_friendly : null,
+    needs_enrichment: typeof row?.needs_enrichment === 'boolean' ? row.needs_enrichment : null,
+    is_locked: Boolean(row?.is_locked),
+    locked_by: row?.locked_by ?? null,
+    claimed_by: row?.claimed_by ?? row?.claimed_by_user_id ?? null,
     source: row?.source || 'blackbook',
     displayText:
       row?.displayText ||

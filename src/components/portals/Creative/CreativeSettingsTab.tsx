@@ -23,13 +23,13 @@ import {
   getSupabase,
   uploadBase64ToStorage,
   formatCreativePayload,
-  extractGlobalProfilePayload,
   executeWithSchemaResilience,
   autoSyncCreativeProfile,
   fetchCreativeProfileCached,
   invalidateCreativeProfileCache,
   normalizeCreativeCategoryEnum,
 } from '../../../supabase';
+import { extractGlobalProfilePayload } from '../../../services/profileService';
 import { COUNTRIES, US_STATES, isUnitedStatesCountry, normalizeCountryCode } from '../../../constants/location';
 import { formatCurrency, useLocalePreferences } from '../../../utils/localePreferences';
 import { CREATIVE_CORE_SKILLS, GENRE_CLUSTERS } from '../../auth/authConstants';

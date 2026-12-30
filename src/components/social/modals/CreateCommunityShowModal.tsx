@@ -52,6 +52,13 @@ import {
   getCleanHeadlinerForShow,
   getEffectiveFestivalName,
 } from '../../../utils/festivalDisplayHelpers';
+import {
+  areSameCanonicalStop,
+  extractCanonicalTourId,
+  extractCanonicalTourSlug,
+  findCanonicalMatchingShow,
+  mergeCanonicalShowRecords,
+} from '../../../utils/canonicalTourStopUtils';
 import { buildTourGroupSlug } from '../../../utils/eventDiscoveryUtils';
 import { loadAllMergedShows } from '../../../services/showEventsLoader';
 import { showsStore, venuesStore } from '../../../utils/indexedDB';
@@ -68,7 +75,7 @@ import { CustomTicketTiersBuilder } from '../../shows/CustomTicketTiersBuilder';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import type { TicketTier } from '../../../types';
 import {
-  ensureBlackBookVenueStub,
+  upsertVenueStubFromShow,
   flushBlackBookVenuesInvalidation,
   isPlaceholderVenueNameClient,
   type EnsureBlackBookVenueResult,
@@ -1251,13 +1258,26 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     let updatedCount = 0;
 
     for (const incoming of incomingStops) {
-      const incDate = String(incoming.show_date || '').trim();
-      const incCity = String(incoming.city || '').trim().toLowerCase();
-      const matchIdx = result.findIndex((existing) => {
-        const exDate = String(existing.show_date || '').trim();
-        const exCity = String(existing.city || '').trim().toLowerCase();
-        return Boolean(incDate && exDate === incDate && (!incCity || !exCity || exCity === incCity));
-      });
+      const incomingCandidate = {
+        headliner: incoming.title || tourHeadliner,
+        show_date: incoming.show_date,
+        date: incoming.show_date,
+        city: incoming.city,
+        venue_name: incoming.venue_name,
+      };
+      const matchIdx = result.findIndex((existing) =>
+        areSameCanonicalStop(
+          {
+            headliner: existing.title || tourHeadliner,
+            show_date: existing.show_date,
+            date: existing.show_date,
+            city: existing.city,
+            venue_name: existing.venue_name,
+          },
+          incomingCandidate,
+          { allowVenueHeadlinerFallback: true }
+        )
+      );
 
       if (matchIdx !== -1) {
         const prev = result[matchIdx];
@@ -1585,34 +1605,76 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     const cleanSourceUrl = sourceUrl.trim();
     const cleanNotes = showNotes.trim();
 
-    const showId = editingShow?.id ? ensureUUID(editingShow.id) : generateUUID();
-    const showPayload = {
+    const resolvedCityVal = city.trim() || stateProvince.trim() || 'Austin, TX';
+    const resolvedVenueVal = explicitVenueName || explicitVenueAddress || 'Live Stage';
+
+    // On create, match existing canonical stops (date | city | venue + co-headliner fallback)
+    // before generating a brand-new UUID so single-show saves merge cleanly with tour stops.
+    const matchedExistingShow = editingShow
+      ? editingShow
+      : findCanonicalMatchingShow(
+          allExistingShowsCache,
+          {
+            headliner: headlinerVal,
+            date,
+            show_date: date,
+            city: resolvedCityVal,
+            venue_name: resolvedVenueVal,
+            venue: resolvedVenueVal,
+          },
+          { allowVenueHeadlinerFallback: true }
+        );
+
+    const preservedTourSlug =
+      extractCanonicalTourSlug(editingShow) ||
+      extractCanonicalTourSlug(matchedExistingShow) ||
+      undefined;
+    const preservedTourId =
+      extractCanonicalTourId(editingShow) ||
+      extractCanonicalTourId(matchedExistingShow) ||
+      undefined;
+    const preservedTourName =
+      trimmedFestival ||
+      matchedExistingShow?.tour_name ||
+      matchedExistingShow?.festival_name ||
+      undefined;
+
+    const showId = matchedExistingShow?.id
+      ? ensureUUID(matchedExistingShow.id)
+      : generateUUID();
+
+    const basePayload = {
       id: showId,
       name: finalShowName,
       show_name: finalShowName,
       headliner: headlinerVal,
-      festival_name: trimmedFestival || undefined,
-      tour_name: trimmedFestival || undefined,
-      genre: parsedSubgenres.length > 0 ? parsedSubgenres.join(', ') : editingShow?.genre || undefined,
+      festival_name: preservedTourName,
+      tour_name: preservedTourName,
+      ...(preservedTourSlug ? { tour_group_slug: preservedTourSlug } : {}),
+      ...(preservedTourId ? { tour_id: preservedTourId } : {}),
+      genre:
+        parsedSubgenres.length > 0
+          ? parsedSubgenres.join(', ')
+          : matchedExistingShow?.genre || undefined,
       subgenres: parsedSubgenres.length > 0 ? parsedSubgenres : undefined,
       date,
       show_date: date,
       end_date: effectiveEndDate,
       endDate: effectiveEndDate,
-      doors_time: doorsTime || undefined,
-      set_time: setTime || undefined,
-      venue_name: explicitVenueName || explicitVenueAddress || 'Live Stage',
-      venue_address: explicitVenueAddress || undefined,
+      doors_time: doorsTime || matchedExistingShow?.doors_time || undefined,
+      set_time: setTime || matchedExistingShow?.set_time || undefined,
+      venue_name: resolvedVenueVal,
+      venue_address: explicitVenueAddress || matchedExistingShow?.venue_address || undefined,
       venue: explicitVenueName || explicitVenueAddress || `${headlinerVal} Local Stage`,
-      venue_id: venueId || editingShow?.venue_id || undefined,
-      venue_source: venueSource || editingShow?.venue_source || undefined,
-      capacity: explicitCapacity || undefined,
-      venue_capacity: explicitCapacity || undefined,
-      expected_attendance: explicitCapacity || undefined,
-      city: city.trim() || stateProvince.trim() || 'Austin, TX',
-      state_province: stateProvince.trim() || undefined,
-      state: stateProvince.trim() || undefined,
-      country: country.trim() || undefined,
+      venue_id: venueId || matchedExistingShow?.venue_id || undefined,
+      venue_source: venueSource || matchedExistingShow?.venue_source || undefined,
+      capacity: explicitCapacity || matchedExistingShow?.capacity || undefined,
+      venue_capacity: explicitCapacity || matchedExistingShow?.venue_capacity || undefined,
+      expected_attendance: explicitCapacity || matchedExistingShow?.expected_attendance || undefined,
+      city: resolvedCityVal,
+      state_province: stateProvince.trim() || matchedExistingShow?.state_province || undefined,
+      state: stateProvince.trim() || matchedExistingShow?.state || undefined,
+      country: country.trim() || matchedExistingShow?.country || undefined,
       day_of_show_price: cleanDos || undefined,
       presale_price: cleanPresale || undefined,
       age_restriction: ageRestriction,
@@ -1631,9 +1693,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       is_time_24h: isTime24Hour,
       is_community_submitted: true,
       additional_notes: JSON.stringify({
-        festival_name: trimmedFestival || undefined,
-        tour_name: trimmedFestival || undefined,
-        tour_title: trimmedFestival || undefined,
+        festival_name: preservedTourName,
+        tour_name: preservedTourName,
+        tour_title: preservedTourName,
+        ...(preservedTourSlug ? { tour_group_slug: preservedTourSlug } : {}),
+        ...(preservedTourId ? { tour_id: preservedTourId } : {}),
         format: isMultiDayFest ? 'multi_day' : 'single_night',
         end_date: effectiveEndDate,
         flyer_url: flyerUrl && !flyerUrl.startsWith('data:image/') ? flyerUrl : undefined,
@@ -1642,8 +1706,13 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         ...(cleanNotes ? { notes: cleanNotes } : {}),
         ...(validTiers.length > 0 ? { ticket_tiers: validTiers } : {}),
       }),
-      created_at: editingShow?.created_at || new Date().toISOString(),
+      created_at: matchedExistingShow?.created_at || new Date().toISOString(),
     };
+
+    const showPayload =
+      !editingShow && matchedExistingShow
+        ? mergeCanonicalShowRecords(matchedExistingShow, basePayload)
+        : basePayload;
 
     onSubmit(showPayload);
   };
@@ -1729,16 +1798,20 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         const key = `${vName.toLowerCase()}|${vCity.toLowerCase()}|${vState.toLowerCase()}`;
         const existingPromise = batchVenueCache.get(key);
         if (existingPromise) return existingPromise;
-        const p = ensureBlackBookVenueStub({
-          name: vName,
-          city: vCity,
-          state: vState,
-          country: 'United States',
-          existingVenueId: existingShow?.venue_id,
-          source: 'auto_show_entry',
-          preferLocalCache: isMultiStopBatch,
-          deferBroadcast: isMultiStopBatch,
-        });
+        const p = upsertVenueStubFromShow(
+          {
+            venue_name: vName,
+            city: vCity,
+            state_province: vState,
+            country: 'United States',
+            venue_id: existingShow?.venue_id,
+          },
+          {
+            source: 'community_show_seed',
+            preferLocalCache: isMultiStopBatch,
+            deferBroadcast: isMultiStopBatch,
+          }
+        );
         batchVenueCache.set(key, p);
         return p;
       };
@@ -1753,7 +1826,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
             existingShowsList,
             stopHeadliner,
             stop.show_date,
-            stop.city
+            stop.city,
+            stop.venue_name
           );
 
         const isUpdatingExisting = Boolean(existingShow?.id || stop.existingShowId);
@@ -1841,7 +1915,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           completed: _staleCompleted,
           ...safeExisting
         } = existingShow || {};
-        const showPayload: any = {
+        const rawStopPayload: any = {
           ...safeExisting,
           id: showId,
           creator_id: existingShow?.creator_id,
@@ -1851,6 +1925,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           festival_name: activeTourName,
           tour_name: activeTourName,
           tour_group_slug: activeTourGroupSlug,
+          ...(extractCanonicalTourId(existingShow)
+            ? { tour_id: extractCanonicalTourId(existingShow) }
+            : {}),
           genre: stopSubgenres.length > 0 ? stopSubgenres.join(', ') : existingShow?.genre || undefined,
           subgenres: stopSubgenres.length > 0 ? stopSubgenres : undefined,
           date: stop.show_date,
@@ -1873,7 +1950,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           state: stop.state || existingShow?.state || undefined,
           country: stop.country || existingShow?.country || 'United States',
           price: stopComputedPrice,
-          day_of_show_price: stopDos || 'Cover at Door',
+          day_of_show_price: stopDos || existingShow?.day_of_show_price || 'Cover at Door',
           presale_price: stopPresale,
           age_restriction: stop.age_policy || existingShow?.age_restriction || 'All Ages',
           age: stop.age_policy || existingShow?.age || 'All Ages',
@@ -1907,6 +1984,18 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           updated_at: new Date().toISOString(),
         };
 
+        const showPayload = existingShow
+          ? {
+              ...mergeCanonicalShowRecords(existingShow, rawStopPayload),
+              id: showId,
+              headliner: stopHeadliner,
+              festival_name: activeTourName,
+              tour_name: activeTourName,
+              tour_group_slug: activeTourGroupSlug,
+              updated_at: new Date().toISOString(),
+            }
+          : rawStopPayload;
+
         await showsStore.setItem(showId, showPayload);
         batchShowPayloads.push(showPayload);
 
@@ -1936,7 +2025,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       } catch (_) {}
 
       // Sync the full tour batch in chunked multi-row Supabase upserts (1–2 REST calls instead of N calls)
-      await syncCommunityShowsBatchToCloud(batchShowPayloads, { deferInvalidation: true });
+      await syncCommunityShowsBatchToCloud(batchShowPayloads, { deferInvalidation: true, skipVenueStub: true });
 
       if (isMultiStopBatch && createdStubIds.size > 0) {
         flushBlackBookVenuesInvalidation(lastCreatedStubVenue, true);

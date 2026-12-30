@@ -1,4 +1,3 @@
-import { V2ExpandableCard } from "../V2ExpandableCard";
 import { getShowWeatherAndWarnings } from "../portals/Band/ShowsView";
 import { getShowCoordinates, calculateHaversineDistance } from "../../utils/geoUtils";
 const concertBg = "https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/public-assets/High%20energy%20concert%202.png";
@@ -15,8 +14,6 @@ import { communityBandManager, CommunityBandRecord } from "../../lib/communityBa
 import BandClaimHandoverModal from "../social/modals/BandClaimHandoverModal";
 import { useSessionStore } from "../../store/useSessionStore";
 
-const DevBandDistroDeck = lazyWithRetry(() => import("../portals/Band/DevBandDistroDeck"));
-const MerchandisePrintersView = lazyWithRetry(() => import("../portals/Band/MerchandisePrintersView"));
 const PromoHubView = lazyWithRetry(() => import("../portals/Band/PromoHubView"));
 const EventsWorkspace = lazyWithRetry(() => import("../portals/Band/EventsWorkspace"));
 const SalesWorkspace = lazyWithRetry(() => import("../portals/Band/SalesWorkspace"));
@@ -1379,34 +1376,6 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
                     bandViewMode={bandViewMode}
                     userProfile={userProfile}
                   />
-               )}
-               {false && (
-                 <div className="flex flex-col gap-0">
-                    <V2ExpandableCard title="Audio & Merch Hub" defaultExpanded={false}>
-                      <div className="h-[75vh] overflow-y-auto relative bg-[#0a0a0a]">
-                        <DevBandDistroDeck
-                          inventory={inventory}
-                          triggerNotification={triggerNotification}
-                          onBack={() => {}}
-                          onNavigateToTab={(tab) => setActiveTab(tab as any)}
-                          stagedDistroItems={stagedDistroItems}
-                          setStagedDistroItems={setStagedDistroItems}
-                          initialSubTab="music"
-                          subTabMode="decoupled_merch"
-                        />
-                      </div>
-                    </V2ExpandableCard>
-                    <V2ExpandableCard title="Merch Print Shop" defaultExpanded={false}>
-                      <div className="h-[75vh] overflow-y-auto">
-                        <MerchandisePrintersView
-                          inventory={inventory}
-                          onBack={() => {}}
-                          triggerNotification={triggerNotification}
-                          addLog={addLog}
-                        />
-                      </div>
-                    </V2ExpandableCard>
-                 </div>
                )}
 
                {dashboardV2ActiveNav === 'FINANCE' && (

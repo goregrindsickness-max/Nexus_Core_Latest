@@ -16,7 +16,8 @@ import {
 import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
-import { normalizeLoadedProfile, getSupabase, executeWithSchemaResilience, executeSanitizedProfileUpsert } from '../../../supabase';
+import { getSupabase, executeWithSchemaResilience } from '../../../supabase';
+import { normalizeLoadedProfile, executeSanitizedProfileUpsert } from '../../../services/profileService';
 import { BAND_DETAIL_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
 import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';

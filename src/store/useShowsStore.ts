@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { Show } from '../types';
-import { getSupabase } from '../supabase';
+import { getSupabase } from '../lib/supabaseClient';
 import { showsStore } from '../utils/indexedDB';
 import { tourPackageManager } from '../lib/tourPackageManager';
 import { loadAllMergedShows } from '../services/showEventsLoader';

@@ -1,4 +1,5 @@
 import MerchandisePrintersView from '../Band/MerchandisePrintersView';
+import { normalizeLabelWarehouseToInventoryItems } from '../../../services/merchPrintersService';
 import TeamBillingTab from './TeamBillingTab';
 import AddItemView from '../Band/AddItemView';
 import React, { useState, useEffect, useRef } from 'react';
@@ -6766,7 +6767,14 @@ export default function LabelDashboardViewV2({
                   }}
                   triggerNotification={showLocalToast}
                   addLog={(msg) => console.log('Printers Log:', msg)}
-                  inventory={[]}
+                  inventory={normalizeLabelWarehouseToInventoryItems({
+                    catalogReleases,
+                    catalogApparel,
+                    labelRosterData,
+                    labelDisplayName,
+                    podItems,
+                  })}
+                  userId={userProfile?.id || null}
                   variant="label"
                 />
              </div>

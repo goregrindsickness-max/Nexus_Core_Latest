@@ -1220,6 +1220,62 @@ function findMatchingVenue(existing: any[], venue: any): any | undefined {
   });
 }
 
+function isServerVenueClaimedOrLocked(venue: any): boolean {
+  if (!venue || typeof venue !== 'object') return false;
+  if (venue.is_locked === true) return true;
+  if (String(venue.locked_by || '').trim().length > 0) return true;
+  if (String(venue.claimed_by || '').trim().length > 0) return true;
+  if (String(venue.claimed_by_user_id || '').trim().length > 0) return true;
+  const claimStatus = String(venue.claim_status || '').trim().toLowerCase();
+  if (claimStatus === 'claimed' || claimStatus === 'verified') return true;
+  const status = String(venue.status || '').trim().toLowerCase();
+  if (status === 'claimed') return true;
+  return false;
+}
+
+function canAuthUserModifyVenue(
+  matched: any | undefined,
+  authUser: { id: string; isAdmin: boolean },
+  ownedEntityIds?: Set<string>
+): { allowed: boolean; isLocked: boolean } {
+  if (!matched) return { allowed: true, isLocked: false };
+  const locked = isServerVenueClaimedOrLocked(matched);
+  if (!locked) {
+    // Community additions and edits are allowed on unlocked/unclaimed stubs
+    return { allowed: true, isLocked: false };
+  }
+  if (authUser.isAdmin) {
+    return { allowed: true, isLocked: true };
+  }
+  const owned = ownedEntityIds || new Set<string>([authUser.id]);
+  const ownerMatched = hasAnyOwnershipMatch(authUser as any, owned, [
+    matched.claimed_by,
+    matched.claimed_by_user_id,
+    matched.locked_by,
+    matched.promoter_id,
+  ]);
+  return { allowed: ownerMatched, isLocked: true };
+}
+
+function sanitizeIncomingVenueLockFields(
+  incoming: Record<string, any>,
+  existing: Record<string, any> | undefined,
+  isAdmin: boolean
+): Record<string, any> {
+  if (isAdmin) return incoming;
+  const sanitized = { ...incoming };
+  // Non-admins cannot spoof claim/lock state via community edits
+  sanitized.is_locked = existing?.is_locked ?? false;
+  sanitized.locked_by = existing?.locked_by ?? null;
+  sanitized.claimed_by = existing?.claimed_by ?? null;
+  sanitized.claimed_by_user_id = existing?.claimed_by_user_id ?? null;
+  sanitized.claim_status = existing?.claim_status ?? 'unclaimed';
+  if (sanitized.status === 'claimed' && existing?.status !== 'claimed') {
+    sanitized.status = existing?.status || 'unclaimed';
+  }
+  return sanitized;
+}
+
 showsRouter.post(
   '/api/venues',
   requireAuth,
@@ -1232,16 +1288,23 @@ showsRouter.post(
       }
       const existing = await loadCachedVenues();
       const matched = findMatchingVenue(existing, venue);
-      if (matched && !req.authUser!.isAdmin) {
-        if (!matched.created_by || matched.created_by !== req.authUser!.id) {
-          return res.status(403).json({
-            error: 'Forbidden: Only the venue creator or an administrator may modify this venue.',
-          });
-        }
+      let ownedEntityIds: Set<string> | undefined;
+      if (matched && isServerVenueClaimedOrLocked(matched) && !req.authUser!.isAdmin) {
+        const supabase = getSupabaseService(req.headers.authorization || null);
+        ownedEntityIds = await getUserOwnedEntityIds(supabase, req.authUser!);
       }
+      const perm = canAuthUserModifyVenue(matched, req.authUser!, ownedEntityIds);
+      if (!perm.allowed) {
+        return res.status(403).json({
+          error:
+            'Forbidden: This Black Book venue card is claimed and locked by its verified owner.',
+        });
+      }
+      const safeVenue = sanitizeIncomingVenueLockFields(venue, matched, req.authUser!.isAdmin);
       const venueWithOwner = {
-        ...venue,
+        ...safeVenue,
         created_by: matched ? matched.created_by || req.authUser!.id : req.authUser!.id,
+        updated_by: req.authUser!.id,
       };
       await saveCachedVenues([venueWithOwner]);
       const updated = await loadCachedVenues();
@@ -1263,20 +1326,26 @@ showsRouter.post(
         return res.status(400).json({ error: 'Venues array is required' });
       }
       const existing = await loadCachedVenues();
+      let ownedEntityIds: Set<string> | undefined;
       const sanitizedVenues: any[] = [];
       for (const venue of venues) {
         if (!venue || !venue.name) continue;
         const matched = findMatchingVenue(existing, venue);
-        if (matched && !req.authUser!.isAdmin) {
-          if (!matched.created_by || matched.created_by !== req.authUser!.id) {
-            return res.status(403).json({
-              error: `Forbidden: Only the venue creator or an administrator may modify "${matched.name}".`,
-            });
-          }
+        if (matched && isServerVenueClaimedOrLocked(matched) && !req.authUser!.isAdmin && !ownedEntityIds) {
+          const supabase = getSupabaseService(req.headers.authorization || null);
+          ownedEntityIds = await getUserOwnedEntityIds(supabase, req.authUser!);
         }
+        const perm = canAuthUserModifyVenue(matched, req.authUser!, ownedEntityIds);
+        if (!perm.allowed) {
+          return res.status(403).json({
+            error: `Forbidden: "${matched.name}" is claimed and locked by its verified owner.`,
+          });
+        }
+        const safeVenue = sanitizeIncomingVenueLockFields(venue, matched, req.authUser!.isAdmin);
         sanitizedVenues.push({
-          ...venue,
+          ...safeVenue,
           created_by: matched ? matched.created_by || req.authUser!.id : req.authUser!.id,
+          updated_by: req.authUser!.id,
         });
       }
       await saveCachedVenues(sanitizedVenues);
@@ -1299,16 +1368,25 @@ showsRouter.post(
       const keySet = new Set((keys as string[]).map((k: string) => String(k).trim().toLowerCase()));
 
       const existing = await loadCachedVenues();
+      const needsOwnedLookup =
+        !req.authUser!.isAdmin &&
+        existing.some((v: any) => v && isServerVenueClaimedOrLocked(v));
+      const ownedEntityIds = needsOwnedLookup
+        ? await getUserOwnedEntityIds(getSupabaseService(req.headers.authorization || null), req.authUser!)
+        : undefined;
+
       const filtered = existing.filter((v: any) => {
         if (!v) return false;
         const matchedById = v.id && idSet.has(String(v.id).trim().toLowerCase());
         const key = `${(v.name || '').trim().toLowerCase()}_${(v.city || '').trim().toLowerCase()}`;
         const matchedByKey = keySet.has(key);
         if (matchedById || matchedByKey) {
-          const canDelete =
-            req.authUser!.isAdmin ||
-            (Boolean(v.created_by) && v.created_by === req.authUser!.id);
-          if (!canDelete) {
+          const perm = canAuthUserModifyVenue(v, req.authUser!, ownedEntityIds);
+          if (!perm.allowed) {
+            return true;
+          }
+          // For unlocked cards, preserve creator/admin guard on destructive bulk delete
+          if (!perm.isLocked && !req.authUser!.isAdmin && v.created_by && v.created_by !== req.authUser!.id) {
             return true;
           }
           return false;
@@ -1352,14 +1430,28 @@ showsRouter.delete(
         return false;
       });
 
-      if (
-        target &&
-        !req.authUser!.isAdmin &&
-        (!target.created_by || target.created_by !== req.authUser!.id)
-      ) {
-        return res.status(403).json({
-          error: 'Forbidden: Only the venue creator or admin may remove this venue.',
-        });
+      if (target) {
+        let ownedEntityIds: Set<string> | undefined;
+        if (isServerVenueClaimedOrLocked(target) && !req.authUser!.isAdmin) {
+          const supabase = getSupabaseService(req.headers.authorization || null);
+          ownedEntityIds = await getUserOwnedEntityIds(supabase, req.authUser!);
+        }
+        const perm = canAuthUserModifyVenue(target, req.authUser!, ownedEntityIds);
+        if (!perm.allowed) {
+          return res.status(403).json({
+            error: 'Forbidden: This venue card is claimed and locked by its verified owner.',
+          });
+        }
+        if (
+          !perm.isLocked &&
+          !req.authUser!.isAdmin &&
+          target.created_by &&
+          target.created_by !== req.authUser!.id
+        ) {
+          return res.status(403).json({
+            error: 'Forbidden: Only the venue creator or admin may remove this venue.',
+          });
+        }
       }
 
       const filtered = existing.filter((v: any) => {
