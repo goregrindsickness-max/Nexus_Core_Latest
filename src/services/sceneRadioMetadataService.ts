@@ -22,15 +22,18 @@ export interface RadioTrackMeta {
   audioUrl?: string;
 }
 
-const LOCAL_STORAGE_KEY_PREFIX = 'nexus_radio_cache_';
+const LEGACY_LOCAL_STORAGE_KEY_PREFIX = 'nexus_radio_cache_';
+const LOCAL_STORAGE_KEY_PREFIX = 'nexus_radio_cache_v2_';
 const MEMORY_CACHE = new Map<string, RadioTrackMeta>();
 
-// Load initial in-memory cache from localStorage
+// Load initial in-memory cache from localStorage and purge stale v1 playlist caches
 try {
   if (typeof window !== 'undefined' && window.localStorage) {
+    const legacyKeys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && key.startsWith(LOCAL_STORAGE_KEY_PREFIX)) {
+      if (!key) continue;
+      if (key.startsWith(LOCAL_STORAGE_KEY_PREFIX)) {
         try {
           const raw = localStorage.getItem(key);
           if (raw) {
@@ -46,8 +49,15 @@ try {
         } catch {
           // ignore parsing error
         }
+      } else if (key.startsWith(LEGACY_LOCAL_STORAGE_KEY_PREFIX)) {
+        legacyKeys.push(key);
       }
     }
+    legacyKeys.forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch {}
+    });
   }
 } catch {
   // ignore storage errors

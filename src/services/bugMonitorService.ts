@@ -105,13 +105,15 @@ export function isExpectedDiagnosticNoise(
     return true;
   }
 
-  // 2. Supabase egress blackout & circuit breaker warnings
+  // 2. Supabase egress blackout, circuit breaker, and transient upstream proxy connect resets
   if (
     combined.includes('exceed_cached_egress_quota') ||
     combined.includes('EGRESS_QUOTA_RESTRICTED') ||
     combined.includes('EGRESS_CIRCUIT_BREAKER') ||
     combined.includes('Supabase egress quota exceeded') ||
-    combined.includes('High API traffic detected — background sync paused')
+    combined.includes('High API traffic detected — background sync paused') ||
+    combined.includes('upstream connect error or disconnect/reset before headers') ||
+    combined.includes('delayed connect error: 111')
   ) {
     return true;
   }

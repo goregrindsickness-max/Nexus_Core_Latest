@@ -392,6 +392,72 @@ describe('Client-Side Bandwidth Guardrails', () => {
       expect(rows).toHaveLength(2);
     });
 
+    it('intercepts EGRESS_CIRCUIT_BREAKER on shows reads in wrapQueryBuilder with zero console.error and zero fallback retries', async () => {
+      const { fetchCachedShowsList, invalidateSupabaseQueryCache } = await import('../lib/supabaseQueryCache');
+      const { wrapQueryBuilder } = await import('../services/offlineSyncService');
+      invalidateSupabaseQueryCache();
+
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let callCount = 0;
+
+      const makeBuilder = () => {
+        const builder: any = {
+          select: () => builder,
+          order: () => builder,
+          limit: () => builder,
+          then: (onFulfilled: any, onRejected: any) => {
+            callCount += 1;
+            return Promise.resolve({
+              data: null,
+              error: {
+                message: 'High API traffic detected — background sync paused',
+                code: 'EGRESS_CIRCUIT_BREAKER',
+                hint: 'Non-critical background reads paused for 30s cooldown.',
+              },
+            }).then(onFulfilled, onRejected);
+          },
+        };
+        return wrapQueryBuilder(builder, 'shows');
+      };
+
+      const wrappedClient = { from: () => makeBuilder() };
+
+      const rows = await fetchCachedShowsList(wrappedClient, { limit: 500, ascending: true });
+      expect(rows).toEqual([]);
+      expect(callCount).toBe(1);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // Also verify transient Envoy upstream connect reset (delayed connect error: 111)
+      callCount = 0;
+      const upstreamResetClient = {
+        from: () => {
+          const builder: any = {
+            select: () => builder,
+            order: () => builder,
+            limit: () => builder,
+            then: (onFulfilled: any, onRejected: any) => {
+              callCount += 1;
+              return Promise.resolve({
+                data: null,
+                error: {
+                  message:
+                    'upstream connect error or disconnect/reset before headers. retried and the latest reset reason: remote connection failure, transport failure reason: delayed connect error: 111',
+                },
+              }).then(onFulfilled, onRejected);
+            },
+          };
+          return wrapQueryBuilder(builder, 'shows');
+        },
+      };
+
+      const rows2 = await fetchCachedShowsList(upstreamResetClient, { limit: 500, ascending: true });
+      expect(rows2).toEqual([]);
+      expect(callCount).toBe(1);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      errorSpy.mockRestore();
+    });
+
     it('restricts admin/owner banner visibility to admin profiles while keeping throttling active', async () => {
       const { isClientAdmin } = await import('../utils/apiConfig');
       expect(isClientAdmin(null)).toBe(false);

@@ -114,8 +114,9 @@ import {
   isEgressCircuitBreakerActive,
   isSupabaseQuotaRestrictedError,
 } from '../../lib/egressCircuitBreaker';
+import { isTransientUpstreamError } from '../../services/offlineSyncService';
 import { supabase } from '../../lib/supabaseClient';
-import { getSupabase, ensureValidSupabaseAuthSession, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows } from '../../supabase';
+import { getSupabase, ensureValidSupabaseAuthSession, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, normalizeLoadedProfile, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID, syncCommunityShowToCloud, reconcilePendingCommunityShows, RETIRED_CLEANUP_SHOW_ID_SET } from '../../supabase';
 import {
   BAND_CARD_COLUMNS,
   BAND_DETAIL_COLUMNS,
@@ -1185,8 +1186,8 @@ export function UniversalSocialFeed({
             showsData = await fetchCachedShowsList(supabaseClient, { limit: 500, ascending: true });
             const showsLoadErr = getLastShowsLoadError();
             if (showsLoadErr) {
-              if (isCircuitBreakerOrQuotaError(showsLoadErr)) {
-                console.warn('[UniversalSocialFeed] Shows sync paused:', showsLoadErr);
+              if (isCircuitBreakerOrQuotaError(showsLoadErr) || isTransientUpstreamError(showsLoadErr)) {
+                console.warn('[UniversalSocialFeed] Shows sync paused/temporarily unavailable:', showsLoadErr);
                 const snap = getEgressCircuitBreakerSnapshot();
                 setShowsLoadError(
                   isSupabaseQuotaRestrictedError(showsLoadErr) || snap.trippedReason === 'quota'
@@ -1286,7 +1287,7 @@ export function UniversalSocialFeed({
                 if (extra.archived || extra.status === 'Archived' || extra.completed) return false;
                 const sD = String(s.date || s.show_date || '').toLowerCase().trim();
                 const sig = `${sH}__${sD}`;
-                if (sId && deletedShowIds.has(sId)) return false;
+                if (sId && (deletedShowIds.has(sId) || RETIRED_CLEANUP_SHOW_ID_SET.has(sId))) return false;
                 if (sH && sD && deletedShowIds.has(sig)) return false;
                 return true;
               })

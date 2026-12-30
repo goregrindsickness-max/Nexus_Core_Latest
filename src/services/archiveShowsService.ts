@@ -249,7 +249,7 @@ export async function fetchArchiveShowsFromDatabase(userId = '5403162d-1947-43aa
     try {
       const pastShowsData = isEgressCircuitBreakerActive()
         ? []
-        : await fetchCachedShowsList(supabase, { limit: 500, ascending: false });
+        : await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
 
       if (pastShowsData && Array.isArray(pastShowsData)) {
         const pastFromShowsTable: ArchiveShowItem[] = pastShowsData

@@ -6,6 +6,8 @@ import {
   writeScopedStorageItem,
   normalizeScopeId,
 } from '../utils/scopedStorage';
+import { doesShowFeatureBandEnhanced } from '../utils/bandShowMatching';
+import { RETIRED_CLEANUP_SHOW_ID_SET } from './communityShowSyncService';
 
 export const FREE_SHIPPING_THRESHOLD_PER_BAND = 75;
 export const FLAT_SHIPPING_PER_BAND = 5;
@@ -1681,13 +1683,20 @@ export function findUpcomingShowsForBand(
   combined.forEach((ev: any, idx: number) => {
     if (!ev) return;
     const id = String(ev.id || ev.show_id || `show_${idx}`);
+    if (RETIRED_CLEANUP_SHOW_ID_SET.has(id.toLowerCase().trim())) return;
     const title = String(ev.headliner || ev.title || ev.name || 'Live Show').trim();
     const venue = String(ev.venue || ev.venue_name || ev.location || 'Venue').trim();
     const date = String(ev.date || ev.show_date || 'Upcoming Date').trim();
-    const lineupStr = Array.isArray(ev.lineup) ? ev.lineup.join(' ').toLowerCase() : String(ev.lineup || '').toLowerCase();
-    const haystack = `${title} ${ev.band || ''} ${ev.artist || ''} ${ev.bandName || ''} ${lineupStr}`.toLowerCase();
 
-    if (!target || haystack.includes(target) || target.includes(title.toLowerCase())) {
+    const matchesBand =
+      !target ||
+      doesShowFeatureBandEnhanced(ev, {
+        name: bandName,
+        band_name: bandName,
+        band_id: _sellerId,
+      });
+
+    if (matchesBand) {
       const dedupeKey = `${title.toLowerCase()}_${venue.toLowerCase()}_${date.toLowerCase()}`;
       if (!seen.has(dedupeKey)) {
         seen.add(dedupeKey);

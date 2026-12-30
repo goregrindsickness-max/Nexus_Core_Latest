@@ -276,6 +276,82 @@ async function savePlaylistCache(playlistId: string, tracks: PlaylistTrack[]): P
   }
 }
 
+function extractYouTubePlaylistItemsAndTokens(
+  node: any,
+  out: PlaylistTrack[],
+  tokens: string[]
+): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      extractYouTubePlaylistItemsAndTokens(child, out, tokens);
+    }
+    return;
+  }
+
+  if (node.playlistVideoRenderer?.videoId) {
+    const video = node.playlistVideoRenderer;
+    const vId = String(video.videoId);
+    const title =
+      video.title?.runs?.[0]?.text ||
+      video.title?.simpleText ||
+      'Unknown Track';
+    const author = video.shortBylineText?.runs?.[0]?.text || 'Scene Artist';
+
+    if (!out.some((t) => t.videoId === vId)) {
+      out.push({
+        videoId: vId,
+        title,
+        author,
+        thumbnailUrl: `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`,
+      });
+    }
+    return;
+  }
+
+  if (
+    node.lockupViewModel?.contentId &&
+    node.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO'
+  ) {
+    const lockup = node.lockupViewModel;
+    const vId = String(lockup.contentId);
+    const meta = lockup.metadata?.lockupMetadataViewModel;
+    const title = meta?.title?.content || 'Unknown Track';
+    const author =
+      meta?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text
+        ?.content || 'Scene Artist';
+
+    if (!out.some((t) => t.videoId === vId)) {
+      out.push({
+        videoId: vId,
+        title,
+        author,
+        thumbnailUrl: `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`,
+      });
+    }
+    return;
+  }
+
+  if (node.continuationItemRenderer) {
+    const token =
+      node.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+    if (token) tokens.push(String(token));
+    return;
+  }
+
+  if (node.continuationItemViewModel) {
+    const token =
+      node.continuationItemViewModel?.continuationCommand?.innertubeCommand?.continuationCommand
+        ?.token;
+    if (token) tokens.push(String(token));
+    return;
+  }
+
+  for (const key of Object.keys(node)) {
+    extractYouTubePlaylistItemsAndTokens(node[key], out, tokens);
+  }
+}
+
 bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
   try {
     const { playlistId } = req.params;
@@ -287,13 +363,14 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
       return res.json({ playlistId, tracks: existingTracks, cached: true });
     }
 
-    const newTracks: PlaylistTrack[] = [];
+    const webTracks: PlaylistTrack[] = [];
+    const rssTracks: PlaylistTrack[] = [];
 
     const rssUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(playlistId)}`;
     const rssPromise = fetch(rssUrl, {
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
       },
     })
       .then(async (response) => {
@@ -325,12 +402,14 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
                 .replace(/&quot;/g, '"')
                 .replace(/&#39;/g, "'");
 
-              newTracks.push({
-                videoId,
-                title,
-                author,
-                thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-              });
+              if (!rssTracks.some((t) => t.videoId === videoId)) {
+                rssTracks.push({
+                  videoId,
+                  title,
+                  author,
+                  thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+                });
+              }
             }
           }
         }
@@ -341,7 +420,7 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
     const webPromise = fetch(webUrl, {
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         'Accept-Language': 'en-US,en;q=0.9',
       },
     })
@@ -351,46 +430,22 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
           const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/);
           if (match && match[1]) {
             const data = JSON.parse(match[1]);
-            const contents =
-              data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-                ?.sectionListRenderer?.contents?.[0]?.itemSectionRenderer?.contents?.[0]
-                ?.playlistVideoListRenderer?.contents;
+            const tabContent =
+              data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content;
 
-            if (Array.isArray(contents)) {
-              for (const item of contents) {
-                const video = item.playlistVideoRenderer;
-                if (video && video.videoId) {
-                  const vId = video.videoId;
-                  const title =
-                    video.title?.runs?.[0]?.text ||
-                    video.title?.simpleText ||
-                    'Unknown Track';
-                  const author = video.shortBylineText?.runs?.[0]?.text || 'Scene Artist';
+            const initialTokens: string[] = [];
+            extractYouTubePlaylistItemsAndTokens(tabContent, webTracks, initialTokens);
 
-                  if (!newTracks.some((t) => t.videoId === vId)) {
-                    newTracks.push({
-                      videoId: vId,
-                      title,
-                      author,
-                      thumbnailUrl: `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`,
-                    });
-                  }
-                }
-              }
-            }
-
-            const contItem = Array.isArray(contents)
-              ? contents.find((c: any) => c.continuationItemRenderer)
-              : null;
-            let currentToken =
-              contItem?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+            let currentToken: string | null = initialTokens[0] || null;
             const apiKeyMatch = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
 
             if (currentToken && apiKeyMatch && apiKeyMatch[1]) {
               const apiKey = apiKeyMatch[1];
               let pageCount = 0;
+              const seenTokens = new Set<string>();
 
-              while (currentToken && pageCount < 3) {
+              while (currentToken && pageCount < 8 && !seenTokens.has(currentToken)) {
+                seenTokens.add(currentToken);
                 pageCount++;
                 try {
                   const browseRes = await fetch(
@@ -400,13 +455,13 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
                       headers: {
                         'Content-Type': 'application/json',
                         'User-Agent':
-                          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
                       },
                       body: JSON.stringify({
                         context: {
                           client: {
                             clientName: 'WEB',
-                            clientVersion: '2.20240101.00.00',
+                            clientVersion: '2.20250101.00.00',
                           },
                         },
                         continuation: currentToken,
@@ -417,42 +472,14 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
                   if (!browseRes.ok) break;
                   const browseData = await browseRes.json();
 
-                  const actions = browseData?.onResponseReceivedActions;
-                  let nextToken = null;
-
-                  if (Array.isArray(actions)) {
-                    for (const action of actions) {
-                      const items = action?.appendContinuationItemsAction?.continuationItems;
-                      if (Array.isArray(items)) {
-                        for (const item of items) {
-                          const video = item.playlistVideoRenderer;
-                          if (video && video.videoId) {
-                            const vId = video.videoId;
-                            const title =
-                              video.title?.runs?.[0]?.text ||
-                              video.title?.simpleText ||
-                              'Unknown Track';
-                            const author =
-                              video.shortBylineText?.runs?.[0]?.text || 'Scene Artist';
-
-                            if (!newTracks.some((t) => t.videoId === vId)) {
-                              newTracks.push({
-                                videoId: vId,
-                                title,
-                                author,
-                                thumbnailUrl: `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`,
-                              });
-                            }
-                          } else if (item.continuationItemRenderer) {
-                            nextToken =
-                              item.continuationItemRenderer?.continuationEndpoint
-                                ?.continuationCommand?.token;
-                          }
-                        }
-                      }
-                    }
-                  }
-                  currentToken = nextToken;
+                  const nextTokens: string[] = [];
+                  extractYouTubePlaylistItemsAndTokens(
+                    browseData?.onResponseReceivedActions ||
+                      browseData?.onResponseReceivedEndpoints,
+                    webTracks,
+                    nextTokens
+                  );
+                  currentToken = nextTokens[0] || null;
                 } catch (contErr) {
                   console.warn(`[SERVER RADIO] Continuation page ${pageCount} failed:`, contErr);
                   break;
@@ -466,6 +493,29 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
 
     await Promise.all([rssPromise, webPromise]);
 
+    const isGenericTitle = (title?: string) =>
+      !title ||
+      title.startsWith('Track ') ||
+      title === 'Unknown Track' ||
+      title === 'Loading Track...';
+
+    // When web scraping succeeds during explicit sync=true, replace the cached playlist
+    // so deleted/removed YouTube videos are pruned instead of lingering indefinitely.
+    if (isSyncMode && webTracks.length > 0) {
+      const existingById = new Map(existingTracks.map((t) => [t.videoId, t]));
+      const reconciledTracks = webTracks.map((track) => {
+        const prev = existingById.get(track.videoId);
+        if (prev && isGenericTitle(track.title) && !isGenericTitle(prev.title)) {
+          return prev;
+        }
+        return track;
+      });
+      existingTracks = reconciledTracks;
+      await savePlaylistCache(playlistId, existingTracks);
+      return res.json({ playlistId, tracks: existingTracks, synced: true });
+    }
+
+    const newTracks = webTracks.length > 0 ? webTracks : rssTracks;
     let updated = false;
     for (const track of newTracks) {
       const existingIdx = existingTracks.findIndex((t) => t.videoId === track.videoId);
@@ -474,12 +524,7 @@ bandsRouter.get('/api/playlist/:playlistId', async (req, res) => {
         updated = true;
       } else {
         const curr = existingTracks[existingIdx];
-        const isGeneric =
-          !curr.title ||
-          curr.title.startsWith('Track ') ||
-          curr.title === 'Unknown Track' ||
-          curr.title === 'Loading Track...';
-        if (isGeneric && track.title && !track.title.startsWith('Track ')) {
+        if (isGenericTitle(curr.title) && track.title && !track.title.startsWith('Track ')) {
           existingTracks[existingIdx] = track;
           updated = true;
         }

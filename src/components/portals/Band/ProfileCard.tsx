@@ -79,9 +79,7 @@ import { loadAllMergedShows } from '../../../services/showEventsLoader';
 import { generateBandEpkPdf, hasStructuredTechRider } from '../../../utils/epkPdfGenerator';
 import { normalizeTechRiderSpecs } from './TechRiderEditor';
 import {
-  doesShowFeatureBand,
   formatShowDateRange,
-  getBandBillingRoleInShow,
   getEffectiveShowEndDate,
   getEffectiveShowStartDate,
   getFullShowLineup,
@@ -91,6 +89,14 @@ import {
   isMultiDayShow,
   isShowPastOrEnded,
 } from '../../../utils/showDisplayUtils';
+import {
+  areShowListsEquivalent,
+  countDistinctToursForShows,
+  doesShowFeatureBandEnhanced,
+  getBandBillingRoleInShowEnhanced,
+} from '../../../utils/bandShowMatching';
+import { RETIRED_CLEANUP_SHOW_ID_SET } from '../../../services/communityShowSyncService';
+import { BandUpcomingShowsCarousel } from '../../profile/BandUpcomingShowsCarousel';
 
 export type { ListenerMetric };
 export { calculateListenerMetrics };
@@ -717,6 +723,34 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   showsRef.current = shows;
   const lastLoadedBandKeyRef = React.useRef<string>('');
 
+  // Keep allLoadedShowsForProfile synced when parent liveEvents/shows updates after mount
+  React.useEffect(() => {
+    if (!Array.isArray(shows) || shows.length === 0) return;
+    setAllLoadedShowsForProfile((prev) => {
+      const mergedMap = new Map<string, any>();
+      const addRecord = (item: any, idx: number) => {
+        if (!item) return;
+        const idStr = String(item.id || '').toLowerCase().trim();
+        if (idStr && RETIRED_CLEANUP_SHOW_ID_SET.has(idStr)) return;
+        const key = idStr || `${String(item.headliner || item.name || '').toLowerCase().trim()}__${String(item.date || item.show_date || idx).toLowerCase().trim()}`;
+        const existing = mergedMap.get(key);
+        if (!existing) {
+          mergedMap.set(key, item);
+        } else {
+          mergedMap.set(key, {
+            ...existing,
+            ...item,
+            flyer_url: item.flyer_url || item.flyerUrl || existing.flyer_url || existing.flyerUrl,
+          });
+        }
+      };
+      (prev || []).forEach(addRecord);
+      shows.forEach(addRecord);
+      const next = Array.from(mergedMap.values());
+      return areShowListsEquivalent(prev, next) ? prev : next;
+    });
+  }, [shows]);
+
   React.useEffect(() => {
     let isMounted = true;
     async function loadProfileBandDataAndShows() {
@@ -759,10 +793,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         const mergedShows = await loadAllMergedShows(supabase, showsRef.current);
         if (isMounted) {
           setAllLoadedShowsForProfile((prev) =>
-            prev.length === mergedShows.length &&
-            mergedShows.every((s: any, idx: number) => s?.id === prev[idx]?.id)
-              ? prev
-              : mergedShows
+            areShowListsEquivalent(prev, mergedShows) ? prev : mergedShows
           );
         }
 
@@ -777,15 +808,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             role: base?.role,
           };
           const showsList = mergedShows.filter(
-            (s: any) => doesShowFeatureBand(s, bandMatchTarget) && !isShowPastOrEnded(s)
+            (s: any) => doesShowFeatureBandEnhanced(s, bandMatchTarget) && !isShowPastOrEnded(s)
           );
 
           if (isMounted) {
             if (showsList.length > 0) {
-              const distinctTours = new Set(
-                showsList.map((s: any) => s.tour_name || s.tour_id || s.tour).filter(Boolean)
-              );
-              const nextTours = distinctTours.size;
+              const nextTours = countDistinctToursForShows(showsList);
               const nextShows = showsList.length;
               setLiveRoutingStats((prev) =>
                 prev.toursCount === nextTours && prev.showsCount === nextShows
@@ -2076,12 +2104,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
   const hasLineup = displayLineup.length > 0;
 
-  const { profileMatchedShows, upcomingMatchedShows, pastMatchedShows } = React.useMemo(() => {
+  const { profileMatchedShows, upcomingMatchedShows, pastMatchedShows, upcomingToursCount } = React.useMemo(() => {
     if (!selectedUserProfile) {
       return {
         profileMatchedShows: [],
         upcomingMatchedShows: [],
         pastMatchedShows: [],
+        upcomingToursCount: 0,
       };
     }
     const bandTargetObj = {
@@ -2095,9 +2124,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       role: baseTarget?.role || bData?.role,
     };
 
-    const matched = (allLoadedShowsForProfile || []).filter((s) =>
-      doesShowFeatureBand(s, bandTargetObj)
-    );
+    const matched = (allLoadedShowsForProfile || []).filter((s) => {
+      if (!s) return false;
+      const sId = String(s.id || '').toLowerCase().trim();
+      if (sId && RETIRED_CLEANUP_SHOW_ID_SET.has(sId)) return false;
+      return doesShowFeatureBandEnhanced(s, bandTargetObj);
+    });
 
     const upcoming: any[] = [];
     const past: any[] = [];
@@ -2110,7 +2142,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         ...s,
         _startRaw: startRaw,
         _endRaw: endRaw,
-        _billingRole: getBandBillingRoleInShow(s, bandTargetObj),
+        _billingRole: getBandBillingRoleInShowEnhanced(s, bandTargetObj),
         _lineup: getFullShowLineup(s),
         _isMultiDay: isMultiDayShow({ date: startRaw, end_date: endRaw }),
         _spanDays: getMultiDaySpanDays(startRaw, endRaw),
@@ -2127,6 +2159,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       profileMatchedShows: [...upcoming, ...past],
       upcomingMatchedShows: upcoming,
       pastMatchedShows: past,
+      upcomingToursCount: countDistinctToursForShows(upcoming),
     };
   }, [selectedUserProfile, allLoadedShowsForProfile, bData, fetchedBandData, baseTarget, rawResolvedBandName]);
 
@@ -3864,6 +3897,17 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                   return (
                     <div className="space-y-6 text-left">
+                      {/* Upcoming Shows Rotating Carousel (Directly above Official Discography; hidden when no upcoming shows) */}
+                      {upcomingMatchedShows.length > 0 && (
+                        <BandUpcomingShowsCarousel
+                          upcomingShows={upcomingMatchedShows}
+                          bandName={rawResolvedBandName || bData?.band_name || bData?.name || baseTarget?.name}
+                          isModalOpen={showEventsModal}
+                          onOpenShowCalendar={() => setShowEventsModal(true)}
+                          onJumpToEvents={() => jumpToEventsTab('upcoming')}
+                        />
+                      )}
+
                       {/* Discography Section (Horizontal Scroll) */}
                       <div className="mt-4">
                         <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
@@ -3955,196 +3999,6 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           </div>
                         )}
                       </div>
-
-                      {/* Conditional Upcoming Show Spotlight (Hidden cleanly when band has no upcoming announced dates) */}
-                      {isBandProfile && upcomingMatchedShows.length > 0 && (() => {
-                        const nextShow = upcomingMatchedShows[0];
-                        const secondShow = upcomingMatchedShows[1];
-                        const remainingCount = upcomingMatchedShows.length - 1;
-                        const badgeParts = getShowDateBadgeParts(
-                          nextShow._startRaw || nextShow.date,
-                          nextShow._endRaw,
-                          nextShow._formattedDate
-                        );
-                        const todayIso = getLocalTodayIso();
-                        const startIso = (nextShow._startRaw || '').slice(0, 10);
-                        const endIso = (nextShow._endRaw || '').slice(0, 10);
-                        const isHappeningNow = Boolean(
-                          nextShow._isMultiDay && startIso && endIso && todayIso >= startIso && todayIso <= endIso
-                        );
-                        const isTonight = Boolean(startIso && startIso === todayIso && !isHappeningNow);
-                        const showTitle =
-                          nextShow.festival_name ||
-                          nextShow.tour_name ||
-                          nextShow.name ||
-                          nextShow.show_name ||
-                          nextShow.title ||
-                          nextShow.headliner ||
-                          'Confirmed Live Date';
-                        const venueName = nextShow.venue_name || nextShow.venue || 'TBA Venue';
-                        const cityLabel = nextShow.city
-                          ? nextShow.state_province
-                            ? `${nextShow.city}, ${nextShow.state_province}`
-                            : nextShow.city
-                          : '';
-                        const otherActs = (Array.isArray(nextShow._lineup) ? nextShow._lineup : []).filter(
-                          (act: string) =>
-                            !rawResolvedBandName ||
-                            act.toLowerCase().trim() !== rawResolvedBandName.toLowerCase().trim()
-                        );
-                        const resolvedFlyerUrl =
-                          nextShow.flyer_url ||
-                          nextShow.flyerUrl ||
-                          nextShow.image_url ||
-                          nextShow.cover_url ||
-                          upcomingMatchedShows
-                            .map((s: any) => s.flyer_url || s.flyerUrl || s.image_url || s.cover_url)
-                            .find(Boolean) ||
-                          (String(showTitle || nextShow.headliner || '')
-                            .toLowerCase()
-                            .includes('dying fetus')
-                            ? '/assets/aistudio/image_4f16032b.png'
-                            : '');
-
-                        return (
-                          <div className="mt-4 text-left">
-                            <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
-                              <span className="text-[10px] font-mono font-black text-yellow-400 uppercase tracking-widest flex items-center gap-1.5">
-                                <Calendar className="w-3.5 h-3.5 text-yellow-400" />
-                                {upcomingMatchedShows.length === 1 ? 'Next Upcoming Show' : 'Upcoming Shows'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => jumpToEventsTab('upcoming')}
-                                className="text-[9px] font-mono font-bold text-yellow-300/90 hover:text-yellow-200 uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-colors"
-                              >
-                                <span>
-                                  {upcomingMatchedShows.length}{' '}
-                                  {upcomingMatchedShows.length === 1 ? 'Confirmed' : 'Dates'}
-                                </span>
-                                <span aria-hidden="true">→</span>
-                              </button>
-                            </div>
-
-                            <div className="relative rounded-xl border border-yellow-500/35 bg-gradient-to-br from-yellow-950/20 via-zinc-900/90 to-zinc-950 shadow-[0_0_24px_rgba(234,179,8,0.1)] overflow-hidden group/showcard">
-                              {resolvedFlyerUrl && (
-                                <>
-                                  <img
-                                    src={resolvedFlyerUrl}
-                                    alt=""
-                                    loading="lazy"
-                                    decoding="async"
-                                    referrerPolicy="no-referrer"
-                                    className="absolute inset-0 w-full h-full object-cover opacity-35 group-hover/showcard:opacity-45 group-hover/showcard:scale-[1.03] transition-all duration-500 pointer-events-none"
-                                  />
-                                  <div className="absolute inset-0 bg-gradient-to-r from-zinc-950/92 via-zinc-950/80 to-zinc-950/65 pointer-events-none" />
-                                </>
-                              )}
-
-                              <div
-                                onClick={() => setShowEventsModal(true)}
-                                className="relative z-10 p-3 cursor-pointer hover:bg-black/20 transition-colors flex items-start gap-3 group"
-                              >
-                                <div className="shrink-0 min-w-[56px] text-center bg-zinc-950/90 backdrop-blur-md border border-yellow-500/35 rounded-lg px-2 py-1.5 shadow-inner">
-                                  <div className="text-[9px] font-mono font-black uppercase text-yellow-400 leading-none">
-                                    {badgeParts.month}
-                                  </div>
-                                  <div className="text-sm font-black text-white font-mono leading-tight mt-0.5 whitespace-nowrap">
-                                    {badgeParts.day}
-                                  </div>
-                                  <div className="text-[8px] font-mono text-zinc-400">{badgeParts.year}</div>
-                                </div>
-
-                                <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    {isHappeningNow ? (
-                                      <span className="px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-red-500/20 text-red-300 border border-red-500/40 animate-pulse">
-                                        🔥 HAPPENING NOW
-                                      </span>
-                                    ) : isTonight ? (
-                                      <span className="px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-red-500/20 text-red-300 border border-red-500/40">
-                                        TONIGHT
-                                      </span>
-                                    ) : (
-                                      <span className="px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-yellow-500 text-black">
-                                        NEXT SHOW
-                                      </span>
-                                    )}
-
-                                    {nextShow._billingRole === 'headliner' && (
-                                      <span className="px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-yellow-500/15 text-yellow-300 border border-yellow-500/40 backdrop-blur-sm">
-                                        ★ HEADLINER
-                                      </span>
-                                    )}
-                                    {nextShow._billingRole === 'support' && (
-                                      <span className="px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 backdrop-blur-sm">
-                                        SUPPORT
-                                      </span>
-                                    )}
-                                    {nextShow._isMultiDay && (
-                                      <span className="px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-amber-500/15 text-amber-300 border border-amber-500/40 backdrop-blur-sm">
-                                        {nextShow._spanDays}D FEST
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <h4 className="text-xs font-black text-white uppercase tracking-tight font-mono truncate group-hover:text-yellow-300 transition-colors drop-shadow-sm">
-                                    {showTitle}
-                                  </h4>
-
-                                  <div className="text-[10px] font-mono text-zinc-200 flex items-center gap-1.5 min-w-0 flex-nowrap">
-                                    <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                    <span className="truncate min-w-0 flex-1">
-                                      <span className="font-bold text-amber-300">{venueName}</span>
-                                      {cityLabel && (
-                                        <>
-                                          <span className="text-zinc-400 mx-1.5">•</span>
-                                          <span className="text-zinc-200">{cityLabel}</span>
-                                        </>
-                                      )}
-                                    </span>
-                                  </div>
-
-                                  {otherActs.length > 0 && (
-                                    <p className="text-[9px] font-mono text-zinc-300 truncate">
-                                      w/ {otherActs.slice(0, 3).join(', ')}
-                                      {otherActs.length > 3 ? ` +${otherActs.length - 3}` : ''}
-                                    </p>
-                                  )}
-                                </div>
-
-                                <div className="shrink-0 flex flex-col items-end justify-between self-stretch">
-                                  <span className="px-2 py-1 rounded-md bg-zinc-950/80 backdrop-blur-md group-hover:bg-yellow-500 text-yellow-300 group-hover:text-black border border-yellow-500/45 text-[9px] font-mono font-black uppercase transition-colors">
-                                    RSVP
-                                  </span>
-                                  <span className="text-[8px] font-mono text-zinc-400 mt-1">
-                                    {nextShow._formattedDate}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {remainingCount > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => jumpToEventsTab('upcoming')}
-                                  className="relative z-10 w-full px-3 py-2 border-t border-yellow-500/25 bg-zinc-950/85 backdrop-blur-md hover:bg-zinc-900/90 flex items-center justify-between gap-2 text-[10px] font-mono transition-colors cursor-pointer"
-                                >
-                                  <span className="text-zinc-300 truncate">
-                                    Also playing:{' '}
-                                    <strong className="text-white">
-                                      {secondShow._formattedDate}
-                                    </strong>{' '}
-                                    {secondShow.city ? `• ${secondShow.city}` : `• ${secondShow.venue_name || secondShow.venue || 'TBA'}`}
-                                  </span>
-                                  <span className="text-yellow-400 font-black uppercase shrink-0">
-                                    +{remainingCount} more in Events →
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()}
 
                       {/* Band Lineup Section */}
                       {hasLineup && isBandProfile && (
@@ -5900,7 +5754,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 </div>
                                 <div className="text-zinc-300 text-[10px] font-mono mt-1 font-bold">
                                   {upcomingMatchedCount > 0
-                                    ? `${liveRoutingStats.toursCount} ${liveRoutingStats.toursCount === 1 ? 'Tour' : 'Tours'} • ${upcomingMatchedCount} Upcoming ${upcomingMatchedCount === 1 ? 'Date' : 'Dates'}`
+                                    ? `${upcomingToursCount || liveRoutingStats.toursCount} ${(upcomingToursCount || liveRoutingStats.toursCount) === 1 ? 'Tour' : 'Tours'} • ${upcomingMatchedCount} Upcoming ${upcomingMatchedCount === 1 ? 'Date' : 'Dates'}`
                                     : '0 Tours • No Upcoming Dates'}
                                 </div>
                               </button>
@@ -7511,7 +7365,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       key="promoter-events-modal-band-view"
       isOpen={showEventsModal}
       onClose={() => setShowEventsModal(false)}
-      promoterProfile={selectedUserProfile || targetProfile}
+      promoterProfile={{
+        ...(selectedUserProfile || targetProfile || {}),
+        band_id: bData?.id || fetchedBandData?.id || (selectedUserProfile || targetProfile)?.band_id,
+        band_name: rawResolvedBandName || bData?.band_name || bData?.name || (selectedUserProfile || targetProfile)?.band_name,
+        name: rawResolvedBandName || (selectedUserProfile || targetProfile)?.name,
+      }}
       userProfile={userProfile}
       shows={allLoadedShowsForProfile.length > 0 ? allLoadedShowsForProfile : shows}
       triggerNotification={triggerNotification}

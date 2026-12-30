@@ -417,7 +417,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         let matchingRosterShows: any[] = [];
         if (supabase && resolvedRoster.length > 0 && !isEgressCircuitBreakerActive()) {
           try {
-            const allShows = await fetchCachedShowsList(supabase, { limit: 150, ascending: true });
+            const allShows = await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
             if (Array.isArray(allShows)) {
               const rosterNames = resolvedRoster.map((r) => r.name.toLowerCase());
               matchingRosterShows = allShows.filter((s: any) => {
@@ -472,7 +472,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           let showsList: any[] = [];
           const validUUID = targetId && extractUUID(targetId);
           if (validUUID || targetName) {
-            const data = await fetchCachedShowsList(supabase, { limit: 200, ascending: false });
+            const data = await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
             if (data && data.length > 0) {
               showsList = data.filter((s: any) => 
                 (validUUID && (s.band_id === validUUID || s.user_id === validUUID || s.creator_id === validUUID)) ||

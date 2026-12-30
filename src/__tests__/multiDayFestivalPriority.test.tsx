@@ -48,6 +48,7 @@ vi.mock('../supabase', () => ({
 
 vi.mock('../services/venueStubService', () => ({
   ensureBlackBookVenueStub: vi.fn(async () => ({ venueId: null, venue: null, created: false })),
+  flushBlackBookVenuesInvalidation: vi.fn(),
   isPlaceholderVenueNameClient: vi.fn(() => false),
 }));
 

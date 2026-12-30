@@ -41,7 +41,7 @@ import {
   MessageSquare,
   AlertTriangle
 } from 'lucide-react';
-import { getSupabase } from '../../../supabase';
+import { getSupabase, RETIRED_CLEANUP_SHOW_ID_SET } from '../../../supabase';
 import { fetchCachedShowsList, getLastShowsLoadError, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import {
   getEgressCircuitBreakerSnapshot,
@@ -49,6 +49,7 @@ import {
   isEgressCircuitBreakerActive,
   isSupabaseQuotaRestrictedError,
 } from '../../../lib/egressCircuitBreaker';
+import { isTransientUpstreamError } from '../../../services/offlineSyncService';
 import { showsStore } from '../../../utils/indexedDB';
 import { ExtremeMetalDiscoveryFeed } from '../../boxoffice/ExtremeMetalDiscoveryFeed';
 import { NativeTicketsWallet } from '../../boxoffice/NativeTicketsWallet';
@@ -721,7 +722,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
   }, [onEditShow, onOpenShowCreator, triggerNotification]);
 
   // Function to aggregate all shows directly from the database, indexedDB and props into the directory
-  const handleImportShowsFromTable = useCallback(async (forceRefresh = false) => {
+  const handleImportShowsFromTable = useCallback(async (forceRefresh = false, notifyParent = false) => {
     setIsImporting(true);
     setShowsLoadError(null);
     let remoteError: string | null = null;
@@ -734,10 +735,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         if (!client) {
           remoteError = 'Supabase client unavailable.';
           console.error('[EventsDirectoryModal] Supabase client unavailable when loading shows.');
-        } else if (
-          isEgressCircuitBreakerActive() &&
-          (!forceRefresh || getEgressCircuitBreakerSnapshot().trippedReason === 'quota')
-        ) {
+        } else if (isEgressCircuitBreakerActive()) {
           const snap = getEgressCircuitBreakerSnapshot();
           if (snap.trippedReason === 'quota') {
             remoteError = snap.bannerMessage;
@@ -750,8 +748,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           const dbShows = await fetchCachedShowsList(client, { limit: 500, ascending: true });
           const lastErr = getLastShowsLoadError();
           if (lastErr) {
-            if (isCircuitBreakerOrQuotaError(lastErr)) {
-              console.warn('[EventsDirectoryModal] Shows sync paused:', lastErr);
+            if (isCircuitBreakerOrQuotaError(lastErr) || isTransientUpstreamError(lastErr)) {
+              console.warn('[EventsDirectoryModal] Shows sync paused/temporarily unavailable:', lastErr);
               const snap = getEgressCircuitBreakerSnapshot();
               remoteError =
                 isSupabaseQuotaRestrictedError(lastErr) || snap.trippedReason === 'quota'
@@ -767,8 +765,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           }
         }
       } catch (err: any) {
-        if (isCircuitBreakerOrQuotaError(err)) {
-          console.warn('[EventsDirectoryModal] Shows sync paused:', err);
+        if (isCircuitBreakerOrQuotaError(err) || isTransientUpstreamError(err)) {
+          console.warn('[EventsDirectoryModal] Shows sync paused/temporarily unavailable:', err);
           const snap = getEgressCircuitBreakerSnapshot();
           remoteError =
             isSupabaseQuotaRestrictedError(err) || snap.trippedReason === 'quota'
@@ -821,6 +819,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
       allExtractedShows.forEach((s, idx) => {
         if (!s || isEmbargoedShow(s)) return;
+        const rawId = String(s.id || '').toLowerCase().trim();
+        if (rawId && RETIRED_CLEANUP_SHOW_ID_SET.has(rawId)) return;
         const normalized = normalizeShowToEventDirectoryItem(s, idx);
         const sId = String(normalized.id || s.id || '').toLowerCase().trim();
         const sH = String(normalized.headliner || s.headliner || s.band_name || s.name || s.show_name || '').toLowerCase().trim();
@@ -854,8 +854,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
       setLocalImportedShows(dedupedShows);
 
-      // Only trigger parent re-fetch on explicit manual retry to prevent duplicate mount fetches
-      if (forceRefresh && onImportShowsFromTable) {
+      // Only trigger parent re-fetch on explicit manual retry to prevent duplicate mount/revision fetches
+      if (notifyParent && onImportShowsFromTable && !isEgressCircuitBreakerActive()) {
         await onImportShowsFromTable();
       }
 
@@ -2161,7 +2161,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                 <button
                   type="button"
                   disabled={isImporting}
-                  onClick={() => handleImportShowsFromTable(true)}
+                  onClick={() => handleImportShowsFromTable(true, true)}
                   className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-100 text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   {isImporting ? 'Retrying...' : 'Retry'}

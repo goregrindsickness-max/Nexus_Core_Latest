@@ -816,7 +816,7 @@ class TourPackageManagerService {
     try {
       const showsData = isEgressCircuitBreakerActive()
         ? []
-        : await fetchCachedShowsList(supabase, { limit: 200, ascending: true });
+        : await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
 
       if (showsData && Array.isArray(showsData) && showsData.length > 0) {
         this.incorporateShowsFromDb(showsData, cloudTours.length > 0 ? cloudTours : this.memoryTours);

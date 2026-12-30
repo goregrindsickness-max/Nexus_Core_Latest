@@ -1,8 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   syncCommunityShowToCloud,
+  syncCommunityShowsBatchToCloud,
   reconcilePendingCommunityShows,
 } from '@/src/services/communityShowSyncService';
+import { useShowsStore } from '@/src/store/useShowsStore';
+import {
+  resetEgressCircuitBreaker,
+  tripEgressQuotaCooldown,
+} from '@/src/lib/egressCircuitBreaker';
 import {
   getOfflineQueue,
   saveOfflineQueue,
@@ -20,6 +26,7 @@ describe('Invariant 5: Community Show Cloud Sync & Stranded Local Show Reconcili
 
   beforeEach(() => {
     resetSupabaseMockStore();
+    resetEgressCircuitBreaker();
     saveOfflineQueue([]);
     localStorage.clear();
   });
@@ -284,6 +291,67 @@ describe('Invariant 5: Community Show Cloud Sync & Stranded Local Show Reconcili
         support_lineup: 'TBA',
       })
     ).toBeNull();
+  });
+
+  it('syncs a 36-stop tour batch in chunked multi-row upserts with a single store invalidation instead of 36 individual writes', async () => {
+    const revBefore = useShowsStore.getState().showsRevision;
+
+    const tourShows = Array.from({ length: 36 }, (_, idx) => ({
+      id: ensureUUID(`meshuggah_stop_${idx + 1}`),
+      headliner: 'Meshuggah',
+      name: `Meshuggah at Venue ${idx + 1}`,
+      venue_name: `Venue ${idx + 1}`,
+      city: `City ${idx + 1}`,
+      state_province: 'TX',
+      date: `2027-02-${String((idx % 28) + 1).padStart(2, '0')}`,
+      tour_name: 'Meshuggah North American Tour 2027',
+      tour_group_slug: 'meshuggah-north-american-tour-2027',
+      // Mix optional keys across rows to confirm uniform-key normalization
+      ...(idx % 2 === 0 ? { presale_price: '45' } : { notes: 'Festival date' }),
+      is_community_submitted: true,
+    }));
+
+    const batchResult = await syncCommunityShowsBatchToCloud(tourShows, { chunkSize: 25 });
+
+    expect(batchResult.total).toBe(36);
+    expect(batchResult.syncedCount).toBe(36);
+    expect(batchResult.queuedOfflineCount).toBe(0);
+
+    // Exactly ONE showsRevision bump for the entire 36-stop batch (not 36!)
+    expect(useShowsStore.getState().showsRevision - revBefore).toBe(1);
+
+    const rows = getSupabaseTableRows('shows');
+    expect(rows).toHaveLength(36);
+    expect(rows.every((r) => r.creator_id === AUTH_USER_ID)).toBe(true);
+
+    const extMap = JSON.parse(localStorage.getItem('nexus_core_shows_extended') || '{}');
+    expect(Object.keys(extMap)).toHaveLength(36);
+    expect(Object.values(extMap).every((entry: any) => entry._pendingCloudSync === false)).toBe(true);
+  });
+
+  it('skips reconcilePendingCommunityShows cleanly when the egress circuit breaker is active', async () => {
+    const showId = ensureUUID('sh_comm_breaker_paused_1');
+    localStorage.setItem(
+      'nexus_core_shows_extended',
+      JSON.stringify({
+        [showId]: {
+          id: showId,
+          headliner: 'Testament',
+          name: 'Testament',
+          venue_name: 'The Salt Shed',
+          city: 'Chicago',
+          date: '2027-02-17',
+          is_community_submitted: true,
+          _pendingCloudSync: true,
+        },
+      })
+    );
+
+    tripEgressQuotaCooldown();
+    const res = await reconcilePendingCommunityShows([], new Set());
+    expect(res.attempted).toBe(0);
+    expect(res.syncedCount).toBe(0);
+    expect(getSupabaseTableRows('shows')).toHaveLength(0);
   });
 });
 

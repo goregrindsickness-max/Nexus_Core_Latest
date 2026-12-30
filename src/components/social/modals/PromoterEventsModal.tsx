@@ -39,9 +39,7 @@ import { getSupabase } from '../../../supabase';
 import { loadAllMergedShows } from '../../../services/showEventsLoader';
 import {
   BandShowBillingRole,
-  doesShowFeatureBand,
   formatShowDateRange,
-  getBandBillingRoleInShow,
   getEffectiveShowEndDate,
   getEffectiveShowStartDate,
   getFullShowLineup,
@@ -51,6 +49,11 @@ import {
   isMultiDayShow,
   isShowPastOrEnded,
 } from '../../../utils/showDisplayUtils';
+import {
+  doesShowFeatureBandEnhanced,
+  getBandBillingRoleInShowEnhanced,
+} from '../../../utils/bandShowMatching';
+import { RETIRED_CLEANUP_SHOW_ID_SET } from '../../../services/communityShowSyncService';
 import {
   useLocalePreferences,
   formatClockTime,
@@ -435,6 +438,9 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
       if (s.visibility === 'announced') {
         return true;
       }
+      if (s.id && RETIRED_CLEANUP_SHOW_ID_SET.has(String(s.id).toLowerCase().trim())) {
+        return false;
+      }
       if (s.is_published === false || s.publication_status === 'embargoed_private' || s.status === 'Embargoed') {
         return false;
       }
@@ -452,7 +458,7 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
 
       const { venueName, venueAddress } = parseVenueAndAddress(s);
       const evType = classifyEventType(s);
-      const billingRole = getBandBillingRoleInShow(s, promoterProfile);
+      const billingRole = getBandBillingRoleInShowEnhanced(s, promoterProfile);
       let descriptionText = '';
       if (typeof s.description === 'string' && s.description.trim()) {
         descriptionText = s.description.trim();
@@ -707,8 +713,8 @@ export const PromoterEventsModal: React.FC<PromoterEventsModalProps> = ({
   );
 
   const isEventMatchingProfile = (ev: PromoterEventItem & { isPast?: boolean; creator_id?: string; user_id?: string; promoter_id?: string; band_id?: string }) => {
-    // 1. Primary unified matcher (headliner, all support acts, band_id, promoter_id)
-    if (doesShowFeatureBand(ev.rawShow || ev, promoterProfile)) {
+    // 1. Primary unified matcher (headliner, co-headliners, all support acts, band_id, promoter_id)
+    if (doesShowFeatureBandEnhanced(ev.rawShow || ev, promoterProfile)) {
       return true;
     }
 

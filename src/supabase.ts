@@ -178,8 +178,15 @@ export type { ArchiveShowItem } from './services/archiveShowsService';
 // 11. Community Show Sync & Reconciliation Service
 export {
   syncCommunityShowToCloud,
+  syncCommunityShowsBatchToCloud,
   reconcilePendingCommunityShows,
+  cleanupRetiredShowsFromCloudOnce,
+  RETIRED_CLEANUP_SHOW_IDS,
+  RETIRED_CLEANUP_SHOW_ID_SET,
 } from './services/communityShowSyncService';
-export type { SyncCommunityShowResult } from './services/communityShowSyncService';
+export type {
+  SyncCommunityShowResult,
+  SyncCommunityShowsBatchResult,
+} from './services/communityShowSyncService';
 
 

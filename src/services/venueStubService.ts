@@ -86,6 +86,8 @@ export interface EnsureBlackBookVenueInput {
   userId?: string | null;
   existingVenueId?: string | null;
   source?: string;
+  preferLocalCache?: boolean;
+  deferBroadcast?: boolean;
 }
 
 export interface EnsureBlackBookVenueResult {
@@ -181,7 +183,9 @@ export async function mergeVenueIntoIndexedDbCache(venue: Record<string, any>): 
 }
 
 function dispatchBlackBookVenueUpdate(venue: Record<string, any> | null, created: boolean) {
-  invalidateSupabaseQueryCache('venues:');
+  if (!isEgressCircuitBreakerActive()) {
+    invalidateSupabaseQueryCache('venues:');
+  }
   if (typeof window === 'undefined' || !venue) return;
   try {
     const CustomEvt =
@@ -196,6 +200,15 @@ function dispatchBlackBookVenueUpdate(venue: Record<string, any> | null, created
       );
     }
   } catch (_) {}
+}
+
+export function flushBlackBookVenuesInvalidation(lastVenue?: Record<string, any> | null, created = true) {
+  if (!isEgressCircuitBreakerActive()) {
+    invalidateSupabaseQueryCache('venues:');
+  }
+  if (lastVenue) {
+    dispatchBlackBookVenueUpdate(lastVenue, created);
+  }
 }
 
 function buildStubVenuePayload(params: {
@@ -282,7 +295,7 @@ export async function ensureBlackBookVenueStub(
     cachedVenues = parseMasterVenuesList(stored);
   } catch (_) {}
 
-  if (input.existingVenueId) {
+  if (input.existingVenueId || input.preferLocalCache) {
     const existingLocal = findMatchingVenueInList(
       cachedVenues,
       cleanName,
@@ -343,7 +356,9 @@ export async function ensureBlackBookVenueStub(
         }
         if (data?.venueId && data?.venue) {
           await mergeVenueIntoIndexedDbCache(data.venue);
-          dispatchBlackBookVenueUpdate(data.venue, Boolean(data.created));
+          if (!input.deferBroadcast) {
+            dispatchBlackBookVenueUpdate(data.venue, Boolean(data.created));
+          }
           return {
             venueId: String(data.venueId),
             venue: data.venue,
@@ -379,7 +394,9 @@ export async function ensureBlackBookVenueStub(
         );
         if (matchedSb) {
           await mergeVenueIntoIndexedDbCache(matchedSb);
-          dispatchBlackBookVenueUpdate(matchedSb, false);
+          if (!input.deferBroadcast) {
+            dispatchBlackBookVenueUpdate(matchedSb, false);
+          }
           return {
             venueId: String(matchedSb.id),
             venue: matchedSb,
@@ -466,7 +483,9 @@ export async function ensureBlackBookVenueStub(
   }
 
   await mergeVenueIntoIndexedDbCache(stubVenue);
-  dispatchBlackBookVenueUpdate(stubVenue, true);
+  if (!input.deferBroadcast) {
+    dispatchBlackBookVenueUpdate(stubVenue, true);
+  }
 
   return {
     venueId: stubVenue.id,

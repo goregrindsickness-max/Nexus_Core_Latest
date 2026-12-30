@@ -4,7 +4,10 @@ import { generateUUID, ensureUUID, sanitizeShowForDb, sanitizeInventoryItemForDb
 import { sanitizeBandPayload } from './bandService';
 import { sanitizeReleaseForDb } from './releasesService';
 import { sanitizeBandExpenseForDb } from './financeService';
-import { isEgressCircuitBreakerActive } from '../lib/egressCircuitBreaker';
+import {
+  isCircuitBreakerOrQuotaError,
+  isEgressCircuitBreakerActive,
+} from '../lib/egressCircuitBreaker';
 
 export interface OfflineAction {
   id: string;
@@ -61,9 +64,37 @@ export const resolveBandName = (item: any, bandIdFallback?: string): any => {
   return sanitizeBandPayload(item);
 };
 
+export function isTransientUpstreamError(err: any, outerStatus?: number): boolean {
+  if (!err && !outerStatus) return false;
+  const status = Number(outerStatus || err?.status || err?.statusCode);
+  if (status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const rawText =
+    typeof err === 'string'
+      ? err
+      : [err?.message, err?.details, err?.hint, err?.code].filter(Boolean).join(' ');
+  const lower = String(rawText || '').toLowerCase();
+  return (
+    lower.includes('upstream connect error') ||
+    lower.includes('disconnect/reset before headers') ||
+    lower.includes('remote connection failure') ||
+    lower.includes('delayed connect error') ||
+    lower.includes('transport failure reason') ||
+    lower.includes('bad gateway') ||
+    lower.includes('service unavailable') ||
+    lower.includes('gateway timeout') ||
+    lower.includes('econnrefused') ||
+    lower.includes('econnreset')
+  );
+}
+
 export function isNetworkOrConnectivityError(err: any): boolean {
   if (!err) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  if (isTransientUpstreamError(err)) {
     return true;
   }
 
@@ -536,9 +567,32 @@ export function wrapQueryBuilder(
         return (onfulfilled?: any, onrejected?: any) => {
           const isWrite =
             state.action && ['insert', 'update', 'upsert', 'delete'].includes(state.action);
+
+          // For non-write shows reads, avoid firing against an already-active egress circuit breaker
+          // (prevents redundant select(*) retries and noisy console.error logs; callers fall back to local cache).
+          if (!isWrite && table === 'shows' && isEgressCircuitBreakerActive()) {
+            const pausedResult = { data: [], error: null };
+            return Promise.resolve(onfulfilled ? onfulfilled(pausedResult) : pausedResult);
+          }
+
           const promise = target;
           return promise.then(
             (result: any) => {
+              if (
+                !isWrite &&
+                table === 'shows' &&
+                result?.error &&
+                (isCircuitBreakerOrQuotaError(result.error) ||
+                  isTransientUpstreamError(result.error, result?.status) ||
+                  isNetworkOrConnectivityError(result.error))
+              ) {
+                console.warn(
+                  '[Offline Queue] Shows read temporarily unavailable; falling back to local cached shows:',
+                  result.error?.message || result.error?.code || 'upstream unavailable'
+                );
+                const pausedResult = { data: [], error: null };
+                return onfulfilled ? onfulfilled(pausedResult) : pausedResult;
+              }
               if (isWrite && isNetworkOrConnectivityError(result?.error)) {
                 console.warn(
                   `[Offline Queue] Direct connection failed for ${state.action} on '${table}'. Enqueuing offline write packet.`
@@ -559,6 +613,20 @@ export function wrapQueryBuilder(
               return onfulfilled ? onfulfilled(result) : result;
             },
             (err: any) => {
+              if (
+                !isWrite &&
+                table === 'shows' &&
+                (isCircuitBreakerOrQuotaError(err) ||
+                  isTransientUpstreamError(err) ||
+                  isNetworkOrConnectivityError(err))
+              ) {
+                console.warn(
+                  '[Offline Queue] Shows read network/upstream failure; falling back to local cached shows:',
+                  err?.message || err
+                );
+                const pausedResult = { data: [], error: null };
+                return onfulfilled ? onfulfilled(pausedResult) : pausedResult;
+              }
               if (isWrite && isNetworkOrConnectivityError(err)) {
                 console.warn(
                   `[Offline Queue] Intercepted throwing connectivity issue for ${state.action} on '${table}'. Enqueuing offline write packet.`,
@@ -637,6 +705,9 @@ export function isBypassRequiredError(error: any): boolean {
   if (!error) return false;
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return true;
+  }
+  if (isTransientUpstreamError(error)) {
     return true;
   }
 

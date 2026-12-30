@@ -73,9 +73,9 @@ export const RichSignalComposerSheet: React.FC<RichSignalComposerSheetProps> = (
     const loadShows = async () => {
       if (isEgressCircuitBreakerActive()) return;
       try {
-        const data = await fetchCachedShowsList(supabase, { limit: 25, ascending: true });
+        const data = await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
         if (!cancelled && Array.isArray(data)) {
-          const clean = data.filter((s: any) => !s.is_embargoed && !s.is_draft);
+          const clean = data.filter((s: any) => !s.is_embargoed && !s.is_draft).slice(0, 25);
           setUpcomingShows(clean);
         }
       } catch {

@@ -25,12 +25,21 @@ import {
   Building2,
   Wand2,
   FileJson,
+  FolderOpen,
+  RotateCcw,
 } from 'lucide-react';
 import { ShowJsonImportPanel } from './ShowJsonImportPanel';
 import {
   deriveTourBatchFromImportedShows,
   type NormalizedShowImport,
 } from './showJsonImportUtils';
+import {
+  findMatchingTourGroupForShow,
+  groupShowsIntoExistingTours,
+  resolveBatchStopFlyer,
+  type ExistingTourGroup,
+  type TourPosterApplyMode,
+} from './tourBatchEditUtils';
 import { compressImageInSocialFeed, getShowTicketTiers } from '../../../utils/socialFeedUtils';
 import {
   findMatchingExistingShowForBatchStop,
@@ -43,20 +52,24 @@ import {
   getCleanHeadlinerForShow,
   getEffectiveFestivalName,
 } from '../../../utils/festivalDisplayHelpers';
+import { buildTourGroupSlug } from '../../../utils/eventDiscoveryUtils';
+import { loadAllMergedShows } from '../../../services/showEventsLoader';
 import { showsStore, venuesStore } from '../../../utils/indexedDB';
 import {
   getSupabase,
   generateUUID,
   ensureUUID,
   uploadShowFlyerToStorage,
-  syncCommunityShowToCloud,
 } from '../../../supabase';
+import { syncCommunityShowsBatchToCloud } from '../../../services/communityShowSyncService';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
+import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { CustomTicketTiersBuilder } from '../../shows/CustomTicketTiersBuilder';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import type { TicketTier } from '../../../types';
 import {
   ensureBlackBookVenueStub,
+  flushBlackBookVenuesInvalidation,
   isPlaceholderVenueNameClient,
   type EnsureBlackBookVenueResult,
 } from '../../../services/venueStubService';
@@ -74,6 +87,7 @@ export interface CreateCommunityShowModalProps {
 
 export interface TourStopItem {
   id: string;
+  existingShowId?: string;
   title?: string;
   show_date: string;
   end_date?: string;
@@ -460,6 +474,15 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
   const [stopTicketUrl, setStopTicketUrl] = useState('');
   const [isBatchCreating, setIsBatchCreating] = useState(false);
 
+  // Existing Tour Edit / Resume State
+  const [allExistingShowsCache, setAllExistingShowsCache] = useState<any[]>([]);
+  const [existingTours, setExistingTours] = useState<ExistingTourGroup[]>([]);
+  const [connectedEditingTour, setConnectedEditingTour] = useState<ExistingTourGroup | null>(null);
+  const [loadedTourGroup, setLoadedTourGroup] = useState<ExistingTourGroup | null>(null);
+  const [posterApplyMode, setPosterApplyMode] = useState<TourPosterApplyMode>('overwrite-all');
+  const [isTourPickerOpen, setIsTourPickerOpen] = useState(false);
+  const [tourPickerSearch, setTourPickerSearch] = useState('');
+
   // Directory Autocomplete Data & Focus Tracking
   const [bandCatalog, setBandCatalog] = useState<BandSuggestionItem[]>([]);
   const [venueCatalog, setVenueCatalog] = useState<VenueSuggestionItem[]>([]);
@@ -613,10 +636,96 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     loadAutocompleteDirectories();
   }, [isOpen]);
 
+  // Load existing tours (and connected tour siblings for editingShow) whenever modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    const loadExistingToursForModal = async () => {
+      try {
+        const merged = await loadAllMergedShows(getSupabase());
+        if (cancelled) return;
+        const safeMerged = Array.isArray(merged) ? merged : [];
+        setAllExistingShowsCache(safeMerged);
+        setExistingTours(groupShowsIntoExistingTours(safeMerged));
+        if (editingShow) {
+          setConnectedEditingTour(findMatchingTourGroupForShow(editingShow, safeMerged));
+        } else {
+          setConnectedEditingTour(null);
+        }
+      } catch {
+        if (cancelled) return;
+        if (editingShow) {
+          setConnectedEditingTour(findMatchingTourGroupForShow(editingShow, [editingShow]));
+        } else {
+          setConnectedEditingTour(null);
+        }
+      }
+    };
+
+    loadExistingToursForModal();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, editingShow]);
+
+  // Hydrate Tour Batch form from an existing tour group (for bulk edit or appending new stops)
+  const hydrateBatchFormFromTourGroup = (group: ExistingTourGroup, switchToTourTab = true) => {
+    setLoadedTourGroup(group);
+    setTourHeadliner(group.headliner);
+    setTourPackageName(group.tourName);
+    setTourFlyerUrl(group.flyerUrl);
+    setTourSupportBands(group.supportBands);
+    setNewTourSupportInput('');
+    setTourSubgenresInput(group.subgenres.join(', '));
+    setTourSourceUrl(group.sourceUrl);
+    setTourNotes(group.notes);
+    setTourStops(group.stops.map((s) => ({ ...s })));
+    setPosterApplyMode('overwrite-all');
+    setStopDate(group.latestDate ? addDaysToIsoDate(group.latestDate, 1) : '');
+    setStopEndDate('');
+    setStopCity('');
+    setStopState('');
+    setStopVenue('');
+    setStopTicketUrl('');
+    setIsTourPickerOpen(false);
+    setTourPickerSearch('');
+    if (switchToTourTab) {
+      setActiveTab('tour');
+    }
+  };
+
+  const resetBatchTourForm = () => {
+    setLoadedTourGroup(null);
+    setTourHeadliner('');
+    setTourSupportBands([]);
+    setNewTourSupportInput('');
+    setTourPackageName('');
+    setTourFlyerUrl('');
+    setTourSubgenresInput('');
+    setTourSourceUrl('');
+    setTourNotes('');
+    setTourStops([]);
+    setPosterApplyMode('overwrite-all');
+    setStopDate('');
+    setStopEndDate('');
+    setStopCity(defaultLocation.city);
+    setStopState(defaultLocation.state);
+    setStopVenue('');
+    setStopDoorsTime('19:00');
+    setStopTicketUrl('');
+    setIsQuickPasteOpen(false);
+    setQuickPasteText('');
+    setIsTourPickerOpen(false);
+    setTourPickerSearch('');
+  };
+
   // Populate from editingShow when available
   useEffect(() => {
     if (editingShow) {
       setActiveTab('single');
+      setLoadedTourGroup(null);
+      setIsTourPickerOpen(false);
 
       const isGeneric = (str?: string) => {
         if (!str) return true;
@@ -850,6 +959,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       setOpenSingleSections({ core: true, lineup: false, tickets: false });
 
       // Reset tour batch form
+      setLoadedTourGroup(null);
+      setConnectedEditingTour(null);
+      setPosterApplyMode('overwrite-all');
+      setIsTourPickerOpen(false);
+      setTourPickerSearch('');
       setTourHeadliner('');
       setTourSupportBands([]);
       setNewTourSupportInput('');
@@ -1126,6 +1240,63 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     setStopTicketUrl('');
   };
 
+  // Merge incoming stops with existing stops so re-pasting a full tour routing updates
+  // matching (date + city) stops in place (preserving existingShowId) instead of duplicating them.
+  const mergeTourStopsPreservingExisting = (
+    prevStops: TourStopItem[],
+    incomingStops: TourStopItem[]
+  ): { merged: TourStopItem[]; addedCount: number; updatedCount: number } => {
+    const result = [...prevStops];
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    for (const incoming of incomingStops) {
+      const incDate = String(incoming.show_date || '').trim();
+      const incCity = String(incoming.city || '').trim().toLowerCase();
+      const matchIdx = result.findIndex((existing) => {
+        const exDate = String(existing.show_date || '').trim();
+        const exCity = String(existing.city || '').trim().toLowerCase();
+        return Boolean(incDate && exDate === incDate && (!incCity || !exCity || exCity === incCity));
+      });
+
+      if (matchIdx !== -1) {
+        const prev = result[matchIdx];
+        const prevVenueGeneric =
+          !prev.venue_name ||
+          prev.venue_name.toLowerCase().includes('tba') ||
+          prev.venue_name.toLowerCase() === 'live venue';
+        result[matchIdx] = {
+          ...prev,
+          ...incoming,
+          id: prev.id,
+          existingShowId: prev.existingShowId || incoming.existingShowId,
+          venue_name:
+            prevVenueGeneric && incoming.venue_name
+              ? incoming.venue_name
+              : prev.venue_name || incoming.venue_name,
+          city: prev.city || incoming.city,
+          state: prev.state || incoming.state,
+          flyer_url: incoming.flyer_url || prev.flyer_url,
+          ticket_url: incoming.ticket_url || prev.ticket_url,
+          end_date: incoming.end_date || prev.end_date,
+        };
+        updatedCount++;
+      } else {
+        result.push(incoming);
+        addedCount++;
+      }
+    }
+
+    result.sort((a, b) => {
+      if (!a.show_date && !b.show_date) return 0;
+      if (!a.show_date) return 1;
+      if (!b.show_date) return -1;
+      return a.show_date.localeCompare(b.show_date);
+    });
+
+    return { merged: result, addedCount, updatedCount };
+  };
+
   // Quick-Paste Tour Routing Handler
   const handleParseQuickPasteStops = () => {
     const parsed = parsePastedTourRoutingText(quickPasteText, quickPasteYear);
@@ -1136,9 +1307,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       return;
     }
 
+    let summary = { addedCount: parsed.length, updatedCount: 0 };
     setTourStops((prev) => {
-      const merged = [...prev, ...parsed];
-      return merged.sort((a, b) => a.show_date.localeCompare(b.show_date));
+      const res = mergeTourStopsPreservingExisting(prev, parsed);
+      summary = { addedCount: res.addedCount, updatedCount: res.updatedCount };
+      return res.merged;
     });
     const lastStop = parsed[parsed.length - 1];
     if (lastStop?.show_date) {
@@ -1146,7 +1319,13 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     }
     setQuickPasteText('');
     setIsQuickPasteOpen(false);
-    triggerNotification?.(`✅ Parsed and added ${parsed.length} tour stops!`);
+    if (summary.updatedCount > 0) {
+      triggerNotification?.(
+        `✅ Added ${summary.addedCount} new ${summary.addedCount === 1 ? 'stop' : 'stops'} & matched ${summary.updatedCount} existing ${summary.updatedCount === 1 ? 'date' : 'dates'}!`
+      );
+    } else {
+      triggerNotification?.(`✅ Parsed and added ${parsed.length} tour stops!`);
+    }
   };
 
   const handleRemoveTourStop = (id: string) => {
@@ -1259,9 +1438,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       return;
     }
 
-    if (!editingShow) {
-      setActiveTab('tour');
-    }
+    setActiveTab('tour');
 
     if (derived.headliner && (mode === 'replace' || !tourHeadliner.trim())) {
       setTourHeadliner(derived.headliner);
@@ -1297,13 +1474,15 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     }
 
     setTourStops((prev) => {
-      const nextStops = mode === 'replace' ? [...derived.stops] : [...prev, ...derived.stops];
-      return nextStops.sort((a, b) => {
-        if (!a.show_date && !b.show_date) return 0;
-        if (!a.show_date) return 1;
-        if (!b.show_date) return -1;
-        return a.show_date.localeCompare(b.show_date);
-      });
+      if (mode === 'replace') {
+        return [...derived.stops].sort((a, b) => {
+          if (!a.show_date && !b.show_date) return 0;
+          if (!a.show_date) return 1;
+          if (!b.show_date) return -1;
+          return a.show_date.localeCompare(b.show_date);
+        });
+      }
+      return mergeTourStopsPreservingExisting(prev, derived.stops).merged;
     });
 
     const lastDatedStop = [...derived.stops].reverse().find((s) => Boolean(s.show_date));
@@ -1483,12 +1662,18 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
     setIsBatchCreating(true);
     let createdCount = 0;
+    let updatedCount = 0;
     const activeTourName = tourPackageName.trim() || `${headlinerVal} Tour`;
+    const activeTourGroupSlug =
+      loadedTourGroup?.tourGroupSlug || buildTourGroupSlug(headlinerVal, activeTourName);
     const sharedSupport = tourSupportBands.join(', ');
     const sharedLineup = tourSupportBands.map((b) => ({ band_name: b, set_duration: '35 mins' }));
+    const effectivePosterApplyMode: TourPosterApplyMode = loadedTourGroup
+      ? posterApplyMode
+      : 'overwrite-all';
 
     try {
-      // Upload shared tour flyer ONCE before creating stops so all dates share a single Storage URL
+      // Upload shared tour flyer ONCE before creating/updating stops so all dates share a single Storage URL
       let sharedTourFlyerUrl = typeof tourFlyerUrl === 'string' ? tourFlyerUrl.trim() : '';
       if (sharedTourFlyerUrl && sharedTourFlyerUrl.startsWith('data:')) {
         try {
@@ -1503,17 +1688,30 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       }
       const existingFlyerUploadCache = new Map<string, string>();
 
-      const existingShowsList: any[] = [];
+      const existingShowsById = new Map<string, any>();
+      const registerExistingShow = (val: any) => {
+        if (!val || typeof val !== 'object') return;
+        const idKey = String(val.id || '').trim().toLowerCase();
+        if (idKey) {
+          existingShowsById.set(idKey, { ...(existingShowsById.get(idKey) || {}), ...val });
+        }
+      };
+
+      allExistingShowsCache.forEach(registerExistingShow);
       try {
-        await showsStore.iterate((val: any) => {
-          if (val && typeof val === 'object') {
-            existingShowsList.push(val);
-          }
-        });
+        const mergedLive = await loadAllMergedShows(getSupabase());
+        if (Array.isArray(mergedLive)) mergedLive.forEach(registerExistingShow);
       } catch (_) {}
+      try {
+        await showsStore.iterate((val: any) => registerExistingShow(val));
+      } catch (_) {}
+      const existingShowsList = Array.from(existingShowsById.values());
 
       const batchVenueCache = new Map<string, Promise<EnsureBlackBookVenueResult>>();
       const createdStubIds = new Set<string>();
+      let lastCreatedStubVenue: Record<string, any> | null = null;
+      const isMultiStopBatch = tourStops.length > 1;
+      const batchShowPayloads: any[] = [];
 
       const resolveStopVenue = (stop: TourStopItem, existingShow?: any) => {
         const vName = String(stop.venue_name || '').trim();
@@ -1538,6 +1736,8 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           country: 'United States',
           existingVenueId: existingShow?.venue_id,
           source: 'auto_show_entry',
+          preferLocalCache: isMultiStopBatch,
+          deferBroadcast: isMultiStopBatch,
         });
         batchVenueCache.set(key, p);
         return p;
@@ -1545,14 +1745,19 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
       for (const stop of tourStops) {
         const stopHeadliner = stop.title?.trim() || headlinerVal;
-        const existingShow = findMatchingExistingShowForBatchStop(
-          existingShowsList,
-          stopHeadliner,
-          stop.show_date,
-          stop.city
-        );
+        const existingShow =
+          (stop.existingShowId
+            ? existingShowsById.get(stop.existingShowId.toLowerCase())
+            : undefined) ||
+          findMatchingExistingShowForBatchStop(
+            existingShowsList,
+            stopHeadliner,
+            stop.show_date,
+            stop.city
+          );
 
-        const showId = ensureUUID(existingShow?.id || generateUUID());
+        const isUpdatingExisting = Boolean(existingShow?.id || stop.existingShowId);
+        const showId = ensureUUID(existingShow?.id || stop.existingShowId || generateUUID());
         const venueVal =
           stop.venue_name || existingShow?.venue_name || existingShow?.venue || 'Live Venue';
         const finalName = `${stopHeadliner} at ${venueVal}`;
@@ -1566,16 +1771,19 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
             resolvedStopVenueSource = stubResult.created ? 'auto-stubbed' : 'matched-blackbook';
             if (stubResult.created) {
               createdStubIds.add(stubResult.venueId);
+              if (stubResult.venue) {
+                lastCreatedStubVenue = stubResult.venue;
+              }
             }
           }
         } catch (_) {}
 
-        let resolvedStopFlyer: string | undefined =
-          (typeof stop.flyer_url === 'string' ? stop.flyer_url.trim() : '') ||
-          sharedTourFlyerUrl ||
-          (typeof existingShow?.flyer_url === 'string' ? existingShow.flyer_url.trim() : '') ||
-          (typeof existingShow?.flyerUrl === 'string' ? existingShow.flyerUrl.trim() : '') ||
-          undefined;
+        let resolvedStopFlyer: string | undefined = resolveBatchStopFlyer({
+          stopFlyer: stop.flyer_url,
+          sharedTourFlyer: sharedTourFlyerUrl,
+          existingShowFlyer: existingShow?.flyer_url || existingShow?.flyerUrl,
+          posterApplyMode: effectivePosterApplyMode,
+        });
         if (resolvedStopFlyer && resolvedStopFlyer.startsWith('data:')) {
           const cachedExisting = existingFlyerUploadCache.get(resolvedStopFlyer);
           if (cachedExisting) {
@@ -1592,7 +1800,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         }
         const resolvedStopEndDate = stop.end_date || existingShow?.end_date || undefined;
         const stopSupportList =
-          stop.support_lineup && stop.support_lineup.length > 0
+          loadedTourGroup && tourSupportBands.length > 0
+            ? tourSupportBands
+            : stop.support_lineup && stop.support_lineup.length > 0
             ? stop.support_lineup
             : tourSupportBands;
         const stopSupportJoined = stopSupportList.join(', ');
@@ -1605,7 +1815,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           .map((s) => s.trim())
           .filter(Boolean);
         const stopSubgenres =
-          stop.subgenres && stop.subgenres.length > 0 ? stop.subgenres : parsedTourSubgenres;
+          loadedTourGroup && parsedTourSubgenres.length > 0
+            ? parsedTourSubgenres
+            : stop.subgenres && stop.subgenres.length > 0
+            ? stop.subgenres
+            : parsedTourSubgenres;
         const stopSourceUrl = stop.source_url?.trim() || tourSourceUrl.trim() || undefined;
         const stopNotes = stop.notes?.trim() || tourNotes.trim() || undefined;
         const stopCapacity = stop.capacity ? parseInt(stop.capacity, 10) || undefined : undefined;
@@ -1636,6 +1850,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           headliner: stopHeadliner,
           festival_name: activeTourName,
           tour_name: activeTourName,
+          tour_group_slug: activeTourGroupSlug,
           genre: stopSubgenres.length > 0 ? stopSubgenres.join(', ') : existingShow?.genre || undefined,
           subgenres: stopSubgenres.length > 0 ? stopSubgenres : undefined,
           date: stop.show_date,
@@ -1676,6 +1891,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           additional_notes: JSON.stringify({
             tour_name: activeTourName,
             tour_title: activeTourName,
+            tour_group_slug: activeTourGroupSlug,
             ...(resolvedStopEndDate ? { end_date: resolvedStopEndDate } : {}),
             ...(stopSubgenres.length > 0 ? { subgenres: stopSubgenres } : {}),
             ...(stopSourceUrl ? { source_url: stopSourceUrl } : {}),
@@ -1687,45 +1903,67 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 ? resolvedStopFlyer
                 : undefined,
           }),
+          created_at: existingShow?.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
 
         await showsStore.setItem(showId, showPayload);
-        try {
-          const rawExt = localStorage.getItem('nexus_core_shows_extended');
-          const extMap = rawExt ? JSON.parse(rawExt) : {};
-          extMap[showId] = { ...showPayload, _pendingCloudSync: true };
-          localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extMap));
+        batchShowPayloads.push(showPayload);
 
-          const rawCreated = localStorage.getItem('nexus_created_show_ids');
-          const createdList: string[] = rawCreated ? JSON.parse(rawCreated) : [];
-          if (!createdList.includes(showId)) {
-            createdList.push(showId);
-            localStorage.setItem('nexus_created_show_ids', JSON.stringify(createdList));
-          }
-        } catch (_) {}
-
-        await syncCommunityShowToCloud(showPayload);
-
-        createdCount++;
+        if (isUpdatingExisting) {
+          updatedCount++;
+        } else {
+          createdCount++;
+        }
       }
 
-      invalidateSupabaseQueryCache('shows:');
+      // Persist local extended metadata & created IDs in a single batched storage write
+      try {
+        const rawExt = localStorage.getItem('nexus_core_shows_extended');
+        const extMap = rawExt ? JSON.parse(rawExt) : {};
+        const rawCreated = localStorage.getItem('nexus_created_show_ids');
+        const createdList: string[] = rawCreated ? JSON.parse(rawCreated) : [];
+        const createdSet = new Set(createdList);
+        for (const payload of batchShowPayloads) {
+          extMap[payload.id] = { ...payload, _pendingCloudSync: true };
+          if (!createdSet.has(payload.id)) {
+            createdList.push(payload.id);
+            createdSet.add(payload.id);
+          }
+        }
+        localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extMap));
+        localStorage.setItem('nexus_created_show_ids', JSON.stringify(createdList));
+      } catch (_) {}
+
+      // Sync the full tour batch in chunked multi-row Supabase upserts (1–2 REST calls instead of N calls)
+      await syncCommunityShowsBatchToCloud(batchShowPayloads, { deferInvalidation: true });
+
+      if (isMultiStopBatch && createdStubIds.size > 0) {
+        flushBlackBookVenuesInvalidation(lastCreatedStubVenue, true);
+      }
+      if (!isEgressCircuitBreakerActive()) {
+        invalidateSupabaseQueryCache('shows:');
+      }
       window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
       const stubCount = createdStubIds.size;
       const stubSummary =
         stubCount > 0
           ? ` Added ${stubCount} new venue stub${stubCount === 1 ? '' : 's'} to Black Book — edit details anytime via Edit Place.`
           : '';
-      triggerNotification?.(
-        `🎉 Successfully created ${createdCount} tour show events!${stubSummary}`
-      );
+      const totalProcessed = updatedCount + createdCount;
+      const actionSummary =
+        updatedCount > 0 && createdCount > 0
+          ? `Updated ${updatedCount} existing ${updatedCount === 1 ? 'stop' : 'stops'} & added ${createdCount} new ${createdCount === 1 ? 'stop' : 'stops'} on ${activeTourName}!`
+          : updatedCount > 0
+          ? `Updated all ${updatedCount} connected tour ${updatedCount === 1 ? 'stop' : 'stops'} on ${activeTourName}!`
+          : `Successfully created ${createdCount} tour show ${createdCount === 1 ? 'event' : 'events'}!`;
+      triggerNotification?.(`🎉 ${actionSummary}${stubSummary}`);
 
       if (tourStops.length > 0) {
         onSubmit({
           id: 'sh_batch_completed',
           _isBatch: true,
-          count: createdCount,
+          count: totalProcessed,
         });
       }
       onClose();
@@ -1757,6 +1995,28 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
   const tourVenueSuggestions =
     activeAutocompleteField === 'tour-venue' ? getFilteredVenues(stopVenue, stopCity) : [];
 
+  const filteredExistingTours = useMemo(() => {
+    const q = tourPickerSearch.trim().toLowerCase();
+    if (!q) return existingTours.slice(0, 12);
+    return existingTours
+      .filter(
+        (t) =>
+          t.tourName.toLowerCase().includes(q) ||
+          t.headliner.toLowerCase().includes(q) ||
+          t.stops.some(
+            (s) =>
+              s.city.toLowerCase().includes(q) || s.venue_name.toLowerCase().includes(q)
+          )
+      )
+      .slice(0, 12);
+  }, [existingTours, tourPickerSearch]);
+
+  const existingStopCountInBatch = useMemo(
+    () => tourStops.filter((s) => Boolean(s.existingShowId)).length,
+    [tourStops]
+  );
+  const newStopCountInBatch = tourStops.length - existingStopCountInBatch;
+
   return (
     <AnimatePresence>
       <div className="fixed inset-0 z-[100000] flex items-center justify-center p-2.5 sm:p-4 pb-14 sm:pb-6 bg-black/85 backdrop-blur-md animate-fadeIn">
@@ -1774,12 +2034,22 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               </div>
               <div className="min-w-0">
                 <h3 className="text-sm font-black text-white tracking-wide font-mono uppercase truncate">
-                  {editingShow ? 'Edit Show Listing' : isPromoterTheme ? 'Post Show' : 'Post Show Console'}
+                  {loadedTourGroup && activeTab === 'tour'
+                    ? 'Edit Full Tour (Batch)'
+                    : editingShow
+                    ? 'Edit Show Listing'
+                    : isPromoterTheme
+                    ? 'Post Show'
+                    : 'Post Show Console'}
                 </h3>
                 <p className="text-[11px] text-zinc-400 truncate">
                   <span className={`font-mono font-semibold ${theme.accentText}`}>{theme.badgeLabel}</span>
                   <span className="mx-1.5 text-zinc-600">·</span>
-                  <span>Publish a single concert date or batch-import a full multi-date tour</span>
+                  <span>
+                    {loadedTourGroup && activeTab === 'tour'
+                      ? 'Update shared tour details or add remaining dates without removing existing stops'
+                      : 'Publish a single concert date or batch-import a full multi-date tour'}
+                  </span>
                 </p>
               </div>
             </div>
@@ -1808,30 +2078,40 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5" />
-                <span>Single Show</span>
+                <span>{editingShow ? 'This Stop Only' : 'Single Show'}</span>
               </button>
 
-              {!editingShow && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'tour'}
-                  onClick={() => setActiveTab('tour')}
-                  className={`pb-2.5 px-3.5 text-xs font-mono font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
-                    activeTab === 'tour'
-                      ? theme.tabActive
-                      : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>Tour Dates (Batch)</span>
-                  {tourStops.length > 0 && (
-                    <span className={`ml-1 px-1.5 py-0.5 rounded-md text-[10px] border tabular-nums ${theme.tabCount}`}>
-                      {tourStops.length}
-                    </span>
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'tour'}
+                onClick={() => {
+                  if (editingShow && connectedEditingTour && !loadedTourGroup) {
+                    hydrateBatchFormFromTourGroup(connectedEditingTour, true);
+                  } else {
+                    setActiveTab('tour');
+                  }
+                }}
+                className={`pb-2.5 px-3.5 text-xs font-mono font-bold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
+                  activeTab === 'tour'
+                    ? theme.tabActive
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>
+                  {editingShow
+                    ? connectedEditingTour && connectedEditingTour.stops.length > 1
+                      ? 'Edit Full Tour'
+                      : 'Tour Dates (Batch)'
+                    : 'Tour Dates (Batch)'}
+                </span>
+                {(tourStops.length > 0 || (editingShow && (connectedEditingTour?.stops.length || 0) > 0)) && (
+                  <span className={`ml-1 px-1.5 py-0.5 rounded-md text-[10px] border tabular-nums ${theme.tabCount}`}>
+                    {tourStops.length > 0 ? tourStops.length : connectedEditingTour?.stops.length}
+                  </span>
+                )}
+              </button>
             </div>
 
             <div className="flex items-center gap-3 pb-1.5 shrink-0">
@@ -1860,7 +2140,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           {isJsonImportOpen && (
             <ShowJsonImportPanel
               activeTab={activeTab}
-              canSwitchToTour={!editingShow}
+              canSwitchToTour={true}
               existingTourStopsCount={tourStops.length}
               theme={{
                 accentText: theme.accentText,
@@ -1889,6 +2169,47 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               }}
               className="flex flex-col flex-1 min-h-0"
             >
+              {/* Connected Tour Quick-Switch Banner when editing a show */}
+              {editingShow && connectedEditingTour && (
+                <div className={`px-4 sm:px-5 py-2.5 border-b border-white/[0.08] bg-[#0d0d11] flex items-center justify-between gap-3 flex-wrap shrink-0`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider ${theme.accentText}`}>
+                        <Layers className="w-3 h-3" />
+                        {connectedEditingTour.stops.length > 1
+                          ? `Connected Tour (${connectedEditingTour.stops.length} stops)`
+                          : 'Expand Into Tour Batch'}
+                      </span>
+                      <span className="text-[11px] font-mono text-white font-semibold truncate">
+                        {connectedEditingTour.tourName}
+                      </span>
+                      {connectedEditingTour.missingPosterCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-mono tabular-nums">
+                          {connectedEditingTour.missingPosterCount} missing poster
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                      {connectedEditingTour.stops.length > 1
+                        ? 'Apply a tour poster or shared lineup across all connected stops, or append remaining dates.'
+                        : 'Open this show in the batch form to add the rest of the tour dates without losing this entry.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => hydrateBatchFormFromTourGroup(connectedEditingTour, true)}
+                    className={`px-3 py-1.5 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap shrink-0 ${theme.pillActive} hover:brightness-110`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>
+                      {connectedEditingTour.stops.length > 1
+                        ? `Edit All ${connectedEditingTour.stops.length} Stops`
+                        : 'Add More Tour Dates'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
               {/* PINNED COMPACT LIVE CARD PREVIEW */}
               <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-white/[0.08] bg-[#0a0a0d] shrink-0">
                 <div className="relative rounded-xl border border-white/[0.08] overflow-hidden bg-[#070709]">
@@ -3096,6 +3417,37 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                 </div>
               )}
 
+              {/* Active Existing Tour Edit Banner */}
+              {loadedTourGroup && (
+                <div className={`p-3.5 rounded-xl bg-[#0d0d11] border ${theme.border} flex items-center justify-between gap-3 flex-wrap`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${theme.badge}`}>
+                        Editing Existing Tour
+                      </span>
+                      <span className="text-xs font-mono font-bold text-white truncate">
+                        {loadedTourGroup.tourName}
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                        {existingStopCountInBatch} saved
+                        {newStopCountInBatch > 0 ? ` · +${newStopCountInBatch} new` : ''}
+                      </span>
+                    </div>
+                    <p className="text-[10px] font-mono text-zinc-400 mt-1">
+                      Add a tour poster, update shared lineup, or paste/add remaining dates below. Removing a row only skips it from this save — existing show pages stay intact.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={resetBatchTourForm}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.09] text-zinc-300 font-mono text-[10px] font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Start Fresh Tour</span>
+                  </button>
+                </div>
+              )}
+
               {/* Tour Shared Details: Headliner, Support Bands, Tour Name */}
               <div className="p-4 rounded-xl bg-[#0d0d11] border border-white/[0.08] space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
@@ -3104,6 +3456,21 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     <span>Tour Package & Shared Lineup</span>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
+                    {existingTours.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setIsTourPickerOpen((prev) => !prev)}
+                        aria-expanded={isTourPickerOpen}
+                        className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border whitespace-nowrap ${
+                          isTourPickerOpen
+                            ? theme.pillActive
+                            : 'bg-[#111116] hover:bg-white/[0.06] text-zinc-200 border-white/[0.09]'
+                        }`}
+                      >
+                        <FolderOpen className={`w-3.5 h-3.5 ${isTourPickerOpen ? '' : theme.accentText}`} />
+                        <span>Load Existing Tour</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setIsJsonImportOpen((prev) => !prev)}
@@ -3130,6 +3497,82 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                     </button>
                   </div>
                 </div>
+
+                {/* Collapsible Existing Tour Picker */}
+                {isTourPickerOpen && (
+                  <div className={`p-3 rounded-xl bg-[#070709] border ${theme.border} space-y-2.5 animate-fadeIn`}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className={`text-[11px] font-mono font-bold ${theme.accentSoftText} flex items-center gap-1.5`}>
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>Load Existing Tour to Edit Poster or Add Dates</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsTourPickerOpen(false)}
+                        className="text-[10px] font-mono text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={tourPickerSearch}
+                      onChange={(e) => setTourPickerSearch(e.target.value)}
+                      placeholder="Filter by headliner, tour name, city, or venue..."
+                      className={`w-full bg-[#0a0a0d] border border-white/[0.09] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none ${theme.focusBorder}`}
+                    />
+                    {filteredExistingTours.length === 0 ? (
+                      <div className="py-3 text-center text-[11px] font-mono text-zinc-500">
+                        No matching tours found.
+                      </div>
+                    ) : (
+                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                        {filteredExistingTours.map((tour) => {
+                          const isLoaded = loadedTourGroup?.key === tour.key;
+                          return (
+                            <button
+                              key={tour.key}
+                              type="button"
+                              onClick={() => hydrateBatchFormFromTourGroup(tour, true)}
+                              className={`w-full text-left p-2.5 rounded-lg border transition flex items-center justify-between gap-3 cursor-pointer ${
+                                isLoaded
+                                  ? `${theme.bgSoft} ${theme.border}`
+                                  : 'bg-[#0d0d11] border-white/[0.08] hover:border-white/[0.16] hover:bg-[#111116]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-mono font-bold text-white text-xs truncate">
+                                    {tour.headliner}
+                                  </span>
+                                  {tour.tourName &&
+                                    tour.tourName.toLowerCase() !== `${tour.headliner.toLowerCase()} tour` && (
+                                      <span className="text-[10px] font-mono text-zinc-400 truncate">
+                                        · {tour.tourName}
+                                      </span>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-2 mt-0.5 text-[10px] font-mono text-zinc-500 tabular-nums flex-wrap">
+                                  <span>{tour.stops.length} {tour.stops.length === 1 ? 'stop' : 'stops'}</span>
+                                  <span>·</span>
+                                  <span>{tour.dateRangeLabel}</span>
+                                  {tour.missingPosterCount > 0 && (
+                                    <span className="px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                                      {tour.missingPosterCount} missing poster
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <span className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold shrink-0 border ${isLoaded ? theme.badge : 'bg-[#111116] border-white/[0.10] text-zinc-200'}`}>
+                                {isLoaded ? 'Loaded' : 'Load Tour'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Tour Headliner with Autocomplete */}
@@ -3481,7 +3924,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                         />
                         <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black via-black/85 to-transparent flex items-center justify-between">
                           <span className={`text-[10px] font-mono tabular-nums ${theme.accentText} truncate`}>
-                            Attached to all {tourStops.length} stops
+                            {loadedTourGroup && posterApplyMode === 'fill-missing'
+                              ? `Filling missing posters (${tourStops.length} stops)`
+                              : `Attached to all ${tourStops.length} stops`}
                           </span>
                           <div className="flex items-center gap-1.5">
                             <button
@@ -3539,6 +3984,39 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                       }}
                     />
                   </div>
+
+                  {/* Poster Apply Scope Toggle when updating an existing tour */}
+                  {loadedTourGroup && tourFlyerUrl && (
+                    <div className="p-2.5 rounded-xl bg-[#0d0d11] border border-white/[0.08] space-y-1.5">
+                      <span className="block text-[10px] font-mono text-zinc-400 uppercase tracking-wider">
+                        Tour Poster Apply Mode
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPosterApplyMode('overwrite-all')}
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer ${
+                            posterApplyMode === 'overwrite-all'
+                              ? theme.pillActive
+                              : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          All {tourStops.length} Stops
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPosterApplyMode('fill-missing')}
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer ${
+                            posterApplyMode === 'fill-missing'
+                              ? theme.pillActive
+                              : 'bg-[#070709] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Missing Only
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Right / Bottom: Tour Stops Inline Adder + List */}
@@ -3846,6 +4324,17 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0">
+                                {loadedTourGroup && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider border ${
+                                      stop.existingShowId
+                                        ? 'bg-[#111116] border-white/[0.10] text-zinc-400'
+                                        : theme.badge
+                                    }`}
+                                  >
+                                    {stop.existingShowId ? 'Saved' : 'New'}
+                                  </span>
+                                )}
                                 {isStopPast && (
                                   <button
                                     type="button"
@@ -3868,7 +4357,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                                   type="button"
                                   onClick={() => handleRemoveTourStop(stop.id)}
                                   className="text-zinc-500 hover:text-rose-400 p-1 transition cursor-pointer"
-                                  title="Remove stop"
+                                  title={
+                                    stop.existingShowId
+                                      ? 'Skip from this batch save (existing show page will NOT be deleted)'
+                                      : 'Remove stop'
+                                  }
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -3885,9 +4378,13 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               {/* Batch Actions Footer */}
               <div className="pt-3 flex items-center justify-between border-t border-white/[0.08] flex-wrap gap-2">
                 <p className="text-[11px] text-zinc-400 font-mono tabular-nums">
-                  {tourStops.length > 0
-                    ? `Will generate ${tourStops.length} separate community show pages that can each be edited individually.`
-                    : 'Add or paste tour dates to generate separate community events.'}
+                  {tourStops.length === 0
+                    ? 'Add or paste tour dates to generate separate community events.'
+                    : existingStopCountInBatch > 0 && newStopCountInBatch > 0
+                    ? `Will update ${existingStopCountInBatch} existing ${existingStopCountInBatch === 1 ? 'stop' : 'stops'} & add ${newStopCountInBatch} new ${newStopCountInBatch === 1 ? 'stop' : 'stops'} on this tour.`
+                    : existingStopCountInBatch > 0
+                    ? `Will update all ${existingStopCountInBatch} connected tour ${existingStopCountInBatch === 1 ? 'stop' : 'stops'} in place.`
+                    : `Will generate ${tourStops.length} separate community show pages that can each be edited individually.`}
                 </p>
                 <div className="flex items-center gap-3">
                   <button
@@ -3907,7 +4404,11 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
                   >
                     <span className="tabular-nums">
                       {isBatchCreating
-                        ? 'Creating Events...'
+                        ? existingStopCountInBatch > 0
+                          ? 'Saving Tour Changes...'
+                          : 'Creating Events...'
+                        : existingStopCountInBatch > 0
+                        ? `Save Tour Changes (${tourStops.length} ${tourStops.length === 1 ? 'Stop' : 'Stops'})`
                         : `Save & Create All (${tourStops.length}) Events`}
                     </span>
                   </button>

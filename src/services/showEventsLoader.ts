@@ -3,6 +3,8 @@ import {
   isCircuitBreakerOrQuotaError,
   isEgressCircuitBreakerActive,
 } from '../lib/egressCircuitBreaker';
+import { isTransientUpstreamError } from './offlineSyncService';
+import { RETIRED_CLEANUP_SHOW_ID_SET } from './communityShowSyncService';
 import { tourPackageManager } from '../lib/tourPackageManager';
 import { showsStore } from '../utils/indexedDB';
 import {
@@ -86,19 +88,19 @@ export async function loadAllMergedShows(
   let remoteShows: any[] = [];
   if (supabase && !isEgressCircuitBreakerActive()) {
     try {
-      const rows = await fetchCachedShowsList(supabase, { limit: 500, ascending: false });
+      const rows = await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
       const loadErr = getLastShowsLoadError();
       if (loadErr) {
-        if (isCircuitBreakerOrQuotaError(loadErr)) {
-          console.warn('[showEventsLoader] Remote shows sync paused:', loadErr);
+        if (isCircuitBreakerOrQuotaError(loadErr) || isTransientUpstreamError(loadErr)) {
+          console.warn('[showEventsLoader] Remote shows sync paused/unavailable:', loadErr);
         } else {
           console.error('[showEventsLoader] Remote shows query returned error:', loadErr);
         }
       }
       if (Array.isArray(rows)) remoteShows = rows;
     } catch (err) {
-      if (isCircuitBreakerOrQuotaError(err)) {
-        console.warn('[showEventsLoader] Remote shows sync paused:', err);
+      if (isCircuitBreakerOrQuotaError(err) || isTransientUpstreamError(err)) {
+        console.warn('[showEventsLoader] Remote shows sync paused/unavailable:', err);
       } else {
         console.error('[showEventsLoader] Failed to fetch remote shows:', err);
       }
@@ -154,7 +156,7 @@ export async function loadAllMergedShows(
     const sD = String(getEffectiveShowStartDate(rawItem) || '').toLowerCase().trim();
     const delSig = sH && sD ? `${sH}__${sD}` : '';
 
-    if (sIdLower && deletedIds.has(sIdLower)) continue;
+    if (sIdLower && (deletedIds.has(sIdLower) || RETIRED_CLEANUP_SHOW_ID_SET.has(sIdLower))) continue;
     if (delSig && deletedIds.has(delSig)) continue;
 
     const extra = parseShowExtraNotes(rawItem);
@@ -163,7 +165,12 @@ export async function loadAllMergedShows(
       ...rawItem,
       ...(endDate ? { end_date: endDate, endDate } : {}),
       ...(extra.flyer_url && !rawItem.flyer_url ? { flyer_url: extra.flyer_url } : {}),
-      ...(extra.tour_name && !rawItem.tour_name ? { tour_name: extra.tour_name } : {}),
+      ...((extra.tour_name || extra.tour_title) && !rawItem.tour_name
+        ? { tour_name: extra.tour_name || extra.tour_title }
+        : {}),
+      ...(extra.tour_group_slug && !rawItem.tour_group_slug
+        ? { tour_group_slug: extra.tour_group_slug }
+        : {}),
     };
 
     const sig = buildShowSig(hydrated);

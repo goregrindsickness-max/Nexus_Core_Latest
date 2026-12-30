@@ -833,7 +833,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           let showsList: any[] = [];
           const validUUID = targetId && extractUUID(targetId);
           if (validUUID || targetName) {
-            const data = await fetchCachedShowsList(supabase, { limit: 200, ascending: false });
+            const data = await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
             if (data && data.length > 0) {
               showsList = data.filter((s: any) => 
                 (validUUID && (s.band_id === validUUID || s.user_id === validUUID || s.creator_id === validUUID)) ||
@@ -1108,7 +1108,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           // Reuse shared 60s cached SHOW_LIST_COLUMNS query (includes promoter_id, is_community_flyer, publication_status)
           const fullDbShows: any[] = isEgressCircuitBreakerActive()
             ? []
-            : await fetchCachedShowsList(supabase, { limit: 250, ascending: true });
+            : await fetchCachedShowsList(supabase, { limit: 500, ascending: true });
 
           // Merge prop shows + DB shows (deduped by id, preferring the record with explicit promoter_id)
           const mergedById = new Map<string, any>();
