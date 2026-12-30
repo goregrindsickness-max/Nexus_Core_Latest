@@ -171,7 +171,14 @@ const getImageContentType = (fileName: string, mimeType?: string): string => {
 export interface AudioVaultUploadOptions {
   bandId?: string;
   folder?: 'masters' | 'stems';
+  releaseFolder?: string;
   projectId?: string;
+}
+
+export interface AudioVaultUploadResult {
+  url: string | null;
+  path: string | null;
+  error: string | null;
 }
 
 const sanitizeStorageSegment = (value?: string): string =>
@@ -184,20 +191,17 @@ export const uploadAudioVault = async (
   customName?: string,
   onProgress?: (percent: number) => void,
   options?: AudioVaultUploadOptions
-): Promise<string | null> => {
+): Promise<AudioVaultUploadResult> => {
   try {
-    const originalName = (file as File).name || customName || 'master_audio.wav';
+    const originalName = (file as File).name || customName || 'master_audio.mp3';
     const guard = await guardAndPrepareUpload(file, {
       bucketName: 'audio-vault',
       pathOrToken: originalName,
       maxSizeBytes: MAX_AUDIO_UPLOAD_SIZE_BYTES,
     });
     if (!guard.ok) {
-      throw new UploadSizeLimitError(
-        guard.errorMessage || 'Audio file exceeds 50 MB upload limit.',
-        guard.byteSize,
-        MAX_AUDIO_UPLOAD_SIZE_BYTES
-      );
+      const limitMsg = guard.errorMessage || 'Audio file exceeds 50 MB upload limit.';
+      return { url: null, path: null, error: limitMsg };
     }
     const preparedFile = guard.payload;
 
@@ -207,62 +211,85 @@ export const uploadAudioVault = async (
     const timestamp = Date.now();
     const cleanBandId = sanitizeStorageSegment(options?.bandId);
     const cleanProjectId = sanitizeStorageSegment(options?.projectId);
+    const cleanReleaseFolder = sanitizeStorageSegment(options?.releaseFolder);
     const folder = options?.folder === 'stems' ? 'stems' : 'masters';
 
-    const scopedPath = cleanBandId
-      ? cleanProjectId && folder === 'stems'
-        ? `bands/${cleanBandId}/stems/${cleanProjectId}/${timestamp}_${uniqueSalt}_${cleanBaseName}`
-        : `bands/${cleanBandId}/${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`
-      : `${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`;
-
-    const flatFileName = `${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`;
-    const simpleFileName = `${timestamp}_${uniqueSalt}_${cleanBaseName}`;
-
-    const pathOptions = Array.from(new Set([scopedPath, flatFileName, simpleFileName]));
-    const targetBuckets = ['audio-vault', 'audio', 'feed_media', 'music', 'public-assets', 'posts'];
+    const targetPath = cleanReleaseFolder && folder === 'masters'
+      ? `masters/${cleanReleaseFolder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`
+      : cleanBandId
+        ? cleanProjectId && folder === 'stems'
+          ? `bands/${cleanBandId}/stems/${cleanProjectId}/${timestamp}_${uniqueSalt}_${cleanBaseName}`
+          : `bands/${cleanBandId}/${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`
+        : `${folder}/${timestamp}_${uniqueSalt}_${cleanBaseName}`;
 
     onProgress?.(15);
 
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      for (const bucketName of targetBuckets) {
-        for (const filePath of pathOptions) {
-          try {
-            const { data, error } = await supabase.storage
-              .from(bucketName)
-              .upload(filePath, preparedFile, {
-                cacheControl: '31536000',
-                upsert: true,
-                contentType
-              });
+    const maxAttempts = 3;
+    let lastErrorMessage = 'Upload to Supabase audio-vault failed.';
 
-            if (isUploadSizeLimitError(error)) {
-              throw error;
-            }
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const { data, error } = await supabase.storage
+          .from('audio-vault')
+          .upload(targetPath, preparedFile, {
+            cacheControl: '31536000',
+            upsert: true,
+            contentType,
+          });
 
-            if (!error && data) {
-              const { data: { publicUrl } } = supabase.storage
-                .from(bucketName)
-                .getPublicUrl(data.path);
-
-              onProgress?.(100);
-              return publicUrl;
-            }
-          } catch (innerErr) {
-            if (isUploadSizeLimitError(innerErr)) throw innerErr;
-          }
+        if (isUploadSizeLimitError(error)) {
+          return {
+            url: null,
+            path: null,
+            error: (error as any)?.message || 'Audio file exceeds 50 MB storage limit.',
+          };
         }
+
+        if (!error && data?.path) {
+          const { data: pub } = supabase.storage
+            .from('audio-vault')
+            .getPublicUrl(data.path);
+
+          onProgress?.(100);
+          return {
+            url: pub.publicUrl,
+            path: data.path,
+            error: null,
+          };
+        }
+
+        lastErrorMessage = error?.message || `Storage upload attempt ${attempt} failed.`;
+        console.warn(`[uploadAudioVault] Attempt ${attempt}/${maxAttempts} failed for ${targetPath}:`, lastErrorMessage);
+      } catch (innerErr: any) {
+        if (isUploadSizeLimitError(innerErr)) {
+          return {
+            url: null,
+            path: null,
+            error: innerErr?.message || 'Audio file exceeds 50 MB storage limit.',
+          };
+        }
+        lastErrorMessage = innerErr?.message || String(innerErr);
+        console.warn(`[uploadAudioVault] Attempt ${attempt}/${maxAttempts} exception:`, lastErrorMessage);
       }
 
-      if (attempt < 3) {
-        await new Promise(resolve => setTimeout(resolve, 600 * attempt));
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
       }
     }
 
-    return null;
-  } catch (err) {
-    if (isUploadSizeLimitError(err)) throw err;
+    return {
+      url: null,
+      path: null,
+      error: lastErrorMessage,
+    };
+  } catch (err: any) {
+    const errMsg = err?.message || 'Unexpected error uploading to audio-vault.';
     console.error('[AUDIO-VAULT CRITICAL EXCEPTION]:', err);
-    return null;
+    return {
+      url: null,
+      path: null,
+      error: errMsg,
+    };
   }
 };
 
@@ -355,7 +382,8 @@ export const uploadFeedMedia = async (file: File): Promise<string | null> => {
   try {
     const isAudio = file.type.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(file.name);
     if (isAudio) {
-      return uploadAudioVault(file);
+      const res = await uploadAudioVault(file);
+      return res.url;
     }
 
     const guard = await guardAndPrepareUpload(file, {

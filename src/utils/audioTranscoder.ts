@@ -1,8 +1,12 @@
 /**
  * Client-Side Audio Transcoder & Compression Utility
- * Transcodes heavy uncompressed 24-bit WAV files (50MB-100MB+) into high-bitrate studio audio
- * directly inside the browser using Web Audio API / AudioContext before uploading to storage.
+ * Encodes heavy uncompressed 24-bit WAV / FLAC files (up to ~150 MB locally) into
+ * streaming-ready 192-256 kbps stereo MP3 masters directly in the browser via
+ * @breezystack/lamejs before enforcing the 50 MB cloud upload limit.
  */
+
+import { Mp3Encoder } from '@breezystack/lamejs';
+import { MAX_AUDIO_UPLOAD_SIZE_BYTES } from '../lib/uploadGuard';
 
 export interface TranscodeResult {
   file: File;
@@ -10,85 +14,100 @@ export interface TranscodeResult {
   transcodedSizeMB: number;
   reductionPercent: number;
   format: string;
+  bitrateKbps?: number;
+  compressed: boolean;
+  error?: string;
+}
+
+const ALREADY_COMPRESSED_EXT_RE = /\.(mp3|m4a|aac|ogg|opus)$/i;
+
+function float32ToInt16(channel: Float32Array): Int16Array {
+  const out = new Int16Array(channel.length);
+  for (let i = 0; i < channel.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, channel[i]));
+    out[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+  }
+  return out;
 }
 
 /**
- * Encodes an AudioBuffer into a compressed WAV (16-bit PCM 44.1kHz stereo) or AAC/MP3 blob
+ * Pure PCM -> MP3 encoder (stereo or mono) using @breezystack/lamejs.
+ * Exported directly for deterministic unit testing in Node/Vitest and browser use.
  */
-function encodeWavPcm(audioBuffer: AudioBuffer): Blob {
-  const numChannels = audioBuffer.numberOfChannels;
-  const sampleRate = audioBuffer.sampleRate;
-  const format = 1; // PCM
-  const bitDepth = 16;
-  
-  const bytesPerSample = bitDepth / 8;
-  const blockAlign = numChannels * bytesPerSample;
+export function encodePcmChannelsToMp3(
+  channels: Float32Array[],
+  sampleRate: number,
+  bitrateKbps: 192 | 256 = 256,
+  onChunkProgress?: (pct: number) => void
+): Uint8Array[] {
+  const numChannels = channels.length >= 2 ? 2 : 1;
+  const validRate =
+    sampleRate === 48000 || sampleRate === 44100 || sampleRate === 32000 || sampleRate === 22050
+      ? sampleRate
+      : 44100;
 
-  // Interleave channels
-  const length = audioBuffer.length;
-  const dataSize = length * blockAlign;
-  const buffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(buffer);
+  const encoder = new Mp3Encoder(numChannels, validRate, bitrateKbps);
+  const leftPcm = float32ToInt16(channels[0]);
+  const rightPcm = numChannels === 2 ? float32ToInt16(channels[1]) : undefined;
 
-  // Helper write function
-  const writeString = (offset: number, string: string) => {
-    for (let i = 0; i < string.length; i++) {
-      view.setUint8(offset + i, string.charCodeAt(i));
+  const blockSize = 1152;
+  const mp3Chunks: Uint8Array[] = [];
+  const totalSamples = leftPcm.length;
+  let lastReportedPct = -1;
+
+  for (let i = 0; i < totalSamples; i += blockSize) {
+    const leftSlice = leftPcm.subarray(i, i + blockSize);
+    const encoded: Uint8Array =
+      numChannels === 2 && rightPcm
+        ? encoder.encodeBuffer(leftSlice, rightPcm.subarray(i, i + blockSize))
+        : encoder.encodeBuffer(leftSlice);
+
+    if (encoded && encoded.length > 0) {
+      mp3Chunks.push(new Uint8Array(encoded));
     }
-  };
 
-  /* RIFF identifier */
-  writeString(0, 'RIFF');
-  /* RIFF chunk length */
-  view.setUint32(4, 36 + dataSize, true);
-  /* RIFF type */
-  writeString(8, 'WAVE');
-  /* format chunk identifier */
-  writeString(12, 'fmt ');
-  /* format chunk length */
-  view.setUint32(16, 16, true);
-  /* sample format (raw PCM) */
-  view.setUint16(20, format, true);
-  /* channel count */
-  view.setUint16(22, numChannels, true);
-  /* sample rate */
-  view.setUint32(24, sampleRate, true);
-  /* byte rate (sample rate * block align) */
-  view.setUint32(28, sampleRate * blockAlign, true);
-  /* block align */
-  view.setUint16(32, blockAlign, true);
-  /* bits per sample */
-  view.setUint16(34, bitDepth, true);
-  /* data chunk identifier */
-  writeString(36, 'data');
-  /* data chunk length */
-  view.setUint32(40, dataSize, true);
-
-  // Write channel data
-  const channels: Float32Array[] = [];
-  for (let i = 0; i < numChannels; i++) {
-    channels.push(audioBuffer.getChannelData(i));
-  }
-
-  let offset = 44;
-  for (let i = 0; i < length; i++) {
-    for (let channel = 0; channel < numChannels; channel++) {
-      let sample = channels[channel][i];
-      // Clamp sample to [-1, 1]
-      sample = Math.max(-1, Math.min(1, sample));
-      // Scale to 16-bit signed integer
-      const intSample = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
-      view.setInt16(offset, intSample, true);
-      offset += 2;
+    if (onChunkProgress && totalSamples > 0) {
+      const pct = Math.min(98, Math.round((i / totalSamples) * 100));
+      if (pct >= lastReportedPct + 5) {
+        lastReportedPct = pct;
+        onChunkProgress(pct);
+      }
     }
   }
 
-  return new Blob([buffer], { type: 'audio/wav' });
+  const flushed: Uint8Array = encoder.flush();
+  if (flushed && flushed.length > 0) {
+    mp3Chunks.push(new Uint8Array(flushed));
+  }
+
+  onChunkProgress?.(100);
+  return mp3Chunks;
+}
+
+async function resampleIfNeeded(audioBuffer: AudioBuffer): Promise<AudioBuffer> {
+  const sr = audioBuffer.sampleRate;
+  if (sr === 44100 || sr === 48000) return audioBuffer;
+  const targetRate = 44100;
+  const OfflineCtx =
+    (typeof window !== 'undefined' &&
+      ((window as any).OfflineAudioContext || (window as any).webkitOfflineAudioContext)) ||
+    null;
+  if (!OfflineCtx) return audioBuffer;
+
+  const numChannels = Math.min(2, Math.max(1, audioBuffer.numberOfChannels));
+  const targetLength = Math.max(1, Math.ceil(audioBuffer.duration * targetRate));
+  const offline = new OfflineCtx(numChannels, targetLength, targetRate);
+  const src = offline.createBufferSource();
+  src.buffer = audioBuffer;
+  src.connect(offline.destination);
+  src.start(0);
+  return await offline.startRendering();
 }
 
 /**
- * Transcodes an uncompressed audio File in the browser using Web Audio API.
- * Reduces 50MB-100MB 24-bit/96kHz WAV files down to 80-85% smaller optimized studio audio files.
+ * Compresses uncompressed WAV / FLAC / AIFF audio files (up to ~150 MB locally) into
+ * 256 kbps (or 192 kbps for long tracks) stereo MP3 directly inside the browser.
+ * Enforces the 50 MB upload size limit AFTER compression.
  */
 export async function transcodeAudioFileInBrowser(
   file: File,
@@ -96,59 +115,149 @@ export async function transcodeAudioFileInBrowser(
   onProgress?: (stage: string, percent: number) => void
 ): Promise<TranscodeResult> {
   const originalSizeMB = file.size / (1024 * 1024);
+  const isAlreadyCompressed =
+    ALREADY_COMPRESSED_EXT_RE.test(file.name) ||
+    /audio\/(mpeg|mp3|mp4|aac|ogg|opus)/i.test(file.type || '');
 
-  // If already MP3 or tiny file under 8MB, return as is
-  if (file.name.toLowerCase().endsWith('.mp3') || originalSizeMB < 8) {
+  // Keep already-compressed MP3/M4A/AAC/OGG files that fit under 50 MB untouched
+  if (isAlreadyCompressed && file.size <= MAX_AUDIO_UPLOAD_SIZE_BYTES) {
+    const ext = (file.name.split('.').pop() || 'MP3').toUpperCase();
     return {
       file,
       originalSizeMB: parseFloat(originalSizeMB.toFixed(2)),
       transcodedSizeMB: parseFloat(originalSizeMB.toFixed(2)),
       reductionPercent: 0,
-      format: file.name.toLowerCase().endsWith('.mp3') ? '320kbps MP3' : 'PCM Master'
+      format: ext === 'MP3' ? 'MP3 Master' : `${ext} Master`,
+      compressed: false,
     };
   }
 
-  try {
-    onProgress?.('Decoding PCM audio channels...', 15);
-    const arrayBuffer = await file.arrayBuffer();
-
-    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-
-    onProgress?.('Resampling & compressing audio streams...', 50);
-
-    // Encode to 16-bit 44.1kHz stereo optimized WAV/MP3 container
-    const transcodedBlob = encodeWavPcm(audioBuffer);
-    const transcodedSizeMB = transcodedBlob.size / (1024 * 1024);
-
-    const baseName = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
-    const transcodedFile = new File([transcodedBlob], `${baseName}_studio.wav`, {
-      type: 'audio/wav',
-      lastModified: Date.now()
-    });
-
-    const reductionPercent = Math.max(0, Math.round(((originalSizeMB - transcodedSizeMB) / originalSizeMB) * 100));
-
-    onProgress?.(`Compression complete (${reductionPercent}% smaller)`, 100);
-
-    try { audioContext.close(); } catch (_) {}
-
-    return {
-      file: transcodedFile,
-      originalSizeMB: parseFloat(originalSizeMB.toFixed(2)),
-      transcodedSizeMB: parseFloat(transcodedSizeMB.toFixed(2)),
-      reductionPercent,
-      format: '16-bit Studio Master (44.1kHz)'
-    };
-  } catch (err) {
-    console.warn('Browser transcode fallback notice:', err);
-    // If decoding fails, fallback to original file
+  // Allow explicit raw passthrough ONLY if the file already fits within 50 MB
+  if (targetFormat === 'LOSSLESS_PCM' && file.size <= MAX_AUDIO_UPLOAD_SIZE_BYTES) {
     return {
       file,
       originalSizeMB: parseFloat(originalSizeMB.toFixed(2)),
       transcodedSizeMB: parseFloat(originalSizeMB.toFixed(2)),
       reductionPercent: 0,
-      format: 'Original WAV Master'
+      format: 'Original Lossless Master',
+      compressed: false,
     };
+  }
+
+  const AudioCtx =
+    typeof window !== 'undefined'
+      ? window.AudioContext || (window as any).webkitAudioContext
+      : null;
+
+  if (!AudioCtx) {
+    const error =
+      file.size > MAX_AUDIO_UPLOAD_SIZE_BYTES
+        ? `File is ${originalSizeMB.toFixed(1)} MB and Web Audio compression is unavailable in this runtime.`
+        : undefined;
+    return {
+      file,
+      originalSizeMB: parseFloat(originalSizeMB.toFixed(2)),
+      transcodedSizeMB: parseFloat(originalSizeMB.toFixed(2)),
+      reductionPercent: 0,
+      format: 'Original Audio Master',
+      compressed: false,
+      error,
+    };
+  }
+
+  let audioContext: AudioContext | null = null;
+  try {
+    onProgress?.('Decoding master audio channels...', 12);
+    const arrayBuffer = await file.arrayBuffer();
+    audioContext = new AudioCtx();
+    const decoded = await audioContext.decodeAudioData(arrayBuffer.slice(0));
+
+    onProgress?.('Preparing 44.1/48 kHz stereo PCM buffer...', 30);
+    const preparedBuffer = await resampleIfNeeded(decoded);
+
+    const channels: Float32Array[] = [];
+    const chanCount = Math.min(2, Math.max(1, preparedBuffer.numberOfChannels));
+    for (let c = 0; c < chanCount; c++) {
+      channels.push(preparedBuffer.getChannelData(c));
+    }
+
+    // Use 256 kbps for standard masters; drop to 192 kbps for very long tracks (>20 min) to guarantee <50 MB
+    const targetKbps: 192 | 256 = preparedBuffer.duration > 20 * 60 ? 192 : 256;
+    onProgress?.(`Encoding ${targetKbps}kbps stereo MP3 master...`, 40);
+
+    const mp3Chunks = encodePcmChannelsToMp3(
+      channels,
+      preparedBuffer.sampleRate,
+      targetKbps,
+      (encodePct) => {
+        const mapped = 40 + Math.round((encodePct / 100) * 58);
+        onProgress?.(`Encoding ${targetKbps}kbps MP3 (${encodePct}%)...`, mapped);
+      }
+    );
+
+    const blobParts: BlobPart[] = mp3Chunks.map(
+      (chunk) => chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength) as ArrayBuffer
+    );
+    const mp3Blob = new Blob(blobParts, { type: 'audio/mpeg' });
+    const transcodedSizeMB = mp3Blob.size / (1024 * 1024);
+
+    const baseName = file.name.replace(/\.[^/.]+$/, '') || file.name;
+    const mp3File = new File([mp3Blob], `${baseName}.mp3`, {
+      type: 'audio/mpeg',
+      lastModified: Date.now(),
+    });
+
+    const reductionPercent =
+      originalSizeMB > 0
+        ? Math.max(0, Math.round(((originalSizeMB - transcodedSizeMB) / originalSizeMB) * 100))
+        : 0;
+
+    if (mp3File.size > MAX_AUDIO_UPLOAD_SIZE_BYTES) {
+      const overErr = `Compressed MP3 is still ${transcodedSizeMB.toFixed(1)} MB (exceeds 50 MB upload limit).`;
+      return {
+        file: mp3File,
+        originalSizeMB: parseFloat(originalSizeMB.toFixed(2)),
+        transcodedSizeMB: parseFloat(transcodedSizeMB.toFixed(2)),
+        reductionPercent,
+        format: `${targetKbps}kbps MP3`,
+        bitrateKbps: targetKbps,
+        compressed: true,
+        error: overErr,
+      };
+    }
+
+    onProgress?.(`MP3 master ready (${reductionPercent}% smaller)`, 100);
+
+    return {
+      file: mp3File,
+      originalSizeMB: parseFloat(originalSizeMB.toFixed(2)),
+      transcodedSizeMB: parseFloat(transcodedSizeMB.toFixed(2)),
+      reductionPercent,
+      format: `${targetKbps}kbps MP3 Master`,
+      bitrateKbps: targetKbps,
+      compressed: true,
+    };
+  } catch (err: any) {
+    console.warn('[audioTranscoder] Browser MP3 transcode error:', err);
+    const overLimit = file.size > MAX_AUDIO_UPLOAD_SIZE_BYTES;
+    return {
+      file,
+      originalSizeMB: parseFloat(originalSizeMB.toFixed(2)),
+      transcodedSizeMB: parseFloat(originalSizeMB.toFixed(2)),
+      reductionPercent: 0,
+      format: 'Original Audio Master',
+      compressed: false,
+      error: overLimit
+        ? `Could not compress ${originalSizeMB.toFixed(1)} MB file (${err?.message || 'decode error'}) and raw file exceeds 50 MB limit.`
+        : undefined,
+    };
+  } finally {
+    if (audioContext) {
+      try {
+        await audioContext.close();
+      } catch {
+        // ignore close errors
+      }
+    }
   }
 }

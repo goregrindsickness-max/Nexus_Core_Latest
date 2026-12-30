@@ -93,13 +93,9 @@ import {
 } from '../../utils/showDisplayUtils';
 import { isValidStorageOrImageUrl } from '../../services/storageService';
 import {
-  isAudioAssetFilename,
-  isImageAssetUrl,
-  detectAudioSourceType,
-  matchVaultFileToTrack,
-  normalizeCatalogTitleKey,
-  parseVaultFilenameMetadata,
-} from '../../utils/audioVaultCatalog';
+  fetchLiveNexusRadioCatalog,
+  clearNexusRadioCatalogCache,
+} from '../../services/nexusRadioCatalogService';
 import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { MapPin, Calendar, Clock, ArrowRight, ArrowLeft, Share2, Flame, Zap, Check,
@@ -3567,7 +3563,11 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
         allowed_workspaces: liveProfileData.allowed_workspaces || baseProf.allowed_workspaces || [],
         is_pro: liveProfileData.is_pro === true || baseProf.is_pro === true || liveProfileData.account_type === 'industry_pro' || baseProf.account_type === 'industry_pro',
         customBadges: liveProfileData.customBadges || baseProf.customBadges || selectedUserProfile?.customBadges || [],
-        account_type: liveProfileData.account_type || baseProf.account_type || baseProf.role || null
+        account_type: liveProfileData.account_type || baseProf.account_type || baseProf.role || null,
+        initialTab: (selectedUserProfile as any)?.initialTab,
+        targetReleaseId: (selectedUserProfile as any)?.targetReleaseId,
+        targetReleaseTitle: (selectedUserProfile as any)?.targetReleaseTitle,
+        deepLinkNonce: (selectedUserProfile as any)?.deepLinkNonce,
       };
     }
 
@@ -3584,9 +3584,22 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
       customBadges: baseProf.customBadges || selectedUserProfile?.customBadges || [],
       bio: baseProf.bio || baseProf.profileBlurb || '',
       top_song_title: baseProf.top_song_title || baseProf.favoriteSong || '',
-      top_song_url: baseProf.top_song_url || ''
+      top_song_url: baseProf.top_song_url || '',
+      initialTab: (selectedUserProfile as any)?.initialTab,
+      targetReleaseId: (selectedUserProfile as any)?.targetReleaseId,
+      targetReleaseTitle: (selectedUserProfile as any)?.targetReleaseTitle,
+      deepLinkNonce: (selectedUserProfile as any)?.deepLinkNonce,
     };
-  }, [selectedUserProfile?.id, selectedUserProfile?.role, selectedUserProfile?.name, allProfiles, liveProfileData, liveProfileStats]);
+  }, [
+    selectedUserProfile?.id,
+    selectedUserProfile?.role,
+    selectedUserProfile?.name,
+    (selectedUserProfile as any)?.targetReleaseId,
+    (selectedUserProfile as any)?.deepLinkNonce,
+    allProfiles,
+    liveProfileData,
+    liveProfileStats,
+  ]);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -5594,10 +5607,38 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
 
     const profileData = publicProfileRequest.payload?.profile || publicProfileRequest.payload;
     if (profileData) {
-      setSelectedUserProfile(getProfileForUserRef.current(profileData));
+      const resolvedProfile = getProfileForUserRef.current(profileData);
+      const requestedTab = profileData.initialTab || publicProfileRequest.payload?.initialTab;
+      const requestedReleaseId = profileData.targetReleaseId || publicProfileRequest.payload?.targetReleaseId;
+      const requestedReleaseTitle = profileData.targetReleaseTitle || publicProfileRequest.payload?.targetReleaseTitle;
+      setSelectedUserProfile({
+        ...resolvedProfile,
+        ...(requestedTab ? { initialTab: requestedTab } : {}),
+        ...(requestedReleaseId ? { targetReleaseId: requestedReleaseId } : {}),
+        ...(requestedReleaseTitle ? { targetReleaseTitle: requestedReleaseTitle } : {}),
+        deepLinkNonce: publicProfileRequest.seq,
+      } as any);
+      if (requestedTab === 'discography' || requestedTab === 'music') {
+        setProfileActiveTab('music');
+      }
     }
     useModalStore.getState().consumePublicProfileRequest();
   }, [publicProfileRequest]);
+
+  // Listen for direct Buy triggers from Nexus Radio / Scene Radio and open the live checkout cart
+  useEffect(() => {
+    const handleRadioAddToCart = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      if (!detail?.item) return;
+      event.preventDefault();
+      addToCart(detail.item, detail.variant || 'Digital Master', 1);
+      setIsCartOpen(true);
+    };
+    window.addEventListener('nexus_radio_add_to_cart', handleRadioAddToCart);
+    return () => {
+      window.removeEventListener('nexus_radio_add_to_cart', handleRadioAddToCart);
+    };
+  }, [addToCart, setIsCartOpen]);
 
   const findCurrentStoryIndex = useCallback((target: any) => {
     if (!target || !Array.isArray(stories) || stories.length === 0) return -1;
@@ -5632,452 +5673,45 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
   const [inAppSongsList, setInAppSongsList] = useState<any[]>(mockInAppSongs);
 
   useEffect(() => {
-    const fetchTracksOnly = async () => {
-      const supabaseClient = getSupabase();
-      const hasAuth = await hasAuthenticatedSupabaseSession(supabaseClient);
+    const fetchTracksOnly = async (forceRefresh = false) => {
       try {
-        const cacheKey = 'nexus_vault_masters_scan_v1';
-        let preloadedVaultEntries: Array<[string, any]> | null = null;
-        try {
-          const cachedRaw = sessionStorage.getItem(cacheKey);
-          if (cachedRaw) {
-            const parsed = JSON.parse(cachedRaw);
-            if (parsed?.ts && Date.now() - parsed.ts < 10 * 60 * 1000 && Array.isArray(parsed.entries)) {
-              preloadedVaultEntries = parsed.entries;
-            }
-          }
-        } catch {}
-
-        // Shop & Closet listings load lazily inside StorefrontView / ProfileMarketplaceTab
-        // with explicit column projections and pagination (eliminating eager select('*') egress).
-        const [releasesResult, bandsDirResult, tracksResult, vaultMastersList] = await Promise.all([
-          fetchReleasesFromDatabase().catch(() => []),
-          supabaseClient
-            ? fetchCachedBandsDirectory(supabaseClient, { limit: 50 }).catch(() => [])
-            : Promise.resolve([]),
-          supabaseClient && hasAuth
-            ? cachedSupabaseQuery(
-                'social_nexus_tracks_v1',
-                async () =>
-                  await supabaseClient
-                    .from('nexus_tracks')
-                    .select('id, title, band_id, band_name, artist, album, cover_url, audio_url, duration, genre, created_at')
-                    .order('created_at', { ascending: false })
-                    .limit(50),
-                60_000
-              ).catch(() => ({ data: [], error: null } as any))
-            : Promise.resolve({ data: [], error: null } as any),
-          supabaseClient && hasAuth && !preloadedVaultEntries
-            ? supabaseClient.storage
-                .from('audio-vault')
-                .list('masters', { limit: 25 })
-                .catch(() => ({ data: [], error: null }))
-            : Promise.resolve({ data: [], error: null }),
-        ]);
-
-        const bandNameById = new Map<string, string>();
-        (Array.isArray(bandsDirResult) ? bandsDirResult : []).forEach((b: any) => {
-          const name = String(b?.band_name || b?.name || '').trim();
-          if (b?.id && name) {
-            bandNameById.set(String(b.id), name);
-            bandNameById.set(ensureUUID(String(b.id)), name);
-          }
-        });
-        try {
-          communityBandManager.getAll().forEach((b: any) => {
-            const name = String(b?.name || b?.band_name || '').trim();
-            if (b?.id && name) {
-              if (!bandNameById.has(String(b.id))) bandNameById.set(String(b.id), name);
-              const uuidKey = ensureUUID(String(b.id));
-              if (!bandNameById.has(uuidKey)) bandNameById.set(uuidKey, name);
-            }
-          });
-        } catch {}
-
-        const resolveVaultAudioUrl = (raw?: string | null): string => {
-          if (!raw || typeof raw !== 'string') return '';
-          const trimmed = raw.trim();
-          if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('data:image') || isImageAssetUrl(trimmed)) {
-            return '';
-          }
-          if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-            return trimmed;
-          }
-          if (supabaseClient) {
-            const cleaned = trimmed.replace(/^\/+/, '').replace(/^audio-vault\//i, '');
-            if (cleaned) {
-              const { data } = supabaseClient.storage.from('audio-vault').getPublicUrl(cleaned);
-              if (data?.publicUrl) return data.publicUrl;
-            }
-          }
-          return trimmed.includes('audio-vault') ? trimmed : '';
+        const { tracks: liveCatalog } = await fetchLiveNexusRadioCatalog({ forceRefresh });
+        const formatDur = (sec: number) => {
+          const safe = Number.isFinite(sec) && sec > 0 ? Math.round(sec) : 210;
+          return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
         };
-
-        // Scan `audio-vault/masters` release subfolders (capped to 10 folders & cached in sessionStorage for 10m to save egress)
-        const vaultFolderFiles = new Map<
-          string,
-          { folderName: string; files: Array<{ name: string; publicUrl: string }> }
-        >();
-
-        if (preloadedVaultEntries) {
-          preloadedVaultEntries.forEach(([k, v]: [string, any]) => vaultFolderFiles.set(k, v));
-        }
-
-        if (supabaseClient && hasAuth && !preloadedVaultEntries && Array.isArray(vaultMastersList?.data)) {
-          const usedCachedVault = false;
-
-          const subFolders: string[] = [];
-          if (!usedCachedVault) {
-            for (const entry of vaultMastersList.data) {
-              const entryName = String(entry?.name || '').trim();
-              if (!entryName || entryName === '.emptyFolderPlaceholder') continue;
-              if (!isAudioAssetFilename(entryName) && (!entry?.id || !entryName.includes('.'))) {
-                subFolders.push(entryName);
-              }
-            }
-          }
-
-          if (!usedCachedVault && subFolders.length > 0) {
-            const folderListings = await Promise.all(
-              subFolders.slice(0, 10).map(async (folderName) => {
-                try {
-                  const { data: files } = await supabaseClient.storage
-                    .from('audio-vault')
-                    .list(`masters/${folderName}`, { limit: 30 });
-                  return { folderName, files: Array.isArray(files) ? files : [] };
-                } catch {
-                  return { folderName, files: [] };
-                }
-              })
-            );
-
-            folderListings.forEach(({ folderName, files }) => {
-              const audioItems: Array<{ name: string; publicUrl: string }> = [];
-              files.forEach((f: any) => {
-                const fname = String(f?.name || '').trim();
-                if (!fname || !isAudioAssetFilename(fname)) return;
-                const { data } = supabaseClient.storage
-                  .from('audio-vault')
-                  .getPublicUrl(`masters/${folderName}/${fname}`);
-                if (data?.publicUrl) {
-                  audioItems.push({ name: fname, publicUrl: data.publicUrl });
-                }
-              });
-              if (audioItems.length > 0) {
-                vaultFolderFiles.set(normalizeCatalogTitleKey(folderName), {
-                  folderName,
-                  files: audioItems,
-                });
-              }
-            });
-
-            try {
-              sessionStorage.setItem(
-                cacheKey,
-                JSON.stringify({
-                  ts: Date.now(),
-                  entries: Array.from(vaultFolderFiles.entries()),
-                })
-              );
-            } catch {}
-          }
-        }
-
-        // Prefer authentic audio-vault / uploaded cover art over fallback coverartarchive covers when releases share a title
-        const bestCoverByTitleKey = new Map<string, string>();
-        const allCandidateReleases: any[] = [
-          ...(Array.isArray(releasesResult) ? releasesResult : []),
-        ];
-        try {
-          communityBandManager.getAll().forEach((b: any) => {
-            if (Array.isArray(b?.discography)) {
-              b.discography.forEach((rel: any) =>
-                allCandidateReleases.push({
-                  ...rel,
-                  band_id: rel.band_id || b.id,
-                  band: rel.band || b.name || b.band_name,
-                })
-              );
-            }
-          });
-        } catch {}
-
-        allCandidateReleases.forEach((rel: any) => {
-          if (!rel?.title) return;
-          const titleKey = normalizeCatalogTitleKey(rel.title);
-          const candidateCover = String(
-            rel.coverUrl || rel.coverImage || rel.cover_url || rel.cover_image || ''
-          ).trim();
-          if (!titleKey || !candidateCover) return;
-          const existing = bestCoverByTitleKey.get(titleKey) || '';
-          const candidateIsVault = /audio-vault|supabase\.co\/storage/i.test(candidateCover);
-          const existingIsVault = /audio-vault|supabase\.co\/storage/i.test(existing);
-          if (!existing || (candidateIsVault && !existingIsVault)) {
-            bestCoverByTitleKey.set(titleKey, candidateCover);
-          }
+        const tracksByAlbum = new Map<string, Array<{ title: string; duration: string }>>();
+        liveCatalog.forEach((track) => {
+          const albumKey = `${track.bandName.toLowerCase().trim()}::${track.releaseTitle.toLowerCase().trim()}`;
+          const list = tracksByAlbum.get(albumKey) || [];
+          list.push({ title: track.title, duration: formatDur(track.durationSec) });
+          tracksByAlbum.set(albumKey, list);
         });
 
-        const consumedVaultFolderKeys = new Set<string>();
-        const releaseTracksCatalog: any[] = [];
-
-        const addReleaseEntry = (rel: any, fallbackBandName?: string) => {
-          if (!rel) return;
-          const relBandId = String(rel.band_id || rel.bandId || '').trim();
-          const resolvedBandName =
-            String(rel.band || rel.band_name || rel.artist || rel.artist_name || fallbackBandName || '').trim() ||
-            (relBandId ? bandNameById.get(relBandId) || bandNameById.get(ensureUUID(relBandId)) : '') ||
-            String(rel.label || '').trim() ||
-            'Independent Band';
-          const albumTitle = String(rel.title || '').trim() || 'Untitled Release';
-          const titleKey = normalizeCatalogTitleKey(albumTitle);
-          const rawCover = String(
-            rel.coverUrl || rel.coverImage || rel.cover_url || rel.cover_image || ''
-          ).trim();
-          const bestCover = bestCoverByTitleKey.get(titleKey) || '';
-          const coverArt =
-            (/audio-vault|supabase\.co\/storage/i.test(bestCover) ? bestCover : rawCover || bestCover);
-          const releaseYear = String(rel.releaseDate || rel.release_date || rel.year || '').trim();
-          const rawTracks = Array.isArray(rel.tracks) ? rel.tracks : [];
-          const digitalTracks = Array.isArray(rel.digital) ? rel.digital : [];
-          const vaultFolderMatch = titleKey ? vaultFolderFiles.get(titleKey) : undefined;
-          if (vaultFolderMatch) {
-            consumedVaultFolderKeys.add(titleKey);
-          }
-
-          // Map uploaded audio-vault folder files onto tracks in this release
-          const matchedVaultUrlByTrackIdx = new Map<number, string>();
-          const unmatchedVaultFiles: Array<{ name: string; publicUrl: string }> = [];
-          if (vaultFolderMatch && vaultFolderMatch.files.length > 0) {
-            vaultFolderMatch.files.forEach((vf) => {
-              const matchedIdx = matchVaultFileToTrack(vf.name, rawTracks);
-              if (matchedIdx >= 0 && !matchedVaultUrlByTrackIdx.has(matchedIdx)) {
-                matchedVaultUrlByTrackIdx.set(matchedIdx, vf.publicUrl);
-              } else if (matchedIdx < 0) {
-                unmatchedVaultFiles.push(vf);
-              }
-            });
-          }
-
-          const combinedSourceTracks = rawTracks.length > 0 ? rawTracks : digitalTracks;
-          const normalizedAlbumTracks = combinedSourceTracks
-            .filter((t: any) => t && (t.title || t.audioUrl || t.url || t.previewUrl || t.streamUrl || t.audio_url || t.audio_vault_path))
-            .map((t: any, idx: number) => ({
-              title: String(t.title || `${albumTitle} — Track ${idx + 1}`).trim(),
-              duration: String(t.duration || '3:30').trim(),
-            }));
-
-          const releaseAudioFallback = resolveVaultAudioUrl(rel.audio_vault_path);
-          let addedTrackForRelease = false;
-
-          rawTracks.forEach((t: any, idx: number) => {
-            if (!t) return;
-            const matchingDigital =
-              digitalTracks.find(
-                (d: any) =>
-                  d &&
-                  ((t.id && d.id === t.id) ||
-                    (t.title && d.title && String(d.title).toLowerCase().trim() === String(t.title).toLowerCase().trim()))
-              ) || digitalTracks[idx];
-            const folderVaultUrl = matchedVaultUrlByTrackIdx.get(idx) || '';
-            const explicitFullUrl =
-              folderVaultUrl ||
-              t.audioUrl ||
-              t.url ||
-              t.streamUrl ||
-              t.audio_url ||
-              t.fileUrl ||
-              t.file_url ||
-              t.vaultUrl ||
-              t.vault_url ||
-              t.audio_vault_path ||
-              matchingDigital?.audioUrl ||
-              matchingDigital?.url ||
-              matchingDigital?.audio_url ||
-              '';
-            const previewOnlyUrl = t.previewUrl || t.preview_url || matchingDigital?.previewUrl || '';
-            const audioUrl = resolveVaultAudioUrl(
-              explicitFullUrl ||
-              previewOnlyUrl ||
-              (rawTracks.length === 1 ? releaseAudioFallback : '')
-            );
-            if (!audioUrl) return;
-
-            const audioSourceType = detectAudioSourceType(audioUrl, !explicitFullUrl && Boolean(previewOnlyUrl));
-            const trackTitle = String(t.title || `${albumTitle} — Track ${idx + 1}`).trim();
-            addedTrackForRelease = true;
-            releaseTracksCatalog.push({
-              id: t.id ? `${rel.id || albumTitle}::${t.id}` : `${rel.id || albumTitle}::track-${idx}`,
-              releaseId: rel.id,
-              bandId: relBandId || undefined,
-              title: trackTitle,
-              band: resolvedBandName,
-              album: albumTitle,
-              duration: String(t.duration || matchingDigital?.duration || '3:30').trim(),
-              coverArt: t.coverArt || t.cover_art || coverArt,
-              audioUrl,
-              audioSourceType,
-              isPreview: audioSourceType === 'itunes_preview',
-              releaseYear,
-              tracks: normalizedAlbumTracks.length > 0 ? normalizedAlbumTracks : [{ title: trackTitle, duration: String(t.duration || '3:30').trim() }],
-              source: folderVaultUrl ? 'audio_vault' : 'releases',
-            });
-          });
-
-          // Index standalone digital tracks if any were uploaded without matching rawTracks entries
-          digitalTracks.forEach((d: any, idx: number) => {
-            if (!d) return;
-            const explicitFullUrl = d.audioUrl || d.url || d.streamUrl || d.audio_url || d.fileUrl || d.file_url || '';
-            const previewOnlyUrl = d.previewUrl || d.preview_url || '';
-            const audioUrl = resolveVaultAudioUrl(explicitFullUrl || previewOnlyUrl);
-            if (!audioUrl) return;
-            const audioSourceType = detectAudioSourceType(audioUrl, !explicitFullUrl && Boolean(previewOnlyUrl));
-            const trackTitle = String(d.title || `${albumTitle} — Track ${idx + 1}`).trim();
-            addedTrackForRelease = true;
-            releaseTracksCatalog.push({
-              id: d.id ? `${rel.id || albumTitle}::digital-${d.id}` : `${rel.id || albumTitle}::digital-${idx}`,
-              releaseId: rel.id,
-              bandId: relBandId || undefined,
-              title: trackTitle,
-              band: resolvedBandName,
-              album: albumTitle,
-              duration: String(d.duration || '3:30').trim(),
-              coverArt: d.coverArt || coverArt,
-              audioUrl,
-              audioSourceType,
-              isPreview: audioSourceType === 'itunes_preview',
-              releaseYear,
-              tracks: normalizedAlbumTracks.length > 0 ? normalizedAlbumTracks : [{ title: trackTitle, duration: String(d.duration || '3:30').trim() }],
-              source: 'releases_digital',
-            });
-          });
-
-          // Index any remaining audio files inside the matched audio-vault folder
-          unmatchedVaultFiles.forEach((vf, vIdx) => {
-            const parsed = parseVaultFilenameMetadata(vf.name, resolvedBandName);
-            addedTrackForRelease = true;
-            releaseTracksCatalog.push({
-              id: `${rel.id || albumTitle}::vault-${vIdx}-${vf.name}`,
-              releaseId: rel.id,
-              bandId: relBandId || undefined,
-              title: parsed.title,
-              band: resolvedBandName,
-              album: albumTitle,
-              duration: '3:30',
-              coverArt,
-              audioUrl: vf.publicUrl,
-              audioSourceType: 'vault',
-              isPreview: false,
-              releaseYear,
-              tracks: normalizedAlbumTracks.length > 0 ? normalizedAlbumTracks : [{ title: parsed.title, duration: '3:30' }],
-              source: 'audio_vault',
-            });
-          });
-
-          if (!addedTrackForRelease && releaseAudioFallback) {
-            const audioSourceType = detectAudioSourceType(releaseAudioFallback, false);
-            releaseTracksCatalog.push({
-              id: `${rel.id || albumTitle}::main`,
-              releaseId: rel.id,
-              bandId: relBandId || undefined,
-              title: albumTitle,
-              band: resolvedBandName,
-              album: albumTitle,
-              duration: '3:30',
-              coverArt,
-              audioUrl: releaseAudioFallback,
-              audioSourceType,
-              isPreview: audioSourceType === 'itunes_preview',
-              releaseYear,
-              tracks: normalizedAlbumTracks.length > 0 ? normalizedAlbumTracks : [{ title: albumTitle, duration: '3:30' }],
-              source: 'releases',
-            });
-          }
-        };
-
-        allCandidateReleases.forEach((rel: any) => addReleaseEntry(rel));
-
-        // Surface any audio-vault master folders that don't yet have a matching `releases` row
-        vaultFolderFiles.forEach(({ folderName, files }, titleKey) => {
-          if (consumedVaultFolderKeys.has(titleKey)) return;
-          const coverArt = bestCoverByTitleKey.get(titleKey) || '';
-          const parsedTracks = files.map((f) => parseVaultFilenameMetadata(f.name));
-          files.forEach((f, idx) => {
-            const parsed = parsedTracks[idx];
-            releaseTracksCatalog.push({
-              id: `vault-folder-${titleKey}::${idx}`,
-              title: parsed.title,
-              band: parsed.band,
-              album: folderName,
-              duration: '3:30',
-              coverArt,
-              audioUrl: f.publicUrl,
-              audioSourceType: 'vault',
-              isPreview: false,
-              tracks: parsedTracks.map((pt) => ({ title: pt.title, duration: '3:30' })),
-              source: 'audio_vault',
-            });
-          });
+        const liveSongs = liveCatalog.map((track) => {
+          const albumKey = `${track.bandName.toLowerCase().trim()}::${track.releaseTitle.toLowerCase().trim()}`;
+          const durStr = formatDur(track.durationSec);
+          return {
+            id: track.id,
+            releaseId: track.releaseId,
+            bandId: track.bandId,
+            title: track.title,
+            band: track.bandName,
+            album: track.releaseTitle,
+            duration: durStr,
+            coverArt: track.artworkUrl || '',
+            audioUrl: track.audioUrl,
+            audioSourceType: 'vault' as const,
+            isPreview: false,
+            price: track.price,
+            isForSale: track.isForSale,
+            tracks: tracksByAlbum.get(albumKey) || [{ title: track.title, duration: durStr }],
+            source: 'nexus_radio_catalog',
+          };
         });
-
-        try {
-          const rawDistroTracks = localStorage.getItem('distro_db_music_tracks');
-          if (rawDistroTracks) {
-            const parsedDistro = JSON.parse(rawDistroTracks);
-            if (Array.isArray(parsedDistro)) {
-              parsedDistro.forEach((t: any, idx: number) => {
-                const explicitFullUrl = t?.url || t?.audioUrl || t?.streamUrl || '';
-                const previewOnlyUrl = t?.previewUrl || '';
-                const audioUrl = resolveVaultAudioUrl(explicitFullUrl || previewOnlyUrl);
-                if (!audioUrl || !t?.title) return;
-                const audioSourceType = detectAudioSourceType(audioUrl, !explicitFullUrl && Boolean(previewOnlyUrl));
-                const bandName =
-                  String(t.band_name || t.band || t.artist || '').trim() ||
-                  (t.band_id ? bandNameById.get(String(t.band_id)) || bandNameById.get(ensureUUID(String(t.band_id))) : '') ||
-                  'Independent Band';
-                releaseTracksCatalog.push({
-                  id: t.id || `distro-track-${idx}`,
-                  bandId: t.band_id,
-                  title: String(t.title).trim(),
-                  band: bandName,
-                  album: String(t.albumTitle || t.album || 'Release').trim(),
-                  duration: String(t.duration || '3:30').trim(),
-                  coverArt: t.cover_url || t.coverArt || '',
-                  audioUrl,
-                  audioSourceType,
-                  isPreview: audioSourceType === 'itunes_preview',
-                  releaseYear: String(t.release_year || '').trim(),
-                  source: 'distro_cache',
-                });
-              });
-            }
-          }
-        } catch {}
-
-        const dbTracks =
-          !tracksResult?.error && Array.isArray(tracksResult?.data)
-            ? tracksResult.data
-                .map((t: any) => {
-                  const audioUrl = resolveVaultAudioUrl(t.audio_url || t.audioUrl || t.url);
-                  if (!audioUrl) return null;
-                  const audioSourceType = detectAudioSourceType(audioUrl, false);
-                  return {
-                    id: t.id,
-                    title: t.title,
-                    band: t.band,
-                    album: t.album,
-                    duration: t.duration || '3:30',
-                    coverArt: t.cover_art || t.coverArt || '',
-                    audioUrl,
-                    audioSourceType,
-                    isPreview: audioSourceType === 'itunes_preview',
-                    source: 'nexus_tracks',
-                  };
-                })
-                .filter(Boolean)
-            : [];
 
         const dedupedSongsMap = new Map<string, any>();
-        [...releaseTracksCatalog, ...dbTracks, ...mockInAppSongs].forEach((song: any) => {
+        [...liveSongs, ...mockInAppSongs].forEach((song: any) => {
           if (!song?.title || !song?.audioUrl) return;
           const key = `${String(song.title).toLowerCase().trim()}::${String(song.band || '').toLowerCase().trim()}::${String(song.album || '').toLowerCase().trim()}`;
           const existing = dedupedSongsMap.get(key);
@@ -6107,21 +5741,25 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
         console.error('Error fetching shop items / tracks:', e);
       }
     };
-    fetchTracksOnly();
+    fetchTracksOnly(false);
     const client = getSupabase();
     const sub = client?.auth?.onAuthStateChange?.((event) => {
       if (event === 'SIGNED_IN') {
-        fetchTracksOnly();
+        clearNexusRadioCatalogCache();
+        fetchTracksOnly(true);
       }
     });
     const handleTracksUpdated = () => {
       invalidateSupabaseQueryCache('social_nexus_tracks_v1');
-      fetchTracksOnly();
+      clearNexusRadioCatalogCache();
+      fetchTracksOnly(true);
     };
     window.addEventListener('nexus_band_tracks_updated', handleTracksUpdated);
+    window.addEventListener('nexus_band_discography_updated', handleTracksUpdated);
     return () => {
       sub?.data?.subscription?.unsubscribe?.();
       window.removeEventListener('nexus_band_tracks_updated', handleTracksUpdated);
+      window.removeEventListener('nexus_band_discography_updated', handleTracksUpdated);
     };
   }, []);
 

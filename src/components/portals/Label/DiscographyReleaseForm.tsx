@@ -16,6 +16,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { uploadAudioVault, uploadArtworkToVault } from '../../../lib/storage';
+import { transcodeAudioFileInBrowser } from '../../../utils/audioTranscoder';
 import { getAudioFileDuration, universalAudioPlayer } from '../../../utils/audioEngine';
 import type { ReleaseVariant, ShippingClass } from '../../../types';
 import { getCurrencySymbol } from '../../../utils/localePreferences';
@@ -347,17 +348,31 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
 
     showLocalToast(`UPLOADING "${file.name}" TO AUDIO-VAULT STORAGE BUCKET...`);
 
-    // Perform actual storage upload to Supabase audio-vault
+    // Compress heavy WAV/FLAC to MP3 before uploading to Supabase audio-vault
     try {
-      const publicVaultUrl = await uploadAudioVault(file, file.name);
-      if (publicVaultUrl) {
+      const prepared = await transcodeAudioFileInBrowser(file, 'COMPRESSED_STUDIO');
+      if (prepared.error) {
+        setNewReleaseTracks(prev =>
+          prev.map(t => (t.id === trackId ? { ...t, status: 'warning', vaultUploaded: false } : t))
+        );
+        showLocalToast(`⚠️ ${prepared.error}`);
+        return;
+      }
+
+      const uploadRes = await uploadAudioVault(prepared.file, prepared.file.name, undefined, {
+        folder: 'masters',
+        releaseFolder: newReleaseTitle.trim() || undefined,
+      });
+      if (uploadRes.url) {
         setNewReleaseTracks(prev =>
           prev.map(t => {
             if (t.id === trackId) {
               return {
                 ...t,
-                audioUrl: publicVaultUrl,
-                url: publicVaultUrl,
+                audioUrl: uploadRes.url!,
+                url: uploadRes.url!,
+                fileName: prepared.file.name,
+                fileSize: `${prepared.transcodedSizeMB} MB`,
                 status: 'verified',
                 vaultUploaded: true
               };
@@ -365,9 +380,8 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
             return t;
           })
         );
-        showLocalToast(`✓ "${file.name}" ATTACHED & STORED IN AUDIO-VAULT!`);
+        showLocalToast(`✓ "${prepared.file.name}" ATTACHED & STORED IN AUDIO-VAULT!`);
       } else {
-        // Timed out or storage error -> Set yellow warning icon
         setNewReleaseTracks(prev =>
           prev.map(t => {
             if (t.id === trackId) {
@@ -380,7 +394,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
             return t;
           })
         );
-        showLocalToast(`⚠️ UPLOAD TIMED OUT FOR "${file.name}". Stored locally. Click Retry to archive in vault.`);
+        showLocalToast(`⚠️ UPLOAD FAILED FOR "${file.name}": ${uploadRes.error || 'Vault rejected upload'}. Click Retry.`);
       }
     } catch (err: any) {
       console.error('[Track Upload Error]:', err);
@@ -396,7 +410,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
           return t;
         })
       );
-      showLocalToast(`⚠️ UPLOAD TIMED OUT / NETWORK ISSUE FOR "${file.name}". Click Retry.`);
+      showLocalToast(`⚠️ UPLOAD ERROR FOR "${file.name}": ${err?.message || 'Network issue'}. Click Retry.`);
     }
   };
 
@@ -408,22 +422,34 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
     if (!track) return;
 
     if (track.rawFile) {
-      // Re-upload the in-memory file
       setNewReleaseTracks(prev =>
         prev.map(t => (t.id === trackId ? { ...t, status: 'uploading' } : t))
       );
       showLocalToast(`RETRYING AUDIO-VAULT UPLOAD FOR "${track.fileName || track.title}"...`);
 
       try {
-        const publicVaultUrl = await uploadAudioVault(track.rawFile, track.fileName || `${track.title}.wav`);
-        if (publicVaultUrl) {
+        const prepared = await transcodeAudioFileInBrowser(track.rawFile, 'COMPRESSED_STUDIO');
+        if (prepared.error) {
+          setNewReleaseTracks(prev =>
+            prev.map(t => (t.id === trackId ? { ...t, status: 'warning', vaultUploaded: false } : t))
+          );
+          showLocalToast(`⚠️ ${prepared.error}`);
+          return;
+        }
+        const uploadRes = await uploadAudioVault(prepared.file, prepared.file.name, undefined, {
+          folder: 'masters',
+          releaseFolder: newReleaseTitle.trim() || undefined,
+        });
+        if (uploadRes.url) {
           setNewReleaseTracks(prev =>
             prev.map(t => {
               if (t.id === trackId) {
                 return {
                   ...t,
-                  audioUrl: publicVaultUrl,
-                  url: publicVaultUrl,
+                  audioUrl: uploadRes.url!,
+                  url: uploadRes.url!,
+                  fileName: prepared.file.name,
+                  fileSize: `${prepared.transcodedSizeMB} MB`,
                   status: 'verified',
                   vaultUploaded: true
                 };
@@ -436,12 +462,13 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
           setNewReleaseTracks(prev =>
             prev.map(t => (t.id === trackId ? { ...t, status: 'warning', vaultUploaded: false } : t))
           );
-          showLocalToast(`⚠️ RETRY TIMED OUT. Ensure audio-vault bucket is public in Supabase.`);
+          showLocalToast(`⚠️ RETRY FAILED: ${uploadRes.error || 'Ensure audio-vault upload permissions are active.'}`);
         }
-      } catch (err) {
+      } catch (err: any) {
         setNewReleaseTracks(prev =>
           prev.map(t => (t.id === trackId ? { ...t, status: 'warning', vaultUploaded: false } : t))
         );
+        showLocalToast(`⚠️ RETRY ERROR: ${err?.message || 'Network error'}`);
       }
     } else {
       // Raw file was purged across refresh, prompt file chooser to re-attach
@@ -491,14 +518,16 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
 
       const tempBlobUrl = URL.createObjectURL(file);
       const newTrackId = `track_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`;
-      createdTrackIds.push(newTrackId);
+      let assignedId = newTrackId;
 
       setNewReleaseTracks(prev => {
-        // If an empty placeholder track exists at this index, replace it; otherwise append
+        // If an empty placeholder track exists at this index, reuse its id cleanly; otherwise append
         if (prev[i] && (!prev[i].audioUrl && (!prev[i].title || prev[i].title.startsWith('Track ')))) {
+          assignedId = prev[i].id || newTrackId;
           const updated = [...prev];
           updated[i] = {
             ...updated[i],
+            id: assignedId,
             title: parsedTitle || updated[i].title || `Track ${assignedTrackNum}`,
             num: assignedTrackNum,
             duration: detectedDuration,
@@ -513,7 +542,7 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
               sampleRate: detectedSampleRate,
               bitDepth: '24-bit PCM',
               channels: detectedChannels,
-              bitrate: '2304 kbps (Studio Master)',
+              bitrate: '256 kbps (MP3 Master)',
               peakLufs: '-14.0 LUFS'
             }
           };
@@ -538,74 +567,87 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
                 sampleRate: detectedSampleRate,
                 bitDepth: '24-bit PCM',
                 channels: detectedChannels,
-                bitrate: '2304 kbps (Studio Master)',
+                bitrate: '256 kbps (MP3 Master)',
                 peakLufs: '-14.0 LUFS'
               }
             }
           ];
         }
       });
+      createdTrackIds.push(assignedId);
     }
 
-    // 2. Upload batch concurrently to audio-vault
+    // 2. Upload batch with bounded concurrency (2 parallel workers), keyed strictly by track.id
     let completedCount = 0;
     let successCount = 0;
+    let failedCount = 0;
+    const workQueue = audioFiles.map((file, idx) => ({
+      file,
+      trackId: createdTrackIds[idx],
+    }));
 
-    for (let i = 0; i < audioFiles.length; i++) {
-      const file = audioFiles[i];
-      try {
-        const publicUrl = await uploadAudioVault(file, file.name);
-        if (publicUrl) {
-          successCount++;
+    const runWorker = async () => {
+      while (workQueue.length > 0) {
+        const nextJob = workQueue.shift();
+        if (!nextJob) break;
+        const { file, trackId } = nextJob;
+        try {
+          const prepared = await transcodeAudioFileInBrowser(file, 'COMPRESSED_STUDIO');
+          if (prepared.error) {
+            failedCount++;
+            setNewReleaseTracks(prev =>
+              prev.map(t => (t.id === trackId ? { ...t, status: 'warning', vaultUploaded: false } : t))
+            );
+            continue;
+          }
+          const uploadRes = await uploadAudioVault(prepared.file, prepared.file.name, undefined, {
+            folder: 'masters',
+            releaseFolder: newReleaseTitle.trim() || undefined,
+          });
+          if (uploadRes.url) {
+            successCount++;
+            setNewReleaseTracks(prev =>
+              prev.map(t =>
+                t.id === trackId
+                  ? {
+                      ...t,
+                      audioUrl: uploadRes.url!,
+                      url: uploadRes.url!,
+                      fileName: prepared.file.name,
+                      fileSize: `${prepared.transcodedSizeMB} MB`,
+                      status: 'verified',
+                      vaultUploaded: true
+                    }
+                  : t
+              )
+            );
+          } else {
+            failedCount++;
+            setNewReleaseTracks(prev =>
+              prev.map(t => (t.id === trackId ? { ...t, status: 'warning', vaultUploaded: false } : t))
+            );
+          }
+        } catch {
+          failedCount++;
           setNewReleaseTracks(prev =>
-            prev.map(t => {
-              if (t.fileName === file.name || (t.rawFile && t.rawFile.name === file.name)) {
-                return {
-                  ...t,
-                  audioUrl: publicUrl,
-                  url: publicUrl,
-                  status: 'verified',
-                  vaultUploaded: true
-                };
-              }
-              return t;
-            })
+            prev.map(t => (t.id === trackId ? { ...t, status: 'warning', vaultUploaded: false } : t))
           );
-        } else {
-          setNewReleaseTracks(prev =>
-            prev.map(t => {
-              if (t.fileName === file.name || (t.rawFile && t.rawFile.name === file.name)) {
-                return {
-                  ...t,
-                  status: 'warning',
-                  vaultUploaded: false
-                };
-              }
-              return t;
-            })
-          );
+        } finally {
+          completedCount++;
+          setBatchProgress(Math.round((completedCount / audioFiles.length) * 100));
         }
-      } catch (uploadErr) {
-        setNewReleaseTracks(prev =>
-          prev.map(t => {
-            if (t.fileName === file.name || (t.rawFile && t.rawFile.name === file.name)) {
-              return {
-                ...t,
-                status: 'warning',
-                vaultUploaded: false
-              };
-            }
-            return t;
-          })
-        );
-      } finally {
-        completedCount++;
-        setBatchProgress(Math.round((completedCount / audioFiles.length) * 100));
       }
-    }
+    };
+
+    const workerCount = Math.min(2, workQueue.length);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
     setIsBatchUploading(false);
-    showLocalToast(`INGEST COMPLETE: ${successCount}/${audioFiles.length} tracks archived in 'audio-vault' bucket.`);
+    showLocalToast(
+      failedCount > 0
+        ? `⚠️ INGEST PARTIAL: ${successCount}/${audioFiles.length} tracks saved to audio-vault. ${failedCount} failed — click Retry on flagged tracks before saving.`
+        : `✓ INGEST COMPLETE: ${successCount}/${audioFiles.length} tracks archived in 'audio-vault' bucket.`
+    );
   };
 
   /**

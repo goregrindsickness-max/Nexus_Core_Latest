@@ -17,7 +17,10 @@ import {
   extractCanonicalTourId,
   extractCanonicalTourSlug,
   hasOverlappingHeadlinerToken,
+  isGenericTourLabel,
+  normalizeTourNameForGrouping,
   resolveCanonicalTourGroupMeta,
+  selectPrimaryTourHeadliner,
 } from '../../../utils/canonicalTourStopUtils';
 
 export type TourPosterApplyMode = 'overwrite-all' | 'fill-missing';
@@ -359,27 +362,45 @@ export function groupShowsIntoExistingTours(shows: any[]): ExistingTourGroup[] {
       shows: any[];
     }
   >();
+  const normTourEraToKey = new Map<string, string>();
 
   for (const show of shows) {
     if (!show || typeof show !== 'object') continue;
     const info = buildGroupKeyForShow(show);
     if (!info) continue;
 
-    const existing = buckets.get(info.key);
+    const eraBucket = isShowPastOrEnded(show) ? 'past' : 'upcoming';
+    const normTour = !isGenericTourLabel(info.tourName)
+      ? normalizeTourNameForGrouping(info.tourName)
+      : '';
+    const normTourEraKey = info.hasExplicitTour && normTour ? `${normTour}|${eraBucket}` : '';
+
+    const resolvedKey =
+      (buckets.has(info.key) ? info.key : '') ||
+      (normTourEraKey ? normTourEraToKey.get(normTourEraKey) || '' : '') ||
+      info.key;
+
+    const existing = buckets.get(resolvedKey);
     if (existing) {
       existing.shows.push(show);
       if (info.hasExplicitTour) existing.hasExplicitTour = true;
       if (info.tourName && existing.tourName.endsWith(' Tour') && !info.tourName.endsWith(' Tour')) {
         existing.tourName = info.tourName;
       }
+      if (normTourEraKey && !normTourEraToKey.has(normTourEraKey)) {
+        normTourEraToKey.set(normTourEraKey, resolvedKey);
+      }
     } else {
-      buckets.set(info.key, {
+      buckets.set(resolvedKey, {
         tourGroupSlug: info.tourGroupSlug,
         headliner: info.headliner,
         tourName: info.tourName,
         hasExplicitTour: info.hasExplicitTour,
         shows: [show],
       });
+      if (normTourEraKey) {
+        normTourEraToKey.set(normTourEraKey, resolvedKey);
+      }
     }
   }
 
@@ -387,11 +408,12 @@ export function groupShowsIntoExistingTours(shows: any[]): ExistingTourGroup[] {
   for (const [key, bucket] of buckets.entries()) {
     // Include if it has 2+ stops OR an explicit tour name/slug (even 1 stop entered so far)
     if (bucket.shows.length < 2 && !bucket.hasExplicitTour) continue;
+    const primaryHeadliner = selectPrimaryTourHeadliner(bucket.shows, bucket.headliner);
     groups.push(
       buildTourGroupFromBucket(
         key,
         bucket.tourGroupSlug,
-        bucket.headliner,
+        primaryHeadliner,
         bucket.tourName,
         bucket.shows
       )
@@ -473,10 +495,7 @@ export function findMatchingTourGroupForShow(
       candTourNorm &&
       targetTourNorm === candTourNorm &&
       candIsPast === targetIsPast &&
-      (!targetHeadlinerNorm ||
-        !candHeadlinerNorm ||
-        targetHeadlinerNorm === candHeadlinerNorm ||
-        hasOverlappingHeadlinerToken(targetHeadliner, candHeadliner))
+      !isGenericTourLabel(extractShowTourName(resolvedTarget))
     ) {
       isMatch = true;
     } else if (
@@ -510,7 +529,7 @@ export function findMatchingTourGroupForShow(
   return buildTourGroupFromBucket(
     targetInfo.key,
     targetInfo.tourGroupSlug,
-    targetInfo.headliner,
+    selectPrimaryTourHeadliner(matchedShows, targetInfo.headliner),
     targetInfo.tourName,
     matchedShows
   );

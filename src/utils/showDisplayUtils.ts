@@ -2,6 +2,9 @@ import { readStoredLocalePreferences } from './localePreferences';
 import {
   deduplicateCanonicalShows,
   findCanonicalMatchingShow,
+  isFestivalStopCandidate,
+  isGenericTourLabel,
+  normalizeTourNameForGrouping,
   resolveCanonicalTourGroupMeta,
 } from './canonicalTourStopUtils';
 
@@ -1326,9 +1329,6 @@ export function calculateShowDistanceMiles(
 
 export const UPCOMING_CAROUSEL_MAX_FEATURED = 50;
 
-const FESTIVAL_KEYWORD_REGEX =
-  /\b(festival|fest|open air|metalfest|deathfest|thrashfest|doomfest|grindfest|blackfest)\b/i;
-
 /**
  * Returns true when a show represents a festival listing via explicit flags
  * (`is_festival`, `isMultiDayFest`), category/format/show_type metadata,
@@ -1336,64 +1336,8 @@ const FESTIVAL_KEYWORD_REGEX =
  */
 export function isUpcomingFestivalShow(show: any): boolean {
   if (!show || typeof show !== 'object') return false;
-  const extra = parseShowExtraNotes(show);
-
-  if (
-    show.is_festival === true ||
-    extra.is_festival === true ||
-    show.isFestival === true ||
-    extra.isFestival === true ||
-    show.isMultiDayFest === true ||
-    extra.isMultiDayFest === true
-  ) {
-    return true;
-  }
-
-  const categoryCandidates = [
-    show.show_type,
-    extra.show_type,
-    show.category,
-    extra.category,
-    show.event_type,
-    extra.event_type,
-    show.event_scope,
-    extra.event_scope,
-    show.format,
-    extra.format,
-  ];
-  for (const raw of categoryCandidates) {
-    const norm = String(raw || '').toLowerCase().trim();
-    if (
-      norm === 'festival' ||
-      norm === 'fest' ||
-      norm === 'multi_day' ||
-      norm === 'multiday' ||
-      norm.includes('festival')
-    ) {
-      return true;
-    }
-  }
-
-  if (isMultiDayShow(show)) {
-    return true;
-  }
-
-  const titleCandidates = [
-    show.festival_name,
-    extra.festival_name,
-    show.show_name,
-    show.name,
-  ];
-  for (const raw of titleCandidates) {
-    const text = String(raw || '').trim();
-    if (!text) continue;
-    if (/\btour\b/i.test(text)) continue;
-    if (FESTIVAL_KEYWORD_REGEX.test(text)) {
-      return true;
-    }
-  }
-
-  return false;
+  if (isMultiDayShow(show)) return true;
+  return isFestivalStopCandidate(show);
 }
 
 export function buildUpcomingShowsAndCities<T extends Record<string, any>>(params: {
@@ -1530,15 +1474,27 @@ export function buildUpcomingShowsAndCities<T extends Record<string, any>>(param
     options: { includeRemoteFestivals: boolean }
   ): { items: T[]; totalCount: number } => {
     const tourGroups = new Map<string, T[]>();
+    const normTourToKey = new Map<string, string>();
 
     for (const gig of sourceGigs) {
       const gigId = String(gig.id || '').trim();
       const groupMeta = resolveCanonicalTourGroupMeta(gig, { eraBucket: 'upcoming' });
       const h = String(gig.headliner || gig.name || '').toLowerCase().trim();
-      const tourKey = groupMeta?.key || gig.tour_id || gig.tour_name || (h ? h : `gig-${gigId}`);
+      const primaryKey = groupMeta?.key || gig.tour_id || gig.tour_name || (h ? h : `gig-${gigId}`);
+      const normTour =
+        groupMeta?.hasExplicitTour && !isGenericTourLabel(groupMeta.tourName)
+          ? normalizeTourNameForGrouping(groupMeta.tourName)
+          : '';
+      const tourKey =
+        (tourGroups.has(primaryKey) ? primaryKey : '') ||
+        (normTour ? normTourToKey.get(normTour) || '' : '') ||
+        primaryKey;
       const group = tourGroups.get(tourKey) || [];
       group.push(gig);
       tourGroups.set(tourKey, group);
+      if (normTour && !normTourToKey.has(normTour)) {
+        normTourToKey.set(normTour, tourKey);
+      }
     }
 
     const featuredRaw: T[] = [];

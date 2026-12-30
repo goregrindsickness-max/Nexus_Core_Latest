@@ -39,6 +39,10 @@ import { syncBandDiscographyToPhysicalAndDigital } from '../../../services/disco
 import { MasterAudioUploaderModal } from './MasterAudioUploaderModal';
 import { useLocalePreferences, formatCurrency, getCurrencySymbol } from '../../../utils/localePreferences';
 import { getItemPriceRange, resolveItemShippingClass, ShippingClass } from '../../../services/shopCommerceService';
+import { uploadAudioVault } from '../../../lib/storage';
+import { validateAudioFileFormat } from '../../../lib/uploadGuard';
+import { transcodeAudioFileInBrowser } from '../../../utils/audioTranscoder';
+import { supabase } from '../../../lib/supabaseClient';
 
 const BANNER_PRESETS = [
   { name: 'Slayer Crimson Gradient', url: 'linear-gradient(135deg, #7a0010 0%, #140003 100%)' },
@@ -144,97 +148,156 @@ export default function DevBandDistroDeck({
   const [targetTrackForUpload, setTargetTrackForUpload] = useState<string | null>(null);
   const trackFileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleAudioPipelineUpload = (file: File, targetTrackId?: string) => {
+  const handleAudioPipelineUpload = async (file: File, targetTrackId?: string) => {
+    const check = validateAudioFileFormat(file, file.name, { allowPreTranscodeSize: true });
+    if (!check.ok) {
+      triggerNotification?.(check.errorMessage || 'Invalid audio format or file too large.');
+      return;
+    }
+
     setIsProcessingAudio(true);
-    setAudioPipelineProgress(0);
+    setAudioPipelineProgress(10);
     setProcessedTrackName(file.name);
-    setAudioPipelineLog([]);
+    setAudioPipelineLog([
+      `[ANALYZING] File: "${file.name}" (${(file.size / (1024 * 1024)).toFixed(2)} MB)`,
+    ]);
 
-    const ext = file.name.split('.').pop() || 'mp3';
-    const logs: string[] = [
-      `[HANDSHAKE] Connected to Sovereign Audio Normalization Engine v3.8`,
-      `[ANALYZING] File: "${file.name}" | Size: ${(file.size / (1024 * 1024)).toFixed(2)} MB`,
-      `[CODEC PARSING] Parsing audio structure and headers...`,
-      ext.toLowerCase() === 'wav' 
-        ? `[PCM DETECTED] Source bit-depth: 24-bit Lossless Studio PCM master discovered.`
-        : `[MPEG DETECTED] Source codec: standard compressed MP3 container discovered.`,
-      `[NORMALIZING] Recalibrating amplitude gain strictly to -14.0 LUFS target standard.`,
-      ext.toLowerCase() === 'wav'
-        ? `[ARCHIVING] Compressing & moving original 24-bit WAV master to isolated cloud archive.`
-        : `[ARCHIVING] Original audio stream backup securely isolated in cloud vault.`,
-      `[TRANSCODING] Automatically compiling 320kbps MP3 streaming variant for user stream deck...`,
-      `[SUCCESS] Compilation complete. Mirrored stream finalized.`
-    ];
+    try {
+      const prepared = await transcodeAudioFileInBrowser(file, 'COMPRESSED_STUDIO', (stage, pct) => {
+        setAudioPipelineProgress(10 + Math.round((pct / 100) * 35));
+        setAudioPipelineLog((prev) => [...prev.slice(-8), `[COMPRESS] ${stage}`]);
+      });
 
-    let currentLogIndex = 0;
-    const interval = setInterval(() => {
-      if (currentLogIndex < logs.length) {
-        setAudioPipelineLog(prev => [...prev, logs[currentLogIndex]]);
-        setAudioPipelineProgress(Math.round(((currentLogIndex + 1) / logs.length) * 100));
-        currentLogIndex++;
-      } else {
-        clearInterval(interval);
-        setTimeout(() => {
-          setIsProcessingAudio(false);
-          const createdUrl = URL.createObjectURL(file);
-          const isWav = file.name.toLowerCase().endsWith('.wav');
-          
-          setUploadedTracks(prev => {
-            // If targetTrackId is specified, attach audio directly to that metadata track
-            if (targetTrackId) {
-              return prev.map(t => {
-                if (t.id === targetTrackId) {
-                  return {
-                    ...t,
-                    url: createdUrl,
-                    hasAudio: true,
-                    fileType: isWav ? 'WAV (24-bit PCM Master)' : 'MP3 (320kbps Stream)',
-                    isOptimized: true
-                  };
-                }
-                return t;
-              });
-            }
-
-            // Check if any existing track in the discography matches the uploaded file name
-            const rawTitle = file.name.substring(0, file.name.lastIndexOf('.')).replace(/^[0-9\s._-]+/, '').trim().toLowerCase();
-            const matchedIndex = prev.findIndex(t => !t.hasAudio && !t.url && (t.title?.toLowerCase().includes(rawTitle) || rawTitle.includes(t.title?.toLowerCase() || '')));
-
-            if (matchedIndex !== -1) {
-              const updated = [...prev];
-              updated[matchedIndex] = {
-                ...updated[matchedIndex],
-                url: createdUrl,
-                hasAudio: true,
-                fileType: isWav ? 'WAV (24-bit PCM Master)' : 'MP3 (320kbps Stream)',
-                isOptimized: true
-              };
-              return updated;
-            }
-
-            // Otherwise, append as new track
-            const newTrackObj = {
-              id: 'local_track_' + Date.now(),
-              title: file.name.substring(0, file.name.lastIndexOf('.')) || file.name,
-              duration: isWav ? '4:12' : '3:45', 
-              url: createdUrl,
-              hasAudio: true,
-              fileType: isWav ? 'mp3 (320kbps Stream)' : 'mp3 (Streaming Opt)',
-              track_preview_mode: '30_SEC_CLIP',
-              track_price: 1.00,
-              track_visibility: true,
-              isOptimized: true,
-              band_id: effectiveBandId
-            };
-            return [...prev, newTrackObj];
-          });
-
-          if (triggerNotification) {
-            triggerNotification(`Audio master stream connected and verified! 📻`);
-          }
-        }, 500);
+      if (prepared.error) {
+        setIsProcessingAudio(false);
+        setAudioPipelineLog((prev) => [...prev, `[FAILED] ${prepared.error}`]);
+        triggerNotification?.(`Upload failed: ${prepared.error}`);
+        return;
       }
-    }, 300);
+
+      setAudioPipelineProgress(50);
+      setAudioPipelineLog((prev) => [
+        ...prev,
+        `[UPLOAD] Uploading "${prepared.file.name}" (${prepared.transcodedSizeMB} MB) to Supabase audio-vault...`,
+      ]);
+
+      const uploadRes = await uploadAudioVault(
+        prepared.file,
+        prepared.file.name,
+        (pct) => setAudioPipelineProgress(50 + Math.round((pct / 100) * 35)),
+        {
+          bandId: effectiveBandId || undefined,
+          folder: 'masters',
+        }
+      );
+
+      if (!uploadRes.url) {
+        const errMsg = uploadRes.error || 'Supabase audio-vault upload failed.';
+        setIsProcessingAudio(false);
+        setAudioPipelineLog((prev) => [...prev, `[FAILED] ${errMsg}`]);
+        triggerNotification?.(`Upload failed: ${errMsg}`);
+        return;
+      }
+
+      setAudioPipelineProgress(90);
+      setAudioPipelineLog((prev) => [...prev, '[DATABASE] Registering master in music_tracks...']);
+
+      const cleanTitle =
+        (file.name.substring(0, file.name.lastIndexOf('.')) || file.name)
+          .replace(/^[0-9\s._-]+/, '')
+          .replace(/[-_]/g, ' ')
+          .trim() || file.name;
+      const trackId = targetTrackId || `track_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const { error: dbErr } = await supabase.from('music_tracks').upsert([
+        {
+          id: trackId,
+          title: cleanTitle,
+          url: uploadRes.url,
+          duration: '3:45',
+          fileType: prepared.format,
+          band_id: effectiveBandId || null,
+          track_preview_mode: 'FULL_STREAM',
+          track_price: 1.0,
+          track_visibility: true,
+        },
+      ]);
+
+      if (dbErr) {
+        setIsProcessingAudio(false);
+        setAudioPipelineLog((prev) => [...prev, `[DB ERROR] ${dbErr.message}`]);
+        triggerNotification?.(`Uploaded to vault, but database save failed: ${dbErr.message}`);
+        return;
+      }
+
+      setAudioPipelineProgress(100);
+      setAudioPipelineLog((prev) => [...prev, '[SUCCESS] Master verified in audio-vault & database.']);
+
+      setUploadedTracks((prev) => {
+        if (targetTrackId) {
+          return prev.map((t) =>
+            t.id === targetTrackId
+              ? {
+                  ...t,
+                  url: uploadRes.url!,
+                  audioUrl: uploadRes.url!,
+                  hasAudio: true,
+                  fileType: prepared.format,
+                  isOptimized: true,
+                }
+              : t
+          );
+        }
+
+        const rawTitle = cleanTitle.toLowerCase();
+        const matchedIndex = prev.findIndex(
+          (t) =>
+            !t.hasAudio &&
+            !t.url &&
+            (t.title?.toLowerCase().includes(rawTitle) || rawTitle.includes(t.title?.toLowerCase() || ''))
+        );
+
+        if (matchedIndex !== -1) {
+          const updated = [...prev];
+          updated[matchedIndex] = {
+            ...updated[matchedIndex],
+            url: uploadRes.url!,
+            audioUrl: uploadRes.url!,
+            hasAudio: true,
+            fileType: prepared.format,
+            isOptimized: true,
+          };
+          return updated;
+        }
+
+        return [
+          ...prev,
+          {
+            id: trackId,
+            title: cleanTitle,
+            duration: '3:45',
+            url: uploadRes.url!,
+            audioUrl: uploadRes.url!,
+            hasAudio: true,
+            fileType: prepared.format,
+            track_preview_mode: 'FULL_STREAM',
+            track_price: 1.0,
+            track_visibility: true,
+            isOptimized: true,
+            band_id: effectiveBandId,
+          },
+        ];
+      });
+
+      window.dispatchEvent(new CustomEvent('nexus_band_tracks_updated', { detail: { id: trackId, url: uploadRes.url } }));
+      triggerNotification?.(`✓ "${cleanTitle}" compressed, uploaded to audio-vault, and saved!`);
+    } catch (err: any) {
+      const msg = err?.message || 'Unexpected audio upload failure.';
+      setAudioPipelineLog((prev) => [...prev, `[FAILED] ${msg}`]);
+      triggerNotification?.(`Upload failed: ${msg}`);
+    } finally {
+      setIsProcessingAudio(false);
+    }
   };
 
   // --- Crop Modal & Editor States ---

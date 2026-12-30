@@ -792,11 +792,286 @@ export interface CanonicalTourGroupMeta {
   hasExplicitTour: boolean;
 }
 
-function normalizeTourKeyPart(val?: string | null): string {
+export const FESTIVAL_TITLE_KEYWORD_REGEX =
+  /\b(festival|fest|open[\s-]?air|metalfest|deathfest|deathfeast|thrashfest|doomfest|grindfest|blackfest)\b/i;
+
+export function normalizeTourNameForGrouping(val?: unknown): string {
   return foldDiacritics(String(val || ''))
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+}
+
+function normalizeTourKeyPart(val?: string | null): string {
+  return normalizeTourNameForGrouping(val);
+}
+
+/**
+ * Returns true when a title/label represents a festival (and not a tour title).
+ */
+export function isFestivalTitleLabel(text?: unknown): boolean {
+  if (typeof text !== 'string') return false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/\btour\b/i.test(trimmed)) return false;
+  return FESTIVAL_TITLE_KEYWORD_REGEX.test(trimmed);
+}
+
+/**
+ * Cleans up malformed headliner strings:
+ * - Closes or strips unclosed trailing parentheses (e.g. "Unmerciful & Rottenness (Obliteration Fest"
+ *   -> "Unmerciful & Rottenness (Obliteration Fest)" or strips redundant venue suffix when it matches venueName).
+ * - Strips redundant trailing "(Venue Name)" suffixes that duplicate the stop's venue (while preserving
+ *   distinct festival names like "(Obliteration Fest)" or "(Milwaukee Metal Fest)").
+ */
+export function sanitizeHeadlinerFormatting(rawHeadliner?: unknown, venueName?: unknown): string {
+  if (typeof rawHeadliner !== 'string') return '';
+  let text = rawHeadliner.trim().replace(/\s+/g, ' ');
+  if (!text) return '';
+
+  const normVenue = isGenericVenueName(venueName) ? '' : normalizeVenueName(venueName);
+  const rawVenueLower = typeof venueName === 'string' ? venueName.trim().toLowerCase() : '';
+
+  const matchesVenue = (fragment: string): boolean => {
+    const cleanFrag = fragment.trim();
+    if (!cleanFrag) return false;
+    const fragLower = cleanFrag.toLowerCase();
+    if (rawVenueLower && (fragLower === rawVenueLower || rawVenueLower.includes(fragLower))) {
+      return true;
+    }
+    const normFrag = normalizeVenueName(cleanFrag);
+    return Boolean(normVenue && normFrag && (normFrag === normVenue || normVenue.includes(normFrag)));
+  };
+
+  // Handle unclosed trailing "(" (e.g. "Unmerciful & Rottenness (Obliteration Fest" or "Band (Venue Name")
+  const lastOpen = text.lastIndexOf('(');
+  const lastClose = text.lastIndexOf(')');
+  if (lastOpen !== -1 && lastOpen > lastClose) {
+    const before = text.slice(0, lastOpen).trim();
+    const inside = text.slice(lastOpen + 1).trim();
+    if (!inside || /^[-–—,:;./\s]+$/.test(inside)) {
+      text = before || text.slice(0, lastOpen).trim();
+    } else if (before && matchesVenue(inside)) {
+      text = before;
+    } else if (before) {
+      text = `${before} (${inside})`;
+    } else {
+      text = inside;
+    }
+  }
+
+  // Strip redundant closed trailing "(Venue Name)" when it duplicates venueName and is NOT a distinct festival tag
+  const closedMatch = text.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+  if (closedMatch) {
+    const base = closedMatch[1].trim();
+    const inside = closedMatch[2].trim();
+    if (base && matchesVenue(inside)) {
+      text = base;
+    }
+  }
+
+  return text.trim();
+}
+
+/**
+ * Extracts a festival name embedded in a show's headliner/title parenthetical (including
+ * malformed unclosed parentheticals like "Unmerciful & Rottenness (Obliteration Fest"
+ * or "Meshuggah (Milwaukee Metal Fest)").
+ */
+export function extractParentheticalFestivalName(show: any): string {
+  if (!show || typeof show !== 'object') return '';
+  const extra = safeParseNotes(show.additional_notes);
+  const candidates = [
+    show.headliner,
+    extra.headliner,
+    show.show_name,
+    show.name,
+    show.title,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+
+    // Closed parenthetical e.g. "Meshuggah (Milwaukee Metal Fest)"
+    const closedMatch = trimmed.match(/\(([^()]{3,})\)/);
+    if (closedMatch && isFestivalTitleLabel(closedMatch[1])) {
+      return closedMatch[1].trim();
+    }
+
+    // Unclosed trailing parenthetical e.g. "Unmerciful & Rottenness (Obliteration Fest"
+    const lastOpen = trimmed.lastIndexOf('(');
+    const lastClose = trimmed.lastIndexOf(')');
+    if (lastOpen !== -1 && lastOpen > lastClose) {
+      const inside = trimmed.slice(lastOpen + 1).trim();
+      if (inside.length >= 3 && isFestivalTitleLabel(inside)) {
+        return inside;
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * Returns true when a show/stop is a festival (either standalone festival or a tour date
+ * occurring at a festival such as Obliteration Fest or Milwaukee Metal Fest).
+ */
+export function isFestivalStopCandidate(show: any): boolean {
+  if (!show || typeof show !== 'object') return false;
+  const extra = safeParseNotes(show.additional_notes);
+
+  if (
+    show.is_festival === true ||
+    extra.is_festival === true ||
+    show.isFestival === true ||
+    extra.isFestival === true ||
+    show.isMultiDayFest === true ||
+    extra.isMultiDayFest === true
+  ) {
+    return true;
+  }
+
+  const categoryCandidates = [
+    show.show_type,
+    extra.show_type,
+    show.category,
+    extra.category,
+    show.event_type,
+    extra.event_type,
+    show.event_scope,
+    extra.event_scope,
+    show.format,
+    extra.format,
+  ];
+  for (const raw of categoryCandidates) {
+    const norm = String(raw || '').toLowerCase().trim();
+    if (
+      norm === 'festival' ||
+      norm === 'fest' ||
+      norm === 'multi_day' ||
+      norm === 'multiday' ||
+      norm.includes('festival')
+    ) {
+      return true;
+    }
+  }
+
+  // Multi-day span (end_date > start_date)
+  const startIso = normalizeIsoDate(show);
+  const endRaw =
+    show.end_date ||
+    show.endDate ||
+    extra.end_date ||
+    extra.endDate ||
+    extra.festival_end_date ||
+    '';
+  const endIso = normalizeIsoDate(endRaw);
+  if (startIso && endIso && endIso > startIso) {
+    return true;
+  }
+
+  // Festival keywords in festival_name, headliner, show_name, name, title, or venue
+  const titleCandidates = [
+    show.festival_name,
+    show.festivalName,
+    extra.festival_name,
+    extra.festivalName,
+    show.headliner,
+    extra.headliner,
+    show.show_name,
+    show.name,
+    show.title,
+    show.venue_name,
+    show.venue,
+  ];
+  for (const raw of titleCandidates) {
+    if (isFestivalTitleLabel(raw)) {
+      return true;
+    }
+  }
+
+  return Boolean(extractParentheticalFestivalName(show));
+}
+
+/**
+ * Returns true when a grouped event bucket represents a standalone single-city festival
+ * (like Helsinki Metal Festival 2027, Northwest Terror Fest 2027, or Deathfeast Open Air)
+ * rather than a multi-city tour package.
+ */
+export function isStandaloneSingleCityFestivalGroup(stops: any[], tourName?: string): boolean {
+  if (!Array.isArray(stops) || stops.length === 0) return false;
+
+  const uniqueNormCities = new Set<string>();
+  for (const s of stops) {
+    const c = normalizeCityName(extractShowCityRaw(s));
+    if (c) uniqueNormCities.add(c);
+  }
+
+  // Multi-city routing is a tour package, never a standalone single-city festival
+  if (uniqueNormCities.size > 1) return false;
+
+  // Explicit festival title on the group itself (e.g. "Helsinki Metal Festival 2027")
+  if (isFestivalTitleLabel(tourName)) return true;
+
+  // Every stop in the single-city bucket is a festival, and none is merely a festival stop
+  // nested inside a distinct non-festival tour title (e.g. "Obliteration Fest" inside "Cosmic Decay 2027")
+  const allStopsAreFestivals = stops.every((s) => isFestivalStopCandidate(s));
+  if (!allStopsAreFestivals) return false;
+
+  const normGroupTitle = normalizeTourNameForGrouping(tourName);
+  if (normGroupTitle && !isGenericTourLabel(tourName)) {
+    const hasNestedParentheticalTourStop = stops.some((s) => {
+      const parenFest = extractParentheticalFestivalName(s);
+      if (!parenFest) return false;
+      return normalizeTourNameForGrouping(parenFest) !== normGroupTitle;
+    });
+    if (hasNestedParentheticalTourStop) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Chooses the primary billing headliner for a multi-stop tour by preferring the most frequent
+ * non-festival stop headliner (so a festival stop like "Unmerciful & Rottenness (Obliteration Fest)"
+ * does not override the main tour headliner "Wormed").
+ */
+export function selectPrimaryTourHeadliner(stops: any[], fallback = ''): string {
+  if (!Array.isArray(stops) || stops.length === 0) return fallback;
+
+  const counts = new Map<string, { label: string; count: number; nonFestCount: number }>();
+  for (const stop of stops) {
+    const clean = sanitizeHeadlinerFormatting(
+      extractShowHeadlinerRaw(stop),
+      extractShowVenueRaw(stop)
+    );
+    if (!clean || isGenericTourLabel(clean)) continue;
+    const key = normalizeTourNameForGrouping(clean);
+    if (!key) continue;
+    const isFestStop = isFestivalStopCandidate(stop);
+    const existing = counts.get(key);
+    if (existing) {
+      existing.count += 1;
+      if (!isFestStop) existing.nonFestCount += 1;
+    } else {
+      counts.set(key, { label: clean, count: 1, nonFestCount: isFestStop ? 0 : 1 });
+    }
+  }
+
+  let best: { label: string; count: number; nonFestCount: number } | null = null;
+  for (const entry of counts.values()) {
+    if (
+      !best ||
+      entry.nonFestCount > best.nonFestCount ||
+      (entry.nonFestCount === best.nonFestCount && entry.count > best.count)
+    ) {
+      best = entry;
+    }
+  }
+
+  return best?.label || fallback;
 }
 
 export function buildCanonicalTourSlugFromNames(headliner?: string | null, tourName?: string | null): string {
@@ -812,6 +1087,9 @@ export function buildCanonicalTourSlugFromNames(headliner?: string | null, tourN
  * Shared canonical tour grouping resolver used by EventsDirectoryModal,
  * tourBatchEditUtils, CreateCommunityShowModal, and showDisplayUtils so the
  * tour card, expanded schedule, and Edit Full Tour badge all group identically.
+ *
+ * Stops that share the exact same normalized tourName and eraBucket (or tour_group_slug)
+ * always group into the same tour even when a festival stop carries a different headliner string.
  */
 export function resolveCanonicalTourGroupMeta(
   show: any,
@@ -819,7 +1097,10 @@ export function resolveCanonicalTourGroupMeta(
 ): CanonicalTourGroupMeta | null {
   if (!show || typeof show !== 'object') return null;
 
-  const headliner = extractShowHeadlinerRaw(show);
+  const headliner = sanitizeHeadlinerFormatting(
+    extractShowHeadlinerRaw(show),
+    extractShowVenueRaw(show)
+  );
   const tourName = extractCanonicalTourTitle(show);
   const rawSlug = extractCanonicalTourSlug(show);
   const rawTourId = extractCanonicalTourId(show);
@@ -829,10 +1110,11 @@ export function resolveCanonicalTourGroupMeta(
   const primaryHeadlinerToken =
     extractHeadlinerTokens(headliner)[0] || normalizeTourKeyPart(headliner);
   const normTour = normalizeTourKeyPart(tourName);
+  const eraSuffix = options?.eraBucket ? `|${options.eraBucket}` : '';
 
   if (rawSlug) {
     return {
-      key: `slug:${rawSlug}`,
+      key: `slug:${rawSlug}${eraSuffix}`,
       tourGroupSlug: rawSlug,
       tourId: rawTourId,
       headliner: headliner || tourName,
@@ -843,7 +1125,7 @@ export function resolveCanonicalTourGroupMeta(
 
   if (rawTourId) {
     return {
-      key: `tour_id:${rawTourId}`,
+      key: `tour_id:${rawTourId}${eraSuffix}`,
       tourGroupSlug: buildCanonicalTourSlugFromNames(headliner, tourName),
       tourId: rawTourId,
       headliner: headliner || tourName,
@@ -854,9 +1136,8 @@ export function resolveCanonicalTourGroupMeta(
 
   if (normTour) {
     const slug = buildCanonicalTourSlugFromNames(headliner, tourName);
-    const eraSuffix = options?.eraBucket ? `|${options.eraBucket}` : '';
     return {
-      key: `tour:${primaryHeadlinerToken}|${normTour}${eraSuffix}`,
+      key: `slug:${slug}${eraSuffix}`,
       tourGroupSlug: slug,
       tourId: '',
       headliner: headliner || tourName,
@@ -867,7 +1148,6 @@ export function resolveCanonicalTourGroupMeta(
 
   if (primaryHeadlinerToken) {
     const slug = buildCanonicalTourSlugFromNames(headliner, `${headliner} Tour`);
-    const eraSuffix = options?.eraBucket ? `|${options.eraBucket}` : '';
     return {
       key: `hl:${primaryHeadlinerToken}${eraSuffix}`,
       tourGroupSlug: slug,

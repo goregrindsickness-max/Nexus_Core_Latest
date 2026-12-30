@@ -656,6 +656,87 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       unsubCommunityBands();
     };
   }, [selectedUserProfile?.id, targetProfile?.id, fetchedBandData?.id, selectedUserProfile?.name, targetProfile?.name, fetchedBandData?.name]);
+
+  // Consume deep-links from Nexus Radio "Go to Release" (initialTab: 'discography', targetReleaseId, targetReleaseTitle)
+  const handledReleaseDeepLinkRef = React.useRef<string>('');
+  const handledDiscographyTabDeepLinkRef = React.useRef<string>('');
+  React.useEffect(() => {
+    const requestedTab = selectedUserProfile?.initialTab || targetProfile?.initialTab || '';
+    const targetReleaseId = String(
+      selectedUserProfile?.targetReleaseId || targetProfile?.targetReleaseId || ''
+    ).trim();
+    const targetReleaseTitle = String(
+      selectedUserProfile?.targetReleaseTitle || targetProfile?.targetReleaseTitle || ''
+    ).trim();
+    const deepLinkNonce = String(
+      selectedUserProfile?.deepLinkNonce || targetProfile?.deepLinkNonce || ''
+    );
+    const profileKey = String(selectedUserProfile?.id || targetProfile?.id || selectedUserProfile?.name || '');
+
+    if (!requestedTab && !targetReleaseId && !targetReleaseTitle) return;
+
+    const tabKey = `${profileKey}::${requestedTab}::${deepLinkNonce}`;
+    if (
+      (requestedTab === 'discography' || requestedTab === 'music') &&
+      handledDiscographyTabDeepLinkRef.current !== tabKey
+    ) {
+      handledDiscographyTabDeepLinkRef.current = tabKey;
+      setProfileActiveTab('music');
+      window.setTimeout(() => {
+        discoScrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    }
+
+    if (!targetReleaseId && !targetReleaseTitle) return;
+    const releaseKey = `${profileKey}::${targetReleaseId}::${targetReleaseTitle.toLowerCase()}::${deepLinkNonce}`;
+    if (handledReleaseDeepLinkRef.current === releaseKey) return;
+
+    const candidateLists = [
+      dbReleases,
+      Array.isArray(communityArchiveMatch?.discography) ? communityArchiveMatch.discography : [],
+      Array.isArray(fetchedBandData?.discography) ? fetchedBandData.discography : [],
+    ];
+    const allCandidates = candidateLists.flat().filter(Boolean);
+    if (allCandidates.length === 0) return;
+
+    const norm = (val?: string | null) =>
+      String(val || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '');
+    const normTargetTitle = norm(targetReleaseTitle);
+
+    const matched =
+      allCandidates.find((r: any) => targetReleaseId && String(r?.id || '').trim() === targetReleaseId) ||
+      allCandidates.find(
+        (r: any) => normTargetTitle.length > 0 && norm(r?.title) === normTargetTitle
+      ) ||
+      allCandidates.find(
+        (r: any) =>
+          normTargetTitle.length > 2 &&
+          (norm(r?.title).includes(normTargetTitle) || normTargetTitle.includes(norm(r?.title)))
+      );
+
+    if (matched) {
+      handledReleaseDeepLinkRef.current = releaseKey;
+      setSelectedRelease(matched);
+    }
+  }, [
+    selectedUserProfile?.id,
+    selectedUserProfile?.name,
+    selectedUserProfile?.initialTab,
+    selectedUserProfile?.targetReleaseId,
+    selectedUserProfile?.targetReleaseTitle,
+    selectedUserProfile?.deepLinkNonce,
+    targetProfile?.id,
+    targetProfile?.initialTab,
+    targetProfile?.targetReleaseId,
+    targetProfile?.targetReleaseTitle,
+    targetProfile?.deepLinkNonce,
+    dbReleases,
+    communityArchiveMatch?.discography,
+    fetchedBandData?.discography,
+    setProfileActiveTab,
+  ]);
   const [tickerUpdateText, setTickerUpdateText] = React.useState<string>(() => {
     const targetId = selectedUserProfile?.id || 'guest';
     const stored = localStorage.getItem(`nexus_active_ticker_${targetId}`);

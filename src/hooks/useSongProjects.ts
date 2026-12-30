@@ -693,20 +693,21 @@ export function useSongProjects(options: UseSongProjectsOptions = {}) {
       throw new Error(validation.errorMessage || 'Invalid audio file.');
     }
 
-    const uploadedUrl = await uploadAudioVault(fileOrUrl, fileOrUrl.name, onProgress, {
+    const uploadRes = await uploadAudioVault(fileOrUrl, fileOrUrl.name, onProgress, {
       bandId: resolvedBandId,
       folder: 'stems',
       projectId,
     });
 
-    if (!uploadedUrl) {
+    if (!uploadRes.url) {
       throw new Error(
-        'Audio upload to Supabase audio-vault failed. Please check your connection and try again.'
+        uploadRes.error ||
+          'Audio upload to Supabase audio-vault failed. Please check your connection and try again.'
       );
     }
 
     return {
-      fileUrl: uploadedUrl,
+      fileUrl: uploadRes.url,
       fileName: fileOrUrl.name,
       fileSizeBytes: fileOrUrl.size,
     };

@@ -16,3 +16,4 @@ export {
   safeSetLocalStorageItem,
   safeGetLocalStorageItem,
 } from './storageManager';
+export type { AudioVaultUploadResult } from './storageManager';

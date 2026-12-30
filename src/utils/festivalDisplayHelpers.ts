@@ -4,6 +4,7 @@ import {
   isMultiDayShow,
   parseShowExtraNotes,
 } from './showDisplayUtils';
+import { sanitizeHeadlinerFormatting } from './canonicalTourStopUtils';
 
 const GENERIC_SHOW_LABELS = new Set([
   'tour show',
@@ -154,8 +155,10 @@ export function getCleanHeadlinerForShow(show: any): string {
     show.show_name,
   ];
 
+  const venueHint = cleanString(show.venue_name || show.venue || extra.venue_name || extra.venue);
+
   for (const candidate of candidates) {
-    let cleaned = cleanString(candidate);
+    let cleaned = sanitizeHeadlinerFormatting(candidate, venueHint);
     if (!cleaned || isGenericShowLabel(cleaned)) continue;
 
     if (festivalName) {

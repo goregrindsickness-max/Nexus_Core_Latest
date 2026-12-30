@@ -3,6 +3,15 @@ import { useModalStore } from '../../../store/useModalStore';
 import { SCENE_RADIO_KNOWN_BANDS } from '../../../data/sceneRadioKnownBands';
 import { communityBandManager } from '../../../lib/communityBands';
 import {
+  fetchLiveNexusRadioCatalog,
+  isFullBandMasterAudioUrl,
+} from '../../../services/nexusRadioCatalogService';
+import { persistentAudioService } from '../../../services/persistentAudioService';
+import {
+  readStoredCart,
+  writeStoredCart,
+} from '../../../services/shopCommerceService';
+import {
   findLocalBandMatch,
   getTrackMetrics,
   readTrackLikesMap,
@@ -14,12 +23,10 @@ import {
 } from './sceneRadioHelpers';
 import {
   getNexusRadioMetricKey,
+  resolveNexusPurchaseAction,
   type NexusRadioTrack,
 } from './nexusRadioTypes';
-import {
-  NEXUS_RADIO_DEV_PREVIEW_CATALOG,
-  countVerifiedBandsInCatalog,
-} from './nexusRadioFallback';
+import { countVerifiedBandsInCatalog } from './nexusRadioFallback';
 
 export interface UseNexusRadioPlayerOptions {
   isActiveMode: boolean;
@@ -29,27 +36,60 @@ export interface UseNexusRadioPlayerOptions {
   initialCatalog?: NexusRadioTrack[];
 }
 
+export function formatAudioPlaybackError(err: unknown, mediaError?: MediaError | null): string {
+  if (mediaError) {
+    switch (mediaError.code) {
+      case 1:
+        return 'Playback was aborted before audio finished loading.';
+      case 2:
+        return 'Network error while streaming master audio. Check connection and retry.';
+      case 3:
+        return 'Audio decoding failed — unsupported or corrupted master file.';
+      case 4:
+        return 'Audio source unavailable or unsupported format in this WebView.';
+      default:
+        break;
+    }
+  }
+  const name = String((err as any)?.name || '');
+  const message = String((err as any)?.message || '');
+  if (name === 'NotAllowedError' || /notallowederror|user gesture|autoplay/i.test(message)) {
+    return 'Playback blocked by browser autoplay policy — tap Play again to start audio.';
+  }
+  if (name === 'NotSupportedError') {
+    return 'This audio format is not supported by the current player.';
+  }
+  if (name === 'AbortError') {
+    return 'Audio loading interrupted. Tap Play to retry.';
+  }
+  return message || 'Unable to play this master audio stream. Tap Retry or skip track.';
+}
+
 export function useNexusRadioPlayer({
   isActiveMode,
   userId,
   volume,
   triggerNotification,
-  initialCatalog = NEXUS_RADIO_DEV_PREVIEW_CATALOG,
+  initialCatalog,
 }: UseNexusRadioPlayerOptions) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [tracks] = useState<NexusRadioTrack[]>(initialCatalog);
+  const [tracks, setTracks] = useState<NexusRadioTrack[]>(() =>
+    Array.isArray(initialCatalog) ? initialCatalog : []
+  );
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(
+    !Array.isArray(initialCatalog)
+  );
+  const [liveVerifiedBandCount, setLiveVerifiedBandCount] = useState<number>(0);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isShuffle, setIsShuffle] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(
-    initialCatalog[0]?.durationSec ?? 0
+    initialCatalog?.[0]?.durationSec ?? 0
   );
   const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
-  const [usingOfflineFallback, setUsingOfflineFallback] = useState<boolean>(
-    !initialCatalog[0]?.audioUrl
-  );
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   const [likedTracks, setLikedTracks] = useState<TrackLikesMap>(() =>
     readTrackLikesMap(userId)
@@ -64,7 +104,7 @@ export function useNexusRadioPlayer({
   const currentIndexRef = useRef<number>(currentIndex);
   const isShuffleRef = useRef<boolean>(isShuffle);
   const tracksRef = useRef<NexusRadioTrack[]>(tracks);
-  const usingOfflineFallbackRef = useRef<boolean>(usingOfflineFallback);
+  const isActiveModeRef = useRef<boolean>(isActiveMode);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -87,24 +127,61 @@ export function useNexusRadioPlayer({
   }, [tracks]);
 
   useEffect(() => {
-    usingOfflineFallbackRef.current = usingOfflineFallback;
-  }, [usingOfflineFallback]);
+    isActiveModeRef.current = isActiveMode;
+  }, [isActiveMode]);
 
   useEffect(() => {
     setLikedTracks(readTrackLikesMap(userId));
     setTrackMetrics(readTrackMetricsMap());
   }, [userId]);
 
+  // Hydrate live full band-uploaded masters from Supabase via shared nexusRadioCatalogService
+  const refreshLiveCatalog = useCallback(async (forceRefresh = false) => {
+    if (Array.isArray(initialCatalog)) return;
+    setIsLoadingCatalog(true);
+    try {
+      const result = await fetchLiveNexusRadioCatalog({ forceRefresh });
+      setTracks(result.tracks);
+      setLiveVerifiedBandCount(result.verifiedBandCount);
+      setCurrentIndex((prev) =>
+        result.tracks.length === 0 ? 0 : Math.min(prev, result.tracks.length - 1)
+      );
+      if (result.tracks.length > 0) {
+        setDuration((prev) => (prev > 0 ? prev : result.tracks[0].durationSec || 0));
+      }
+    } catch (err) {
+      console.warn('[NexusRadio] Failed to hydrate live catalog:', err);
+    } finally {
+      setIsLoadingCatalog(false);
+    }
+  }, [initialCatalog]);
+
+  useEffect(() => {
+    if (Array.isArray(initialCatalog)) return;
+    void refreshLiveCatalog(false);
+
+    const handleCatalogUpdated = () => {
+      void refreshLiveCatalog(true);
+    };
+    window.addEventListener('nexus_band_tracks_updated', handleCatalogUpdated);
+    window.addEventListener('nexus_band_discography_updated', handleCatalogUpdated);
+    return () => {
+      window.removeEventListener('nexus_band_tracks_updated', handleCatalogUpdated);
+      window.removeEventListener('nexus_band_discography_updated', handleCatalogUpdated);
+    };
+  }, [initialCatalog, refreshLiveCatalog]);
+
   const currentTrack = tracks[currentIndex] || null;
   const verifiedBandCount = useMemo(
-    () => countVerifiedBandsInCatalog(tracks),
-    [tracks]
+    () => Math.max(liveVerifiedBandCount, countVerifiedBandsInCatalog(tracks)),
+    [liveVerifiedBandCount, tracks]
   );
 
   const metricKey = currentTrack ? getNexusRadioMetricKey(currentTrack.id) : null;
   const isCurrentTrackLiked = Boolean(metricKey && likedTracks[metricKey]);
   const currentTrackStats = getTrackMetrics(metricKey, trackMetrics);
 
+  // Sync volume & mute to native <audio> element
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -112,6 +189,96 @@ export function useNexusRadioPlayer({
     audio.volume = clamped;
     audio.muted = clamped === 0;
   }, [volume]);
+
+  // Sync Android BackgroundAudioService + OS MediaSession metadata
+  const syncNativeBackgroundMetadata = useCallback(
+    (track: NexusRadioTrack | null, action: 'start' | 'update' | 'pause' | 'stop') => {
+      if (!track) {
+        if (action === 'stop' || action === 'pause') {
+          persistentAudioService.notifyNativeBridge(action);
+        }
+        return;
+      }
+      const payload = {
+        id: track.id,
+        title: track.title,
+        artist: track.bandName,
+        album: track.releaseTitle,
+        genre: track.genreKey || 'Nexus Radio',
+        artworkUrl: track.artworkUrl || '/icon-512.png',
+        audioUrl: track.audioUrl,
+        duration: track.durationSec,
+      };
+      persistentAudioService.updateMediaSessionMetadata(payload);
+      persistentAudioService.notifyNativeBridge(action, payload);
+    },
+    []
+  );
+
+  /**
+   * Synchronously starts playback of a track directly inside the user gesture call stack
+   * (setting audio.src if changed before calling audio.play()) so Android WebView and
+   * mobile Safari/Chrome preserve gesture activation.
+   */
+  const playTrackSynchronously = useCallback(
+    (track: NexusRadioTrack | null) => {
+      const audio = audioRef.current;
+      if (!track) {
+        setIsPlaying(false);
+        return;
+      }
+      if (!isFullBandMasterAudioUrl(track.audioUrl, false)) {
+        const msg = `No playable master audio URL linked for "${track.title}".`;
+        console.warn('[NexusRadio] Playback blocked — missing audioUrl:', track.id, track.title);
+        setPlaybackError(msg);
+        setIsPlaying(false);
+        syncNativeBackgroundMetadata(track, 'pause');
+        return;
+      }
+      if (!audio) {
+        const msg = 'Audio playback element is not ready. Please retry.';
+        console.warn('[NexusRadio]', msg);
+        setPlaybackError(msg);
+        setIsPlaying(false);
+        return;
+      }
+
+      setPlaybackError(null);
+      try {
+        if (audio.src !== track.audioUrl) {
+          audio.src = track.audioUrl;
+          audio.load();
+        }
+        const clampedVol = Math.max(0, Math.min(1, Number(volume) / 100));
+        audio.volume = clampedVol;
+        audio.muted = clampedVol === 0;
+
+        setIsPlaying(true);
+        syncNativeBackgroundMetadata(track, 'start');
+
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch((err: unknown) => {
+            const msg = formatAudioPlaybackError(err, audio.error);
+            console.warn('[NexusRadio] audio.play() rejected:', err, {
+              trackId: track.id,
+              audioUrl: track.audioUrl,
+            });
+            setPlaybackError(msg);
+            setIsPlaying(false);
+            syncNativeBackgroundMetadata(track, 'pause');
+          });
+        }
+      } catch (err: unknown) {
+        const msg = formatAudioPlaybackError(err, audio.error);
+        console.warn('[NexusRadio] Synchronous audio.play() exception:', err);
+        setPlaybackError(msg);
+        setIsPlaying(false);
+        syncNativeBackgroundMetadata(track, 'pause');
+      }
+    },
+    [volume, syncNativeBackgroundMetadata]
+  );
 
   useEffect(() => {
     if (!isPlaying || !currentTrack) return;
@@ -132,32 +299,47 @@ export function useNexusRadioPlayer({
     );
   }, [isPlaying, currentTrack]);
 
-  const advanceTrack = useCallback((direction: 1 | -1) => {
-    const list = tracksRef.current;
-    if (list.length === 0) return;
+  const advanceTrack = useCallback(
+    (direction: 1 | -1, shouldAutoPlay?: boolean) => {
+      const list = tracksRef.current;
+      if (list.length === 0) return;
 
-    lastCountedPlayIdRef.current = null;
-    setCurrentTime(0);
+      lastCountedPlayIdRef.current = null;
+      setCurrentTime(0);
+      setPlaybackError(null);
 
-    if (list.length === 1) {
-      setCurrentIndex(0);
-      setDuration(list[0].durationSec || 0);
-      return;
-    }
+      let nextIdx: number;
+      if (list.length === 1) {
+        nextIdx = 0;
+      } else if (direction === 1 && isShuffleRef.current) {
+        const candidates = list
+          .map((_, idx) => idx)
+          .filter((idx) => idx !== currentIndexRef.current);
+        nextIdx = candidates[Math.floor(Math.random() * candidates.length)] ?? 0;
+      } else {
+        nextIdx = (currentIndexRef.current + direction + list.length) % list.length;
+      }
 
-    let nextIdx: number;
-    if (direction === 1 && isShuffleRef.current) {
-      const candidates = list
-        .map((_, idx) => idx)
-        .filter((idx) => idx !== currentIndexRef.current);
-      nextIdx = candidates[Math.floor(Math.random() * candidates.length)] ?? 0;
-    } else {
-      nextIdx = (currentIndexRef.current + direction + list.length) % list.length;
-    }
+      const nextTrack = list[nextIdx];
+      setCurrentIndex(nextIdx);
+      setDuration(nextTrack?.durationSec || 0);
 
-    setCurrentIndex(nextIdx);
-    setDuration(list[nextIdx]?.durationSec || 0);
-  }, []);
+      const wantPlay = shouldAutoPlay !== undefined ? shouldAutoPlay : isPlayingRef.current;
+      if (wantPlay && nextTrack) {
+        playTrackSynchronously(nextTrack);
+      } else if (audioRef.current && nextTrack?.audioUrl) {
+        try {
+          if (audioRef.current.src !== nextTrack.audioUrl) {
+            audioRef.current.src = nextTrack.audioUrl;
+            audioRef.current.load();
+          }
+        } catch {
+          // ignore preload errors while paused
+        }
+      }
+    },
+    [playTrackSynchronously]
+  );
 
   const handleNextTrack = useCallback(() => {
     advanceTrack(1);
@@ -167,7 +349,7 @@ export function useNexusRadioPlayer({
     if (currentTime > 3) {
       setCurrentTime(0);
       const audio = audioRef.current;
-      if (audio && !usingOfflineFallbackRef.current) {
+      if (audio) {
         try {
           audio.currentTime = 0;
         } catch {
@@ -179,15 +361,18 @@ export function useNexusRadioPlayer({
     advanceTrack(-1);
   }, [advanceTrack, currentTime]);
 
-  const handleSelectTrack = useCallback((track: NexusRadioTrack) => {
-    const idx = tracksRef.current.findIndex((t) => t.id === track.id);
-    if (idx === -1) return;
-    lastCountedPlayIdRef.current = null;
-    setCurrentIndex(idx);
-    setCurrentTime(0);
-    setDuration(track.durationSec || 0);
-    setIsPlaying(true);
-  }, []);
+  const handleSelectTrack = useCallback(
+    (track: NexusRadioTrack) => {
+      const idx = tracksRef.current.findIndex((t) => t.id === track.id);
+      if (idx === -1) return;
+      lastCountedPlayIdRef.current = null;
+      setCurrentIndex(idx);
+      setCurrentTime(0);
+      setDuration(track.durationSec || 0);
+      playTrackSynchronously(track);
+    },
+    [playTrackSynchronously]
+  );
 
   const pausePlayback = useCallback(() => {
     setIsPlaying(false);
@@ -199,113 +384,75 @@ export function useNexusRadioPlayer({
         // ignore
       }
     }
-  }, []);
+    if (isActiveModeRef.current) {
+      syncNativeBackgroundMetadata(tracksRef.current[currentIndexRef.current] || null, 'pause');
+    }
+  }, [syncNativeBackgroundMetadata]);
 
   const togglePlayPause = useCallback(() => {
-    if (tracksRef.current.length === 0) return;
-    setIsPlaying((prev) => !prev);
-  }, []);
+    const list = tracksRef.current;
+    if (list.length === 0) return;
+    if (isPlayingRef.current) {
+      pausePlayback();
+      return;
+    }
+    const target = list[currentIndexRef.current] || list[0];
+    playTrackSynchronously(target);
+  }, [pausePlayback, playTrackSynchronously]);
+
+  const retryPlayback = useCallback(() => {
+    const target = tracksRef.current[currentIndexRef.current] || tracksRef.current[0] || null;
+    if (!target) {
+      void refreshLiveCatalog(true);
+      return;
+    }
+    playTrackSynchronously(target);
+  }, [playTrackSynchronously, refreshLiveCatalog]);
 
   const handleSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const nextSec = Number(e.target.value);
     if (!Number.isFinite(nextSec)) return;
     setCurrentTime(nextSec);
     const audio = audioRef.current;
-    if (audio && !usingOfflineFallbackRef.current && Number.isFinite(audio.duration) && audio.duration > 0) {
+    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
       try {
         audio.currentTime = Math.max(0, Math.min(audio.duration, nextSec));
+        persistentAudioService.updateMediaSessionPosition(audio.currentTime, audio.duration);
       } catch {
         // ignore
       }
     }
   }, []);
 
+  // Preload metadata of current track when catalog updates while paused
   useEffect(() => {
     const track = tracks[currentIndex];
     const audio = audioRef.current;
-    if (!track) return;
-
+    if (!track || !audio) return;
     setDuration(track.durationSec || 0);
-    setCurrentTime(0);
-
-    const hasRemoteAudio = Boolean(track.audioUrl && track.audioUrl.trim().length > 0);
-    if (!hasRemoteAudio || !audio) {
-      setUsingOfflineFallback(true);
-      if (audio && !audio.paused) {
+    if (!isPlayingRef.current && isFullBandMasterAudioUrl(track.audioUrl, false)) {
+      if (audio.src !== track.audioUrl) {
         try {
-          audio.pause();
-          audio.removeAttribute('src');
+          audio.src = track.audioUrl;
         } catch {
           // ignore
         }
       }
-      return;
-    }
-
-    setUsingOfflineFallback(false);
-    try {
-      if (audio.src !== track.audioUrl) {
-        audio.src = track.audioUrl;
-        audio.load();
-      }
-      if (isPlayingRef.current) {
-        const playPromise = audio.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => {
-            setUsingOfflineFallback(true);
-          });
-        }
-      }
-    } catch {
-      setUsingOfflineFallback(true);
     }
   }, [currentIndex, tracks]);
 
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || usingOfflineFallback) return;
-    try {
-      if (isPlaying) {
-        const playPromise = audio.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => {
-            setUsingOfflineFallback(true);
-          });
-        }
-      } else if (!audio.paused) {
-        audio.pause();
-      }
-    } catch {
-      setUsingOfflineFallback(true);
-    }
-  }, [isPlaying, usingOfflineFallback]);
-
-  useEffect(() => {
-    if (!isPlaying || !usingOfflineFallback || !currentTrack) return;
-    const totalSec = Math.max(1, duration || currentTrack.durationSec || 180);
-
-    const interval = window.setInterval(() => {
-      if (isScrubbingRef.current) return;
-      setCurrentTime((prev) => {
-        const next = prev + 0.5;
-        if (next >= totalSec) {
-          window.setTimeout(() => advanceTrack(1), 0);
-          return 0;
-        }
-        return next;
-      });
-    }, 500);
-
-    return () => window.clearInterval(interval);
-  }, [isPlaying, usingOfflineFallback, currentTrack, duration, advanceTrack]);
-
   const handleAudioTimeUpdate = useCallback(() => {
-    if (isScrubbingRef.current || usingOfflineFallbackRef.current) return;
+    if (isScrubbingRef.current) return;
     const audio = audioRef.current;
     if (!audio) return;
-    setCurrentTime(audio.currentTime || 0);
-    if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      setDuration(audio.duration);
+    const cur = audio.currentTime || 0;
+    const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    setCurrentTime(cur);
+    if (dur > 0) {
+      setDuration(dur);
+      if (isActiveModeRef.current) {
+        persistentAudioService.updateMediaSessionPosition(cur, dur);
+      }
     }
   }, []);
 
@@ -319,56 +466,69 @@ export function useNexusRadioPlayer({
 
   const handleAudioEnded = useCallback(() => {
     lastCountedPlayIdRef.current = null;
-    advanceTrack(1);
+    advanceTrack(1, true);
   }, [advanceTrack]);
 
   const handleAudioError = useCallback(() => {
-    setUsingOfflineFallback(true);
-  }, []);
+    const audio = audioRef.current;
+    const activeTrack = tracksRef.current[currentIndexRef.current];
+    const msg = formatAudioPlaybackError(null, audio?.error || null);
+    console.warn('[NexusRadio] <audio> element error:', {
+      code: audio?.error?.code,
+      message: audio?.error?.message,
+      trackId: activeTrack?.id,
+      audioUrl: activeTrack?.audioUrl,
+    });
+    setPlaybackError(msg);
+    setIsPlaying(false);
+    syncNativeBackgroundMetadata(activeTrack || null, 'pause');
+  }, [syncNativeBackgroundMetadata]);
 
+  // Register Android BackgroundAudioService + MediaSession lockscreen action callbacks while active
   useEffect(() => {
-    if (!isActiveMode || !currentTrack) return;
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (!isActiveMode) return;
 
-    try {
-      const ms = navigator.mediaSession;
-      if (typeof window !== 'undefined' && 'MediaMetadata' in window) {
-        ms.metadata = new window.MediaMetadata({
-          title: currentTrack.title,
-          artist: currentTrack.bandName,
-          album: currentTrack.releaseTitle,
-          artwork: currentTrack.artworkUrl
-            ? [{ src: currentTrack.artworkUrl, sizes: '512x512', type: 'image/jpeg' }]
-            : [],
-        });
-      }
-      ms.playbackState = isPlaying ? 'playing' : 'paused';
-      ms.setActionHandler?.('play', () => setIsPlaying(true));
-      ms.setActionHandler?.('pause', () => pausePlayback());
-      ms.setActionHandler?.('nexttrack', () => handleNextTrack());
-      ms.setActionHandler?.('previoustrack', () => handlePrevTrack());
-      ms.setActionHandler?.('seekto', (details: any) => {
-        if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
-          setCurrentTime(details.seekTime);
-          if (audioRef.current && !usingOfflineFallbackRef.current) {
-            try {
-              audioRef.current.currentTime = details.seekTime;
-            } catch {
-              // ignore
-            }
-          }
-        }
-      });
-    } catch {
-      // MediaSession not supported in this runtime
+    persistentAudioService.setCallbacks({
+      onPlay: () => {
+        const target = tracksRef.current[currentIndexRef.current] || tracksRef.current[0];
+        if (target) playTrackSynchronously(target);
+      },
+      onPause: () => pausePlayback(),
+      onNext: () => advanceTrack(1, true),
+      onPrevious: () => handlePrevTrack(),
+    });
+
+    if (currentTrack) {
+      syncNativeBackgroundMetadata(currentTrack, isPlaying ? 'update' : 'pause');
     }
+
+    const handleNativeInterruption = (e: Event) => {
+      if (!isActiveModeRef.current) return;
+      const action = (e as CustomEvent)?.detail?.action;
+      if (action === 'pause') pausePlayback();
+      else if (action === 'resume' || action === 'play') {
+        const target = tracksRef.current[currentIndexRef.current] || tracksRef.current[0];
+        if (target) playTrackSynchronously(target);
+      } else if (action === 'next') {
+        advanceTrack(1, true);
+      } else if (action === 'previous') {
+        handlePrevTrack();
+      }
+    };
+
+    window.addEventListener('nexus_native_audio_interruption', handleNativeInterruption);
+    return () => {
+      window.removeEventListener('nexus_native_audio_interruption', handleNativeInterruption);
+    };
   }, [
     isActiveMode,
     currentTrack,
     isPlaying,
+    playTrackSynchronously,
     pausePlayback,
-    handleNextTrack,
+    advanceTrack,
     handlePrevTrack,
+    syncNativeBackgroundMetadata,
   ]);
 
   const handleToggleLike = useCallback(() => {
@@ -412,6 +572,7 @@ export function useNexusRadioPlayer({
       avatar: matched.logo_url || track.artworkUrl || '',
       image: matched.logo_url || track.artworkUrl || '',
       banner: matched.cover_url || '',
+      bandcamp_url: matched.bandcamp || matched.bandcamp_url || track.bandcampUrl || '',
       isBandProfile: true,
       isRealBand: true,
     };
@@ -422,11 +583,6 @@ export function useNexusRadioPlayer({
       const target = track || currentTrack;
       if (!target) return;
       const profile = buildBandProfilePayload(target);
-      window.dispatchEvent(
-        new CustomEvent('openPublicProfile', {
-          detail: { profile },
-        })
-      );
       useModalStore.getState().openPublicProfile({ profile });
     },
     [currentTrack, buildBandProfilePayload]
@@ -442,28 +598,84 @@ export function useNexusRadioPlayer({
         targetReleaseId: target.releaseId,
         targetReleaseTitle: target.releaseTitle,
       };
-      window.dispatchEvent(
-        new CustomEvent('openPublicProfile', {
-          detail: {
-            profile,
-            releaseId: target.releaseId,
-            releaseTitle: target.releaseTitle,
-          },
-        })
-      );
       useModalStore.getState().openPublicProfile({
         profile,
+        initialTab: 'discography',
         releaseId: target.releaseId,
         releaseTitle: target.releaseTitle,
+        targetReleaseId: target.releaseId,
+        targetReleaseTitle: target.releaseTitle,
       });
       triggerNotification?.(`Opening ${target.bandName} — ${target.releaseTitle}`);
     },
     [currentTrack, buildBandProfilePayload, triggerNotification]
   );
 
+  const handleBuyTrack = useCallback(
+    (track?: NexusRadioTrack | null) => {
+      const target = track || currentTrack;
+      if (!target) return;
+      const action = resolveNexusPurchaseAction(target);
+      if (action.kind !== 'in_app_buy') {
+        handleGoToRelease(target);
+        return;
+      }
+
+      const cartPayload = {
+        id: target.storefrontItemId || `release_${target.releaseId || target.id}`,
+        productId: target.storefrontItemId || `release_${target.releaseId || target.id}`,
+        name: target.releaseTitle || target.title,
+        price: action.price,
+        currency: 'USD',
+        image: target.artworkUrl || '/icon-512.png',
+        bandName: target.bandName,
+        bandId: target.bandId,
+        band_id: target.bandId,
+        quantity: 1,
+        size: action.formatLabel,
+        variant: action.formatLabel,
+        category: action.formatLabel === 'Digital' || action.formatLabel === 'Digital Track' ? 'Digital Music' : 'Physical Media',
+        subcategory: action.formatLabel,
+        shippingPrice: action.formatLabel.toLowerCase().includes('digital') ? 0 : undefined,
+        releaseId: target.releaseId || undefined,
+      };
+
+      // Dispatch to UniversalSocialFeed's live cart state; also persist to shared cart storage as fallback
+      const event = new CustomEvent('nexus_radio_add_to_cart', {
+        detail: { item: cartPayload, variant: action.formatLabel, openCart: true },
+        cancelable: true,
+      });
+      const handled = !window.dispatchEvent(event);
+
+      if (!handled) {
+        try {
+          const existing = readStoredCart();
+          const idx = existing.findIndex(
+            (line: any) => line.productId === cartPayload.productId && line.size === cartPayload.size
+          );
+          const next =
+            idx >= 0
+              ? existing.map((line: any, i: number) =>
+                  i === idx ? { ...line, quantity: (line.quantity || 1) + 1 } : line
+                )
+              : [...existing, cartPayload];
+          writeStoredCart(next);
+        } catch {
+          // ignore storage errors
+        }
+      }
+
+      triggerNotification?.(
+        `Added "${cartPayload.name}" (${action.formatLabel} · ${action.label.replace('Buy ', '')}) to Cart`
+      );
+    },
+    [currentTrack, handleGoToRelease, triggerNotification]
+  );
+
   return {
     audioRef,
     tracks,
+    isLoadingCatalog,
     currentIndex,
     currentTrack,
     verifiedBandCount,
@@ -475,12 +687,15 @@ export function useNexusRadioPlayer({
     duration,
     isScrubbing,
     setIsScrubbing,
-    usingOfflineFallback,
+    playbackError,
+    usingOfflineFallback: false,
     isLiked: isCurrentTrackLiked,
     likeCount: currentTrackStats.likes,
     playCount: currentTrackStats.plays,
     togglePlayPause,
     pausePlayback,
+    retryPlayback,
+    refreshLiveCatalog,
     toggleShuffle: () => setIsShuffle((prev) => !prev),
     handleNextTrack,
     handlePrevTrack,
@@ -489,6 +704,7 @@ export function useNexusRadioPlayer({
     handleToggleLike,
     handleViewBand,
     handleGoToRelease,
+    handleBuyTrack,
     handleAudioTimeUpdate,
     handleAudioLoadedMetadata,
     handleAudioEnded,

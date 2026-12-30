@@ -3,6 +3,7 @@ import { ArrowLeft, Edit, Trash2, Plus, Play, Pause, Square, Volume2, Radio, Dat
 import { motion, AnimatePresence } from 'motion/react';
 import { universalAudioPlayer, getAudioFileDuration } from '../../../utils/audioEngine';
 import { uploadAudioVault, uploadArtworkToVault } from '../../../lib/storage';
+import { transcodeAudioFileInBrowser } from '../../../utils/audioTranscoder';
 import { labelCatalogStore } from '../../../utils/indexedDB';
 import {
   fetchReleasesFromDatabase,
@@ -662,11 +663,26 @@ export default function ReleasesCatalogTab({
       ]);
 
       try {
-        const publicVaultUrl = await uploadAudioVault(track.rawFile, track.fileName);
-        if (publicVaultUrl) {
+        const prepared = await transcodeAudioFileInBrowser(track.rawFile, 'COMPRESSED_STUDIO');
+        if (prepared.error) {
+          track.status = 'error';
+          track.vaultUploaded = false;
+          setWavUploadLogs(prev => [
+            ...prev.slice(-12),
+            `[COMPRESSION FAILED] "${track.fileName}": ${prepared.error}`
+          ]);
+          return;
+        }
+        const uploadRes = await uploadAudioVault(prepared.file, prepared.file.name, undefined, {
+          folder: 'masters',
+          releaseFolder: newReleaseTitle.trim() || undefined,
+        });
+        if (uploadRes.url) {
           successfulVaultCount++;
-          track.audioUrl = publicVaultUrl;
-          track.url = publicVaultUrl;
+          track.audioUrl = uploadRes.url;
+          track.url = uploadRes.url;
+          track.fileName = prepared.file.name;
+          track.fileSize = `${prepared.transcodedSizeMB} MB`;
           track.status = 'verified';
           track.vaultUploaded = true;
           setWavUploadLogs(prev => [
@@ -674,20 +690,20 @@ export default function ReleasesCatalogTab({
             `[ARCHIVED IN VAULT] Track #${track.trackNum} "${track.title}" verified in 'audio-vault' bucket.`
           ]);
         } else {
-          // If remote upload didn't return URL, keep local blob playback but mark error flag for retry
-          track.status = 'verified';
+          track.status = 'error';
           track.vaultUploaded = false;
           setWavUploadLogs(prev => [
             ...prev.slice(-12),
-            `[LOCAL BUFFER] Track #${track.trackNum} ready in local buffer (vault upload pending retry).`
+            `[UPLOAD FAILED] Track #${track.trackNum} "${track.fileName}": ${uploadRes.error || 'Vault upload rejected — click Retry'}`
           ]);
         }
       } catch (err: any) {
         console.error('[Ingest Worker Error]:', err);
         track.status = 'error';
+        track.vaultUploaded = false;
         setWavUploadLogs(prev => [
           ...prev.slice(-12),
-          `[UPLOAD NOTICE] "${track.fileName}" had network timeout: ${err?.message || 'Will retry on submit'}`
+          `[UPLOAD ERROR] "${track.fileName}": ${err?.message || 'Network failure — click Retry'}`
         ]);
       } finally {
         completedCount++;
@@ -717,7 +733,9 @@ export default function ReleasesCatalogTab({
 
     setIsWavBatchUploading(false);
     showLocalToast(
-      `INGEST COMPLETE: ${totalFiles} track(s) processed. ${successfulVaultCount}/${totalFiles} stored in Supabase 'audio-vault'.`
+      successfulVaultCount < totalFiles
+        ? `⚠️ INGEST PARTIAL: ${successfulVaultCount}/${totalFiles} saved to audio-vault. Retry failed tracks before publishing.`
+        : `✓ INGEST COMPLETE: ${successfulVaultCount}/${totalFiles} stored in Supabase 'audio-vault'.`
     );
   };
 
@@ -733,21 +751,41 @@ export default function ReleasesCatalogTab({
     );
     showLocalToast(`RETRIEVING & UPLOADING "${track.fileName}" TO AUDIO-VAULT...`);
 
-    const publicUrl = await uploadAudioVault(track.rawFile, track.fileName);
-    if (publicUrl) {
+    const prepared = await transcodeAudioFileInBrowser(track.rawFile, 'COMPRESSED_STUDIO');
+    if (prepared.error) {
+      setIngestedWavTracks(prev =>
+        prev.map(t => (t.id === trackId ? { ...t, status: 'error', vaultUploaded: false } : t))
+      );
+      showLocalToast(`COMPRESSION FAILED FOR "${track.title}": ${prepared.error}`);
+      return;
+    }
+
+    const uploadRes = await uploadAudioVault(prepared.file, prepared.file.name, undefined, {
+      folder: 'masters',
+      releaseFolder: newReleaseTitle.trim() || undefined,
+    });
+    if (uploadRes.url) {
       setIngestedWavTracks(prev =>
         prev.map(t =>
           t.id === trackId
-            ? { ...t, audioUrl: publicUrl, url: publicUrl, status: 'verified', vaultUploaded: true }
+            ? {
+                ...t,
+                audioUrl: uploadRes.url!,
+                url: uploadRes.url!,
+                fileName: prepared.file.name,
+                fileSize: `${prepared.transcodedSizeMB} MB`,
+                status: 'verified',
+                vaultUploaded: true,
+              }
             : t
         )
       );
       showLocalToast(`✓ "${track.title}" SUCCESSFULLY STORED IN AUDIO-VAULT`);
     } else {
       setIngestedWavTracks(prev =>
-        prev.map(t => (t.id === trackId ? { ...t, status: 'error' } : t))
+        prev.map(t => (t.id === trackId ? { ...t, status: 'error', vaultUploaded: false } : t))
       );
-      showLocalToast(`UPLOAD FAILED FOR "${track.title}". Check connection or permissions.`);
+      showLocalToast(`UPLOAD FAILED FOR "${track.title}": ${uploadRes.error || 'Check connection or permissions.'}`);
     }
   };
 
@@ -949,28 +987,67 @@ export default function ReleasesCatalogTab({
         : `INITIALIZING RELEASE ARCHIVE & SUPABASE SYNC FOR "${newReleaseTitle}"...`
     );
 
-    // 1. Ensure any tracks with raw files or pending vault uploads get pushed to Supabase audio-vault
+    // 1. Ensure any tracks with raw files or pending vault uploads get compressed & pushed to Supabase audio-vault
     let updatedTracks = [...newReleaseTracks];
+    const failedTrackNames: string[] = [];
+
     for (let i = 0; i < updatedTracks.length; i++) {
       const tr = updatedTracks[i];
-      if (tr.rawFile && (!tr.audioUrl || !tr.audioUrl.startsWith('http') || !tr.vaultUploaded)) {
+      const currentUrl = String(tr.audioUrl || tr.url || '').trim();
+      const needsUpload = Boolean(
+        tr.rawFile && (!currentUrl || currentUrl.startsWith('blob:') || !currentUrl.startsWith('http') || !tr.vaultUploaded)
+      );
+      if (needsUpload && tr.rawFile) {
         try {
-          const publicUrl = await uploadAudioVault(tr.rawFile, tr.fileName || `${tr.title || 'track'}.wav`);
-          if (publicUrl) {
+          const prepared = await transcodeAudioFileInBrowser(tr.rawFile, 'COMPRESSED_STUDIO');
+          if (prepared.error) {
+            updatedTracks[i] = { ...tr, vaultUploaded: false, status: 'warning' };
+            failedTrackNames.push(`${tr.title || tr.fileName || `Track ${i + 1}`} (${prepared.error})`);
+            continue;
+          }
+          const uploadRes = await uploadAudioVault(
+            prepared.file,
+            prepared.file.name,
+            undefined,
+            {
+              bandId,
+              folder: 'masters',
+              releaseFolder: newReleaseTitle.trim() || undefined,
+            }
+          );
+          if (uploadRes.url) {
             updatedTracks[i] = {
               ...tr,
-              audioUrl: publicUrl,
-              url: publicUrl,
+              audioUrl: uploadRes.url,
+              url: uploadRes.url,
+              fileName: prepared.file.name,
+              fileSize: `${prepared.transcodedSizeMB} MB`,
               vaultUploaded: true,
               status: 'verified'
             };
+          } else {
+            updatedTracks[i] = { ...tr, vaultUploaded: false, status: 'warning' };
+            failedTrackNames.push(`${tr.title || tr.fileName || `Track ${i + 1}`} (${uploadRes.error || 'upload rejected'})`);
           }
-        } catch (uploadErr) {
-          console.warn('[Release Submit] Audio vault auto-upload notice:', uploadErr);
+        } catch (uploadErr: any) {
+          console.warn('[Release Submit] Audio vault auto-upload error:', uploadErr);
+          updatedTracks[i] = { ...tr, vaultUploaded: false, status: 'warning' };
+          failedTrackNames.push(`${tr.title || tr.fileName || `Track ${i + 1}`} (${uploadErr?.message || 'upload error'})`);
         }
+      } else if (currentUrl.startsWith('blob:')) {
+        failedTrackNames.push(`${tr.title || tr.fileName || `Track ${i + 1}`} (local blob not uploaded)`);
       }
     }
     setNewReleaseTracks(updatedTracks);
+
+    // Block saving releases with un-uploaded / ephemeral blob: tracks so partial saves are never masked as success
+    if (failedTrackNames.length > 0) {
+      setIsSavingRelease(false);
+      showLocalToast(
+        `❌ Cannot publish "${newReleaseTitle}": ${failedTrackNames.length} track(s) failed audio-vault upload (${failedTrackNames.slice(0, 2).join('; ')}). Retry flagged tracks and submit again.`
+      );
+      return;
+    }
 
     // 2. Construct both digital master arrays and tracklist using real optional ISRCs and DSP links only
     const resolvedPlatforms = {
@@ -1139,6 +1216,13 @@ export default function ReleasesCatalogTab({
       return;
     }
 
+    if (dbResult.preservedLocally) {
+      showLocalToast(
+        `⚠️ Release "${newReleaseTitle}" was saved locally only — Supabase cloud sync rejected (${dbResult.error || 'permission/network issue'}). Sign in with band owner credentials and retry.`
+      );
+      return;
+    }
+
     // 2. Only update local state and IndexedDB store after explicit Supabase confirmation
     setCatalogReleases(prev => {
       const currentList = prev[bandId] || [];
@@ -1158,6 +1242,8 @@ export default function ReleasesCatalogTab({
       labelCatalogStore.setItem(catalogReleasesStorageKey, JSON.stringify(next));
       return next;
     });
+
+    window.dispatchEvent(new CustomEvent('nexus_band_discography_updated', { detail: { bandId, releaseId: targetReleaseId } }));
 
     setIsAddingRelease(false);
     setIsReleaseFormExpanded(false);

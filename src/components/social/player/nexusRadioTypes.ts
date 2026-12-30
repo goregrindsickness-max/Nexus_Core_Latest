@@ -22,6 +22,16 @@ export const NEXUS_RADIO_DEV_PREVIEW = true;
 
 export const NEXUS_RADIO_ADMIN_HANDLES = ['bdmceo', '@bdmceo'] as const;
 
+export interface NexusRadioPurchasableFormat {
+  id?: string;
+  format: string;
+  label?: string;
+  price: number;
+  stock?: number | null;
+  shipping_class?: string;
+  enabled?: boolean;
+}
+
 export interface NexusRadioTrack {
   id: string;
   title: string;
@@ -37,6 +47,13 @@ export interface NexusRadioTrack {
   releaseYear?: string;
   labelName?: string;
   isDevPreview?: boolean;
+  /** End-to-end Listen -> Purchase commerce metadata */
+  price?: number;
+  isForSale?: boolean;
+  purchasableFormats?: NexusRadioPurchasableFormat[];
+  bandcampUrl?: string;
+  stripeEnabled?: boolean;
+  storefrontItemId?: string;
 }
 
 export interface NexusRadioGateOptions {
@@ -109,4 +126,128 @@ export function writeSavedRadioMode(mode: RadioPlayerMode, userId?: string | nul
  */
 export function getNexusRadioMetricKey(trackId: string): string {
   return `nexus_radio:${String(trackId || '').trim()}`;
+}
+
+function normalizeForArtistPrefixMatch(value: string): string {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/&amp;/gi, '&')
+    .replace(/^the\s+/i, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Strips any redundant leading "Artist - " / "Artist – " / "Artist — " / "Artist: "
+ * prefix from a track title when the leading segment matches the artist name
+ * displayed underneath (e.g. "DUST BOLT - Soul Erazor" with artist "DUST BOLT" -> "Soul Erazor").
+ */
+export function stripLeadingArtistPrefix(
+  rawTitle?: string | null,
+  artistName?: string | null
+): string {
+  const title = String(rawTitle || '').trim();
+  if (!title) return '';
+  const artist = String(artistName || '').trim();
+  if (!artist) return title;
+
+  const normArtist = normalizeForArtistPrefixMatch(artist);
+  if (normArtist.length < 2) return title;
+
+  // Match spaced or tight hyphen/en-dash/em-dash/colon/pipe delimiters
+  const match = title.match(/^(.+?)\s*(?:[-–—:|])\s+(.+)$/) || title.match(/^([^-–—]+?)\s*[-–—]\s*(.+)$/);
+  if (!match) return title;
+
+  const leadingSegment = match[1].replace(/^\d{1,2}\.\s*/, '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
+  const remainder = match[2].trim();
+  if (!remainder) return title;
+
+  const normLeading = normalizeForArtistPrefixMatch(leadingSegment);
+  if (normLeading && normLeading === normArtist) {
+    return remainder;
+  }
+
+  return title;
+}
+
+export type NexusPurchaseAction =
+  | {
+      kind: 'in_app_buy';
+      label: string;
+      price: number;
+      formatLabel: string;
+    }
+  | {
+      kind: 'bandcamp';
+      label: string;
+      url: string;
+    }
+  | {
+      kind: 'none';
+    };
+
+/**
+ * Resolves the immediate Listen -> Purchase CTA for a Nexus Radio track:
+ * 1. In-app checkout ("Buy $X" / "Add to Cart") when pricing/formats or Stripe is enabled.
+ * 2. External "Buy on Bandcamp" fallback when a valid Bandcamp URL exists and Stripe is not active.
+ * 3. Otherwise none (caller falls back to "Go to Release").
+ */
+export function resolveNexusPurchaseAction(
+  track?: NexusRadioTrack | null
+): NexusPurchaseAction {
+  if (!track) return { kind: 'none' };
+
+  const enabledFormats = (track.purchasableFormats || []).filter(
+    (f) => f && f.enabled !== false && Number.isFinite(Number(f.price)) && Number(f.price) > 0
+  );
+  const lowestFormat = enabledFormats.length > 0
+    ? [...enabledFormats].sort((a, b) => Number(a.price) - Number(b.price))[0]
+    : null;
+
+  const resolvedPrice =
+    lowestFormat && Number(lowestFormat.price) > 0
+      ? Number(lowestFormat.price)
+      : Number.isFinite(Number(track.price)) && Number(track.price) > 0
+        ? Number(track.price)
+        : 0;
+
+  const hasInAppCheckout = Boolean(
+    resolvedPrice > 0 &&
+      (track.isForSale || track.stripeEnabled || enabledFormats.length > 0 || track.storefrontItemId)
+  );
+
+  // If Stripe is enabled OR release explicitly exposes priced formats / storefront listing, offer direct in-app buy
+  if (hasInAppCheckout && (track.stripeEnabled || enabledFormats.length > 0 || track.storefrontItemId || !track.bandcampUrl)) {
+    const formattedPrice = Number.isInteger(resolvedPrice)
+      ? `$${resolvedPrice}`
+      : `$${resolvedPrice.toFixed(2)}`;
+    return {
+      kind: 'in_app_buy',
+      label: `Buy ${formattedPrice}`,
+      price: resolvedPrice,
+      formatLabel: lowestFormat?.format || 'Digital',
+    };
+  }
+
+  const cleanBandcamp = String(track.bandcampUrl || '').trim();
+  if (/^https?:\/\//i.test(cleanBandcamp)) {
+    return {
+      kind: 'bandcamp',
+      label: 'Buy on Bandcamp',
+      url: cleanBandcamp,
+    };
+  }
+
+  if (hasInAppCheckout) {
+    const formattedPrice = Number.isInteger(resolvedPrice)
+      ? `$${resolvedPrice}`
+      : `$${resolvedPrice.toFixed(2)}`;
+    return {
+      kind: 'in_app_buy',
+      label: `Buy ${formattedPrice}`,
+      price: resolvedPrice,
+      formatLabel: lowestFormat?.format || 'Digital',
+    };
+  }
+
+  return { kind: 'none' };
 }

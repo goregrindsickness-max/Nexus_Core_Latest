@@ -12,7 +12,8 @@
 
 export const MAX_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_CLIP_VIDEO_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB for video clips
-export const MAX_AUDIO_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB for studio stems & audio-vault masters
+export const MAX_AUDIO_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB cloud upload limit for audio-vault masters & stems
+export const MAX_LOCAL_RAW_AUDIO_SIZE_BYTES = 150 * 1024 * 1024; // 150 MB local selection limit before browser MP3 compression
 export const SUPPORTED_AUDIO_EXTENSIONS = ['wav', 'flac', 'mp3', 'm4a', 'aac', 'ogg'] as const;
 export const AVATAR_LOGO_MAX_DIMENSION = 512;
 export const CHAT_IMAGE_MAX_DIMENSION = 1200;
@@ -222,7 +223,8 @@ export function isAudioPayload(payload: any, pathOrToken?: string): boolean {
 
 export function validateAudioFileFormat(
   file: File | Blob | null | undefined,
-  fileNameOverride?: string
+  fileNameOverride?: string,
+  options?: { allowPreTranscodeSize?: boolean }
 ): { ok: boolean; errorMessage?: string } {
   if (!file) {
     return { ok: false, errorMessage: 'No audio file selected.' };
@@ -244,11 +246,15 @@ export function validateAudioFileFormat(
     };
   }
 
+  const maxAllowedBytes = options?.allowPreTranscodeSize
+    ? MAX_LOCAL_RAW_AUDIO_SIZE_BYTES
+    : MAX_AUDIO_UPLOAD_SIZE_BYTES;
   const size = getPayloadByteSize(file);
-  if (size > MAX_AUDIO_UPLOAD_SIZE_BYTES) {
+  if (size > maxAllowedBytes) {
+    const limitMB = Math.round(maxAllowedBytes / (1024 * 1024));
     return {
       ok: false,
-      errorMessage: `Audio file exceeds the ${Math.round(MAX_AUDIO_UPLOAD_SIZE_BYTES / (1024 * 1024))} MB limit (${formatBytesAsMB(size, MAX_AUDIO_UPLOAD_SIZE_BYTES)}).`,
+      errorMessage: `Audio file exceeds the ${limitMB} MB limit (${formatBytesAsMB(size, maxAllowedBytes)}).`,
     };
   }
 

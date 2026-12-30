@@ -5,10 +5,12 @@ import {
   isMatchingYoutubeThumb,
 } from '../../../services/sceneRadioMetadataService';
 import {
+  extractBandNameFromTrack,
   filterQueueTracks,
   type RadioTrack,
   type RoleAccentTheme,
 } from './useSceneRadioPlayer';
+import { stripLeadingArtistPrefix } from './nexusRadioTypes';
 
 export interface SceneRadioQueueProps {
   tracks: RadioTrack[];
@@ -35,9 +37,9 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
 
   return (
-    <div className="flex flex-1 flex-col min-h-0 bg-[#090a0f] border-t border-zinc-800/80">
+    <div className="flex flex-1 flex-col min-h-0 bg-[#090a0f] border-t border-white/[0.08]">
       {/* Queue header + compact full-width search row */}
-      <div className="px-3.5 pt-2 pb-1.5 space-y-1.5 shrink-0 border-b border-zinc-800/70">
+      <div className="px-3.5 pt-2.5 pb-2 space-y-2 shrink-0 border-b border-white/[0.06] bg-[#0a0a0d]">
         <div className="flex items-center justify-between">
           <h4 className="text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
             Up Next &amp; Queue
@@ -55,7 +57,7 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filter queue by song or artist..."
             aria-label="Filter queue by song or artist"
-            className={`w-full h-8 pl-8 pr-7 rounded-lg bg-zinc-900/90 border border-zinc-800 text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none ${theme.focusBorder} transition-colors`}
+            className={`w-full h-9 pl-8 pr-7 rounded-lg bg-[#111116] border border-white/[0.08] text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none ${theme.focusBorder} transition-colors`}
           />
           {searchQuery && (
             <button
@@ -93,15 +95,21 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
             const thumbKey = video.videoId || thumb;
             const showThumb = Boolean(thumb) && !failedThumbIds[thumbKey];
 
+            const resolvedArtist = extractBandNameFromTrack(video) || video.author || 'Scene Artist';
+            const cleanedTitle =
+              stripLeadingArtistPrefix(video.title, resolvedArtist) ||
+              video.title ||
+              `Track ${video.originalIndex + 1}`;
+
             return (
               <button
                 key={`radio-queue-${video.videoId || 'track'}-${video.originalIndex}-${vIdx}`}
                 type="button"
                 onClick={() => onSelectTrack(video)}
-                className={`w-full min-h-[44px] flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer border ${
+                className={`w-full min-h-[46px] flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer border ${
                   isCurrent
                     ? `${theme.subtleBg} text-white`
-                    : 'bg-transparent hover:bg-zinc-900/80 border-transparent text-zinc-300'
+                    : 'bg-transparent hover:bg-[#111116] border-transparent text-zinc-300'
                 }`}
               >
                 {/* Index / playing indicator */}
@@ -109,7 +117,7 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
                   {isCurrent && isPlaying ? (
                     <span
                       aria-label="Currently playing"
-                      className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500"
+                      className={`inline-block w-1.5 h-1.5 rounded-full ${theme.dotBg}`}
                     />
                   ) : (
                     <span className="text-[10px] font-mono tabular-nums text-zinc-500">
@@ -119,14 +127,15 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
                 </div>
 
                 {/* Artwork */}
-                <div className="w-8 h-8 rounded-md bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-md bg-[#111116] border border-white/[0.08] overflow-hidden shrink-0 flex items-center justify-center">
                   {showThumb ? (
                     <img
                       referrerPolicy="no-referrer"
                       src={thumb}
-                      alt={video.title || 'Track artwork'}
+                      alt={cleanedTitle}
                       className="w-full h-full object-cover"
                       loading="lazy"
+                      decoding="async"
                       onError={() =>
                         setFailedThumbIds((prev) =>
                           prev[thumbKey] ? prev : { ...prev, [thumbKey]: true }
@@ -141,14 +150,14 @@ export const SceneRadioQueue: React.FC<SceneRadioQueueProps> = ({
                 {/* Title & Author */}
                 <div className="flex-1 min-w-0">
                   <p
-                    className={`text-[11px] font-semibold truncate leading-tight ${
+                    className={`text-xs font-semibold truncate leading-tight ${
                       isCurrent ? 'text-white' : 'text-zinc-200'
                     }`}
                   >
-                    {video.title || `Track ${video.originalIndex + 1}`}
+                    {cleanedTitle}
                   </p>
-                  <p className="text-[10px] text-zinc-400 truncate leading-tight mt-0.5">
-                    {video.author || 'Scene Artist'}
+                  <p className="text-[11px] text-zinc-400 truncate leading-tight mt-0.5">
+                    {resolvedArtist}
                   </p>
                 </div>
               </button>

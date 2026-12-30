@@ -394,6 +394,7 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = (props) => {
             nexusRadioProps={{
               theme: radio.theme,
               tracks: nexusRadio.tracks,
+              isLoadingCatalog: nexusRadio.isLoadingCatalog,
               currentIndex: nexusRadio.currentIndex,
               currentTrack: nexusRadio.currentTrack,
               isPlaying: nexusRadio.isPlaying,
@@ -405,10 +406,12 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = (props) => {
               isLiked: nexusRadio.isLiked,
               likeCount: nexusRadio.likeCount,
               playCount: nexusRadio.playCount,
+              playbackError: nexusRadio.playbackError,
               usingOfflineFallback: nexusRadio.usingOfflineFallback,
               onSearchChange: nexusRadio.setSearchQuery,
               onSelectTrack: nexusRadio.handleSelectTrack,
               onTogglePlayPause: nexusRadio.togglePlayPause,
+              onRetryPlayback: nexusRadio.retryPlayback,
               onNextTrack: nexusRadio.handleNextTrack,
               onPrevTrack: nexusRadio.handlePrevTrack,
               onToggleShuffle: nexusRadio.toggleShuffle,
@@ -420,6 +423,18 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = (props) => {
               onToggleLike: nexusRadio.handleToggleLike,
               onViewBand: nexusRadio.handleViewBand,
               onGoToRelease: nexusRadio.handleGoToRelease,
+              onBuyTrack: nexusRadio.handleBuyTrack,
+              onShareTrack: (trk) => {
+                const target = trk || nexusRadio.currentTrack;
+                if (!target) return;
+                radio.handleShareTrackPost({
+                  videoId: target.id,
+                  title: `${target.bandName} — ${target.title}`,
+                  author: target.bandName,
+                  thumbnailUrl: target.artworkUrl,
+                  audioUrl: target.audioUrl,
+                });
+              },
             }}
             isPlaying={radio.sceneRadioPlaying}
             selectedRadioGenre={radio.selectedRadioGenre}

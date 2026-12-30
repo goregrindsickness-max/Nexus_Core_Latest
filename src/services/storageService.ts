@@ -20,3 +20,4 @@ export {
   uploadClipVideoFile,
   uploadStoryMediaToStorage,
 } from '../lib/storageManager';
+export type { AudioVaultUploadResult } from '../lib/storageManager';

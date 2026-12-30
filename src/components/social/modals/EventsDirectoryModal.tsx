@@ -84,9 +84,17 @@ import {
   areSameCanonicalStop,
   buildCanonicalDeletionKeys,
   deduplicateCanonicalShows,
+  extractParentheticalFestivalName,
+  isFestivalStopCandidate,
+  isFestivalTitleLabel,
+  isGenericTourLabel,
   isShowInCanonicalDeletedSet,
+  isStandaloneSingleCityFestivalGroup,
   mergeCanonicalShowRecords,
+  normalizeTourNameForGrouping,
   resolveCanonicalTourGroupMeta,
+  sanitizeHeadlinerFormatting,
+  selectPrimaryTourHeadliner,
 } from '../../../utils/canonicalTourStopUtils';
 import { tourPackageManager } from '../../../lib/tourPackageManager';
 import { authFetch } from '../../../utils/apiConfig';
@@ -110,7 +118,7 @@ export interface EventsDirectoryModalProps {
   userProfile: any;
   promoterProfile?: any;
   portalRole?: string;
-  initialViewMode?: 'single' | 'tours' | 'community_archives' | 'list' | 'map';
+  initialViewMode?: 'single' | 'festivals' | 'tours' | 'community_archives' | 'list' | 'map';
   triggerNotification?: (msg: string) => void;
   liveEvents?: any[];
   setLiveEvents?: React.Dispatch<React.SetStateAction<any[]>>;
@@ -303,24 +311,26 @@ export const normalizeShowToEventDirectoryItem = (show: any, idx: number = 0, us
     show.festival_name ||
     extraNotes.festival_name;
 
+  const venue = (show.venue || show.venue_name || (show.name && !show.name.includes('Live') ? show.name : 'Underground Venue')).trim();
+
   let headliner = 'Live Act';
   if (!isGeneric(rawHeadliner)) {
-    headliner = rawHeadliner.trim();
+    headliner = sanitizeHeadlinerFormatting(rawHeadliner, venue) || rawHeadliner.trim();
   } else if (!isGeneric(tourName)) {
-    headliner = tourName.trim();
+    headliner = sanitizeHeadlinerFormatting(tourName, venue) || tourName.trim();
   } else if (!isGeneric(show.artist || show.artist_name)) {
-    headliner = (show.artist || show.artist_name).trim();
+    headliner = sanitizeHeadlinerFormatting(show.artist || show.artist_name, venue) || (show.artist || show.artist_name).trim();
   } else if (!isGeneric(show.name) && !show.name.toLowerCase().includes('at live venue')) {
-    headliner = show.name.trim();
+    headliner = sanitizeHeadlinerFormatting(show.name, venue) || show.name.trim();
   } else if (!isGeneric(show.show_name)) {
-    headliner = show.show_name.trim();
+    headliner = sanitizeHeadlinerFormatting(show.show_name, venue) || show.show_name.trim();
   } else {
     headliner = 'Live Act';
   }
 
   const resolvedTourName = !isGeneric(tourName) && tourName.trim().toLowerCase() !== headliner.toLowerCase() ? tourName.trim() : undefined;
-
-  const venue = (show.venue || show.venue_name || (show.name && !show.name.includes('Live') ? show.name : 'Underground Venue')).trim();
+  const festivalStopLabel = extractParentheticalFestivalName({ ...show, headliner, additional_notes: extraNotes });
+  const isFestival = isMultiDayFestival || isFestivalStopCandidate({ ...show, headliner, venue, festival_name: resolvedFestivalCandidate || show.festival_name, additional_notes: extraNotes });
   const rawCity = show.city || 'Tour Stop';
   const rawState = show.state_province || '';
   const city = rawState ? `${rawCity}, ${rawState}` : rawCity;
@@ -442,6 +452,8 @@ export const normalizeShowToEventDirectoryItem = (show: any, idx: number = 0, us
     is_community_submitted: Boolean(show.is_community_submitted || isCommunityShow),
     tour_name: show.tour_name || resolvedFestivalCandidate || show.festival_name || resolvedTourName || extraNotes.tour_name || extraNotes.tour_title,
     festival_name: resolvedFestivalCandidate || show.festival_name || resolvedTourName || show.tour_name,
+    isFestival,
+    ...(festivalStopLabel ? { festivalStopLabel } : {}),
     time: timeDisplay,
     price: priceDisplay,
     presale_price: show.presale_price,
@@ -499,9 +511,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     [portalRole, promoterProfile, userProfile?.account_type, userProfile?.active_workspace]
   );
 
-  // View mode toggle: Single Shows vs Upcoming Tours vs Extreme Metal Box Office vs My Tickets/Resale vs Share & Earn vs Archives
-  const [viewMode, setViewMode] = useState<'single' | 'tours' | 'community_archives' | 'extreme_discovery' | 'tickets_resale' | 'share_earn' | 'street_team'>(() => {
+  // View mode toggle: Single Shows vs Festivals vs Upcoming Tours vs Extreme Metal Box Office vs My Tickets/Resale vs Share & Earn vs Archives
+  const [viewMode, setViewMode] = useState<'single' | 'festivals' | 'tours' | 'community_archives' | 'extreme_discovery' | 'tickets_resale' | 'share_earn' | 'street_team'>(() => {
+    if (initialViewMode === 'festivals') return 'festivals';
     if (initialViewMode === 'tours' || initialViewMode === 'map') return 'tours';
+    if (initialViewMode === 'single' || initialViewMode === 'list') return 'single';
     if (initialViewMode === 'community_archives') return 'community_archives';
     return 'extreme_discovery';
   });
@@ -986,21 +1000,21 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         );
       };
 
+      const venue = evt.venue || evt.venue_name || 'Underground Venue';
       const rawHeadliner = evt.headliner || evt.band || evt.tour_name || evt.festival_name;
       let headliner = 'Live Act';
       if (!isGeneric(rawHeadliner)) {
-        headliner = String(rawHeadliner).trim();
+        headliner = sanitizeHeadlinerFormatting(String(rawHeadliner), venue) || String(rawHeadliner).trim();
       } else if (!isGeneric(evt.tour_name)) {
-        headliner = String(evt.tour_name).trim();
+        headliner = sanitizeHeadlinerFormatting(String(evt.tour_name), venue) || String(evt.tour_name).trim();
       } else if (!isGeneric(evt.name) && !String(evt.name).toLowerCase().includes('at live venue')) {
-        headliner = String(evt.name).trim();
+        headliner = sanitizeHeadlinerFormatting(String(evt.name), venue) || String(evt.name).trim();
       } else if (!isGeneric(evt.title)) {
-        headliner = String(evt.title).trim();
+        headliner = sanitizeHeadlinerFormatting(String(evt.title), venue) || String(evt.title).trim();
       } else {
         headliner = 'Live Act';
       }
 
-      const venue = evt.venue || evt.venue_name || 'Underground Venue';
       const city = formatShowCityLabel(evt) || evt.city || (evt.state_province ? `${evt.state_province}` : 'Location TBA');
       const date = evt.date || 'Upcoming';
       const rawTimeVal = evt.time || evt.doors_time;
@@ -1053,6 +1067,14 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       const computedIsArchived = computedIsPast || Boolean(extraNotesObj?.archived || evt.isArchived);
 
       const resolvedCoords = resolveCityCoords({ ...evt, city });
+      const festivalStopLabel =
+        evt.festivalStopLabel ||
+        extractParentheticalFestivalName({ ...evt, headliner, additional_notes: extraNotesObj });
+      const isFestival = Boolean(
+        evt.isFestival ||
+          isMultiDayFestivalShow({ ...evt, headliner, end_date: resolvedEndDate, additional_notes: extraNotesObj }) ||
+          isFestivalStopCandidate({ ...evt, headliner, venue, end_date: resolvedEndDate, additional_notes: extraNotesObj })
+      );
 
       return {
         ...evt,
@@ -1066,6 +1088,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         ...(resolvedEndDate ? { end_date: resolvedEndDate, endDate: resolvedEndDate } : {}),
         isPast: computedIsPast,
         isArchived: computedIsArchived,
+        isFestival,
+        ...(festivalStopLabel ? { festivalStopLabel } : {}),
         time,
         price,
         genre,
@@ -1210,6 +1234,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       startDate?: string;
       endDate?: string;
     }>();
+    const normTourToKey = new Map<string, string>();
 
     const standaloneSingle: any[] = [];
 
@@ -1238,7 +1263,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         : (!isGeneric(tourName) ? tourName!.trim() : '');
 
       if (resolvedTourTitle) {
-        const key = canonicalMeta?.hasExplicitTour ? canonicalMeta.key : resolvedTourTitle.toLowerCase();
+        const primaryKey = canonicalMeta?.hasExplicitTour ? canonicalMeta.key : resolvedTourTitle.toLowerCase();
+        const normTour = !isGenericTourLabel(resolvedTourTitle)
+          ? normalizeTourNameForGrouping(resolvedTourTitle)
+          : '';
+        const key =
+          (tourMap.has(primaryKey) ? primaryKey : '') ||
+          (normTour ? normTourToKey.get(normTour) || '' : '') ||
+          primaryKey;
+
         if (!tourMap.has(key)) {
           tourMap.set(key, {
             id: `arch_tour_${key.replace(/[^a-z0-9]/g, '_')}`,
@@ -1249,6 +1282,9 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
             genre: evt.genre || 'Extreme Metal / Archive Tour',
             stops: []
           });
+        }
+        if (normTour && !normTourToKey.has(normTour)) {
+          normTourToKey.set(normTour, key);
         }
         const entry = tourMap.get(key)!;
         const dupIdx = entry.stops.findIndex(existing =>
@@ -1274,13 +1310,19 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       }
     });
 
-    const archiveToursList = Array.from(tourMap.values()).map(tour => {
+    const archiveToursList: typeof tourMap extends Map<string, infer V> ? V[] : never[] = [];
+    Array.from(tourMap.values()).forEach(tour => {
       tour.stops.sort((a, b) => parseShowTs(a) - parseShowTs(b));
+      if (isStandaloneSingleCityFestivalGroup(tour.stops, tour.tourName)) {
+        tour.stops.forEach(s => standaloneSingle.push({ ...s, isFestival: true, isStandaloneFestival: true }));
+        return;
+      }
+      tour.headliner = selectPrimaryTourHeadliner(tour.stops, tour.headliner);
       if (tour.stops.length > 0) {
         tour.startDate = tour.stops[0].date || tour.stops[0].rawDate;
         tour.endDate = tour.stops[tour.stops.length - 1].date || tour.stops[tour.stops.length - 1].rawDate;
       }
-      return tour;
+      archiveToursList.push(tour);
     });
 
     return { archiveToursList, archiveSingleShowsList: standaloneSingle };
@@ -1372,8 +1414,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     });
   }, [normalizedEvents, searchQuery, selectedCityFilter, mapFilterGenre, dateFilter, viewMode, verifiedOnly, ticketOnly]);
 
-  // Group upcoming shows into Tour Packages and Single Standalone Shows (including closest tour stops for user proximity)
-  const { toursList, singleShowsList } = useMemo(() => {
+  // Group upcoming shows into Tour Packages, Dedicated Festivals, and Single Shows (including closest tour stops)
+  const { toursList, festivalsList, singleShowsList } = useMemo(() => {
     const isGeneric = (val?: string) => {
       if (!val || typeof val !== 'string') return true;
       const l = val.trim().toLowerCase();
@@ -1438,8 +1480,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       startDate?: string;
       endDate?: string;
     }>();
+    const normTourToKey = new Map<string, string>();
 
     const standaloneSingleShows: any[] = [];
+    const festivalCandidatesRaw: any[] = [];
 
     filteredEvents.forEach(evt => {
       let extraNotes: any = {};
@@ -1468,7 +1512,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         : (!isGeneric(tourName) ? tourName!.trim() : '');
 
       if (resolvedTourTitle) {
-        const key = canonicalMeta?.hasExplicitTour ? canonicalMeta.key : resolvedTourTitle.toLowerCase();
+        const primaryKey = canonicalMeta?.hasExplicitTour ? canonicalMeta.key : resolvedTourTitle.toLowerCase();
+        const normTour = !isGenericTourLabel(resolvedTourTitle)
+          ? normalizeTourNameForGrouping(resolvedTourTitle)
+          : '';
+        const key =
+          (tourMap.has(primaryKey) ? primaryKey : '') ||
+          (normTour ? normTourToKey.get(normTour) || '' : '') ||
+          primaryKey;
+
         if (!tourMap.has(key)) {
           tourMap.set(key, {
             id: `tour_${key.replace(/[^a-z0-9]/g, '_')}`,
@@ -1479,6 +1531,9 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
             genre: evt.genre || 'Extreme Metal / Touring',
             stops: []
           });
+        }
+        if (normTour && !normTourToKey.has(normTour)) {
+          normTourToKey.set(normTour, key);
         }
         const entry = tourMap.get(key)!;
         const dupIdx = entry.stops.findIndex(existing =>
@@ -1501,13 +1556,42 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         }
       } else {
         standaloneSingleShows.push(evt);
+        if (evt.isFestival || isMultiDayFestivalShow(evt) || isFestivalStopCandidate(evt)) {
+          festivalCandidatesRaw.push({
+            ...evt,
+            isFestival: true,
+            isStandaloneFestival: true,
+            isTourStop: false,
+          });
+        }
       }
     });
 
-    const tours = Array.from(tourMap.values()).map(tour => {
-      tour.stops.sort((a, b) => {
-        return parseShowTs(a) - parseShowTs(b);
-      });
+    const tours: typeof tourMap extends Map<string, infer V> ? V[] : never[] = [];
+
+    Array.from(tourMap.values()).forEach(tour => {
+      tour.stops.sort((a, b) => parseShowTs(a) - parseShowTs(b));
+
+      // Standalone single-city festivals (e.g. Helsinki Metal Festival 2027) belong in Festivals, NOT Tours
+      if (isStandaloneSingleCityFestivalGroup(tour.stops, tour.tourName)) {
+        tour.stops.forEach(stop => {
+          const resolvedFlyer = stop.flyerUrl || stop.flyer_url || tour.flyerUrl || '';
+          const festEntry = {
+            ...stop,
+            flyerUrl: resolvedFlyer,
+            flyer_url: resolvedFlyer,
+            isFestival: true,
+            isStandaloneFestival: true,
+            isTourStop: false,
+            festival_name: stop.festival_name || tour.tourName,
+          };
+          festivalCandidatesRaw.push(festEntry);
+          standaloneSingleShows.push(festEntry);
+        });
+        return;
+      }
+
+      tour.headliner = selectPrimaryTourHeadliner(tour.stops, tour.headliner);
       if (tour.stops.length > 0) {
         tour.startDate = tour.stops[0].date || tour.stops[0].rawDate;
         tour.endDate = tour.stops[tour.stops.length - 1].date || tour.stops[tour.stops.length - 1].rawDate;
@@ -1517,8 +1601,38 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           s.flyerUrl || s.flyer_url ? s : { ...s, flyerUrl: tour.flyerUrl, flyer_url: tour.flyerUrl }
         );
       }
-      return tour;
+
+      // Tour dates that are also festival appearances (e.g. Obliteration Fest on Cosmic Decay 2027)
+      // stay inside their parent tour schedule AND are also discoverable in Festivals.
+      tour.stops.forEach(stop => {
+        if (stop.isFestival || isMultiDayFestivalShow(stop) || isFestivalStopCandidate(stop)) {
+          const stopFlyer = stop.flyerUrl || stop.flyer_url || tour.flyerUrl || '';
+          const stopFestLabel = stop.festivalStopLabel || extractParentheticalFestivalName(stop);
+          festivalCandidatesRaw.push({
+            ...stop,
+            flyerUrl: stopFlyer,
+            flyer_url: stopFlyer,
+            isFestival: true,
+            isStandaloneFestival: false,
+            isTourStop: true,
+            tourId: tour.id,
+            tourName: tour.tourName,
+            parentTourHeadliner: tour.headliner,
+            totalTourDates: tour.stops.length,
+            tourStartDate: tour.startDate,
+            tourEndDate: tour.endDate,
+            ...(stopFestLabel ? { festivalStopLabel: stopFestLabel } : {}),
+          });
+        }
+      });
+
+      tours.push(tour);
     });
+
+    const dedupedFestivals = deduplicateCanonicalShows(festivalCandidatesRaw, {
+      allowVenueHeadlinerFallback: true,
+    });
+    dedupedFestivals.sort((a, b) => parseShowTs(a) - parseShowTs(b));
 
     // Build the final single shows list: Standalone shows + the closest tour stop for every tour package
     const combinedSingleShowsRaw = [...standaloneSingleShows];
@@ -1581,12 +1695,55 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     // Chronologically sort all single shows & closest tour stops
     combinedSingleShows.sort((a, b) => parseShowTs(a) - parseShowTs(b));
 
-    return { toursList: tours, singleShowsList: combinedSingleShows };
+    return { toursList: tours, festivalsList: dedupedFestivals, singleShowsList: combinedSingleShows };
   }, [filteredEvents, selectedCityFilter, userProfile, promoterProfile]);
 
   const activeEvent = selectedMapEvent ||
-    (viewMode === 'community_archives' ? filteredCommunityArchives[0] : (viewMode === 'single' ? (singleShowsList[0] || filteredEvents[0]) : (toursList[0]?.stops[0] || filteredEvents[0]))) ||
+    (viewMode === 'community_archives'
+      ? filteredCommunityArchives[0]
+      : viewMode === 'festivals'
+      ? festivalsList[0] || null
+      : viewMode === 'single'
+      ? singleShowsList[0] || filteredEvents[0]
+      : toursList[0]?.stops[0] || filteredEvents[0]) ||
     null;
+
+  const activeFestivalEvent = useMemo(() => {
+    if (selectedMapEvent && festivalsList.some((f) => f.id === selectedMapEvent.id)) {
+      return selectedMapEvent;
+    }
+    return festivalsList[0] || null;
+  }, [selectedMapEvent, festivalsList]);
+
+  const resolveFestivalCardHeading = useCallback((evt: any) => {
+    const cleanHeadliner = getCleanHeadlinerForShow(evt) || evt.headliner || '';
+    const stopFestLabel = (evt?.festivalStopLabel || extractParentheticalFestivalName(evt) || '').trim();
+
+    if (stopFestLabel) {
+      const strippedBand = cleanHeadliner.replace(/\s*\([^)]*\)?\s*$/g, '').trim() || cleanHeadliner;
+      return {
+        title: stopFestLabel,
+        subtitle: strippedBand && strippedBand.toLowerCase() !== stopFestLabel.toLowerCase() ? strippedBand : '',
+        subtitleLabel: evt?.isTourStop ? 'Featuring' : 'Headlining',
+      };
+    }
+
+    const explicitFestName = (evt?.festival_name || getEffectiveFestivalName(evt) || '').trim();
+    if (explicitFestName && (evt?.isStandaloneFestival || isMultiDayFestivalShow(evt) || isFestivalTitleLabel(explicitFestName))) {
+      return {
+        title: explicitFestName,
+        subtitle: cleanHeadliner && cleanHeadliner.toLowerCase() !== explicitFestName.toLowerCase() ? cleanHeadliner : '',
+        subtitleLabel: 'Headlining',
+      };
+    }
+
+    const fallbackTitle = getCommunityShowDisplayTitle(evt, evt?.headliner || evt?.title || 'Festival');
+    return {
+      title: fallbackTitle,
+      subtitle: cleanHeadliner && cleanHeadliner.toLowerCase() !== fallbackTitle.toLowerCase() ? cleanHeadliner : '',
+      subtitleLabel: 'Headlining',
+    };
+  }, []);
 
   const headerMeta = useMemo(() => {
     switch (viewMode) {
@@ -1595,6 +1752,12 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
           title: 'Community & Scene Show Archives',
           subtitle: 'Concluded community and DIY shows, separate from personal promoter archives',
           stat: `${filteredCommunityArchives.length} concluded shows`,
+        };
+      case 'festivals':
+        return {
+          title: 'Upcoming Festivals & Open Airs',
+          subtitle: 'Standalone multi-day fests, open airs, and festival tour appearances',
+          stat: `${festivalsList.length} ${festivalsList.length === 1 ? 'festival' : 'festivals'}`,
         };
       case 'tours':
         return {
@@ -1628,16 +1791,17 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         };
       default:
         return {
-          title: 'Upcoming Single Shows & Festivals',
-          subtitle: 'One-off concerts, club gigs, and standalone festivals',
-          stat: `${singleShowsList.length > 0 ? singleShowsList.length : filteredEvents.length} shows & fests`,
+          title: 'Upcoming Single Shows',
+          subtitle: 'One-off concerts, club gigs, and nearest tour stops',
+          stat: `${singleShowsList.length > 0 ? singleShowsList.length : filteredEvents.length} shows`,
         };
     }
-  }, [viewMode, filteredCommunityArchives.length, toursList.length, filteredEvents.length, singleShowsList.length]);
+  }, [viewMode, filteredCommunityArchives.length, festivalsList.length, toursList.length, filteredEvents.length, singleShowsList.length]);
 
   const showDirectoryToolbar =
     viewMode === 'extreme_discovery' ||
     viewMode === 'single' ||
+    viewMode === 'festivals' ||
     viewMode === 'tours' ||
     viewMode === 'community_archives';
 
@@ -1664,6 +1828,8 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                   >
                     {viewMode === 'community_archives' ? (
                       <History className="w-4 h-4" />
+                    ) : viewMode === 'festivals' ? (
+                      <Sparkles className="w-4 h-4" />
                     ) : viewMode === 'tours' ? (
                       <Radio className="w-4 h-4" />
                     ) : viewMode === 'tickets_resale' ? (
@@ -1737,6 +1903,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                   { id: 'extreme_discovery' as const, label: 'Box Office', icon: Flame },
                   { id: 'single' as const, label: 'Single Shows', icon: List },
                   {
+                    id: 'festivals' as const,
+                    label: festivalsList.length > 0 ? `Festivals (${festivalsList.length})` : 'Festivals',
+                    icon: Sparkles,
+                  },
+                  {
                     id: 'tours' as const,
                     label: toursList.length > 0 ? `Tours (${toursList.length})` : 'Tours',
                     icon: Radio,
@@ -1765,6 +1936,9 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                           triggerNotification?.('Viewing Community & Scene Show Archives');
                         } else if (dateFilter === 'archives') {
                           setDateFilter('all');
+                        }
+                        if (tab.id === 'festivals') {
+                          triggerNotification?.('Viewing Upcoming Festivals & Open Airs');
                         }
                         if (tab.id === 'tours') {
                           triggerNotification?.('Viewing Upcoming Tour Itineraries');
@@ -2242,10 +2416,13 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                     <span className="text-zinc-200 font-semibold tabular-nums">{evt.date}</span>
                                   )}
 
-                                  {isMultiDayFestivalShow(evt) && !(evt.totalTourDates && evt.totalTourDates > 1) ? (
+                                  {(evt.isFestival || isMultiDayFestivalShow(evt)) && !(evt.totalTourDates && evt.totalTourDates > 1) ? (
                                     <>
                                       <span className="text-zinc-600">·</span>
-                                      <span className="text-amber-300 font-semibold" title="Multi-day festival">
+                                      <span
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 font-semibold"
+                                        title="Festival event"
+                                      >
                                         Festival
                                       </span>
                                     </>
@@ -2300,19 +2477,24 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
                               {/* Headliner & Title */}
                               {(() => {
-                                const isMultiDayFestCard = isMultiDayFestivalShow(evt);
-                                const cardDisplayTitle = getCommunityShowDisplayTitle(evt, evt.headliner);
+                                const isStandaloneFestCard =
+                                  Boolean(evt.isStandaloneFestival || evt.isFestival || isMultiDayFestivalShow(evt)) &&
+                                  !(evt.totalTourDates && evt.totalTourDates > 1);
+                                const festHeading = isStandaloneFestCard ? resolveFestivalCardHeading(evt) : null;
+                                const cardDisplayTitle = festHeading
+                                  ? festHeading.title
+                                  : getCommunityShowDisplayTitle(evt, evt.headliner);
                                 const cleanHeadliner = getCleanHeadlinerForShow(evt) || evt.headliner;
                                 return (
                                   <div className="relative z-10 space-y-1 mb-2.5">
                                     <h3 className={`text-sm sm:text-base font-black text-white transition-colors font-mono tracking-tight leading-snug ${workspaceTheme.hoverText}`}>
                                       {cardDisplayTitle}
                                     </h3>
-                                    {isMultiDayFestCard && cleanHeadliner && cleanHeadliner.toLowerCase() !== cardDisplayTitle.toLowerCase() ? (
+                                    {isStandaloneFestCard && festHeading?.subtitle ? (
                                       <p className="text-[11px] font-mono text-amber-300/90 font-semibold truncate">
-                                        Headlining: {cleanHeadliner}
+                                        {festHeading.subtitleLabel}: {festHeading.subtitle}
                                       </p>
-                                    ) : !isMultiDayFestCard && evt.tour_name && !evt.headliner.toLowerCase().includes(evt.tour_name.toLowerCase()) && evt.tour_name.toLowerCase() !== 'tour show' ? (
+                                    ) : !isStandaloneFestCard && evt.tour_name && !cleanHeadliner.toLowerCase().includes(evt.tour_name.toLowerCase()) && evt.tour_name.toLowerCase() !== 'tour show' ? (
                                       <p className={`text-[11px] font-mono font-semibold truncate ${workspaceTheme.textMuted}`}>
                                         Tour: {evt.tour_name}
                                       </p>
@@ -2502,18 +2684,24 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         <div>
                           <div className={`flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider font-semibold mb-1 flex-wrap ${workspaceTheme.text}`}>
                             {activeEvent.verified && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />}
+                            {(activeEvent.isFestival || isMultiDayFestivalShow(activeEvent)) && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] font-semibold normal-case tracking-normal">
+                                Festival
+                              </span>
+                            )}
                             <span>{activeEvent.genre}</span>
                           </div>
                           <h3 className="text-base font-black text-white font-mono leading-tight">
-                            {isMultiDayFestivalShow(activeEvent)
-                              ? getCommunityShowDisplayTitle(activeEvent, activeEvent.title || activeEvent.headliner)
+                            {activeEvent.isStandaloneFestival || isMultiDayFestivalShow(activeEvent)
+                              ? resolveFestivalCardHeading(activeEvent).title
                               : activeEvent.title}
                           </h3>
                         </div>
 
                         {/* Tour Date Banner if part of a multi-city tour */}
                         {(activeEvent.isTourStop || activeEvent.tour_name || activeEvent.tourName) &&
-                          !(isMultiDayFestivalShow(activeEvent) && !(activeEvent.totalTourDates && activeEvent.totalTourDates > 1)) && (
+                          !activeEvent.isStandaloneFestival &&
+                          !((activeEvent.isFestival || isMultiDayFestivalShow(activeEvent)) && !(activeEvent.totalTourDates && activeEvent.totalTourDates > 1)) && (
                           <div className="bg-[#111116] border border-purple-500/35 p-3 rounded-xl flex items-center justify-between gap-2">
                             <div className="space-y-0.5 min-w-0">
                               <div className="flex items-center gap-1.5 text-purple-300 font-mono font-semibold text-[10.5px] uppercase">
@@ -2661,6 +2849,455 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                         <Calendar className="w-8 h-8 text-zinc-700" />
                         <p className="text-xs font-mono text-zinc-500">
                           Select an event from the list to view full lineup, venue info & tickets.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : viewMode === 'festivals' ? (
+                /* ======================== 2. UPCOMING FESTIVALS & OPEN AIRS VIEW ======================== */
+                <div className="flex-1 min-h-0 min-w-0 flex flex-col md:flex-row overflow-hidden w-full h-full">
+                  {/* Left Column: Festivals Grid */}
+                  <div className={`${mobileDetailOpen ? 'hidden md:block' : 'block'} flex-1 min-h-0 min-w-0 h-full overflow-y-auto overscroll-contain p-3.5 sm:p-5 space-y-3.5 bg-[#070709] scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+                    {festivalsList.length === 0 ? (
+                      <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
+                        <div className="w-12 h-12 rounded-xl bg-[#111116] border border-white/[0.08] flex items-center justify-center text-amber-400">
+                          <Sparkles className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h4 className="text-white font-mono font-bold text-sm">No Festivals Match Your Filters</h4>
+                          <p className="text-xs font-mono text-zinc-500 max-w-sm mt-1">
+                            Try clearing your search or location filter to browse all upcoming metal festivals, open airs, and festival tour appearances.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setSelectedCityFilter('all');
+                            setMapFilterGenre('all');
+                            setDateFilter('all');
+                            setVerifiedOnly(false);
+                            setTicketOnly(false);
+                          }}
+                          className={`px-3.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-xs font-mono font-semibold border cursor-pointer ${workspaceTheme.text} ${workspaceTheme.border}`}
+                        >
+                          Clear All Filters
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 pb-8 sm:pb-0">
+                        {festivalsList.map((evt, idx) => {
+                          const isSelected = activeFestivalEvent?.id === evt.id;
+                          const isTonight = (evt.date || '').toLowerCase().includes('tonight');
+                          const isTomorrow = (evt.date || '').toLowerCase().includes('tomorrow');
+                          const cardFlyerUrl = evt.flyerUrl || evt.flyer_url || '';
+                          const festHeading = resolveFestivalCardHeading(evt);
+
+                          return (
+                            <div
+                              key={`festival-card-${evt.id || 'fest'}-${idx}`}
+                              data-testid="festival-directory-card"
+                              onClick={() => {
+                                setSelectedMapEvent(evt);
+                                onSelectEvent?.(evt);
+                                setMobileDetailOpen(true);
+                              }}
+                              className={`group rounded-xl p-4 transition-colors cursor-pointer relative overflow-hidden flex flex-col justify-between border ${
+                                isSelected
+                                  ? `bg-[#111116] ${workspaceTheme.borderStrong}`
+                                  : 'bg-[#0d0d11] border-white/[0.08] hover:border-white/[0.16]'
+                              }`}
+                            >
+                              {cardFlyerUrl && (
+                                <div
+                                  className="absolute inset-0 pointer-events-none select-none z-0 overflow-hidden"
+                                  data-testid="festival-card-flyer-bg"
+                                >
+                                  <img
+                                    src={cardFlyerUrl}
+                                    alt=""
+                                    aria-hidden="true"
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover object-center opacity-[0.18] group-hover:opacity-[0.24] group-hover:scale-[1.02] transition-all duration-500"
+                                  />
+                                  <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d11]/95 via-[#0d0d11]/60 to-[#0d0d11]/70" />
+                                </div>
+                              )}
+
+                              {/* Top Metadata Row */}
+                              <div className="relative z-10 flex items-start justify-between gap-2 mb-2.5">
+                                <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-mono min-w-0">
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 font-semibold">
+                                    <Sparkles className="w-2.5 h-2.5" /> Festival
+                                  </span>
+
+                                  <span className="text-zinc-600">·</span>
+                                  {isTonight ? (
+                                    <span className="text-rose-400 font-bold inline-flex items-center gap-1 uppercase">
+                                      <Flame className="w-3 h-3" /> Tonight
+                                    </span>
+                                  ) : isTomorrow ? (
+                                    <span className="text-amber-300 font-bold uppercase">Tomorrow</span>
+                                  ) : (
+                                    <span className="text-zinc-200 font-semibold tabular-nums">{evt.date}</span>
+                                  )}
+
+                                  {evt.isTourStop && evt.tourName && (
+                                    <>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-purple-300 font-semibold truncate max-w-[160px]" title={`Also part of ${evt.tourName}`}>
+                                        Tour Date
+                                      </span>
+                                    </>
+                                  )}
+
+                                  {evt.genre && (
+                                    <>
+                                      <span className="text-zinc-600">·</span>
+                                      <span className="text-zinc-400 truncate max-w-[140px]">{evt.genre}</span>
+                                    </>
+                                  )}
+                                </div>
+
+                                <span className="text-emerald-400 font-mono font-bold text-xs shrink-0 tabular-nums">
+                                  {evt.price}
+                                </span>
+                              </div>
+
+                              {/* Festival Title, Headliner / Featuring Line & Venue */}
+                              <div className="relative z-10 space-y-1 mb-2.5">
+                                <h3 className={`text-sm sm:text-base font-black text-white transition-colors font-mono tracking-tight leading-snug ${workspaceTheme.hoverText}`}>
+                                  {festHeading.title}
+                                </h3>
+                                {festHeading.subtitle && (
+                                  <p className="text-[11px] font-mono text-amber-300/90 font-semibold truncate">
+                                    {festHeading.subtitleLabel}: {festHeading.subtitle}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-mono">
+                                  <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                                  <span className="text-zinc-200 font-semibold truncate">{evt.venue}</span>
+                                  <span className="text-zinc-600">·</span>
+                                  <span className="text-zinc-400 truncate">{evt.city}</span>
+                                </div>
+                              </div>
+
+                              {/* Support Lineup */}
+                              {evt.support && evt.support.length > 0 && (
+                                <div className="relative z-10 mb-3">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold">
+                                      w/
+                                    </span>
+                                    {evt.support.slice(0, 6).map((band: string, bIdx: number) => (
+                                      <button
+                                        key={`fest-supp-${band}-${bIdx}`}
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSearchQuery(band);
+                                          triggerNotification?.(`Filtered festivals by "${band}"`);
+                                        }}
+                                        className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-[#111116] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/[0.2] transition-colors cursor-pointer"
+                                      >
+                                        {band}
+                                      </button>
+                                    ))}
+                                    {evt.support.length > 6 && (
+                                      <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                                        +{evt.support.length - 6} more
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Parent Tour Link if this festival stop is also part of a multi-city tour */}
+                              {evt.isTourStop && evt.totalTourDates && evt.totalTourDates > 1 && (
+                                <div className="relative z-10 mb-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setViewMode('tours');
+                                      if (evt.tourId) {
+                                        setExpandedTourIds(prev => new Set(prev).add(evt.tourId));
+                                      }
+                                      triggerNotification?.(`Opened parent tour "${evt.tourName}" (${evt.totalTourDates} dates)`);
+                                    }}
+                                    className="w-full py-1.5 px-2.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-purple-300 border border-purple-500/30 text-[10.5px] font-mono font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                                    title="View full parent tour schedule in Tours tab"
+                                  >
+                                    <span className="flex items-center gap-1.5 truncate tabular-nums">
+                                      <Radio className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                                      <span className="truncate">
+                                        {evt.tourName} ({evt.totalTourDates} Dates)
+                                      </span>
+                                    </span>
+                                    <span className="text-[10px] text-purple-400 inline-flex items-center gap-0.5 shrink-0">
+                                      View Tour <ChevronRight className="w-3 h-3" />
+                                    </span>
+                                  </button>
+                                </div>
+                              )}
+
+                              {/* Card Bottom Row */}
+                              <div className="relative z-10 pt-2.5 border-t border-white/[0.06] flex items-center justify-between mt-auto flex-wrap gap-1.5">
+                                <span className="text-[10.5px] font-mono text-zinc-400 flex items-center gap-1 tabular-nums">
+                                  <Clock className="w-3 h-3 text-zinc-500" /> {evt.time}
+                                </span>
+
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleShowRsvp(evt.id, festHeading.title);
+                                    }}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors flex items-center gap-1 cursor-pointer border ${
+                                      rsvpedShowIds.has(evt.id)
+                                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                                        : 'bg-[#111116] hover:bg-white/[0.06] text-zinc-400 hover:text-white border-white/[0.08]'
+                                    }`}
+                                  >
+                                    <Flame className={`w-3 h-3 ${rsvpedShowIds.has(evt.id) ? 'text-rose-400' : 'text-zinc-500'}`} />
+                                    <span>{rsvpedShowIds.has(evt.id) ? 'In Pit' : 'Pit RSVP'}</span>
+                                  </button>
+
+                                  <a
+                                    href={getGoogleCalendarUrl(evt)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="p-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 border border-white/[0.08] transition-colors"
+                                    title="Add festival date to Google Calendar"
+                                  >
+                                    <Calendar className="w-3.5 h-3.5" />
+                                  </a>
+
+                                  {evt.ticketUrl ? (
+                                    <a
+                                      href={evt.ticketUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase transition-colors flex items-center gap-1 ${workspaceTheme.ctaSolid}`}
+                                    >
+                                      <Ticket className="w-3 h-3" /> Passes
+                                    </a>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedMapEvent(evt);
+                                        onSelectEvent?.(evt);
+                                        setMobileDetailOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 bg-[#111116] hover:bg-white/[0.06] text-zinc-200 border border-white/[0.08] rounded-lg text-[10px] font-mono font-semibold uppercase transition-colors cursor-pointer"
+                                    >
+                                      Details
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Selected Festival Dossier */}
+                  <div className={`${mobileDetailOpen ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-[#0a0a0d] border-t md:border-t-0 md:border-l border-white/[0.08] p-4 sm:p-5 flex-col justify-between overflow-y-auto overscroll-contain shrink-0 min-h-0 h-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent`}>
+                    <div className="flex items-center justify-between pb-3 mb-2 border-b border-white/[0.08] md:hidden shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setMobileDetailOpen(false)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-xs font-semibold cursor-pointer transition-colors ${workspaceTheme.bgSoft} ${workspaceTheme.border} ${workspaceTheme.text}`}
+                      >
+                        <ArrowLeft className="w-4 h-4" /> Back to Festivals
+                      </button>
+                      <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold">Festival Dossier</span>
+                    </div>
+
+                    {activeFestivalEvent ? (() => {
+                      const activeFestHeading = resolveFestivalCardHeading(activeFestivalEvent);
+                      return (
+                        <div className="space-y-4 pb-8 sm:pb-0">
+                          {activeFestivalEvent.flyerUrl && (
+                            <div className="w-full h-36 rounded-xl overflow-hidden bg-[#070709] border border-white/[0.08] relative group">
+                              <img
+                                src={activeFestivalEvent.flyerUrl}
+                                alt={activeFestHeading.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-[#070709]/95 via-[#070709]/30 to-transparent" />
+                              <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[11px] font-mono font-semibold text-white">
+                                <span className="truncate">{activeFestivalEvent.city}</span>
+                                <span className="text-emerald-400 font-bold tabular-nums shrink-0 ml-2">
+                                  {activeFestivalEvent.price}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          <div>
+                            <div className={`flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider font-semibold mb-1.5 flex-wrap ${workspaceTheme.text}`}>
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] font-semibold normal-case tracking-normal">
+                                <Sparkles className="w-2.5 h-2.5" /> Festival
+                              </span>
+                              {activeFestivalEvent.verified && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />}
+                              <span>{activeFestivalEvent.genre}</span>
+                            </div>
+                            <h3 className="text-base font-black text-white font-mono leading-tight">
+                              {activeFestHeading.title}
+                            </h3>
+                            {activeFestHeading.subtitle && (
+                              <p className="text-xs font-mono text-amber-300/90 font-semibold mt-1">
+                                {activeFestHeading.subtitleLabel}: {activeFestHeading.subtitle}
+                              </p>
+                            )}
+                          </div>
+
+                          {activeFestivalEvent.isTourStop && activeFestivalEvent.totalTourDates && activeFestivalEvent.totalTourDates > 1 && (
+                            <div className="bg-[#111116] border border-purple-500/35 p-3 rounded-xl flex items-center justify-between gap-2">
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="flex items-center gap-1.5 text-purple-300 font-mono font-semibold text-[10.5px] uppercase">
+                                  <Radio className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                                  <span className="truncate">Parent Tour Package</span>
+                                </div>
+                                <p className="text-[11px] font-mono text-zinc-300 truncate">
+                                  Part of <strong className="text-white">{activeFestivalEvent.tourName}</strong> ({activeFestivalEvent.totalTourDates} Dates)
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setViewMode('tours');
+                                  if (activeFestivalEvent.tourId) {
+                                    setExpandedTourIds(prev => new Set(prev).add(activeFestivalEvent.tourId));
+                                  }
+                                  triggerNotification?.(`Opened tour route for "${activeFestivalEvent.tourName}"`);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-600 text-white font-mono font-bold text-[10px] uppercase shrink-0 cursor-pointer transition-colors"
+                              >
+                                Tour Route
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="space-y-2 bg-[#111116] p-3.5 rounded-xl border border-white/[0.08] text-xs font-mono">
+                            <div className="flex items-center gap-2 text-zinc-200">
+                              <Building className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                              <span>{activeFestivalEvent.venue} · {activeFestivalEvent.city}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
+                              <Calendar className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                              <span>{activeFestivalEvent.date}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
+                              <Clock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                              <span>{activeFestivalEvent.time}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-zinc-300 tabular-nums">
+                              <Ticket className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              <span>Admission: <strong className="text-emerald-400">{activeFestivalEvent.price}</strong></span>
+                            </div>
+                          </div>
+
+                          {activeFestivalEvent.description && (
+                            <div className="bg-[#0d0d11] p-3.5 rounded-xl border border-white/[0.06]">
+                              <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1">
+                                Festival Details
+                              </span>
+                              <p className="text-xs text-zinc-300 font-mono leading-relaxed">
+                                {activeFestivalEvent.description}
+                              </p>
+                            </div>
+                          )}
+
+                          {activeFestivalEvent.support && activeFestivalEvent.support.length > 0 && (
+                            <div>
+                              <span className="text-[10px] font-mono text-zinc-500 uppercase font-semibold block mb-1.5">
+                                Lineup & Support
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {activeFestHeading.subtitle && (
+                                  <span className={`px-2 py-0.5 rounded-md border text-xs font-mono font-bold ${workspaceTheme.badge}`}>
+                                    {activeFestHeading.subtitle}
+                                  </span>
+                                )}
+                                {activeFestivalEvent.support.map((act: string, i: number) => (
+                                  <button
+                                    key={`fest-dossier-act-${act}-${i}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setSearchQuery(act);
+                                      triggerNotification?.(`Filtered festivals by "${act}"`);
+                                    }}
+                                    className="px-2 py-0.5 rounded-md bg-[#111116] text-zinc-300 text-xs font-mono border border-white/[0.08] hover:border-white/[0.2] hover:text-white transition-colors cursor-pointer"
+                                  >
+                                    {act}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="pt-2 space-y-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenFullEventPage(activeFestivalEvent, 'info')}
+                              className={`w-full font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer ${workspaceTheme.ctaSolid}`}
+                            >
+                              <Sparkles className="w-4 h-4" /> Open Full Event Page
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleOpenFullEventPage(activeFestivalEvent, 'chat')}
+                              className="w-full bg-[#111116] hover:bg-white/[0.06] text-rose-300 hover:text-rose-200 font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer border border-rose-500/35"
+                            >
+                              <MessageSquare className="w-4 h-4 text-rose-400" /> Enter Venue Pit Wall (Live Chat)
+                            </button>
+
+                            {(() => {
+                              const externalUrl = getExternalTicketUrl(activeFestivalEvent);
+                              const externalProvider = getExternalTicketProviderName(externalUrl);
+                              if (externalUrl) {
+                                return (
+                                  <a
+                                    href={externalUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="w-full bg-[#111116] hover:bg-white/[0.06] text-amber-300 border border-amber-500/35 font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    <span>Buy Passes on {externalProvider}</span>
+                                  </a>
+                                );
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenFullEventPage(activeFestivalEvent, 'info')}
+                                  className="w-full bg-[#111116] hover:bg-white/[0.06] text-zinc-200 hover:text-white border border-white/[0.09] font-mono uppercase font-bold text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                                >
+                                  <Ticket className="w-4 h-4" /> View Box Office & Passes
+                                </button>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      );
+                    })() : (
+                      <div className="h-full flex flex-col items-center justify-center text-center p-4 space-y-2">
+                        <Sparkles className="w-8 h-8 text-zinc-700" />
+                        <p className="text-xs font-mono text-zinc-500">
+                          Select a festival from the list to view full lineup, venue info & passes.
                         </p>
                       </div>
                     )}
@@ -3468,6 +4105,14 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                         const isTonight = (stop.date || '').toLowerCase().includes('tonight');
                                         const isTomorrow = (stop.date || '').toLowerCase().includes('tomorrow');
                                         const isRsvped = rsvpedShowIds.has(stop.id);
+                                        const isFestivalStop = Boolean(
+                                          stop.isFestival || isMultiDayFestivalShow(stop) || isFestivalStopCandidate(stop)
+                                        );
+                                        const stopFestLabel = (stop.festivalStopLabel || extractParentheticalFestivalName(stop) || '').trim();
+                                        const cleanStopHeadliner = sanitizeHeadlinerFormatting(stop.headliner || '', stop.venue || '');
+                                        const showDistinctBilling =
+                                          Boolean(cleanStopHeadliner) &&
+                                          cleanStopHeadliner.toLowerCase() !== String(tour.headliner || '').toLowerCase();
 
                                         return (
                                           <div
@@ -3507,6 +4152,12 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                                   <span className={`font-mono font-semibold text-xs truncate ${workspaceTheme.text}`}>
                                                     {stop.city}
                                                   </span>
+                                                  {isFestivalStop && (
+                                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] font-mono font-semibold">
+                                                      <Sparkles className="w-2.5 h-2.5" />
+                                                      <span>{stopFestLabel || 'Festival'}</span>
+                                                    </span>
+                                                  )}
                                                 </div>
                                                 <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 mt-0.5 truncate">
                                                   <Building className="w-3 h-3 text-zinc-500 shrink-0" />
@@ -3518,6 +4169,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                                                     </>
                                                   )}
                                                 </div>
+                                                {showDistinctBilling && (
+                                                  <div className="text-[10.5px] font-mono text-zinc-400 mt-0.5 truncate">
+                                                    Billing: <span className="text-zinc-200">{cleanStopHeadliner}</span>
+                                                  </div>
+                                                )}
                                               </div>
                                             </div>
 
