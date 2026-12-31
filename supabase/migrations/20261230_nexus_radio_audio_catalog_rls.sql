@@ -72,7 +72,7 @@ BEGIN
           OR owner_id = auth.uid()::text
           OR EXISTS (
             SELECT 1 FROM public.bands b
-            WHERE b.id::text = music_tracks.band_id
+            WHERE b.id::text = music_tracks.band_id::text
               AND (b.user_id::text = auth.uid()::text OR b.owner_id::text = auth.uid()::text)
           )
         );
@@ -92,7 +92,7 @@ BEGIN
           owner_id = auth.uid()::text
           OR EXISTS (
             SELECT 1 FROM public.bands b
-            WHERE b.id::text = music_tracks.band_id
+            WHERE b.id::text = music_tracks.band_id::text
               AND (b.user_id::text = auth.uid()::text OR b.owner_id::text = auth.uid()::text)
           )
         )
@@ -100,7 +100,7 @@ BEGIN
           owner_id = auth.uid()::text
           OR EXISTS (
             SELECT 1 FROM public.bands b
-            WHERE b.id::text = music_tracks.band_id
+            WHERE b.id::text = music_tracks.band_id::text
               AND (b.user_id::text = auth.uid()::text OR b.owner_id::text = auth.uid()::text)
           )
         );

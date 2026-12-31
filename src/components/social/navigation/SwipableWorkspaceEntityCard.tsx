@@ -298,7 +298,7 @@ export function resolvePersonalPortalAvatarCandidates(
       sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_label_avatar') : null,
       sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_promoter_logo') : null,
       sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_creative_avatar') : null,
-      sameLocalUser && typeof window !== 'undefined' ? localStorage.getItem('nexus_band_logo') : null,
+      sameLocalUser && typeof window !== 'undefined' && activeBand?.id ? localStorage.getItem(`nexus_core_band_logo_${activeBand.id}`) : null,
     ]
       .filter((v): v is string => isValidAvatarImageUrl(v))
       .map((v) => v.trim())

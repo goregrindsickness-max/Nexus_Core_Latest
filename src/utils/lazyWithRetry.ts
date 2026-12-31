@@ -101,14 +101,43 @@ export function extractChunkErrorDetails(error: unknown): {
   };
 }
 
+export function isDevPreviewRuntime(): boolean {
+  if (typeof window === 'undefined' || isCapacitorNativeRuntime()) return false;
+  try {
+    const host = (window.location?.hostname || '').toLowerCase();
+    return (
+      host.startsWith('ais-dev-') ||
+      /\.run\.app$/i.test(host) ||
+      host === 'localhost' ||
+      host === '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+let isChunkReloadInFlight = false;
+
+function buildCacheBustedReloadUrl(): string {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('_nexus_retry', String(Date.now()));
+    return url.toString();
+  } catch {
+    const sep = window.location.href.includes('?') ? '&' : '?';
+    const base = window.location.href.split('#')[0];
+    return `${base}${sep}_nexus_retry=${Date.now()}${window.location.hash || ''}`;
+  }
+}
+
 /**
  * Clears outdated Cache Storage entries and either unregisters stray Service Workers in Capacitor native
- * or nudges registered web Service Workers to check for updates.
+ * / dev preview hosts or nudges registered web Service Workers to check for updates.
  */
 export async function clearOutdatedBrowserCaches(): Promise<void> {
   if (typeof window === 'undefined') return;
 
-  const isNative = isCapacitorNativeRuntime();
+  const shouldUnregisterSw = isCapacitorNativeRuntime() || isDevPreviewRuntime();
   const tasks: Promise<unknown>[] = [];
 
   try {
@@ -140,7 +169,7 @@ export async function clearOutdatedBrowserCaches(): Promise<void> {
             .then((regs) =>
               Promise.allSettled(
                 regs.map((reg) => {
-                  if (isNative) {
+                  if (shouldUnregisterSw) {
                     return typeof reg.unregister === 'function' ? reg.unregister() : Promise.resolve();
                   }
                   if (reg.waiting) {
@@ -173,7 +202,8 @@ export async function clearOutdatedBrowserCaches(): Promise<void> {
 
 /**
  * Performs single-shot guarded cache clear + window reload when a stale dynamic import error occurs.
- * Returns true if a reload was initiated, or false if the error is non-chunk or blocked by cooldown.
+ * Returns true if a reload was initiated (or is already in flight on the current page), or false
+ * if the error is non-chunk or blocked by cooldown.
  */
 export async function recoverFromChunkLoadError(
   error: unknown,
@@ -185,6 +215,12 @@ export async function recoverFromChunkLoadError(
   if (!isChunkLoadError(error)) return false;
   if (typeof window === 'undefined') return false;
 
+  // When a sibling lazy import already started a real page reload in this session,
+  // keep concurrent callers suspended instead of crashing ErrorBoundary.
+  if (isChunkReloadInFlight && !options?.reloadFn) {
+    return true;
+  }
+
   const details = extractChunkErrorDetails(error);
   console.error('[lazyWithRetry] Recovering from chunk load error:', details);
 
@@ -194,10 +230,15 @@ export async function recoverFromChunkLoadError(
   }
 
   markChunkReloadAttempted(now);
+  if (!options?.reloadFn) {
+    isChunkReloadInFlight = true;
+  }
   await clearOutdatedBrowserCaches();
 
   if (options?.reloadFn) {
     options.reloadFn();
+  } else if (isDevPreviewRuntime()) {
+    window.location.replace(buildCacheBustedReloadUrl());
   } else {
     window.location.reload();
   }
@@ -205,7 +246,7 @@ export async function recoverFromChunkLoadError(
 }
 
 /**
- * Retries a dynamic module import once after 400ms on chunk-load failures.
+ * Retries a dynamic module import on chunk-load failures (400ms default; 1500ms on dev preview hosts).
  * If the retry also fails, clears stale caches and reloads once (guarded by 15s cooldown).
  */
 export async function importWithRetry<T>(
@@ -216,12 +257,17 @@ export async function importWithRetry<T>(
     reloadFn?: () => void;
   }
 ): Promise<T> {
-  const retryDelayMs = options?.retryDelayMs ?? CHUNK_RETRY_DELAY_MS;
+  const retryDelayMs =
+    options?.retryDelayMs ?? (isDevPreviewRuntime() ? 1500 : CHUNK_RETRY_DELAY_MS);
   try {
     return await importer();
   } catch (firstError) {
     if (!isChunkLoadError(firstError)) {
       throw firstError;
+    }
+
+    if (isChunkReloadInFlight && !options?.reloadFn) {
+      return new Promise<T>(() => {});
     }
 
     const firstDetails = extractChunkErrorDetails(firstError);
@@ -233,6 +279,9 @@ export async function importWithRetry<T>(
       return await importer();
     } catch (secondError) {
       if (isChunkLoadError(secondError)) {
+        if (isChunkReloadInFlight && !options?.reloadFn) {
+          return new Promise<T>(() => {});
+        }
         const secondDetails = extractChunkErrorDetails(secondError);
         console.error('[lazyWithRetry] Retry chunk load failed:', secondDetails);
         const reloaded = await recoverFromChunkLoadError(secondError, {

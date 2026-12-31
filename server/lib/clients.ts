@@ -410,10 +410,25 @@ export function recordEmailLog(
 
 export function getNexusEmailWrapper(
   bodyHtml: string,
-  preheaderText = 'Official transmission from Nexus Core Music Ecosystem.',
-  appUrl = 'https://thenexuscoreapp.com'
+  preheaderText = 'Official update from Nexus Core.',
+  appUrl = 'https://thenexuscoreapp.com',
+  options?: { badge?: string; accentHex?: string; logoUrl?: string }
 ): string {
-  const logoUrl = `${appUrl}/logo-email.png`;
+  const safeAppUrl = /^https?:\/\//i.test(String(appUrl || '')) ? String(appUrl).replace(/\/+$/, '') : 'https://thenexuscoreapp.com';
+  const badgeText = String(options?.badge || 'OFFICIAL DISPATCH').toUpperCase();
+  const explicitLogoUrl = options?.logoUrl && /^https?:\/\//i.test(options.logoUrl) ? options.logoUrl : '';
+  const accentHex = options?.accentHex && /^#[0-9a-f]{3,8}$/i.test(options.accentHex) ? options.accentHex : '#a855f7';
+
+  const brandMarkHtml = explicitLogoUrl
+    ? `<img src="${explicitLogoUrl}" alt="Nexus Core" width="40" height="40" style="display: block; width: 40px; height: 40px; border-radius: 10px; border: 1px solid rgba(168, 85, 247, 0.35);" />`
+    : `<table border="0" cellpadding="0" cellspacing="0" role="presentation" style="border-collapse: separate;">
+        <tr>
+          <td width="40" height="40" align="center" valign="middle" bgcolor="#151022" style="width: 40px; height: 40px; background: linear-gradient(135deg, #1b1230 0%, #0d0d11 100%); background-color: #151022; border: 1px solid rgba(168, 85, 247, 0.55); border-radius: 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 20px; font-weight: 900; color: #f5f3ff; letter-spacing: -0.5px; line-height: 40px;">
+            N
+          </td>
+        </tr>
+      </table>`;
+
   return `
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en">
@@ -422,52 +437,51 @@ export function getNexusEmailWrapper(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
   <meta name="supported-color-schemes" content="dark" />
-  <title>Nexus Core App</title>
+  <title>Nexus Core</title>
 </head>
-<body style="margin: 0; padding: 0; width: 100% !important; background-color: #080a0f; color: #e4e4e7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+<body style="margin: 0; padding: 0; width: 100% !important; background-color: #070709; color: #e4e4e7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
   <!-- Hidden Preheader Text -->
   <div style="display: none; max-height: 0px; overflow: hidden; mso-hide: all;">
     ${preheaderText}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;
   </div>
 
-  <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #080a0f; table-layout: fixed;">
+  <table border="0" cellpadding="0" cellspacing="0" width="100%" role="presentation" style="background-color: #070709; table-layout: fixed;">
     <tr>
-      <td align="center" style="padding: 30px 12px 50px 12px;">
+      <td align="center" style="padding: 28px 12px 44px 12px;">
         
         <!-- Main Container Card (600px max) -->
-        <table border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; background-color: #10141d; border: 1px solid #1f2736; border-radius: 12px; overflow: hidden; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);">
+        <table border="0" cellpadding="0" cellspacing="0" width="100%" role="presentation" style="max-width: 580px; background-color: #0d0d11; border: 1px solid #1e1e26; border-radius: 14px; overflow: hidden;">
           
-          <!-- Top Accent Gradient Bar (Cyan to Purple) -->
+          <!-- Top Accent Bar (Obsidian 2.0 Purple) -->
           <tr>
-            <td height="5" style="background: linear-gradient(90deg, #00ffcc 0%, #a855f7 50%, #00ffcc 100%); background-color: #00ffcc; font-size: 1px; line-height: 1px;">&nbsp;</td>
+            <td height="3" style="background: linear-gradient(90deg, #581c87 0%, ${accentHex} 50%, #581c87 100%); background-color: ${accentHex}; font-size: 1px; line-height: 1px;">&nbsp;</td>
           </tr>
 
           <!-- Brand Header -->
           <tr>
-            <td style="padding: 28px 32px 24px 32px; background-color: #0b0e14; border-bottom: 1px solid #1a2130;">
-              <table border="0" cellpadding="0" cellspacing="0" width="100%">
+            <td style="padding: 22px 28px; background-color: #0a0a0f; border-bottom: 1px solid #1b1b24;">
+              <table border="0" cellpadding="0" cellspacing="0" width="100%" role="presentation">
                 <tr>
                   <td align="left" valign="middle">
-                    <!-- Brand Emblem + Text -->
-                    <table border="0" cellpadding="0" cellspacing="0">
+                    <table border="0" cellpadding="0" cellspacing="0" role="presentation">
                       <tr>
-                        <td valign="middle" style="padding-right: 14px;">
-                          <img src="${logoUrl}" alt="Nexus Core Logo" width="44" height="44" style="display: block; width: 44px; height: 44px; border-radius: 8px; border: 1px solid rgba(0, 255, 204, 0.3);" />
+                        <td valign="middle" style="padding-right: 13px;">
+                          ${brandMarkHtml}
                         </td>
                         <td valign="middle">
-                          <div style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 18px; font-weight: 900; letter-spacing: 3px; color: #ffffff; text-transform: uppercase;">
-                            NEXUS <span style="color: #00ffcc;">CORE</span>
+                          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 17px; font-weight: 900; letter-spacing: 2.5px; color: #ffffff; text-transform: uppercase; line-height: 1.15;">
+                            NEXUS <span style="color: #c084fc;">CORE</span>
                           </div>
-                          <div style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 9px; font-weight: bold; letter-spacing: 1.5px; color: #71717a; text-transform: uppercase; margin-top: 3px;">
-                            GLOBAL MUSIC OPERATING SYSTEM
+                          <div style="font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 9px; font-weight: 600; letter-spacing: 1.6px; color: #71717a; text-transform: uppercase; margin-top: 3px;">
+                            UNDERGROUND MUSIC PLATFORM
                           </div>
                         </td>
                       </tr>
                     </table>
                   </td>
                   <td align="right" valign="middle">
-                    <span style="display: inline-block; padding: 4px 8px; background-color: rgba(168, 85, 247, 0.15); border: 1px solid rgba(168, 85, 247, 0.4); border-radius: 4px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 9px; font-weight: bold; color: #c084fc; letter-spacing: 1px; text-transform: uppercase;">
-                      VERIFIED
+                    <span style="display: inline-block; padding: 4px 9px; background-color: rgba(168, 85, 247, 0.12); border: 1px solid rgba(168, 85, 247, 0.32); border-radius: 999px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 8.5px; font-weight: 700; color: #c084fc; letter-spacing: 1px; text-transform: uppercase; white-space: nowrap;">
+                      ${badgeText}
                     </span>
                   </td>
                 </tr>
@@ -477,23 +491,22 @@ export function getNexusEmailWrapper(
 
           <!-- Dynamic Body Content -->
           <tr>
-            <td style="padding: 36px 32px; color: #e4e4e7; font-size: 15px; line-height: 1.65;">
+            <td style="padding: 30px 28px; color: #d4d4d8; font-size: 14.5px; line-height: 1.65;">
               ${bodyHtml}
             </td>
           </tr>
 
-          <!-- System Footer -->
+          <!-- Footer -->
           <tr>
-            <td style="padding: 24px 32px; background-color: #090b10; border-top: 1px solid #1a2130;">
-              <table border="0" cellpadding="0" cellspacing="0" width="100%">
+            <td style="padding: 20px 28px; background-color: #09090d; border-top: 1px solid #1b1b24;">
+              <table border="0" cellpadding="0" cellspacing="0" width="100%" role="presentation">
                 <tr>
-                  <td align="left" style="font-family: 'SFMono-Regular', Consolas, monospace; font-size: 10px; color: #52525b; line-height: 1.6;">
-                    <strong style="color: #71717a; text-transform: uppercase; letter-spacing: 1px;">NEXUS CORE NETWORK</strong><br />
-                    Automated Dispatch // Do Not Reply Directly To System Mailer<br />
-                    <a href="https://thenexuscoreapp.com" style="color: #00ffcc; text-decoration: none;">thenexuscoreapp.com</a>
+                  <td align="left" valign="middle" style="font-family: 'SFMono-Regular', Consolas, monospace; font-size: 10px; color: #52525b; line-height: 1.6;">
+                    <strong style="color: #a1a1aa; text-transform: uppercase; letter-spacing: 1.2px;">Nexus Core</strong><br />
+                    Automated message &bull; Please do not reply directly to this email.
                   </td>
-                  <td align="right" valign="bottom" style="font-family: 'SFMono-Regular', Consolas, monospace; font-size: 9px; color: #3f3f46; text-transform: uppercase; letter-spacing: 1px;">
-                    SYS_V4.2 // ENCRYPTED
+                  <td align="right" valign="middle" style="font-family: 'SFMono-Regular', Consolas, monospace; font-size: 10px; white-space: nowrap;">
+                    <a href="${safeAppUrl}" style="color: #c084fc; text-decoration: none; font-weight: 600;">thenexuscoreapp.com</a>
                   </td>
                 </tr>
               </table>
@@ -936,26 +949,46 @@ export async function checkAndSend24hShowReminders() {
     });
 
     const targetedDevices = dispatchResult.delivered + dispatchResult.fcmSkipped;
-    if (targetedDevices > 0) {
+    let emailedReminder = false;
+    if (rsvp.user_email) {
+      try {
+        const { sendShowReminderEmail } = await import('../services/emailService');
+        const emailRes = await sendShowReminderEmail({
+          to: String(rsvp.user_email),
+          showId: String(rsvp.show_id),
+          showTitle: rsvp.show_title,
+          showDate: rsvp.show_date,
+          venueName: rsvp.venue_name,
+          city: rsvp.city,
+        });
+        emailedReminder = emailRes.status === 'SUCCESS' || emailRes.status === 'SIMULATED';
+      } catch (emailErr) {
+        console.warn('[SHOW REMINDERS SERVICE] Email fallback warning:', emailErr);
+      }
+    }
+
+    if (targetedDevices > 0 || emailedReminder) {
       rsvp.reminder_sent_24h = true;
       sentCount++;
       console.log(
-        `[SHOW REMINDERS SERVICE SUCCESS] Sent 24h push reminder (delivered=${dispatchResult.delivered}, fcmSkipped=${dispatchResult.fcmSkipped}) for "${rsvp.show_title}" (ID: ${rsvp.show_id})`
+        `[SHOW REMINDERS SERVICE SUCCESS] Sent 24h reminder (delivered=${dispatchResult.delivered}, fcmSkipped=${dispatchResult.fcmSkipped}, emailed=${emailedReminder}) for "${rsvp.show_title}" (ID: ${rsvp.show_id})`
       );
 
-      recordEmailLog(
-        '/api/push/show-reminders-24h',
-        rsvp.user_email || 'fan@nexuscore.app',
-        'push-gateway@nexuscore.app',
-        `24h Show Push Reminder: ${rsvp.show_title}`,
-        'SUCCESS',
-        {
-          showId: rsvp.show_id,
-          venue: rsvp.venue_name,
-          devicesNotified: dispatchResult.delivered,
-          fcmSkipped: dispatchResult.fcmSkipped,
-        }
-      );
+      if (targetedDevices > 0) {
+        recordEmailLog(
+          '/api/push/show-reminders-24h',
+          rsvp.user_email || 'fan@nexuscore.app',
+          'push-gateway@nexuscore.app',
+          `24h Show Push Reminder: ${rsvp.show_title}`,
+          'SUCCESS',
+          {
+            showId: rsvp.show_id,
+            venue: rsvp.venue_name,
+            devicesNotified: dispatchResult.delivered,
+            fcmSkipped: dispatchResult.fcmSkipped,
+          }
+        );
+      }
 
       if (supabase) {
         try {

@@ -7,11 +7,17 @@ import {
 
 export const ALL_MIX_GENRE_KEY = 'all' as const;
 export const PILL_DRAG_THRESHOLD_PX = 6;
+export const SHEET_DISMISS_DRAG_DISTANCE_PX = 100;
+export const SHEET_DISMISS_VELOCITY_PX_PER_MS = 0.55;
+export const PILL_DISMISS_HIT_RADIUS_PX = 68;
 export const AUTO_SKIP_COUNTDOWN_SECONDS = 4;
 export const PILL_POSITION_STORAGE_KEY = 'nexus_scene_radio_pill_pos_v1';
 export const LAST_TRACK_STORAGE_KEY = 'nexus_scene_radio_last_track_v1';
 export const RADIO_METRICS_STORAGE_KEY = 'nexus_scene_radio_metrics_v1';
 export const RADIO_LIKES_STORAGE_KEY = 'nexus_scene_radio_likes_v1';
+export const SCENE_RADIO_RESTORE_EVENT = 'nexus_restore_scene_radio';
+export const SCENE_RADIO_VISIBILITY_EVENT = 'nexus_scene_radio_visibility_changed';
+export const BAND_BOTTOM_NAV_SELECTOR = '[data-band-bottom-nav="true"]';
 
 export interface PillPosition {
   x: number;
@@ -604,3 +610,57 @@ export function shouldHideSceneRadioForClips({
   if (normalizedSubTab === 'clips' || normalizedSubTab === 'reels') return true;
   return false;
 }
+
+/**
+ * Determines whether a vertical swipe/drag on the expanded Scene Radio sheet header
+ * should collapse it back to the default bottom bar.
+ */
+export function shouldCollapseSheetOnDrag(deltaY: number, velocityY: number = 0): boolean {
+  if (!Number.isFinite(deltaY) || deltaY <= 0) return false;
+  if (deltaY >= SHEET_DISMISS_DRAG_DISTANCE_PX) return true;
+  if (deltaY >= 36 && Number.isFinite(velocityY) && velocityY >= SHEET_DISMISS_VELOCITY_PX_PER_MS) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns the bottom clearance (px) occupied by the mounted Band bottom navigation dock,
+ * or 0 when no bottom nav is currently mounted (e.g. Promoter, Creative, Label, or Feed).
+ */
+export function getMountedBottomNavClearancePx(): number {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return 0;
+  try {
+    const navEl = document.querySelector(BAND_BOTTOM_NAV_SELECTOR) as HTMLElement | null;
+    if (!navEl) return 0;
+    const rect = navEl.getBoundingClientRect();
+    if (!rect || rect.height <= 0) return 0;
+    if (typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(navEl);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+        return 0;
+      }
+    }
+    const occupied = window.innerHeight - rect.top;
+    return occupied > 0 ? Math.round(occupied) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Hit-tests whether the dragged floating pill overlaps the bottom-center circular Dismiss drop zone.
+ */
+export function isPillOverDismissZone(
+  pillCenterX: number,
+  pillCenterY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  dismissCenterBottomOffsetPx: number = 48,
+  hitRadiusPx: number = PILL_DISMISS_HIT_RADIUS_PX
+): boolean {
+  const zoneCenterX = viewportWidth / 2;
+  const zoneCenterY = viewportHeight - dismissCenterBottomOffsetPx;
+  return Math.hypot(pillCenterX - zoneCenterX, pillCenterY - zoneCenterY) <= hitRadiusPx;
+}
+

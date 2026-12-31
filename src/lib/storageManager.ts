@@ -1363,9 +1363,12 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
         }
       }
 
-      const safeCreativeAvatar = typeof item.avatar_url === 'string' && !item.avatar_url.startsWith('data:') ? item.avatar_url : null;
-      const safeCreativeAltAvatar = typeof item.creative_avatar === 'string' && !item.creative_avatar.startsWith('data:') ? item.creative_avatar : null;
-      item.avatar_url = uploadedAvatarUrl || existingAvatarUrl || safeCreativeAvatar || safeCreativeAltAvatar || null;
+      const hasCreativeAvatarKey = creativeAvatarKeys.some((k) => k in item);
+      if (hasCreativeAvatarKey) {
+        const safeCreativeAvatar = typeof item.avatar_url === 'string' && !item.avatar_url.startsWith('data:') ? item.avatar_url : null;
+        const safeCreativeAltAvatar = typeof item.creative_avatar === 'string' && !item.creative_avatar.startsWith('data:') ? item.creative_avatar : null;
+        item.avatar_url = uploadedAvatarUrl || existingAvatarUrl || safeCreativeAvatar || safeCreativeAltAvatar || null;
+      }
 
       const creativeBannerKeys = ['banner_url', 'creative_banner', 'banner', 'cover_url'];
       let uploadedBannerUrl: string | null = null;
@@ -1394,9 +1397,12 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
         }
       }
 
-      const safeCreativeBanner = typeof item.banner_url === 'string' && !item.banner_url.startsWith('data:') ? item.banner_url : null;
-      const safeCreativeAltBanner = typeof item.creative_banner === 'string' && !item.creative_banner.startsWith('data:') ? item.creative_banner : null;
-      item.banner_url = uploadedBannerUrl || existingBannerUrl || safeCreativeBanner || safeCreativeAltBanner || null;
+      const hasCreativeBannerKey = creativeBannerKeys.some((k) => k in item);
+      if (hasCreativeBannerKey) {
+        const safeCreativeBanner = typeof item.banner_url === 'string' && !item.banner_url.startsWith('data:') ? item.banner_url : null;
+        const safeCreativeAltBanner = typeof item.creative_banner === 'string' && !item.creative_banner.startsWith('data:') ? item.creative_banner : null;
+        item.banner_url = uploadedBannerUrl || existingBannerUrl || safeCreativeBanner || safeCreativeAltBanner || null;
+      }
       delete item.cover_url;
       delete item.band_name;
       delete item.band_id;
@@ -1428,8 +1434,11 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
         }
       }
 
-      const safeBandLogo = typeof item.logo_url === 'string' && !item.logo_url.startsWith('data:') ? item.logo_url : null;
-      item.logo_url = uploadedLogoUrl || existingLogoUrl || safeBandLogo || null;
+      const hasBandLogoKey = bandLogoKeys.some((k) => k in item);
+      if (hasBandLogoKey) {
+        const safeBandLogo = typeof item.logo_url === 'string' && !item.logo_url.startsWith('data:') ? item.logo_url : null;
+        item.logo_url = uploadedLogoUrl || existingLogoUrl || safeBandLogo || null;
+      }
 
       const bandCoverKeys = ['cover_url', 'cover', 'band_cover'];
       let uploadedCoverUrl: string | null = null;
@@ -1458,8 +1467,11 @@ export async function ensureImagesUploadedToStorage(payload: any): Promise<any> 
         }
       }
 
-      const safeBandCover = typeof item.cover_url === 'string' && !item.cover_url.startsWith('data:') ? item.cover_url : null;
-      item.cover_url = uploadedCoverUrl || existingCoverUrl || safeBandCover || null;
+      const hasBandCoverKey = bandCoverKeys.some((k) => k in item);
+      if (hasBandCoverKey) {
+        const safeBandCover = typeof item.cover_url === 'string' && !item.cover_url.startsWith('data:') ? item.cover_url : null;
+        item.cover_url = uploadedCoverUrl || existingCoverUrl || safeBandCover || null;
+      }
 
       delete item.avatar_url;
       delete item.avatarUrl;

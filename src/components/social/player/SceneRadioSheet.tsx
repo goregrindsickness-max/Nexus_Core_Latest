@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { RADIO_PLAYLISTS } from '../../../data/socialFeedMockData';
 import { SceneRadioQueue } from './SceneRadioQueue';
-import { ALL_MIX_GENRE_KEY } from './sceneRadioHelpers';
+import { ALL_MIX_GENRE_KEY, shouldCollapseSheetOnDrag } from './sceneRadioHelpers';
 import { NexusRadioPanel, type NexusRadioPanelProps } from './NexusRadioPanel';
 import { stripLeadingArtistPrefix, type RadioPlayerMode } from './nexusRadioTypes';
 import {
@@ -146,8 +146,128 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
   nexusRadioProps,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const genreStripRef = useRef<HTMLDivElement | null>(null);
+  const sheetDragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    source: 'pointer' | 'touch';
+    startY: number;
+    lastY: number;
+    lastTime: number;
+    velocityY: number;
+  }>({
+    active: false,
+    pointerId: null,
+    source: 'pointer',
+    startY: 0,
+    lastY: 0,
+    lastTime: 0,
+    velocityY: 0,
+  });
+
+  const isInteractiveHeaderTarget = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null;
+    if (!el || typeof el.closest !== 'function') return false;
+    return Boolean(el.closest('button, a, input, select, textarea, [role="tab"], [role="menuitem"]'));
+  };
+
+  const beginSheetDrag = (clientY: number, source: 'pointer' | 'touch', pointerId: number | null) => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    sheetDragRef.current = {
+      active: true,
+      pointerId,
+      source,
+      startY: clientY,
+      lastY: clientY,
+      lastTime: now,
+      velocityY: 0,
+    };
+    setIsDraggingSheet(true);
+  };
+
+  const updateSheetDrag = (clientY: number) => {
+    const st = sheetDragRef.current;
+    if (!st.active) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = Math.max(1, now - st.lastTime);
+    const dySinceLast = clientY - st.lastY;
+    st.velocityY = dySinceLast / dt;
+    st.lastY = clientY;
+    st.lastTime = now;
+    const totalDelta = Math.max(0, clientY - st.startY);
+    setDragOffsetY(totalDelta);
+  };
+
+  const endSheetDrag = (clientY?: number) => {
+    const st = sheetDragRef.current;
+    if (!st.active) return;
+    const finalY = typeof clientY === 'number' ? clientY : st.lastY;
+    const totalDelta = Math.max(0, finalY - st.startY);
+    const velocityY = st.velocityY;
+    st.active = false;
+    st.pointerId = null;
+    setIsDraggingSheet(false);
+    if (shouldCollapseSheetOnDrag(totalDelta, velocityY)) {
+      setDragOffsetY(0);
+      onCloseSheet();
+    } else {
+      setDragOffsetY(0);
+    }
+  };
+
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (isInteractiveHeaderTarget(e.target)) return;
+    beginSheetDrag(e.clientY, 'pointer', e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+  };
+
+  const handleHeaderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = sheetDragRef.current;
+    if (!st.active || st.source !== 'pointer' || st.pointerId !== e.pointerId) return;
+    updateSheetDrag(e.clientY);
+  };
+
+  const handleHeaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = sheetDragRef.current;
+    if (!st.active || st.source !== 'pointer' || st.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore release errors
+    }
+    endSheetDrag(e.clientY);
+  };
+
+  const handleHeaderTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (sheetDragRef.current.active) return;
+    if (isInteractiveHeaderTarget(e.target)) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    beginSheetDrag(touch.clientY, 'touch', null);
+  };
+
+  const handleHeaderTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const st = sheetDragRef.current;
+    if (!st.active || st.source !== 'touch') return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    updateSheetDrag(touch.clientY);
+  };
+
+  const handleHeaderTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const st = sheetDragRef.current;
+    if (!st.active || st.source !== 'touch') return;
+    const touch = e.changedTouches[0];
+    endSheetDrag(touch?.clientY);
+  };
 
   // Dynamically pin active channel to index 0 while preserving relative order of remaining channels
   const orderedGenres = useMemo<RadioGenreSelection[]>(() => {
@@ -235,23 +355,45 @@ export const SceneRadioSheet: React.FC<SceneRadioSheetProps> = ({
         role="dialog"
         aria-label={activeMode === 'nexus_radio' ? 'Nexus Radio Player' : 'Scene Radio Player'}
         data-radio-mode={activeMode}
+        data-sheet-dragging={isDraggingSheet ? 'true' : 'false'}
         initial={{ y: '100%' }}
-        animate={{ y: 0 }}
+        animate={{ y: dragOffsetY }}
         exit={{ y: '100%' }}
-        transition={{ type: 'spring', damping: 32, stiffness: 360 }}
+        transition={
+          isDraggingSheet
+            ? { duration: 0 }
+            : { type: 'spring', damping: 32, stiffness: 360 }
+        }
         className={`fixed inset-x-0 bottom-0 z-[9998] mx-auto w-full max-w-3xl max-h-[90dvh] rounded-t-3xl bg-[#090a0f] border-t border-x ${
           activeMode === 'nexus_radio' ? 'border-purple-500/40' : theme.border
         } shadow-[0_-16px_60px_rgba(0,0,0,0.92)] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]`}
       >
-        {/* Spacious Mobile Header: Drag handle -> Row 1 (Switcher + Distinct Window Controls) -> Row 2 (Uncramped Active Mix + Overflow Menu) */}
+        {/* Spacious Mobile Header: Drag handle (swipe-down to minimize) -> Row 1 (Switcher + Distinct Window Controls) -> Row 2 (Uncramped Active Mix + Overflow Menu) */}
         <div
-          className={`px-3.5 sm:px-4 pt-2 pb-2 border-b shrink-0 space-y-2 ${
+          data-sheet-drag-handle="true"
+          onPointerDown={handleHeaderPointerDown}
+          onPointerMove={handleHeaderPointerMove}
+          onPointerUp={handleHeaderPointerUp}
+          onPointerCancel={handleHeaderPointerUp}
+          onTouchStart={handleHeaderTouchStart}
+          onTouchMove={handleHeaderTouchMove}
+          onTouchEnd={handleHeaderTouchEnd}
+          onTouchCancel={() => endSheetDrag()}
+          style={{ touchAction: 'none' }}
+          className={`px-3.5 sm:px-4 pt-2 pb-2 border-b shrink-0 space-y-2 select-none ${
+            isDraggingSheet ? 'cursor-grabbing' : 'cursor-grab'
+          } ${
             activeMode === 'nexus_radio'
               ? 'border-purple-500/25 bg-[#0a0a0d]'
               : 'border-white/[0.08] bg-[#0a0a0d]'
           }`}
         >
-          <div className="w-10 h-1 rounded-full bg-zinc-700/80 mx-auto" />
+          <div
+            aria-hidden="true"
+            className="py-1 flex items-center justify-center"
+          >
+            <div className={`w-10 h-1 rounded-full transition-colors ${isDraggingSheet ? 'bg-zinc-400' : 'bg-zinc-700/80'}`} />
+          </div>
 
           {/* Row 1: Prominent Video Vault / Nexus Radio Switcher + Dedicated 38-40px Tuck & Minimize Window Controls */}
           <div className="flex items-center justify-between gap-2">

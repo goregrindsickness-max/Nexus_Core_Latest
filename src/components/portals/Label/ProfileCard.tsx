@@ -18,7 +18,7 @@ import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { getSupabase, executeWithSchemaResilience } from '../../../supabase';
 import { normalizeLoadedProfile, executeSanitizedProfileUpsert } from '../../../services/profileService';
-import { BAND_DETAIL_COLUMNS, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
+import { BAND_DETAIL_COLUMNS, LABEL_DETAIL_COLUMNS, isMissingColumnQueryError, selectProfilesSafe, cachedSupabaseQuery, fetchCachedShowsList } from '../../../lib/supabaseQueryCache';
 import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, isCommunityBandRecord } from '../../../lib/communityBands';
@@ -35,7 +35,12 @@ import { GalleryTab } from '../../profile/GalleryTab';
 import { CrtTvFrame } from '../../profile/CrtTvFrame';
 import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { resolveLabelLogo, resolveLabelCover } from '../../../utils/bandProfileUtils';
-import { getLocalLabelSnapshot, fetchLabelWorkspaceSnapshot } from '../../../services/labelService';
+import {
+  getLocalLabelSnapshot,
+  fetchLabelWorkspaceSnapshot,
+  isLabelVerified,
+  normalizeVerificationStatus,
+} from '../../../services/labelService';
 import { formatCaseSensitiveEntityName } from '../../social/navigation/SwipableWorkspaceEntityCard';
 import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
 
@@ -205,12 +210,19 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       (selectedUserProfile?.role || '').toLowerCase().includes('label')
     );
 
-    if (!isLabelCtx && targetId && targetId !== 'guest') {
+    const ownProfileId = userProfile?.id && userProfile.id !== 'guest' ? String(userProfile.id) : null;
+    const isOwnProfileTarget = Boolean(
+      ownProfileId && (
+        selectedUserProfile?.isYou ||
+        String(targetId) === ownProfileId
+      )
+    );
+    if (!isLabelCtx && isOwnProfileTarget && ownProfileId) {
       const supabaseClient = getSupabase();
       if (supabaseClient) {
         executeSanitizedProfileUpsert(
           supabaseClient,
-          { id: targetId, update_ticker: cleanText }
+          { id: ownProfileId, update_ticker: cleanText }
         ).catch(err => console.error('[Supabase update_ticker error]:', err));
       }
     }
@@ -280,41 +292,39 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
         let labelRow: any = null;
         if (supabase) {
+          const selectLabelWithFallback = async (applyFilter: (q: any) => any) => {
+            let res = await applyFilter(supabase.from('labels').select(LABEL_DETAIL_COLUMNS));
+            if (res?.error && isMissingColumnQueryError(res.error)) {
+              res = await applyFilter(
+                supabase
+                  .from('labels')
+                  .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
+              );
+            }
+            return res?.data || null;
+          };
           try {
             if (validLabelUUID) {
-              const { data } = await supabase
-                .from('labels')
-                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
-                .eq('id', validLabelUUID)
-                .maybeSingle();
+              const data = await selectLabelWithFallback((q) => q.eq('id', validLabelUUID).maybeSingle());
               if (data) labelRow = data;
             }
             if (!labelRow && validOwnerUUID) {
-              const { data } = await supabase
-                .from('labels')
-                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
-                .eq('owner_id', validOwnerUUID)
-                .order('updated_at', { ascending: false })
-                .limit(1)
-                .maybeSingle();
+              const data = await selectLabelWithFallback((q) =>
+                q.eq('owner_id', validOwnerUUID).order('updated_at', { ascending: false }).limit(1).maybeSingle()
+              );
               if (data) labelRow = data;
             }
             if (!labelRow && candidateSlug) {
-              const { data } = await supabase
-                .from('labels')
-                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
-                .or(`slug.eq.${candidateSlug},handle.eq.${candidateSlug}`)
-                .limit(1)
-                .maybeSingle();
+              const data = await selectLabelWithFallback((q) =>
+                q.or(`slug.eq.${candidateSlug},handle.eq.${candidateSlug}`).limit(1).maybeSingle()
+              );
               if (data) labelRow = data;
             }
             if (!labelRow && candidateLabelName) {
-              const { data } = await supabase
-                .from('labels')
-                .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
-                .or(`company_name.ilike.%${candidateLabelName.trim()}%,name.ilike.%${candidateLabelName.trim()}%`)
-                .limit(1)
-                .maybeSingle();
+              const safeName = candidateLabelName.trim();
+              const data = await selectLabelWithFallback((q) =>
+                q.or(`company_name.ilike.%${safeName}%,name.ilike.%${safeName}%`).limit(1).maybeSingle()
+              );
               if (data) labelRow = data;
             }
           } catch (_) {}
@@ -378,9 +388,55 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           base.associatedProfiles.forEach(pushRosterBand);
         }
 
-        const resolvedRoster = Array.from(rosterMap.values());
+        // Also include Community Label Hub bands linked via public.bands.label_id or matching record_label text
+        if (supabase && (effectiveLabelId || effectiveLabelName)) {
+          try {
+            if (effectiveLabelId && extractUUID(effectiveLabelId)) {
+              const byLabelIdRes = await supabase
+                .from('bands')
+                .select('id, band_name, custom_slug, logo_url, cover_url, city, state_province, country, micro_genres, bio, record_label, label_id')
+                .eq('label_id', extractUUID(effectiveLabelId))
+                .limit(60);
+              if (!byLabelIdRes.error && Array.isArray(byLabelIdRes.data)) {
+                byLabelIdRes.data.forEach(pushRosterBand);
+              }
+            }
+            if (effectiveLabelName) {
+              const byRecordLabelRes = await supabase
+                .from('bands')
+                .select('id, band_name, custom_slug, logo_url, cover_url, city, state_province, country, micro_genres, bio, record_label')
+                .ilike('record_label', effectiveLabelName.trim())
+                .limit(60);
+              if (!byRecordLabelRes.error && Array.isArray(byRecordLabelRes.data)) {
+                byRecordLabelRes.data.forEach(pushRosterBand);
+              }
+            }
+          } catch (_) {}
+        }
 
-        // Load real label catalog releases
+        // Local community bands fallback (instantaneous offline/seeded display)
+        const targetLabelLower = effectiveLabelName.trim().toLowerCase();
+        communityBandManager.getAll().forEach((cb: any) => {
+          const cbLid = String(cb?.label_id || '').trim().toLowerCase();
+          const cbRecordLabel = String(cb?.record_label || cb?.label_name || cb?.label || '').trim().toLowerCase();
+          if (
+            (effectiveLabelId && cbLid && cbLid === String(effectiveLabelId).trim().toLowerCase()) ||
+            (targetLabelLower && cbRecordLabel && cbRecordLabel === targetLabelLower)
+          ) {
+            pushRosterBand(cb);
+          }
+        });
+
+        const resolvedRoster = Array.from(rosterMap.values());
+        const rosterBandUuids = Array.from(
+          new Set(
+            resolvedRoster
+              .map((rb) => extractUUID(rb.band_id || rb.id))
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+
+        // Load real label catalog releases (direct label matches + aggregated releases from linked roster bands)
         const catalogMap = new Map<string, any>();
         const pushRelease = (rel: any) => {
           if (!rel) return;
@@ -395,7 +451,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             title,
             artist,
             format: rel.format || rel.type || 'Release',
-            releaseYear: rel.release_year || rel.releaseYear || rel.year || '',
+            releaseYear: rel.release_year || rel.releaseYear || rel.release_date || rel.year || '',
             cover_url: getReleaseCoverUrl(rel),
             price: rel.price ?? rel.retail_price ?? undefined,
           });
@@ -407,10 +463,20 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           try {
             const { data: relRows } = await supabase
               .from('releases')
-              .select('id, title, band_name, band_id, format, release_year, cover_url, tracks, label_name, label_id')
-              .or(effectiveLabelId && extractUUID(effectiveLabelId) ? `label_id.eq.${extractUUID(effectiveLabelId)},label_name.ilike.%${effectiveLabelName}%` : `label_name.ilike.%${effectiveLabelName}%`)
-              .limit(40);
+              .select('id, title, band, band_id, type, release_date, cover_url, cover_image, tracks, label, label_id')
+              .or(effectiveLabelId && extractUUID(effectiveLabelId) ? `label_id.eq.${extractUUID(effectiveLabelId)},label.ilike.%${effectiveLabelName}%` : `label.ilike.%${effectiveLabelName}%`)
+              .limit(60);
             if (Array.isArray(relRows)) relRows.forEach(pushRelease);
+          } catch (_) {}
+        }
+        if (supabase && rosterBandUuids.length > 0) {
+          try {
+            const { data: bandRelRows } = await supabase
+              .from('releases')
+              .select('id, title, band, band_id, type, release_date, cover_url, cover_image, tracks, label, label_id')
+              .in('band_id', rosterBandUuids)
+              .limit(100);
+            if (Array.isArray(bandRelRows)) bandRelRows.forEach(pushRelease);
           } catch (_) {}
         }
 
@@ -833,6 +899,22 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     ).trim();
     const resolvedId = fetchedLabelData?.id || baseTarget?.label_id || baseTarget?.id || (isSelfLabelOwner ? userProfile?.label_id : null) || null;
 
+    const rawVerifStatus =
+      fetchedLabelData?.verification_status ??
+      lm?.verification_status ??
+      baseTarget?.verification_status;
+    const rawIsVerified =
+      fetchedLabelData?.is_verified !== undefined
+        ? fetchedLabelData.is_verified
+        : lm?.is_verified !== undefined
+        ? lm.is_verified
+        : baseTarget?.is_verified;
+    const resolvedVerifStatus = normalizeVerificationStatus(rawVerifStatus, rawIsVerified);
+    const resolvedIsVerified = isLabelVerified({
+      verification_status: resolvedVerifStatus,
+      is_verified: rawIsVerified,
+    });
+
     return {
       id: resolvedId,
       label_id: resolvedId,
@@ -859,6 +941,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       founded_year: resolvedFounded,
       genres: resolvedGenres,
       bio: resolvedBio,
+      contact_email: fetchedLabelData?.contact_email || lm?.contact_email || baseTarget?.contact_email || null,
+      website: fetchedLabelData?.website || lm?.website || baseTarget?.website || null,
+      bandcamp: fetchedLabelData?.bandcamp || lm?.bandcamp || baseTarget?.bandcamp || null,
+      instagram: fetchedLabelData?.instagram || lm?.instagram || baseTarget?.instagram || null,
+      spotify: fetchedLabelData?.spotify || lm?.spotify || baseTarget?.spotify || null,
+      verification_status: resolvedVerifStatus,
+      is_verified: resolvedIsVerified,
       role: 'Record Label',
       account_type: 'label',
       type: 'label',
@@ -1331,6 +1420,90 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     triggerNotification={triggerNotification}
                   />
 
+                  {isLabelProfileTarget && effTarget?.verification_status !== 'verified_official' && !effTarget?.is_verified && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-500/40 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                        Unclaimed Label — Claim this page
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.dispatchEvent(
+                            new CustomEvent('nexus_open_workspace_registration', {
+                              detail: { role: 'label', claimLabelId: effTarget.id, claimLabelName: effTarget.name },
+                            })
+                          );
+                          triggerNotification?.(`Start verification to claim ${effTarget.name}.`);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-400/50 text-[10px] font-mono font-bold uppercase tracking-wider text-purple-200 transition-colors cursor-pointer"
+                      >
+                        Claim Page
+                      </button>
+                    </div>
+                  )}
+
+                  {isLabelProfileTarget &&
+                    (effTarget?.contact_email ||
+                      effTarget?.website ||
+                      effTarget?.bandcamp ||
+                      effTarget?.instagram ||
+                      effTarget?.spotify) && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {effTarget.website && (
+                          <a
+                            href={String(effTarget.website).startsWith('http') ? effTarget.website : `https://${effTarget.website}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2 py-0.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-[10px] font-mono text-zinc-200 hover:text-white transition-colors"
+                          >
+                            Website
+                          </a>
+                        )}
+                        {effTarget.bandcamp && (
+                          <a
+                            href={String(effTarget.bandcamp).startsWith('http') ? effTarget.bandcamp : `https://${effTarget.bandcamp}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2 py-0.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-[10px] font-mono text-cyan-300 hover:text-cyan-200 transition-colors"
+                          >
+                            Bandcamp
+                          </a>
+                        )}
+                        {effTarget.instagram && (
+                          <a
+                            href={
+                              String(effTarget.instagram).startsWith('http')
+                                ? effTarget.instagram
+                                : `https://instagram.com/${String(effTarget.instagram).replace(/^@+/, '')}`
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2 py-0.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-[10px] font-mono text-fuchsia-300 hover:text-fuchsia-200 transition-colors"
+                          >
+                            Instagram
+                          </a>
+                        )}
+                        {effTarget.spotify && (
+                          <a
+                            href={String(effTarget.spotify).startsWith('http') ? effTarget.spotify : `https://${effTarget.spotify}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2 py-0.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-[10px] font-mono text-emerald-300 hover:text-emerald-200 transition-colors"
+                          >
+                            Spotify
+                          </a>
+                        )}
+                        {effTarget.contact_email && (
+                          <a
+                            href={`mailto:${effTarget.contact_email}`}
+                            className="px-2 py-0.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-[10px] font-mono text-amber-200 hover:text-amber-100 transition-colors"
+                          >
+                            Email
+                          </a>
+                        )}
+                      </div>
+                    )}
+
                   {/* Tiered Action Hierarchy: Dominant Amber Follow CTA + Unified Dark-Glass Utility Rail + Recessed Stats */}
                   {(() => {
                     const isYou = isCardYou;
@@ -1770,6 +1943,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 homebase: bandItem.homebase || effTarget.headquarters,
                                 custom_slug: bandItem.custom_slug,
                                 handle: bandItem.custom_slug ? `@${String(bandItem.custom_slug).replace(/^@+/, '')}` : undefined,
+                                label_id: effTarget.id,
                                 record_label: effTarget.name,
                                 label_name: effTarget.name,
                                 bio: bandItem.bio || `Signed artist on ${effTarget.name}.`,
@@ -2026,9 +2200,17 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     const veLogo = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396';
                     const veBanner = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123';
                     
+                    const cardBandId = String(matchingBandProfile?.id || lbd?.id || targetBandId || '').trim();
+                    const userPrimaryMatchesCardBand = Boolean(
+                      isTargetSelf &&
+                      (!cardBandId ||
+                        (userProfile?.band_id && String(userProfile.band_id).trim() === cardBandId) ||
+                        (!userProfile?.band_id && (userProfile?.band_name || userProfile?.bandName)?.toLowerCase() === name.toLowerCase()))
+                    );
+
                     const savedCoreBandLogo = (typeof window !== 'undefined') ? (
                       (isVirulentExcision ? (localStorage.getItem('nexus_core_band_logo_cbddb810-259b-4230-9968-3d402dfdb872') || localStorage.getItem('nexus_band_logo_cbddb810-259b-4230-9968-3d402dfdb872')) : null) ||
-                      (isTargetSelf && targetBandId ? localStorage.getItem(`nexus_core_band_logo_${targetBandId}`) : null)
+                      (cardBandId ? localStorage.getItem(`nexus_core_band_logo_${cardBandId}`) : null)
                     ) : null;
 
                     const candidateBandLogo = (
@@ -2036,9 +2218,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       (!isVirulentExcision && matchingBandProfile?.avatar_url && isValidBandLogo(matchingBandProfile.avatar_url) ? matchingBandProfile.avatar_url : null) ||
                       (!isVirulentExcision && matchingBandProfile?.avatar && isValidBandLogo(matchingBandProfile.avatar) ? matchingBandProfile.avatar : null) ||
                       (savedCoreBandLogo && isValidBandLogo(savedCoreBandLogo) ? savedCoreBandLogo : null) ||
-                      (isTargetSelf && userProfile?.band_logo && isValidBandLogo(userProfile.band_logo) ? userProfile.band_logo : null) ||
-                      (isTargetSelf && userProfile?.band_metadata?.logo_url && isValidBandLogo(userProfile.band_metadata.logo_url) ? userProfile.band_metadata.logo_url : null) ||
-                      (isTargetSelf && localSavedBand?.logo_url && isValidBandLogo(localSavedBand.logo_url) ? localSavedBand.logo_url : null) ||
+                      (userPrimaryMatchesCardBand && userProfile?.band_logo && isValidBandLogo(userProfile.band_logo) ? userProfile.band_logo : null) ||
+                      (userPrimaryMatchesCardBand && userProfile?.band_metadata?.logo_url && isValidBandLogo(userProfile.band_metadata.logo_url) ? userProfile.band_metadata.logo_url : null) ||
+                      (userPrimaryMatchesCardBand && localSavedBand?.logo_url && isValidBandLogo(localSavedBand.logo_url) ? localSavedBand.logo_url : null) ||
                       (lbd?.logo_url && isValidBandLogo(lbd.logo_url) ? lbd.logo_url : null) ||
                       (lbd?.avatar_url && isValidBandLogo(lbd.avatar_url) ? lbd.avatar_url : null) ||
                       (lbd?.avatar && isValidBandLogo(lbd.avatar) ? lbd.avatar : null) ||

@@ -236,7 +236,10 @@ export function AppNavigationBar({
   return (
     <React.Fragment>
         {/* FLOATING DARK-OBSIDIAN BOTTOM DOCK */}
-        <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-[520px] z-40 bg-transparent pointer-events-none">
+        <div
+          data-band-bottom-nav="true"
+          className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-[520px] z-40 bg-transparent pointer-events-none"
+        >
           {/* Live Hold-to-Talk Waveform & Timer Pill above dock */}
           <AnimatePresence>
             {(isPttRecording || isPttUploading) && (
@@ -533,6 +536,25 @@ export function AppNavigationBar({
                       })}
                     </div>
                   ))}
+
+                  {/* Restore / Open Scene Radio Player */}
+                  <div className="pt-2 border-t border-zinc-800/40">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.dispatchEvent(
+                          new CustomEvent('nexus_restore_scene_radio', {
+                            detail: { expand: true },
+                          })
+                        );
+                        setIsNavMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-3 px-3 py-2 rounded font-medium text-xs font-mono tracking-wide text-zinc-300 hover:text-purple-200 hover:bg-purple-500/10 transition-all duration-150 cursor-pointer text-left"
+                    >
+                      <Radio className="w-4 h-4 text-purple-400" />
+                      <span>Open Scene Radio</span>
+                    </button>
+                  </div>
 
                   {/* Omni-Portal Suite Console Switcher */}
                   <div className="pt-3 mt-3 border-t border-zinc-805/60 space-y-1.5">

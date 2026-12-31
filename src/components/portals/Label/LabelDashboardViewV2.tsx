@@ -150,6 +150,19 @@ export default function LabelDashboardViewV2({
     rawLabelName && !['NEXUS LABEL HQ', 'NEXUS CORE RECORDS', 'RECORD LABEL'].includes(rawLabelName.toUpperCase())
       ? rawLabelName
       : 'MY RECORD LABEL';
+  const labelMetadata = (userProfile as any)?.label_metadata;
+  const resolvedLabelAvatar =
+    userProfile.label_avatar ||
+    labelMetadata?.label_avatar ||
+    labelMetadata?.logo_url ||
+    labelMetadata?.avatar_url ||
+    '';
+  const resolvedLabelBanner =
+    userProfile.label_banner ||
+    labelMetadata?.label_banner ||
+    labelMetadata?.cover_url ||
+    labelMetadata?.banner_url ||
+    '';
 
   const [activeTab, setActiveTab] = useState<'ROSTER'|'CATALOG'|'SALES'|'FINANCE'|'SOCIAL'|'SETTINGS'>(() => {
     try {
@@ -234,7 +247,11 @@ export default function LabelDashboardViewV2({
   const isSnapshotHydratedRef = useRef(false);
 
   const openSpecsDrawer = () => {
-    setSpecsDraft({ ...userProfile });
+    setSpecsDraft({
+      ...userProfile,
+      label_avatar: resolvedLabelAvatar || userProfile.label_avatar,
+      label_banner: resolvedLabelBanner || userProfile.label_banner,
+    });
     setBandRosterInput(Array.isArray(userProfile.label_band_roster) ? userProfile.label_band_roster.join(', ') : '');
     setSubLabelsInput(Array.isArray(userProfile.label_sub_labels) ? userProfile.label_sub_labels.join(', ') : '');
     setIsSpecsDrawerOpen(true);
@@ -2416,8 +2433,8 @@ export default function LabelDashboardViewV2({
                 onClick={() => setV2RoleMenuOpen(!v2RoleMenuOpen)}
                 className="w-8 h-8 rounded-full bg-orange-950/40 border border-orange-500/50 flex items-center justify-center font-black text-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500 transition-colors active:scale-95 overflow-hidden cursor-pointer hover:border-orange-400"
               >
-                {userProfile.label_avatar ? (
-                  <img src={userProfile.label_avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                {resolvedLabelAvatar ? (
+                  <img src={resolvedLabelAvatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                 ) : (
                   <Globe className="w-4 h-4 text-orange-500" />
                 )}
@@ -2433,8 +2450,8 @@ export default function LabelDashboardViewV2({
                       <div className="flex items-center gap-3 pb-3 pr-8 border-b border-white/[0.08]">
                         <label className="relative shrink-0 cursor-pointer group">
                           <div className="w-10 h-10 rounded-full border border-white/[0.1] bg-[#111116] overflow-hidden flex items-center justify-center font-bold text-orange-500 text-sm font-mono uppercase relative">
-                            {userProfile.label_avatar ? (
-                              <img src={userProfile.label_avatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
+                            {resolvedLabelAvatar ? (
+                              <img src={resolvedLabelAvatar} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
                             ) : (
                               <Globe className="w-4 h-4 text-orange-500" />
                             )}
@@ -2644,10 +2661,10 @@ export default function LabelDashboardViewV2({
               <div className="block lg:hidden orange-chase-border-mobile pulse-glow-orange w-full shadow-2xl mb-6">
                 <div className="backdrop-blur-md rounded-[calc(1rem-2px)] bg-[#090b0e]/95 flex flex-col items-center sm:items-stretch justify-between gap-5 relative overflow-hidden p-5 sm:p-6 w-full shadow-2xl border border-zinc-800/10" id="label-profile-card-mobile-v2">
                   {/* Optional Cover Image in Top Half with bottom fade-out */}
-                  {userProfile.label_banner && (
+                  {resolvedLabelBanner && (
                     <div className="absolute top-0 left-0 right-0 h-1/2 overflow-hidden pointer-events-none z-0">
                       <img 
-                        src={userProfile.label_banner} 
+                        src={resolvedLabelBanner} 
                         alt="Label Banner" 
                         className="w-full h-full object-cover opacity-35" 
                         referrerPolicy="no-referrer"
@@ -2677,9 +2694,9 @@ export default function LabelDashboardViewV2({
                     <label className="relative group shrink-0 cursor-pointer mx-auto sm:mx-0">
                       <div className="absolute -inset-0.5 bg-gradient-to-r from-[#f97316] via-[#fdba74] to-[#ffedd5] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 orange-pulse-glow" />
                       <div className="relative w-32 h-32 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/80 flex items-center justify-center shadow-lg group-hover:border-[#f97316] transition-colors orange-pulse-glow">
-                        {userProfile.label_avatar ? (
+                        {resolvedLabelAvatar ? (
                           <img 
-                            src={userProfile.label_avatar} 
+                            src={resolvedLabelAvatar} 
                             alt="Logo" 
                             className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300" 
                             referrerPolicy="no-referrer"
@@ -2826,10 +2843,10 @@ export default function LabelDashboardViewV2({
               <div className="hidden lg:block orange-chase-border pulse-glow-orange w-full shadow-2xl relative mb-6">
                 <div className="backdrop-blur-md rounded-[calc(1.5rem-2.2px)] bg-[#090b0e]/95 flex flex-col items-center justify-between gap-5 relative overflow-hidden p-7 w-full animate-fade-in" id="label-profile-card-desktop-v2">
                   {/* Optional Cover Image in Top Half with bottom fade-out */}
-                  {userProfile.label_banner && (
+                  {resolvedLabelBanner && (
                     <div className="absolute top-0 left-0 right-0 h-1/2 overflow-hidden pointer-events-none z-0">
                       <img 
-                        src={userProfile.label_banner} 
+                        src={resolvedLabelBanner} 
                         alt="Label Banner" 
                         className="w-full h-full object-cover opacity-35" 
                         referrerPolicy="no-referrer"
@@ -2860,9 +2877,9 @@ export default function LabelDashboardViewV2({
                     <label className="relative group shrink-0 cursor-pointer mx-auto" title="Click to upload/change corporate avatar">
                       <div className="absolute -inset-0.5 bg-gradient-to-r from-[#f97316] via-[#fdba74] to-[#ffedd5] rounded-full blur opacity-65 group-hover:opacity-100 transition duration-300 orange-pulse-glow" />
                       <div className="relative w-40 h-40 rounded-full bg-zinc-950 overflow-hidden border border-zinc-900/85 flex items-center justify-center shadow-lg group-hover:border-[#f97316] transition-colors orange-pulse-glow">
-                        {userProfile.label_avatar ? (
+                        {resolvedLabelAvatar ? (
                           <img 
-                            src={userProfile.label_avatar} 
+                            src={resolvedLabelAvatar} 
                             alt="Logo" 
                             className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-350" 
                             referrerPolicy="no-referrer"
@@ -8096,7 +8113,7 @@ export default function LabelDashboardViewV2({
     <LabelRoyaltyStatementModal
       band={statementBand}
       labelName={labelDisplayName}
-      labelLogoUrl={userProfile.label_avatar}
+      labelLogoUrl={resolvedLabelAvatar || userProfile.label_avatar}
       labelLegalEntity={userProfile.label_legal_entity_type}
       labelHeadquarters={userProfile.label_headquarters}
       labelEin={userProfile.label_tax_registration_number}

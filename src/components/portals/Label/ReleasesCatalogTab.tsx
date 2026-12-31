@@ -28,6 +28,15 @@ import {
 import { DiscographyReleaseForm, IngestedWavTrack, TrackItem } from './DiscographyReleaseForm';
 import { VinylCrateCarousel, CarouselReleaseEntry } from './VinylCrateCarousel';
 import { useLocalePreferences, formatCurrency } from '../../../utils/localePreferences';
+import {
+  RELEASE_TYPES,
+  ReleaseSplitShare,
+  extractCollaboratorBandIds,
+  getCoArtistNames,
+  getReleaseSplitShares,
+  normalizeSplitShares,
+  releaseIncludesBand,
+} from '../../../utils/splitReleaseUtils';
 
 const getRunningTime = (trackOrId: any): string => {
   if (!trackOrId) return '3:30';
@@ -201,7 +210,10 @@ export default function ReleasesCatalogTab({
     ).then((dbReleases) => {
       if (dbReleases && dbReleases.length > 0) {
         const scopedReleases = dbReleases.filter((r: any) => {
-          const matchesRoster = r.band_id && rosterIds.has(r.band_id);
+          const matchesRoster = Array.from(rosterIds).some((rid) => {
+            const rosterBand = labelRosterData.find((b) => b.id === rid);
+            return releaseIncludesBand(r, String(rid), rosterBand?.name);
+          });
           const matchesLabel = labelId && (r.label_id === labelId || r.band_id === `label_${labelId}`);
           return Boolean(matchesRoster || matchesLabel);
         });
@@ -210,9 +222,21 @@ export default function ReleasesCatalogTab({
         setCatalogReleases(prev => {
           const next: Record<string, any[]> = { ...prev };
           scopedReleases.forEach((r: any) => {
-            const bId = r.band_id || forcedBandId || (labelId ? `label_${labelId}` : 'label_general');
-            if (!next[bId]) next[bId] = [];
-            next[bId].push(r);
+            const targetBucketIds = new Set<string>();
+            if (r.band_id && rosterIds.has(r.band_id)) targetBucketIds.add(r.band_id);
+            Array.from(rosterIds).forEach((rid) => {
+              const rosterBand = labelRosterData.find((b) => b.id === rid);
+              if (rid && releaseIncludesBand(r, String(rid), rosterBand?.name)) {
+                targetBucketIds.add(String(rid));
+              }
+            });
+            if (targetBucketIds.size === 0) {
+              targetBucketIds.add(r.band_id || forcedBandId || (labelId ? `label_${labelId}` : 'label_general'));
+            }
+            targetBucketIds.forEach((bId) => {
+              if (!next[bId]) next[bId] = [];
+              next[bId].push(r);
+            });
           });
           Object.keys(next).forEach((bId) => {
             const rosterBand = labelRosterData.find((b) => b.id === bId);
@@ -378,6 +402,8 @@ export default function ReleasesCatalogTab({
   const [newReleaseBandcampUrl, setNewReleaseBandcampUrl] = useState("");
   const [newReleaseCoverImage, setNewReleaseCoverImage] = useState<string | null>(null);
   const [newReleaseTracks, setNewReleaseTracks] = useState<TrackItem[]>([]);
+  const [newReleaseSplitShares, setNewReleaseSplitShares] = useState<ReleaseSplitShare[]>([]);
+  const [releaseTypeFilter, setReleaseTypeFilter] = useState<string>('All');
 
   // Editing inline release item state
   const [editingReleaseId, setEditingReleaseId] = useState<string | null>(null);
@@ -420,6 +446,7 @@ export default function ReleasesCatalogTab({
     setNewReleaseVinylQty(release.formats?.vinyl?.warehouse_qty ?? release.formats?.vinyl?.stock ?? 0);
     setNewReleaseCdQty(release.formats?.cd?.warehouse_qty ?? release.formats?.cd?.stock ?? 0);
     setNewReleaseCassetteQty(release.formats?.cassette?.warehouse_qty ?? release.formats?.cassette?.stock ?? 0);
+    setNewReleaseSplitShares(getReleaseSplitShares(release));
     
     // Populate tracklist with individual audio uploader states
     if (release.tracks && release.tracks.length > 0) {
@@ -542,6 +569,7 @@ export default function ReleasesCatalogTab({
     ]);
     setIngestedWavTracks([]);
     setWavUploadLogs([]);
+    setNewReleaseSplitShares([]);
     showLocalToast('SWITCHED TO NEW RELEASE CREATION MODE');
   };
 
@@ -1155,9 +1183,27 @@ export default function ReleasesCatalogTab({
         ? Math.min(...enabledPrices)
         : Number(existingRelease?.price) || 0;
 
+    const primaryBandName =
+      labelRosterData.find(b => b.id === bandId)?.name ||
+      (existingRelease as any)?.band ||
+      (existingRelease as any)?.band_name ||
+      '';
+    const isSplitType = String(newReleaseFormatType || '').toLowerCase() === 'split';
+    const resolvedSplitShares = isSplitType
+      ? normalizeSplitShares(newReleaseSplitShares, {
+          band_id: bandId,
+          band_name: primaryBandName,
+        })
+      : [];
+    const resolvedCollaboratorIds = isSplitType
+      ? extractCollaboratorBandIds(resolvedSplitShares)
+      : [];
+
     const newReleaseObj = {
       ...existingRelease,
       id: targetReleaseId,
+      band_id: bandId,
+      band: primaryBandName || existingRelease?.band || undefined,
       label_id: labelId || existingRelease?.label_id || undefined,
       catalogId: finalCatalogId,
       title: newReleaseTitle,
@@ -1175,8 +1221,19 @@ export default function ReleasesCatalogTab({
       price: resolvedBasePrice,
       variants: cleanVariants,
       tracks: finalTracks,
+      split_shares: isSplitType ? resolvedSplitShares : [],
+      collaborator_band_ids: isSplitType ? resolvedCollaboratorIds : [],
       formats: {
         ...(existingRelease?.formats || {}),
+        ...(isSplitType
+          ? {
+              split_shares: resolvedSplitShares,
+              collaborator_band_ids: resolvedCollaboratorIds,
+            }
+          : {
+              split_shares: [],
+              collaborator_band_ids: [],
+            }),
         meta: {
           ...((existingRelease?.formats as any)?.meta || {}),
           retailPrice: resolvedBasePrice,
@@ -1198,10 +1255,34 @@ export default function ReleasesCatalogTab({
           warehouse_qty: cassetteFromVariants,
           price: firstVariantPriceFor('cassette', existingRelease?.formats?.cassette?.price),
         },
-        digital: {
-          ...(existingRelease?.formats?.digital || {}),
-          price: firstVariantPriceFor('digital', existingRelease?.formats?.digital?.price),
-        },
+        digital: (() => {
+          const digitalVariant = cleanVariants.find(
+            (v) => String(v.format).toLowerCase() === 'digital'
+          );
+          const digitalEnabledVariant = enabledVariants.find(
+            (v) => String(v.format).toLowerCase() === 'digital'
+          );
+          const existingDigital =
+            existingRelease?.formats?.digital &&
+            typeof existingRelease.formats.digital === 'object'
+              ? (existingRelease.formats.digital as any)
+              : {};
+          return {
+            ...existingDigital,
+            enabled: Boolean(digitalEnabledVariant),
+            label:
+              digitalEnabledVariant?.label ||
+              digitalVariant?.label ||
+              existingDigital.label ||
+              'Lossless Digital',
+            price: firstVariantPriceFor(
+              'digital',
+              digitalVariant?.price ?? existingDigital.price
+            ),
+            stock: null,
+            shipping_class: 'digital',
+          };
+        })(),
       },
       digital: digitalTracks,
     };
@@ -1843,6 +1924,13 @@ export default function ReleasesCatalogTab({
                 newReleaseVariants={newReleaseVariants}
                 setNewReleaseVariants={setNewReleaseVariants}
                 activeCurrency={catalogCurrency}
+                primaryBandName={
+                  labelRosterData.find(b => b.id === (selectedCatalogBandId || effectiveBandId))?.name ||
+                  activeBand?.name ||
+                  ''
+                }
+                newReleaseSplitShares={newReleaseSplitShares}
+                setNewReleaseSplitShares={setNewReleaseSplitShares}
               />
 
               {/* BAND-FILTERED SWIPEABLE VINYL CRATE CAROUSEL */}
@@ -2203,7 +2291,41 @@ export default function ReleasesCatalogTab({
                   </div>
                 ) : (
                   <div className="space-y-6 w-full">
-                    {releases.map((release, idx) => {
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {['All', ...RELEASE_TYPES].map((typeOpt) => {
+                        const isActive = releaseTypeFilter === typeOpt;
+                        const count =
+                          typeOpt === 'All'
+                            ? releases.length
+                            : releases.filter(
+                                (r) => String(r.type || 'Album').toLowerCase() === typeOpt.toLowerCase()
+                              ).length;
+                        if (typeOpt !== 'All' && count === 0 && !isActive) return null;
+                        return (
+                          <button
+                            key={typeOpt}
+                            type="button"
+                            onClick={() => setReleaseTypeFilter(typeOpt)}
+                            className={`px-2.5 py-1 rounded-md text-[9.5px] font-mono font-bold uppercase tracking-wider border whitespace-nowrap transition-colors cursor-pointer ${
+                              isActive
+                                ? typeOpt === 'Split'
+                                  ? 'bg-purple-950/70 text-purple-200 border-purple-500/50'
+                                  : 'bg-[#FF9900]/15 text-[#FF9900] border-[#FF9900]/45'
+                                : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-zinc-200'
+                            }`}
+                          >
+                            {typeOpt} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {releases
+                      .filter(
+                        (r) =>
+                          releaseTypeFilter === 'All' ||
+                          String(r.type || 'Album').toLowerCase() === releaseTypeFilter.toLowerCase()
+                      )
+                      .map((release, idx) => {
                       const isEditingThis = editingReleaseId === release.id;
                       const vinylVariants = release.formats?.vinyl?.variants || [{ id: 'v1', name: 'Standard Black Wax', qty: release.formats?.vinyl?.warehouse_qty ?? release.formats?.vinyl?.stock ?? 0 }];
                       const vinylStock = vinylVariants.reduce((sum, v) => sum + Number(v.qty ?? 0), 0);
@@ -2237,17 +2359,29 @@ export default function ReleasesCatalogTab({
                                     placeholder="Title" 
                                   />
                                 </div>
-                                <div className="space-y-1">
-                                  <label className="text-[10px] font-mono text-zinc-500 uppercase font-black">Catalog ID</label>
-                                  <input 
-                                    type="text" 
-                                    value={editReleaseCatalogId} 
-                                    onChange={e => setEditReleaseCatalogId(e.target.value)} 
-                                    className="bg-black border border-zinc-800 text-sm font-mono text-white px-3 py-2.5 rounded-lg w-full focus:outline-none focus:border-[#FF9900]" 
-                                    placeholder="Catalog ID" 
-                                  />
+                                  <div className="space-y-1">
+                                    <label className="text-[10px] font-mono text-zinc-500 uppercase font-black">Catalog ID</label>
+                                    <input 
+                                      type="text" 
+                                      value={editReleaseCatalogId} 
+                                      onChange={e => setEditReleaseCatalogId(e.target.value)} 
+                                      className="bg-black border border-zinc-800 text-sm font-mono text-white px-3 py-2.5 rounded-lg w-full focus:outline-none focus:border-[#FF9900]" 
+                                      placeholder="Catalog ID" 
+                                    />
+                                  </div>
+                                  <div className="space-y-1 md:col-span-2">
+                                    <label className="text-[10px] font-mono text-zinc-500 uppercase font-black">Release Format Type</label>
+                                    <select
+                                      value={editReleaseFormatType}
+                                      onChange={e => setEditReleaseFormatType(e.target.value as any)}
+                                      className="bg-black border border-zinc-800 text-sm font-mono text-white px-3 py-2.5 rounded-lg w-full focus:outline-none focus:border-[#FF9900]"
+                                    >
+                                      {RELEASE_TYPES.map((rt) => (
+                                        <option key={rt} value={rt}>{rt.toUpperCase()}</option>
+                                      ))}
+                                    </select>
+                                  </div>
                                 </div>
-                              </div>
                               <div className="grid grid-cols-3 gap-4">
                                 <div className="space-y-1">
                                   <label className="text-[10px] font-mono text-zinc-500 uppercase font-black text-center block">Vinyl Qty</label>
@@ -2282,6 +2416,7 @@ export default function ReleasesCatalogTab({
                                       ...release,
                                       title: editReleaseTitle,
                                       catalogId: editReleaseCatalogId,
+                                      type: editReleaseFormatType,
                                       formats: {
                                         ...existingFormats,
                                         vinyl: {
@@ -2330,7 +2465,35 @@ export default function ReleasesCatalogTab({
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-zinc-900 pb-2.5">
                                 <div className="flex items-center justify-center text-center gap-2 flex-wrap flex-1">
                                   <span className="text-base font-black text-zinc-100 font-mono uppercase tracking-wide">{release.title}</span>
-                                  <span className="bg-black text-[#FF9900] px-2 py-0.5 rounded border border-zinc-800 text-[9px] font-mono uppercase font-black tracking-widest leading-none whitespace-nowrap">{release.type || "Album"}</span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded border text-[9px] font-mono uppercase font-black tracking-widest leading-none whitespace-nowrap ${
+                                      String(release.type || '').toLowerCase() === 'split'
+                                        ? 'bg-purple-950/70 text-purple-200 border-purple-500/45'
+                                        : 'bg-black text-[#FF9900] border-zinc-800'
+                                    }`}
+                                  >
+                                    {release.type || "Album"}
+                                  </span>
+                                  {(() => {
+                                    const splitSharesList = getReleaseSplitShares(release);
+                                    const coArtists = getCoArtistNames(
+                                      release,
+                                      selectedCatalogBandId || activeBand?.id,
+                                      activeBand?.name
+                                    );
+                                    if (coArtists.length === 0) return null;
+                                    const shareSummary = splitSharesList
+                                      .map((s) => `${s.share_percent}%`)
+                                      .join('/');
+                                    return (
+                                      <span
+                                        className="bg-purple-950/35 text-purple-200 border border-purple-500/30 px-2 py-0.5 rounded text-[8.5px] font-mono font-bold whitespace-nowrap"
+                                        title={`Split shares: ${splitSharesList.map((s) => `${s.band_name} (${s.share_percent}%)`).join(', ')}`}
+                                      >
+                                        w/ {coArtists.join(' / ')} ({shareSummary})
+                                      </span>
+                                    );
+                                  })()}
                                   <span className="bg-zinc-900 text-zinc-200 border border-zinc-800 px-2 py-0.5 rounded text-[9px] font-mono uppercase tracking-wider font-black tabular-nums whitespace-nowrap">
                                     {formatCatalogNumber(release.catalogId || release.catalog_id, (activeBand as any)?.imprint, labelName)}
                                   </span>

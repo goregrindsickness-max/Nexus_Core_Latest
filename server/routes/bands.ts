@@ -20,6 +20,7 @@ import {
 import {
   requireAuth,
 } from '../middleware/auth';
+import { sendBandClaimEmail } from '../services/emailService';
 import {
   isAllowedBandcampUrl,
   aiLimiter,
@@ -2816,6 +2817,36 @@ bandsRouter.post(
         proofNotes: req.body?.proof_notes || req.body?.proofNotes || '',
         claimToken: req.body?.claim_token || req.body?.claimToken,
       });
+      if (result.statusCode >= 200 && result.statusCode < 300) {
+        const claimData = (result.body as any)?.claim || {};
+        const claimantEmail = String(
+          claimData.contact_email || req.body?.contact_email || req.body?.contactEmail || req.authUser?.email || ''
+        ).trim();
+        const bandLabel = String(
+          claimData.band_name || req.body?.band_name || req.body?.bandName || req.params.bandId
+        ).trim();
+        if (claimantEmail) {
+          void sendBandClaimEmail({
+            event: 'submitted',
+            to: claimantEmail,
+            bandName: bandLabel,
+            claimId: claimData.id,
+          }).catch(() => {});
+        }
+        const adminRecipients = String(process.env.ADMIN_EMAILS || 'goregrindsickness@gmail.com')
+          .split(',')
+          .map((e) => e.trim())
+          .filter(Boolean);
+        for (const adminEmail of adminRecipients) {
+          void sendBandClaimEmail({
+            event: 'admin_alert',
+            to: adminEmail,
+            bandName: bandLabel,
+            claimId: claimData.id,
+            claimantEmail: claimantEmail || undefined,
+          }).catch(() => {});
+        }
+      }
       return res.status(result.statusCode).json(result.body);
     } catch (err: any) {
       console.error('[BAND CLAIM SUBMIT ERROR]:', err);
@@ -2854,6 +2885,19 @@ bandsRouter.post(
         lineupSlotName: req.body?.lineup_slot_name ?? req.body?.lineupSlotName,
         stageName: req.body?.stage_name ?? req.body?.stageName,
       });
+      if (result.statusCode >= 200 && result.statusCode < 300) {
+        const claimData = (result.body as any)?.claim || {};
+        const claimantEmail = String(claimData.contact_email || claimData.requester_email || '').trim();
+        const bandLabel = String(claimData.band_name || req.params.bandId).trim();
+        if (claimantEmail) {
+          void sendBandClaimEmail({
+            event: 'approved',
+            to: claimantEmail,
+            bandName: bandLabel,
+            claimId: claimData.id,
+          }).catch(() => {});
+        }
+      }
       return res.status(result.statusCode).json(result.body);
     } catch (err: any) {
       console.error('[BAND CLAIM APPROVE ERROR]:', err);
@@ -2877,6 +2921,20 @@ bandsRouter.post(
         claimId: req.body?.claim_id || req.body?.claimId,
         reason: req.body?.reason,
       });
+      if (result.statusCode >= 200 && result.statusCode < 300) {
+        const claimData = (result.body as any)?.claim || {};
+        const claimantEmail = String(claimData.contact_email || claimData.requester_email || '').trim();
+        const bandLabel = String(claimData.band_name || req.params.bandId).trim();
+        if (claimantEmail) {
+          void sendBandClaimEmail({
+            event: 'rejected',
+            to: claimantEmail,
+            bandName: bandLabel,
+            claimId: claimData.id,
+            reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+          }).catch(() => {});
+        }
+      }
       return res.status(result.statusCode).json(result.body);
     } catch (err: any) {
       console.error('[BAND CLAIM REJECT ERROR]:', err);

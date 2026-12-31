@@ -30,6 +30,7 @@ export interface NexusRadioPurchasableFormat {
   stock?: number | null;
   shipping_class?: string;
   enabled?: boolean;
+  scope?: 'track' | 'release';
 }
 
 export interface NexusRadioTrack {
@@ -48,12 +49,28 @@ export interface NexusRadioTrack {
   labelName?: string;
   isDevPreview?: boolean;
   /** End-to-end Listen -> Purchase commerce metadata */
+  /** Minimum available price (trackPrice if set, otherwise releasePrice) */
   price?: number;
+  /** Explicit individual track price (only set when track itself is sold individually) */
+  trackPrice?: number;
+  /** Release-level minimum price across configured formats */
+  releasePrice?: number;
   isForSale?: boolean;
   purchasableFormats?: NexusRadioPurchasableFormat[];
   bandcampUrl?: string;
   stripeEnabled?: boolean;
   storefrontItemId?: string;
+  /** First-class Split release & proportional payout metadata */
+  releaseType?: string;
+  splitShares?: Array<{
+    band_id: string | null;
+    band_name: string;
+    share_percent: number;
+    is_primary?: boolean;
+    is_external?: boolean;
+  }>;
+  collaboratorBandIds?: string[];
+  displayArtist?: string;
 }
 
 export interface NexusRadioGateOptions {
@@ -169,12 +186,72 @@ export function stripLeadingArtistPrefix(
   return title;
 }
 
+export function formatCurrencyPrice(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return '$0';
+  return Number.isInteger(amount) ? `$${amount}` : `$${amount.toFixed(2)}`;
+}
+
+export function isFormatInStock(fmt?: NexusRadioPurchasableFormat | null): boolean {
+  if (!fmt || fmt.enabled === false) return false;
+  if (fmt.stock === null || fmt.stock === undefined) return true;
+  if (String(fmt.format || '').toLowerCase().includes('digital')) return true;
+  return Number(fmt.stock) > 0;
+}
+
+/**
+ * Returns the complete list of format options for a track's Format Selector:
+ * optional individual Digital Track price first (when explicitly set),
+ * followed by all configured release formats (Digital, CD, Vinyl, Cassette, etc.).
+ */
+export function getTrackFormatOptions(
+  track?: NexusRadioTrack | null
+): NexusRadioPurchasableFormat[] {
+  if (!track) return [];
+  const options: NexusRadioPurchasableFormat[] = [];
+
+  if (Number.isFinite(Number(track.trackPrice)) && Number(track.trackPrice) > 0) {
+    options.push({
+      id: `track_${track.id}`,
+      format: 'Digital Track',
+      label: track.title,
+      price: Number(track.trackPrice),
+      stock: null,
+      shipping_class: 'digital',
+      enabled: true,
+      scope: 'track',
+    });
+  }
+
+  const releaseFormats = Array.isArray(track.purchasableFormats) ? track.purchasableFormats : [];
+  for (const fmt of releaseFormats) {
+    if (!fmt || fmt.enabled === false) continue;
+    const price = Number(fmt.price);
+    if (!Number.isFinite(price) || price <= 0) continue;
+    // Avoid duplicating an identical Digital Track option
+    if (
+      fmt.scope === 'track' &&
+      options.some((o) => o.scope === 'track' && o.format === fmt.format)
+    ) {
+      continue;
+    }
+    options.push({
+      ...fmt,
+      price,
+      scope: fmt.scope || 'release',
+    });
+  }
+
+  return options;
+}
+
 export type NexusPurchaseAction =
   | {
       kind: 'in_app_buy';
+      scope: 'track' | 'release';
       label: string;
       price: number;
       formatLabel: string;
+      hasMultipleFormats: boolean;
     }
   | {
       kind: 'bandcamp';
@@ -187,44 +264,73 @@ export type NexusPurchaseAction =
 
 /**
  * Resolves the immediate Listen -> Purchase CTA for a Nexus Radio track:
- * 1. In-app checkout ("Buy $X" / "Add to Cart") when pricing/formats or Stripe is enabled.
- * 2. External "Buy on Bandcamp" fallback when a valid Bandcamp URL exists and Stripe is not active.
- * 3. Otherwise none (caller falls back to "Go to Release").
+ * - "Buy Track $X" when the track carries an explicit individual trackPrice.
+ * - "Buy Release · From $X" when only release-level pricing/formats exist.
+ * - "Buy on Bandcamp" fallback when a valid Bandcamp URL exists and no in-app checkout is active.
  */
 export function resolveNexusPurchaseAction(
   track?: NexusRadioTrack | null
 ): NexusPurchaseAction {
   if (!track) return { kind: 'none' };
 
-  const enabledFormats = (track.purchasableFormats || []).filter(
-    (f) => f && f.enabled !== false && Number.isFinite(Number(f.price)) && Number(f.price) > 0
-  );
-  const lowestFormat = enabledFormats.length > 0
-    ? [...enabledFormats].sort((a, b) => Number(a.price) - Number(b.price))[0]
-    : null;
+  const formatOptions = getTrackFormatOptions(track);
+  const inStockFormats = formatOptions.filter(isFormatInStock);
+  const pricingPool = inStockFormats.length > 0 ? inStockFormats : formatOptions;
 
-  const resolvedPrice =
-    lowestFormat && Number(lowestFormat.price) > 0
-      ? Number(lowestFormat.price)
-      : Number.isFinite(Number(track.price)) && Number(track.price) > 0
-        ? Number(track.price)
+  const hasExplicitTrackPrice =
+    Number.isFinite(Number(track.trackPrice)) && Number(track.trackPrice) > 0;
+  const releaseFormats = formatOptions.filter((f) => f.scope !== 'track');
+  const lowestReleasePool = releaseFormats.filter(isFormatInStock);
+  const releasePool = lowestReleasePool.length > 0 ? lowestReleasePool : releaseFormats;
+
+  const minReleasePrice =
+    releasePool.length > 0
+      ? Math.min(...releasePool.map((f) => f.price))
+      : Number.isFinite(Number(track.releasePrice)) && Number(track.releasePrice) > 0
+        ? Number(track.releasePrice)
         : 0;
 
+  const fallbackLegacyPrice =
+    Number.isFinite(Number(track.price)) && Number(track.price) > 0
+      ? Number(track.price)
+      : 0;
+
   const hasInAppCheckout = Boolean(
-    resolvedPrice > 0 &&
-      (track.isForSale || track.stripeEnabled || enabledFormats.length > 0 || track.storefrontItemId)
+    track.isForSale ||
+      track.stripeEnabled ||
+      formatOptions.length > 0 ||
+      track.storefrontItemId ||
+      hasExplicitTrackPrice ||
+      minReleasePrice > 0
   );
 
-  // If Stripe is enabled OR release explicitly exposes priced formats / storefront listing, offer direct in-app buy
-  if (hasInAppCheckout && (track.stripeEnabled || enabledFormats.length > 0 || track.storefrontItemId || !track.bandcampUrl)) {
-    const formattedPrice = Number.isInteger(resolvedPrice)
-      ? `$${resolvedPrice}`
-      : `$${resolvedPrice.toFixed(2)}`;
+  if (
+    hasInAppCheckout &&
+    (hasExplicitTrackPrice || minReleasePrice > 0 || fallbackLegacyPrice > 0) &&
+    (track.stripeEnabled || formatOptions.length > 0 || track.storefrontItemId || !track.bandcampUrl)
+  ) {
+    if (hasExplicitTrackPrice) {
+      const p = Number(track.trackPrice);
+      return {
+        kind: 'in_app_buy',
+        scope: 'track',
+        label: `Buy Track ${formatCurrencyPrice(p)}`,
+        price: p,
+        formatLabel: 'Digital Track',
+        hasMultipleFormats: formatOptions.length > 1,
+      };
+    }
+    const resolvedReleasePrice = minReleasePrice > 0 ? minReleasePrice : fallbackLegacyPrice;
+    const lowestFmt = pricingPool
+      .filter((f) => f.scope !== 'track')
+      .sort((a, b) => a.price - b.price)[0];
     return {
       kind: 'in_app_buy',
-      label: `Buy ${formattedPrice}`,
-      price: resolvedPrice,
-      formatLabel: lowestFormat?.format || 'Digital',
+      scope: 'release',
+      label: `Buy Release · From ${formatCurrencyPrice(resolvedReleasePrice)}`,
+      price: resolvedReleasePrice,
+      formatLabel: lowestFmt?.format || 'Digital',
+      hasMultipleFormats: formatOptions.length > 1 || releaseFormats.length > 0,
     };
   }
 
@@ -234,18 +340,6 @@ export function resolveNexusPurchaseAction(
       kind: 'bandcamp',
       label: 'Buy on Bandcamp',
       url: cleanBandcamp,
-    };
-  }
-
-  if (hasInAppCheckout) {
-    const formattedPrice = Number.isInteger(resolvedPrice)
-      ? `$${resolvedPrice}`
-      : `$${resolvedPrice.toFixed(2)}`;
-    return {
-      kind: 'in_app_buy',
-      label: `Buy ${formattedPrice}`,
-      price: resolvedPrice,
-      formatLabel: lowestFormat?.format || 'Digital',
     };
   }
 

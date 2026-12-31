@@ -16,6 +16,11 @@ import {
 } from './supabaseQueryCache';
 
 import { applyClaimedUserToLineup } from '../utils/bandClaimUtils';
+import {
+  getReleaseCollaboratorBandIds,
+  getReleaseSplitShares,
+  releaseIncludesBand,
+} from '../utils/splitReleaseUtils';
 import { useCommunityBandsStore } from '../store/useCommunityBandsStore';
 
 export type BandVerificationStatus =
@@ -86,6 +91,7 @@ export interface CommunityBandRecord {
   state?: string;
   state_province?: string;
   record_label?: string;
+  label_id?: string | null;
   label?: string;
   label_name?: string;
   bio?: string;
@@ -2879,24 +2885,35 @@ export class CommunityBandManager {
         const cachedRows = await cachedSupabaseQuery(
           cacheKey,
           async () => {
-            let bandsQuery = client
-              .from('bands')
-              .select(BAND_DETAIL_COLUMNS)
-              .order('band_name', { ascending: true })
-              .limit(200);
+            const PAGE_SIZE = 500;
+            const MAX_PAGES = 25;
+            const allRows: any[] = [];
+            for (let page = 0; page < MAX_PAGES; page++) {
+              const from = page * PAGE_SIZE;
+              const to = from + PAGE_SIZE - 1;
+              let bandsQuery = client
+                .from('bands')
+                .select(BAND_DETAIL_COLUMNS)
+                .order('band_name', { ascending: true })
+                .range(from, to);
 
-            if (cleanSearch.length > 0) {
-              const safeQ = cleanSearch.replace(/[,%()]/g, ' ').trim();
-              if (safeQ) {
-                bandsQuery = bandsQuery.or(`band_name.ilike.%${safeQ}%,city.ilike.%${safeQ}%,state_province.ilike.%${safeQ}%`);
+              if (cleanSearch.length > 0) {
+                const safeQ = cleanSearch.replace(/[,%()]/g, ' ').trim();
+                if (safeQ) {
+                  bandsQuery = bandsQuery.or(`band_name.ilike.%${safeQ}%,city.ilike.%${safeQ}%,state_province.ilike.%${safeQ}%`);
+                }
+              }
+
+              const { data: batchData, error: batchErr } = await bandsQuery;
+              if (batchErr || !Array.isArray(batchData)) {
+                return { rows: allRows.length > 0 ? allRows : [], error: allRows.length > 0 ? null : batchErr };
+              }
+              allRows.push(...batchData);
+              if (batchData.length < PAGE_SIZE) {
+                break;
               }
             }
-
-            const { data: batchData, error: batchErr } = await bandsQuery;
-            if (batchErr || !Array.isArray(batchData)) {
-              return { rows: [], error: batchErr };
-            }
-            return { rows: batchData, error: null };
+            return { rows: allRows, error: null };
           },
           60_000,
           (res) => !res.error && res.rows.length > 0
@@ -2930,14 +2947,24 @@ export class CommunityBandManager {
           }));
         } else {
           releasesData = await cachedSupabaseQuery(
-            'communityBands:releases:200',
+            'communityBands:releases:all',
             async () => {
-              const { data: relData, error: relErr } = await client
-                .from('releases')
-                .select(RELEASE_LIST_COLUMNS)
-                .order('created_at', { ascending: false })
-                .limit(200);
-              return !relErr && Array.isArray(relData) ? relData : [];
+              const PAGE_SIZE = 500;
+              const MAX_PAGES = 25;
+              const allRows: any[] = [];
+              for (let page = 0; page < MAX_PAGES; page++) {
+                const from = page * PAGE_SIZE;
+                const to = from + PAGE_SIZE - 1;
+                const { data: relData, error: relErr } = await client
+                  .from('releases')
+                  .select(RELEASE_LIST_COLUMNS)
+                  .order('created_at', { ascending: false })
+                  .range(from, to);
+                if (relErr || !Array.isArray(relData)) break;
+                allRows.push(...relData);
+                if (relData.length < PAGE_SIZE) break;
+              }
+              return allRows;
             },
             60_000
           );
@@ -2986,45 +3013,31 @@ export class CommunityBandManager {
           continue;
         }
 
-        // Find associated releases by ID, UUID, canonical band name, or slug
+        // Find associated releases by ID, UUID, canonical band name, slug, or Split collaborator participation
         const matchingReleases = Array.isArray(releasesData)
-          ? releasesData.filter((r: any) => {
-              if (!r) return false;
-              const rBandId = String(r.band_id || '').toLowerCase().trim();
-              const rUUID = rBandId ? ensureUUID(rBandId) : '';
-              const rBandName = String(r.band || r.band_name || r.artist || r.artist_name || '').toLowerCase().trim();
-
-              if (bId && (rBandId === bId.toLowerCase() || rUUID === bId.toLowerCase())) return true;
-              if (bUUID && (rBandId === bUUID.toLowerCase() || rUUID === bUUID.toLowerCase())) return true;
-              if (cleanBandName && rBandName) {
-                const normClean = cleanBandName.replace(/[^a-z0-9]/g, '');
-                const normR = rBandName.replace(/[^a-z0-9]/g, '');
-                if (normClean.length > 2 && normR.length > 2 && normClean === normR) return true;
-              }
-              if (bSlug && rBandName) {
-                const normSlug = bSlug.replace(/[^a-z0-9]/g, '');
-                const normR = rBandName.replace(/[^a-z0-9]/g, '');
-                if (normSlug.length > 2 && normR.length > 2 && normSlug === normR) return true;
-              }
-              return false;
-            })
+          ? releasesData.filter((r: any) => releaseIncludesBand(r, bId, bandName, bSlug))
           : [];
 
-        const remoteDiscography: DiscographyRelease[] = matchingReleases.map((r: any) => ({
-          id: r.id,
-          title: r.title || 'Untitled Release',
-          year: r.release_date || '',
-          type: (r.type?.toLowerCase() || 'album') as any,
-          cover_url: r.cover_url || r.cover_image || r.coverUrl || r.coverImage || r.image_url || '',
-          cover_image: r.cover_image || r.cover_url || r.coverImage || r.coverUrl || r.image_url || '',
-          coverUrl: r.cover_url || r.cover_image || r.coverUrl || r.coverImage || r.image_url || '',
-          coverImage: r.cover_image || r.cover_url || r.coverImage || r.coverUrl || r.image_url || '',
-          image_url: r.cover_image || r.cover_url || r.coverImage || r.coverUrl || r.image_url || '',
-          release_info: r.label || '',
-          catalog_id: r.catalog_id || '',
-          label: r.label || '',
-          tracks: Array.isArray(r.tracks) ? r.tracks : []
-        }));
+        const remoteDiscography: DiscographyRelease[] = matchingReleases.map((r: any) => {
+          const splitShares = getReleaseSplitShares(r);
+          const collabIds = getReleaseCollaboratorBandIds(r);
+          return {
+            id: r.id,
+            title: r.title || 'Untitled Release',
+            year: r.release_date || '',
+            type: (r.type?.toLowerCase() || 'album') as any,
+            cover_url: r.cover_url || r.cover_image || r.coverUrl || r.coverImage || r.image_url || '',
+            cover_image: r.cover_image || r.cover_url || r.coverImage || r.coverUrl || r.image_url || '',
+            coverUrl: r.cover_url || r.cover_image || r.coverUrl || r.coverImage || r.image_url || '',
+            coverImage: r.cover_image || r.cover_url || r.coverImage || r.coverUrl || r.image_url || '',
+            image_url: r.cover_image || r.cover_url || r.coverImage || r.coverUrl || r.image_url || '',
+            release_info: r.label || '',
+            catalog_id: r.catalog_id || '',
+            label: r.label || '',
+            tracks: Array.isArray(r.tracks) ? r.tracks : [],
+            ...(splitShares.length > 0 ? { split_shares: splitShares, collaborator_band_ids: collabIds } : {}),
+          } as DiscographyRelease;
+        });
 
         const KNOWN_SEEDED_NAMES: Record<string, string> = {
           'aeon': 'Aeon',

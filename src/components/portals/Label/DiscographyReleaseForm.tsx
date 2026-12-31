@@ -20,6 +20,8 @@ import { transcodeAudioFileInBrowser } from '../../../utils/audioTranscoder';
 import { getAudioFileDuration, universalAudioPlayer } from '../../../utils/audioEngine';
 import type { ReleaseVariant, ShippingClass } from '../../../types';
 import { getCurrencySymbol } from '../../../utils/localePreferences';
+import type { ReleaseSplitShare } from '../../../utils/splitReleaseUtils';
+import { SplitParticipantsSelector } from './SplitParticipantsSelector';
 
 export interface TrackItem {
   id: string;
@@ -127,6 +129,9 @@ interface DiscographyReleaseFormProps {
   newReleaseVariants?: ReleaseVariant[];
   setNewReleaseVariants?: React.Dispatch<React.SetStateAction<ReleaseVariant[]>>;
   activeCurrency?: string;
+  primaryBandName?: string;
+  newReleaseSplitShares?: ReleaseSplitShare[];
+  setNewReleaseSplitShares?: React.Dispatch<React.SetStateAction<ReleaseSplitShare[]>>;
 }
 
 const DEFAULT_VARIANT_TEMPLATES: Array<{
@@ -186,6 +191,9 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
   newReleaseVariants,
   setNewReleaseVariants,
   activeCurrency = 'USD',
+  primaryBandName = '',
+  newReleaseSplitShares = [],
+  setNewReleaseSplitShares,
 }) => {
   const [expandedLyricsIds, setExpandedLyricsIds] = useState<Record<string, boolean>>({});
   const [playingPreviewTrackId, setPlayingPreviewTrackId] = useState<string | null>(null);
@@ -1293,6 +1301,17 @@ export const DiscographyReleaseForm: React.FC<DiscographyReleaseFormProps> = ({
               </select>
             </div>
           </div>
+
+          {String(newReleaseFormatType || '').toLowerCase() === 'split' && setNewReleaseSplitShares && (
+            <div className="border-t border-zinc-900 pt-3">
+              <SplitParticipantsSelector
+                primaryBandId={selectedCatalogBandId}
+                primaryBandName={primaryBandName}
+                splitShares={newReleaseSplitShares}
+                onChange={setNewReleaseSplitShares}
+              />
+            </div>
+          )}
 
           {/* FIELD 6: GENRE, CATALOG ID, & RECORD LABEL */}
           <div className="grid grid-cols-2 gap-3 border-t border-zinc-900 pt-3">

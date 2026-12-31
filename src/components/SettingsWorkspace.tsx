@@ -26,12 +26,26 @@ import {
   RotateCcw,
   Save,
   UserPlus,
+  CreditCard,
+  Globe,
+  Bell,
+  Smartphone,
+  Shield,
+  Key,
 } from 'lucide-react';
 import SettingsView from './SettingsView';
-import { SettingsShell, SharedSupportLegalPanel } from './settings';
+import {
+  SettingsShell,
+  SharedSupportLegalPanel,
+  SharedLocalePreferencesPanel,
+  SharedPayoutsBillingPanel,
+  HardwarePosSettingsCard,
+} from './settings';
+import { useLocalePreferences } from '../utils/localePreferences';
 import { useSessionStore } from '../store/useSessionStore';
 import { useShowsStore } from '../store/useShowsStore';
 import { useNotificationStore } from '../store/useNotificationStore';
+import { useBandState } from '../hooks/useBandState';
 import {
   fetchReleasesFromDatabase,
   upsertReleaseToDatabase,
@@ -278,7 +292,12 @@ export default function SettingsWorkspace(props: any) {
     }
   };
 
-  const rawMicroGenres = selectedMicroGenres ?? props.activeBand?.micro_genres;
+  const hasUserEditedGenresRef = useRef(false);
+  const rawMicroGenres = hasUserEditedGenresRef.current
+    ? selectedMicroGenres ?? []
+    : Array.isArray(selectedMicroGenres) && selectedMicroGenres.length > 0
+    ? selectedMicroGenres
+    : props.activeBand?.micro_genres ?? props.activeBand?.genres ?? props.activeBand?.genre_tags ?? selectedMicroGenres;
   const safeSelectedMicroGenres: string[] = Array.isArray(rawMicroGenres)
     ? rawMicroGenres
     : typeof rawMicroGenres === 'string' && rawMicroGenres
@@ -288,13 +307,24 @@ export default function SettingsWorkspace(props: any) {
         .filter(Boolean)
     : [];
 
-  // Module accordion state
+  const { preferences: bandLocalePrefs } = useLocalePreferences(props.activeBand, userProfile);
+
+  // Module accordion state (flat 4-section layout)
   const [openModules, setOpenModules] = useState<Record<string, boolean>>({
+    // Group 1: Brand & Catalog
     identity: false,
     discography: false,
+    // Group 2: Team & Access
     joinRequests: true,
     crew: false,
-    preferences: false,
+    // Group 3: Business & Alerts
+    payouts: false,
+    locale: false,
+    notifications: false,
+    hardware: false,
+    // Group 4: Account & Danger Zone
+    privacy: false,
+    security: false,
     reviews: false,
     help: false,
     terms: false,
@@ -447,6 +477,7 @@ export default function SettingsWorkspace(props: any) {
     if (bandId !== lastBandIdRef.current) {
       lastBandIdRef.current = bandId;
       hasUserEditedRef.current = false;
+      hasUserEditedGenresRef.current = false;
       baselineValuesRef.current = currentBandPayloadForDirty;
       baselineSigRef.current = currentSig;
       setBaselineSig((prev) => (prev === currentSig ? prev : currentSig));
@@ -564,6 +595,8 @@ export default function SettingsWorkspace(props: any) {
   }, [loadReleasesData]);
 
   const handleMicroGenreSelect = (genre: string) => {
+    hasUserEditedGenresRef.current = true;
+    hasUserEditedRef.current = true;
     if (props.setSelectedMicroGenres) {
       props.setSelectedMicroGenres((prev: any) => {
         const safePrev: string[] = Array.isArray(prev)
@@ -594,8 +627,19 @@ export default function SettingsWorkspace(props: any) {
       const bandNameVal =
         props.bandInfoName || props.activeBand.name || props.activeBand.band_name || 'Artist';
 
-      let logoUrl = props.bandLogoUrl || props.activeBand.logo_url || '';
-      let coverUrl = props.bandCoverUrl || props.activeBand.cover_url || '';
+      const storeLoadedBandId = useBandState.getState().currentLoadedBandId;
+      const isStoreSyncedToActiveBand =
+        !storeLoadedBandId || String(storeLoadedBandId) === String(props.activeBand.id);
+      let logoUrl =
+        (isStoreSyncedToActiveBand ? props.bandLogoUrl : '') ||
+        props.activeBand.logo_url ||
+        props.bandLogoUrl ||
+        '';
+      let coverUrl =
+        (isStoreSyncedToActiveBand ? props.bandCoverUrl : '') ||
+        props.activeBand.cover_url ||
+        props.bandCoverUrl ||
+        '';
 
       if (logoUrl.startsWith('data:')) {
         try {
@@ -680,6 +724,10 @@ export default function SettingsWorkspace(props: any) {
         );
       }
 
+      useBandState.getState().setBandLogoUrl(logoUrl, props.activeBand.id);
+      useBandState.getState().setBandCoverUrl(coverUrl, props.activeBand.id);
+      useBandState.getState().setSelectedMicroGenres(cleanMicros);
+
       try {
         await upsertBandToDatabase(updated, {
           triggerNotification: props.triggerNotification,
@@ -690,6 +738,7 @@ export default function SettingsWorkspace(props: any) {
       }
 
       hasUserEditedRef.current = false;
+      hasUserEditedGenresRef.current = false;
       baselineValuesRef.current = currentBandPayloadForDirty;
       setBaselineSig(currentSig);
 
@@ -807,11 +856,11 @@ export default function SettingsWorkspace(props: any) {
     setShowAddCrewForm(false);
   };
 
-  // Derived hero & readiness metrics
+  // Derived hero & readiness metrics (prefer activeBand URLs directly if hydrated state hasn't switched yet)
   const displayBandName =
     bandInfoName?.trim() || activeBand?.name || activeBand?.band_name || 'Your Band';
-  const displayLogo = bandLogoUrl || activeBand?.logo_url || '';
-  const displayCover = bandCoverUrl || activeBand?.cover_url || '';
+  const displayLogo = activeBand?.logo_url || bandLogoUrl || '';
+  const displayCover = activeBand?.cover_url || bandCoverUrl || '';
   const bandInitials = displayBandName
     .split(/\s+/)
     .filter(Boolean)
@@ -825,7 +874,9 @@ export default function SettingsWorkspace(props: any) {
       ? safeSelectedMicroGenres.slice(0, 3).join(' / ')
       : Array.isArray(activeBand?.genre_tags) && activeBand.genre_tags.length > 0
       ? activeBand.genre_tags.slice(0, 3).join(' / ')
-      : activeBand?.genre || '';
+      : activeBand?.genre && activeBand.genre !== 'Metal / Hardcore'
+      ? activeBand.genre
+      : '';
   const heroHomebase = bandInfoHomebase?.trim() || activeBand?.homebase || '';
   const heroFounded = bandInfoFoundedYear || activeBand?.founded_year || '';
   const lineupCount = Array.isArray(bandLineup) ? bandLineup.length : 0;
@@ -2881,21 +2932,164 @@ export default function SettingsWorkspace(props: any) {
         </SettingsModuleCard>
       </SettingsSectionGroup>
 
-      {/* GROUP 3: WORKSPACE & SUPPORT */}
+      {/* GROUP 3: BUSINESS & ALERTS */}
       <SettingsSectionGroup
-        label="Workspace & Support"
-        description="Preferences, feedback, documentation, and legal"
+        label="Business & Alerts"
+        description="Payouts, locale preferences, push notifications, and POS hardware"
       >
         <SettingsModuleCard
-          id="band-settings-preferences"
-          title="System Preferences"
-          subtitle="Multi-band workspace management, sync controls & app settings"
-          icon={<Settings className="w-4 h-4" />}
+          id="band-settings-payouts"
+          title="Stripe Connect & Payouts"
+          subtitle="Merchant payout channels and direct settlement deposits"
+          icon={<CreditCard className="w-4 h-4" />}
           accent="neutral"
-          isExpanded={openModules.preferences}
-          onToggle={() => toggleModule('preferences')}
+          isExpanded={openModules.payouts}
+          onToggle={() => toggleModule('payouts')}
+        >
+          <div className="p-4 sm:p-5">
+            <SharedPayoutsBillingPanel
+              workspace="band"
+              role="band"
+              userProfile={userProfile}
+              clearanceLevel={userProfile?.clearance_level || 5}
+            />
+          </div>
+        </SettingsModuleCard>
+
+        <SettingsModuleCard
+          id="band-settings-locale"
+          title="Locale & Tour Preferences"
+          subtitle="Currency, distance units, clock format, and IANA timezone"
+          icon={<Globe className="w-4 h-4" />}
+          accent="neutral"
+          isExpanded={openModules.locale}
+          onToggle={() => toggleModule('locale')}
+        >
+          <SharedLocalePreferencesPanel
+            workspace="band"
+            userProfile={userProfile}
+            activeBand={props.activeBand}
+            setBands={props.setBands}
+          />
+        </SettingsModuleCard>
+
+        <SettingsModuleCard
+          id="band-settings-notifications"
+          title="Notifications & Push"
+          subtitle="Tour alert preferences and device push registration"
+          icon={<Bell className="w-4 h-4" />}
+          accent="neutral"
+          isExpanded={openModules.notifications}
+          onToggle={() => toggleModule('notifications')}
         >
           <SettingsView
+            onlyShowSection="notifications"
+            portalType="band"
+            userProfile={userProfile}
+            setUserProfile={setUserProfile}
+            shows={shows}
+            setShows={setShows}
+            inventory={inventory}
+            setInventory={setInventory}
+            sales={sales}
+            setSales={setSales}
+            venues={venues}
+            setVenues={setVenues}
+            onBack={() => {}}
+            triggerNotification={triggerNotification}
+            addLog={addLog}
+            activeBandName={activeBand?.name || 'Artist'}
+            logs={logs}
+            onSubmitSale={handleDataSubmit}
+            handleRestock={handleRestock}
+            dbStatus={dbStatus === 'unconfigured' ? 'idle' : dbStatus}
+            supabaseUrl={supabaseUrl || ''}
+            supabaseKey={supabaseKey || ''}
+            bands={props.bands || []}
+            setBands={props.setBands || (() => {})}
+            activeBand={props.activeBand}
+            setActiveBandId={props.setActiveBandId || (() => {})}
+            setIsBandModalOpen={props.setIsBandModalOpen || (() => {})}
+          />
+        </SettingsModuleCard>
+
+        <SettingsModuleCard
+          id="band-settings-hardware"
+          title="Hardware & Point of Sale"
+          subtitle="Bluetooth card readers, NFC Tap-to-Pay, and ESC/POS thermal printers"
+          icon={<Smartphone className="w-4 h-4" />}
+          accent="neutral"
+          isExpanded={openModules.hardware}
+          onToggle={() => toggleModule('hardware')}
+        >
+          <div className="p-4 sm:p-5">
+            <HardwarePosSettingsCard
+              currency={bandLocalePrefs.currency}
+              triggerNotification={triggerNotification}
+              addLog={addLog}
+              accentHex="#10b981"
+            />
+          </div>
+        </SettingsModuleCard>
+      </SettingsSectionGroup>
+
+      {/* GROUP 4: ACCOUNT & DANGER ZONE */}
+      <SettingsSectionGroup
+        label="Account & Danger Zone"
+        description="Display privacy, password security, feedback, legal, and destructive actions"
+      >
+        <SettingsModuleCard
+          id="band-settings-privacy"
+          title="Display Name & Privacy"
+          subtitle="Control your public stage name / alias and keep your Legal Name private"
+          icon={<Shield className="w-4 h-4" />}
+          accent="neutral"
+          isExpanded={openModules.privacy}
+          onToggle={() => toggleModule('privacy')}
+        >
+          <SettingsView
+            onlyShowSection="privacy"
+            portalType="band"
+            userProfile={userProfile}
+            setUserProfile={setUserProfile}
+            shows={shows}
+            setShows={setShows}
+            inventory={inventory}
+            setInventory={setInventory}
+            sales={sales}
+            setSales={setSales}
+            venues={venues}
+            setVenues={setVenues}
+            onBack={() => {}}
+            triggerNotification={triggerNotification}
+            addLog={addLog}
+            activeBandName={activeBand?.name || 'Artist'}
+            logs={logs}
+            onSubmitSale={handleDataSubmit}
+            handleRestock={handleRestock}
+            dbStatus={dbStatus === 'unconfigured' ? 'idle' : dbStatus}
+            supabaseUrl={supabaseUrl || ''}
+            supabaseKey={supabaseKey || ''}
+            bands={props.bands || []}
+            setBands={props.setBands || (() => {})}
+            activeBand={props.activeBand}
+            setActiveBandId={props.setActiveBandId || (() => {})}
+            setIsBandModalOpen={props.setIsBandModalOpen || (() => {})}
+          />
+        </SettingsModuleCard>
+
+        <SettingsModuleCard
+          id="band-settings-security"
+          title="Account Security"
+          subtitle="Update password or send an encrypted reset email"
+          icon={<Key className="w-4 h-4" />}
+          accent="neutral"
+          isExpanded={openModules.security}
+          onToggle={() => toggleModule('security')}
+        >
+          <SettingsView
+            onlyShowSection="security"
+            portalType="band"
             userProfile={userProfile}
             setUserProfile={setUserProfile}
             shows={shows}
@@ -3106,37 +3300,55 @@ export default function SettingsWorkspace(props: any) {
         />
       </SettingsSectionGroup>
 
-      {/* RECESSED DANGER ZONE (NATIVE IN-APP TYPE-TO-CONFIRM — ZERO window.confirm) */}
-      <div className="mt-2 rounded-2xl bg-[#0a0a0d] border border-rose-500/20 p-4 sm:p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400 flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h4 className="text-xs font-mono font-black uppercase tracking-wider text-rose-300">
-                Danger Zone · Reset Local Device Cache
-              </h4>
-              <p className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
-                Clears all cached local storage, offline IndexedDB data, and session state
-                from this device. Cloud records remain safe.
-              </p>
-            </div>
+      {/* UNIFIED DANGER ZONE (LOCAL CACHE RESET + WORKSPACE DEACTIVATE / DELETE) */}
+      <div className="mt-2 rounded-2xl bg-[#0a0a0d] border border-rose-500/20 p-4 sm:p-5 space-y-4">
+        <div className="flex items-start gap-3 min-w-0 pb-3 border-b border-rose-500/15">
+          <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-4 h-4" />
           </div>
-
-          {!showWipeConfirm && (
-            <button
-              type="button"
-              onClick={() => {
-                setWipeConfirmText('');
-                setShowWipeConfirm(true);
-              }}
-              className="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 font-mono font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer shrink-0"
-            >
-              Reset Local Cache
-            </button>
-          )}
+          <div className="min-w-0">
+            <h4 className="text-xs font-mono font-black uppercase tracking-wider text-rose-300">
+              Danger Zone
+            </h4>
+            <p className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+              Manage local device cache resets, workspace deactivation, or permanent deletion.
+            </p>
+          </div>
         </div>
+
+        <SettingsView
+          onlyShowSection="dangerZone"
+          portalType="band"
+          userProfile={userProfile}
+          setUserProfile={setUserProfile}
+          shows={shows}
+          setShows={setShows}
+          inventory={inventory}
+          setInventory={setInventory}
+          sales={sales}
+          setSales={setSales}
+          venues={venues}
+          setVenues={setVenues}
+          onBack={() => {}}
+          triggerNotification={triggerNotification}
+          addLog={addLog}
+          activeBandName={activeBand?.name || 'Artist'}
+          logs={logs}
+          onSubmitSale={handleDataSubmit}
+          handleRestock={handleRestock}
+          dbStatus={dbStatus === 'unconfigured' ? 'idle' : dbStatus}
+          supabaseUrl={supabaseUrl || ''}
+          supabaseKey={supabaseKey || ''}
+          bands={props.bands || []}
+          setBands={props.setBands || (() => {})}
+          activeBand={props.activeBand}
+          setActiveBandId={props.setActiveBandId || (() => {})}
+          setIsBandModalOpen={props.setIsBandModalOpen || (() => {})}
+          onRequestResetCache={() => {
+            setWipeConfirmText('');
+            setShowWipeConfirm((prev) => !prev);
+          }}
+        />
 
         {showWipeConfirm && (
           <div className="pt-3 border-t border-rose-500/15 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">

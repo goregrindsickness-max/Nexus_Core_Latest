@@ -25,6 +25,10 @@ import {
   dispatchPushToUsers,
 } from '../lib/pushDispatcher';
 import {
+  sendShowRsvpConfirmationEmail,
+  sendTicketConfirmationEmail,
+} from '../services/emailService';
+import {
   requireAuth,
   requireAdmin,
 } from '../middleware/auth';
@@ -603,6 +607,17 @@ showsRouter.post(
 
       await syncRsvpToSupabase(rsvpRecord);
 
+      if (verifiedEmail) {
+        void sendShowRsvpConfirmationEmail({
+          to: verifiedEmail,
+          showId: rsvpRecord.show_id,
+          showTitle: rsvpRecord.show_title,
+          showDate: rsvpRecord.show_date,
+          venueName: rsvpRecord.venue_name,
+          city: rsvpRecord.city,
+        }).catch(() => {});
+      }
+
       console.log(
         `[SHOW RSVP SUCCESS] Registered RSVP for "${show_title}" (ID: ${show_id}, User: ${verifiedEmail || verifiedUserId})`
       );
@@ -941,6 +956,27 @@ showsRouter.post(
           quantity: String(quantity),
         },
       });
+
+      if (alertType === 'ticket_confirmation') {
+        const buyerEmail = String(
+          req.body?.buyerEmail || req.body?.attendeeEmail || authUser.email || ''
+        )
+          .trim()
+          .toLowerCase();
+        if (buyerEmail) {
+          void sendTicketConfirmationEmail({
+            to: buyerEmail,
+            showTitle: cleanTitle,
+            showDate: typeof req.body?.showDate === 'string' ? req.body.showDate : undefined,
+            venueName: resolvedVenue || undefined,
+            city: typeof city === 'string' ? city : undefined,
+            tierName: typeof req.body?.tierName === 'string' ? req.body.tierName : 'General Admission',
+            quantity: Number(quantity) || 1,
+            passToken: typeof req.body?.passToken === 'string' ? req.body.passToken : undefined,
+            orderId: typeof req.body?.orderId === 'string' ? req.body.orderId : undefined,
+          }).catch(() => {});
+        }
+      }
 
       return res.json({
         success: true,

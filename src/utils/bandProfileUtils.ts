@@ -50,6 +50,12 @@ export const doesActiveBandMatchUserPrimaryBand = (activeBand: any, userProfile:
   if (hasConcreteActiveName && userBandName && activeName !== userBandName) {
     return false;
   }
+  if (hasConcreteActiveId && !userBandId) {
+    return false;
+  }
+  if (hasConcreteActiveName && !userBandName) {
+    return false;
+  }
   // For the founder profile, never allow a non-Virulent Excision band to inherit unscoped legacy userProfile.band_* fields
   if (isMiguelNameOrProfile(userProfile)) {
     if (hasConcreteActiveId && activeId !== VIRULENT_EXCISION_BAND_ID && (!userBandId || userBandId === VIRULENT_EXCISION_BAND_ID)) {
@@ -60,6 +66,20 @@ export const doesActiveBandMatchUserPrimaryBand = (activeBand: any, userProfile:
     }
   }
   return true;
+};
+
+const isConcreteBandStorageId = (bandId?: string | null): bandId is string => {
+  const clean = String(bandId || '').trim().toLowerCase();
+  return Boolean(
+    clean &&
+    clean !== 'band:active' &&
+    clean !== 'my_band_id' &&
+    clean !== 'default' &&
+    clean !== 'undefined' &&
+    clean !== 'null' &&
+    clean !== 'band' &&
+    clean !== 'artist'
+  );
 };
 
 export const isVirulentExcisionProfile = (activeBand: any, userProfile: any): boolean => {
@@ -104,6 +124,10 @@ export const isVirulentExcisionProfile = (activeBand: any, userProfile: any): bo
 export const resolveBandLogo = (activeBand: any, userProfile: any, profileAvatarUrl?: string | null): string => {
   const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
   const matchesPrimaryBand = doesActiveBandMatchUserPrimaryBand(activeBand, userProfile);
+  const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+  const activeBandIdStr = isConcreteBandStorageId(activeBand?.id) ? String(activeBand.id).trim() : '';
+  const hasConcreteActiveBand = Boolean(activeBandIdStr || (activeBand && (activeBand.name || activeBand.band_name)));
+
   const personalAvatars = new Set(
     [
       userProfile?.personal_avatar_url,
@@ -151,14 +175,38 @@ export const resolveBandLogo = (activeBand: any, userProfile: any, profileAvatar
   if (isDedicatedBandLogo(activeBand?.avatar_url)) return activeBand.avatar_url.trim();
   if (isDedicatedBandLogo(activeBand?.avatar)) return activeBand.avatar.trim();
   if (isDedicatedBandLogo(activeBand?.image)) return activeBand.image.trim();
-  if (activeBand?.id && typeof window !== 'undefined' && (typeof navigator === 'undefined' || navigator.onLine === false || activeBand.logo_url === undefined || activeBand.logo_url === null)) {
-    const saved = localStorage.getItem(`nexus_core_band_logo_${activeBand.id}`) || localStorage.getItem(`nexus_band_logo_${activeBand.id}`);
-    if (isDedicatedBandLogo(saved)) return saved.trim();
+
+  const hasExplicitEmptyRemoteLogo = Boolean(
+    isOnlineNow &&
+    activeBand &&
+    (Object.prototype.hasOwnProperty.call(activeBand, 'logo_url') ||
+      Object.prototype.hasOwnProperty.call(activeBand, 'avatar_url')) &&
+    !activeBand.logo_url &&
+    !activeBand.avatar_url &&
+    !activeBand.avatar &&
+    !activeBand.image
+  );
+
+  if (activeBandIdStr && typeof window !== 'undefined' && !hasExplicitEmptyRemoteLogo) {
+    if (!isOnlineNow || activeBand?.logo_url === undefined || activeBand?.logo_url === null) {
+      const saved =
+        localStorage.getItem(`nexus_core_band_logo_${activeBandIdStr}`) ||
+        localStorage.getItem(`nexus_core_band_avatar_${activeBandIdStr}`);
+      if (isDedicatedBandLogo(saved)) return saved.trim();
+    }
   }
-  if (matchesPrimaryBand && isDedicatedBandLogo(profileAvatarUrl)) {
+
+  if (hasExplicitEmptyRemoteLogo) {
+    if (isVirulentExcisionProfile(activeBand, userProfile)) {
+      return VIRULENT_EXCISION_DEFAULT_LOGO;
+    }
+    return '';
+  }
+
+  if (matchesPrimaryBand && isDedicatedBandLogo(profileAvatarUrl) && (!activeBandIdStr || activeBandIdStr.toLowerCase() === String(userProfile?.band_id || '').trim().toLowerCase())) {
     return profileAvatarUrl.trim();
   }
-  if (matchesPrimaryBand) {
+  if (matchesPrimaryBand && (!hasConcreteActiveBand || (activeBandIdStr && activeBandIdStr.toLowerCase() === String(userProfile?.band_id || '').trim().toLowerCase()))) {
     const userLogo = userProfile?.band_logo || userProfile?.bandLogo || (userProfile?.account_type === 'band' ? userProfile?.avatar_url : null);
     if (isDedicatedBandLogo(userLogo)) {
       return userLogo.trim();
@@ -177,6 +225,10 @@ export const resolveBandLogo = (activeBand: any, userProfile: any, profileAvatar
 export const resolveBandCover = (activeBand: any, userProfile: any, profileCoverUrl?: string | null): string => {
   const canReadLocal = typeof window !== 'undefined' && isSameLocalUserProfile(userProfile);
   const matchesPrimaryBand = doesActiveBandMatchUserPrimaryBand(activeBand, userProfile);
+  const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+  const activeBandIdStr = isConcreteBandStorageId(activeBand?.id) ? String(activeBand.id).trim() : '';
+  const hasConcreteActiveBand = Boolean(activeBandIdStr || (activeBand && (activeBand.name || activeBand.band_name)));
+
   const personalCovers = new Set(
     [
       userProfile?.profile_cover,
@@ -213,14 +265,35 @@ export const resolveBandCover = (activeBand: any, userProfile: any, profileCover
   if (isDedicatedBandCover(activeBand?.cover_url)) return activeBand.cover_url.trim();
   if (isDedicatedBandCover(activeBand?.banner_url)) return activeBand.banner_url.trim();
   if (isDedicatedBandCover(activeBand?.banner)) return activeBand.banner.trim();
-  if (activeBand?.id && typeof window !== 'undefined' && (typeof navigator === 'undefined' || navigator.onLine === false || activeBand.cover_url === undefined || activeBand.cover_url === null)) {
-    const saved = localStorage.getItem(`nexus_core_band_cover_${activeBand.id}`) || localStorage.getItem(`nexus_band_cover_${activeBand.id}`);
-    if (isDedicatedBandCover(saved)) return saved.trim();
+
+  const hasExplicitEmptyRemoteCover = Boolean(
+    isOnlineNow &&
+    activeBand &&
+    (Object.prototype.hasOwnProperty.call(activeBand, 'cover_url') ||
+      Object.prototype.hasOwnProperty.call(activeBand, 'banner_url')) &&
+    !activeBand.cover_url &&
+    !activeBand.banner_url &&
+    !activeBand.banner
+  );
+
+  if (activeBandIdStr && typeof window !== 'undefined' && !hasExplicitEmptyRemoteCover) {
+    if (!isOnlineNow || activeBand?.cover_url === undefined || activeBand?.cover_url === null) {
+      const saved = localStorage.getItem(`nexus_core_band_cover_${activeBandIdStr}`);
+      if (isDedicatedBandCover(saved)) return saved.trim();
+    }
   }
-  if (matchesPrimaryBand && isDedicatedBandCover(profileCoverUrl)) {
+
+  if (hasExplicitEmptyRemoteCover) {
+    if (isVirulentExcisionProfile(activeBand, userProfile)) {
+      return VIRULENT_EXCISION_DEFAULT_COVER;
+    }
+    return '';
+  }
+
+  if (matchesPrimaryBand && isDedicatedBandCover(profileCoverUrl) && (!activeBandIdStr || activeBandIdStr.toLowerCase() === String(userProfile?.band_id || '').trim().toLowerCase())) {
     return profileCoverUrl.trim();
   }
-  if (matchesPrimaryBand) {
+  if (matchesPrimaryBand && (!hasConcreteActiveBand || (activeBandIdStr && activeBandIdStr.toLowerCase() === String(userProfile?.band_id || '').trim().toLowerCase()))) {
     const userCover = userProfile?.band_cover || userProfile?.bandCover || (userProfile?.account_type === 'band' ? (userProfile?.banner_url || userProfile?.banner) : null);
     if (isDedicatedBandCover(userCover)) {
       return userCover.trim();

@@ -17,12 +17,14 @@ import {
   formatYoutubeEmbedError,
   getTrackMetrics,
   isDragMovementExceeded,
+  isPillOverDismissZone,
   pickNextRotatedTrackIndex,
   readLastPlayedTrackId,
   readSavedPillPosition,
   readTrackLikesMap,
   recordTrackPlay,
   rotateTracksAcrossPlaylists,
+  shouldCollapseSheetOnDrag,
   toggleTrackLike,
   writeLastPlayedTrackId,
   writeSavedPillPosition,
@@ -610,6 +612,121 @@ describe('Scene Radio upgrade (offline helpers & SSR UI)', () => {
       expect(sheetHtml).toContain('aria-label="Unlike track"');
       expect(sheetHtml).toContain('19 plays');
       expect(sheetHtml).toContain('>7<');
+    });
+  });
+
+  describe('mobile ergonomics: swipe-down collapse, dismiss drop zone, and flush bottom bar', () => {
+    it('evaluates swipe-down collapse thresholds and velocity flicks accurately', () => {
+      expect(shouldCollapseSheetOnDrag(0, 0)).toBe(false);
+      expect(shouldCollapseSheetOnDrag(-50, -1.2)).toBe(false);
+      expect(shouldCollapseSheetOnDrag(50, 0.1)).toBe(false);
+      expect(shouldCollapseSheetOnDrag(100, 0)).toBe(true);
+      expect(shouldCollapseSheetOnDrag(140, 0.2)).toBe(true);
+      // Fast downward flick collapses even below 100px
+      expect(shouldCollapseSheetOnDrag(48, 0.7)).toBe(true);
+      expect(shouldCollapseSheetOnDrag(20, 1.5)).toBe(false);
+    });
+
+    it('hit-tests dragged floating pill against bottom-center circular Dismiss drop zone', () => {
+      // Viewport 390x844, dismiss zone center at (195, 796), hit radius 68
+      expect(isPillOverDismissZone(195, 796, 390, 844)).toBe(true);
+      expect(isPillOverDismissZone(220, 770, 390, 844)).toBe(true);
+      expect(isPillOverDismissZone(60, 796, 390, 844)).toBe(false);
+      expect(isPillOverDismissZone(195, 650, 390, 844)).toBe(false);
+    });
+
+    it('renders flush bottom-0 bar in non-feed workspaces when no bottom nav is mounted, and clears bottom nav when mounted', () => {
+      const theme = getRoleAccentTheme('promoter', 'promoter');
+      const baseProps = {
+        isAutoTucked: false,
+        isSocialPortal: false,
+        traysHiddenOnMobile: false,
+        isPlaying: false,
+        stationName: 'All Mix · Brutal Death',
+        currentTrack: { videoId: 'v1', title: 'Track One', genreKey: 'brutal' as const },
+        hasTracks: true,
+        currentTime: 0,
+        duration: 180,
+        radioVolume: 80,
+        theme,
+        onTogglePlayPause: vi.fn(),
+        onNextSong: vi.fn(),
+        onExpandSheet: vi.fn(),
+        onRestoreFromPill: vi.fn(),
+        onDismiss: vi.fn(),
+        onVolumeChange: vi.fn(),
+        onToggleMute: vi.fn(),
+      };
+
+      const flushBar = renderToStaticMarkup(
+        <SceneRadioDock {...baseProps} hasBottomNavOverride={false} />
+      );
+      expect(flushBar).toContain('data-has-bottom-nav="false"');
+      expect(flushBar).toContain('bottom-0 pb-[env(safe-area-inset-bottom)]');
+      expect(flushBar).not.toContain('5.25rem');
+
+      const clearedBar = renderToStaticMarkup(
+        <SceneRadioDock {...baseProps} hasBottomNavOverride={true} />
+      );
+      expect(clearedBar).toContain('data-has-bottom-nav="true"');
+      expect(clearedBar).toContain('calc(84px + env(safe-area-inset-bottom))');
+
+      const flushPill = renderToStaticMarkup(
+        <SceneRadioDock {...baseProps} isAutoTucked={true} hasBottomNavOverride={false} />
+      );
+      expect(flushPill).toContain('bottom-[calc(0.75rem+env(safe-area-inset-bottom))]');
+      expect(flushPill).not.toContain('5.25rem');
+    });
+
+    it('marks the expanded sheet header with data-sheet-drag-handle for swipe-down collapse', () => {
+      const theme = getRoleAccentTheme('fan', 'social');
+      const html = renderToStaticMarkup(
+        <SceneRadioSheet
+          theme={theme}
+          isPlaying={false}
+          selectedRadioGenre={ALL_MIX_GENRE_KEY}
+          stationName="All Subgenres Mix"
+          playlistVideos={[{ videoId: 'v1', title: 'Track One', genreKey: 'brutal' }]}
+          currentVideoIndex={0}
+          currentTrack={{ videoId: 'v1', title: 'Track One', genreKey: 'brutal' }}
+          parsedArtistName="Artist One"
+          youtubeWatchUrl="https://www.youtube.com/watch?v=v1"
+          isLoadingPlaylist={false}
+          radioPlayerError={null}
+          showVideo={false}
+          searchPlaylistQuery=""
+          matchedBandProfile={null}
+          isFollowingMatched={false}
+          currentTime={0}
+          duration={180}
+          radioVolume={80}
+          isShuffle={true}
+          isNativeAndroid={false}
+          videoSlotRef={{ current: null }}
+          onCloseSheet={vi.fn()}
+          onToggleVideo={vi.fn()}
+          onSelectGenre={vi.fn()}
+          onTogglePlayPause={vi.fn()}
+          onNextSong={vi.fn()}
+          onPrevSong={vi.fn()}
+          onToggleShuffle={vi.fn()}
+          onSeekStart={vi.fn()}
+          onSeekEnd={vi.fn()}
+          onSeek={vi.fn()}
+          onVolumeChange={vi.fn()}
+          onToggleMute={vi.fn()}
+          onSearchChange={vi.fn()}
+          onSelectTrack={vi.fn()}
+          onShareTrack={vi.fn()}
+          onToggleFollowMatched={vi.fn()}
+          onOpenMatchedProfile={vi.fn()}
+          onTuckToMiniPill={vi.fn()}
+          onHideRadio={vi.fn()}
+          onRequestBatteryExemption={vi.fn()}
+        />
+      );
+      expect(html).toContain('data-sheet-drag-handle="true"');
+      expect(html).toContain('touch-action:none');
     });
   });
 });

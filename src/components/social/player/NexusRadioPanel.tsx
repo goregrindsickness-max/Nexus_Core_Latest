@@ -20,13 +20,25 @@ import {
   AlertTriangle,
   RefreshCw,
   Share2,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
 import { formatRadioTime, type RoleAccentTheme } from './useSceneRadioPlayer';
 import {
+  formatCurrencyPrice,
+  getTrackFormatOptions,
+  isFormatInStock,
   resolveNexusPurchaseAction,
   stripLeadingArtistPrefix,
+  type NexusRadioPurchasableFormat,
   type NexusRadioTrack,
 } from './nexusRadioTypes';
+
+export interface NexusRadioBandOption {
+  bandName: string;
+  bandId: string;
+  count: number;
+}
 
 export interface NexusRadioPanelProps {
   theme: RoleAccentTheme;
@@ -37,6 +49,8 @@ export interface NexusRadioPanelProps {
   isPlaying: boolean;
   isShuffle: boolean;
   searchQuery: string;
+  availableBands?: NexusRadioBandOption[];
+  selectedBandFilter?: string;
   currentTime: number;
   duration: number;
   radioVolume: number;
@@ -46,6 +60,8 @@ export interface NexusRadioPanelProps {
   playbackError?: string | null;
   usingOfflineFallback?: boolean;
   onSearchChange: (val: string) => void;
+  onSelectBandFilter?: (bandName: string) => void;
+  onPlayBand?: (bandName: string) => void;
   onSelectTrack: (track: NexusRadioTrack) => void;
   onTogglePlayPause: () => void;
   onRetryPlayback?: () => void;
@@ -60,7 +76,10 @@ export interface NexusRadioPanelProps {
   onToggleLike: () => void;
   onViewBand: (track?: NexusRadioTrack | null) => void;
   onGoToRelease: (track?: NexusRadioTrack | null) => void;
-  onBuyTrack?: (track?: NexusRadioTrack | null) => void;
+  onBuyTrack?: (
+    track?: NexusRadioTrack | null,
+    selectedFormat?: NexusRadioPurchasableFormat | null
+  ) => void;
   onShareTrack?: (track?: NexusRadioTrack | null) => void;
 }
 
@@ -136,6 +155,8 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
   isPlaying,
   isShuffle,
   searchQuery,
+  availableBands,
+  selectedBandFilter,
   currentTime,
   duration,
   radioVolume,
@@ -144,6 +165,8 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
   playCount,
   playbackError = null,
   onSearchChange,
+  onSelectBandFilter,
+  onPlayBand,
   onSelectTrack,
   onTogglePlayPause,
   onRetryPlayback,
@@ -162,25 +185,87 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
   onShareTrack,
 }) => {
   const [heroArtFailed, setHeroArtFailed] = useState(false);
+  const [localBandFilter, setLocalBandFilter] = useState<string>('all');
+  const [isFormatPickerOpen, setIsFormatPickerOpen] = useState<boolean>(false);
+  const [selectedFormatKey, setSelectedFormatKey] = useState<string>('');
+
+  const effectiveBandFilter =
+    selectedBandFilter !== undefined ? selectedBandFilter : localBandFilter;
+
+  const handleBandFilterChange = (nextBand: string) => {
+    if (onSelectBandFilter) {
+      onSelectBandFilter(nextBand);
+    } else {
+      setLocalBandFilter(nextBand);
+    }
+  };
 
   useEffect(() => {
     setHeroArtFailed(false);
+    setIsFormatPickerOpen(false);
+    setSelectedFormatKey('');
   }, [currentTrack?.id, currentTrack?.artworkUrl]);
+
+  const effectiveAvailableBands = useMemo<NexusRadioBandOption[]>(() => {
+    if (Array.isArray(availableBands) && availableBands.length > 0) {
+      return availableBands;
+    }
+    const map = new Map<string, NexusRadioBandOption>();
+    for (const track of tracks) {
+      const names = new Set<string>();
+      const primaryName = String(track.bandName || '').trim();
+      if (primaryName) names.add(primaryName);
+      if (Array.isArray(track.splitShares)) {
+        for (const s of track.splitShares) {
+          const shareName = String(s?.band_name || '').trim();
+          if (shareName) names.add(shareName);
+        }
+      }
+      names.forEach((name) => {
+        const key = name.toLowerCase();
+        const existing = map.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          map.set(key, {
+            bandName: name,
+            bandId: (name === primaryName ? track.bandId : undefined) || key,
+            count: 1,
+          });
+        }
+      });
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.bandName.localeCompare(b.bandName)
+    );
+  }, [availableBands, tracks]);
 
   const filteredTracks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const bandTarget =
+      effectiveBandFilter && effectiveBandFilter !== 'all'
+        ? effectiveBandFilter.trim().toLowerCase()
+        : '';
     return tracks
       .map((track, idx) => ({ track, originalIndex: idx }))
       .filter(({ track }) => {
+        if (bandTarget) {
+          const matchesPrimary = String(track.bandName || '').trim().toLowerCase() === bandTarget;
+          const matchesSplit = Array.isArray(track.splitShares)
+            ? track.splitShares.some((s) => String(s?.band_name || '').trim().toLowerCase() === bandTarget)
+            : false;
+          if (!matchesPrimary && !matchesSplit) return false;
+        }
         if (!q) return true;
         return (
           track.title.toLowerCase().includes(q) ||
           track.bandName.toLowerCase().includes(q) ||
+          (track.displayArtist || '').toLowerCase().includes(q) ||
           track.releaseTitle.toLowerCase().includes(q) ||
           track.genreKey.toLowerCase().includes(q)
         );
       });
-  }, [tracks, searchQuery]);
+  }, [tracks, searchQuery, effectiveBandFilter]);
 
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec || 0;
   const progressPct =
@@ -198,6 +283,62 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
     () => resolveNexusPurchaseAction(currentTrack),
     [currentTrack]
   );
+
+  const formatOptions = useMemo(
+    () => getTrackFormatOptions(currentTrack),
+    [currentTrack]
+  );
+
+  const getOptionKey = (fmt: NexusRadioPurchasableFormat, idx: number) =>
+    fmt.id || `${fmt.scope || 'release'}_${fmt.format}_${fmt.label || ''}_${idx}`;
+
+  const defaultSelectedFormat = useMemo(() => {
+    const firstInStock = formatOptions.find(isFormatInStock);
+    return firstInStock || formatOptions[0] || null;
+  }, [formatOptions]);
+
+  const activeSelectedFormat = useMemo(() => {
+    if (!formatOptions.length) return null;
+    if (selectedFormatKey) {
+      const matched = formatOptions.find(
+        (fmt, idx) => getOptionKey(fmt, idx) === selectedFormatKey
+      );
+      if (matched) return matched;
+    }
+    return defaultSelectedFormat;
+  }, [formatOptions, selectedFormatKey, defaultSelectedFormat]);
+
+  const handleBuyCtaClick = () => {
+    if (!currentTrack || purchaseAction.kind !== 'in_app_buy') return;
+    if (
+      formatOptions.length === 1 &&
+      formatOptions[0].scope === 'track' &&
+      isFormatInStock(formatOptions[0])
+    ) {
+      onBuyTrack?.(currentTrack, formatOptions[0]);
+      return;
+    }
+    if (!isFormatPickerOpen && defaultSelectedFormat) {
+      const defaultIdx = formatOptions.indexOf(defaultSelectedFormat);
+      setSelectedFormatKey(getOptionKey(defaultSelectedFormat, defaultIdx >= 0 ? defaultIdx : 0));
+    }
+    setIsFormatPickerOpen((prev) => !prev);
+  };
+
+  const handleConfirmFormatAdd = () => {
+    if (!currentTrack || !activeSelectedFormat || !isFormatInStock(activeSelectedFormat)) return;
+    onBuyTrack?.(currentTrack, activeSelectedFormat);
+    setIsFormatPickerOpen(false);
+  };
+
+  const handlePlayFilteredBand = () => {
+    if (!effectiveBandFilter || effectiveBandFilter === 'all') return;
+    if (onPlayBand) {
+      onPlayBand(effectiveBandFilter);
+    } else if (filteredTracks.length > 0) {
+      onSelectTrack(filteredTracks[0].track);
+    }
+  };
 
   return (
     <div
@@ -251,8 +392,13 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
 
             <div className="flex items-center gap-1.5 text-xs text-zinc-300 mt-0.5 min-w-0">
               <span className="font-medium text-zinc-200 truncate">
-                {currentTrack?.bandName || 'Nexus Artist'}
+                {currentTrack?.displayArtist || currentTrack?.bandName || 'Nexus Artist'}
               </span>
+              {String(currentTrack?.releaseType || '').toLowerCase() === 'split' && (
+                <span className="px-1.5 py-0.5 rounded bg-purple-950/70 text-purple-200 border border-purple-500/40 text-[9px] font-mono font-bold uppercase shrink-0">
+                  Split
+                </span>
+              )}
               {currentTrack?.releaseTitle && (
                 <>
                   <span aria-hidden="true" className="text-zinc-600 shrink-0">
@@ -297,12 +443,24 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
                 <button
                   type="button"
                   disabled={!currentTrack}
-                  onClick={() => onBuyTrack?.(currentTrack)}
+                  onClick={handleBuyCtaClick}
+                  aria-expanded={formatOptions.length > 0 ? isFormatPickerOpen : undefined}
                   data-nexus-buy-cta="in_app"
-                  className="min-h-[32px] px-2.5 rounded-lg bg-purple-600 hover:bg-purple-500 border border-purple-400/60 text-[11px] font-semibold text-white disabled:opacity-40 flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-semibold disabled:opacity-40 flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    isFormatPickerOpen
+                      ? 'bg-purple-500 border-purple-300 text-white'
+                      : 'bg-purple-600 hover:bg-purple-500 border-purple-400/60 text-white'
+                  }`}
                 >
                   <ShoppingBag className="w-3 h-3 shrink-0" />
                   <span>{purchaseAction.label}</span>
+                  {purchaseAction.hasMultipleFormats && (
+                    <ChevronDown
+                      className={`w-3 h-3 shrink-0 transition-transform ${
+                        isFormatPickerOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  )}
                 </button>
               )}
 
@@ -353,6 +511,121 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Inline Format Selector (Obsidian 2.0) */}
+        {isFormatPickerOpen && currentTrack && formatOptions.length > 0 && (
+          <div
+            data-nexus-format-picker="true"
+            className="p-2.5 rounded-xl bg-[#0a0a0d] border border-purple-500/35 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-zinc-100 truncate">
+                  Select Format · {currentTrack.releaseTitle || currentTrack.title}
+                </p>
+                <p className="text-[10px] text-zinc-400 truncate">
+                  Choose digital or physical edition before adding to cart
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFormatPickerOpen(false)}
+                aria-label="Close format selector"
+                className="w-6 h-6 rounded-md flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {formatOptions.map((fmt, idx) => {
+                const key = getOptionKey(fmt, idx);
+                const inStock = isFormatInStock(fmt);
+                const isSelected = activeSelectedFormat
+                  ? formatOptions.indexOf(activeSelectedFormat) === idx
+                  : false;
+                const isDigital =
+                  fmt.format.toLowerCase().includes('digital') ||
+                  fmt.shipping_class === 'digital';
+                const stockLabel = isDigital
+                  ? 'Instant DL'
+                  : fmt.stock === null || fmt.stock === undefined
+                    ? 'Available'
+                    : fmt.stock > 0
+                      ? `${fmt.stock} in stock`
+                      : 'Sold Out';
+
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={!inStock}
+                    onClick={() => setSelectedFormatKey(key)}
+                    data-format-option={fmt.format.toLowerCase()}
+                    className={`w-full px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors ${
+                      !inStock
+                        ? 'bg-[#111116]/60 border-white/[0.05] text-zinc-500 opacity-60 cursor-not-allowed'
+                        : isSelected
+                          ? 'bg-purple-500/15 border-purple-400/60 text-white cursor-pointer'
+                          : 'bg-[#111116] border-white/[0.08] text-zinc-200 hover:border-purple-400/35 cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                          isSelected && inStock
+                            ? 'border-purple-400 bg-purple-500/30 text-purple-200'
+                            : 'border-zinc-600'
+                        }`}
+                      >
+                        {isSelected && inStock && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium truncate">
+                          {fmt.format}
+                          {fmt.label && fmt.scope !== 'track' ? ` — ${fmt.label}` : ''}
+                        </p>
+                        <p
+                          className={`text-[10px] leading-tight ${
+                            !inStock
+                              ? 'text-zinc-500'
+                              : isDigital
+                                ? 'text-purple-300/80'
+                                : 'text-zinc-400'
+                          }`}
+                        >
+                          {stockLabel}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-xs font-mono font-semibold tabular-nums shrink-0 ${
+                        !inStock ? 'text-zinc-500 line-through' : 'text-purple-300'
+                      }`}
+                    >
+                      {formatCurrencyPrice(fmt.price)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              disabled={!activeSelectedFormat || !isFormatInStock(activeSelectedFormat)}
+              onClick={handleConfirmFormatAdd}
+              data-nexus-confirm-add-cart="true"
+              className="w-full h-9 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:bg-zinc-800 disabled:text-zinc-500 border border-purple-400/50 disabled:border-white/[0.06] text-xs font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {activeSelectedFormat && isFormatInStock(activeSelectedFormat)
+                  ? `Add to Cart · ${formatCurrencyPrice(activeSelectedFormat.price)}`
+                  : 'Sold Out'}
+              </span>
+            </button>
+          </div>
+        )}
 
         {/* Real Playback Error Banner (replaces silent fake timer) */}
         {playbackError && (
@@ -496,37 +769,80 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
         </div>
       </div>
 
-      {/* Verified Queue Header + Search */}
+      {/* Verified Queue Header + Search & Band Filter */}
       <div className="px-3.5 pt-2.5 pb-2 space-y-2 shrink-0 border-b border-white/[0.06] bg-[#0a0a0d]">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-zinc-300 tracking-wide uppercase">
-            Verified Queue
-          </span>
-          <span className="text-[11px] font-mono tabular-nums text-zinc-400">
-            {tracks.length > 0 ? `${Math.min(currentIndex + 1, tracks.length)} / ${tracks.length}` : '0 / 0'}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[11px] font-semibold text-zinc-300 tracking-wide uppercase shrink-0">
+              Verified Queue
+            </span>
+            {effectiveBandFilter !== 'all' && filteredTracks.length > 0 && (
+              <button
+                type="button"
+                onClick={handlePlayFilteredBand}
+                data-nexus-play-band="true"
+                className="h-6 px-2 rounded-md bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/45 text-[10px] font-semibold text-purple-200 flex items-center gap-1 cursor-pointer transition-colors truncate"
+              >
+                <Play className="w-2.5 h-2.5 fill-current shrink-0" />
+                <span className="truncate">Play {effectiveBandFilter}</span>
+              </button>
+            )}
+          </div>
+          <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
+            {effectiveBandFilter !== 'all' || searchQuery.trim()
+              ? `${filteredTracks.length} / ${tracks.length}`
+              : tracks.length > 0
+                ? `${Math.min(currentIndex + 1, tracks.length)} / ${tracks.length}`
+                : '0 / 0'}
           </span>
         </div>
 
-        <div className="relative flex items-center">
-          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Filter verified tracks, bands, or releases..."
-            aria-label="Filter Nexus Radio queue"
-            className="w-full h-9 bg-[#111116] border border-white/[0.08] focus:border-purple-400/50 rounded-lg pl-8 pr-8 text-xs text-white placeholder-zinc-500 outline-none transition-colors"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Clear Nexus Radio queue search"
-              className="absolute right-1.5 w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0 flex items-center">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Filter tracks, releases..."
+              aria-label="Filter Nexus Radio queue"
+              className="w-full h-9 bg-[#111116] border border-white/[0.08] focus:border-purple-400/50 rounded-lg pl-8 pr-8 text-xs text-white placeholder-zinc-500 outline-none transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Clear Nexus Radio queue search"
+                className="absolute right-1.5 w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="relative shrink-0 w-[142px] sm:w-[168px]">
+            <select
+              value={effectiveBandFilter}
+              onChange={(e) => handleBandFilterChange(e.target.value)}
+              aria-label="Filter by band"
+              data-nexus-band-filter="true"
+              className="w-full h-9 bg-[#111116] border border-white/[0.08] focus:border-purple-400/50 rounded-lg pl-2.5 pr-7 text-xs text-zinc-100 outline-none transition-colors appearance-none cursor-pointer truncate"
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+              <option value="all" className="bg-[#111116] text-zinc-100">
+                All Bands ({tracks.length})
+              </option>
+              {effectiveAvailableBands.map((band) => (
+                <option
+                  key={band.bandName}
+                  value={band.bandName}
+                  className="bg-[#111116] text-zinc-100"
+                >
+                  {band.bandName} ({band.count})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+          </div>
         </div>
       </div>
 
@@ -541,7 +857,7 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
           <div className="py-8 flex flex-col items-center justify-center gap-2 text-zinc-500">
             <Music2 className="w-5 h-5" />
             <span className="text-xs">
-              {searchQuery
+              {searchQuery || effectiveBandFilter !== 'all'
                 ? 'No matching verified tracks'
                 : 'No full band-uploaded masters available yet'}
             </span>
@@ -551,7 +867,13 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
             const isActive = originalIndex === currentIndex;
             const cleanTrackTitle =
               stripLeadingArtistPrefix(track.title, track.bandName) || track.title;
-            const rowAction = resolveNexusPurchaseAction(track);
+            const hasExplicitTrackPrice =
+              Number.isFinite(Number(track.trackPrice)) && Number(track.trackPrice) > 0;
+            const hasReleaseForSale = Boolean(
+              !hasExplicitTrackPrice &&
+                ((Number.isFinite(Number(track.releasePrice)) && Number(track.releasePrice) > 0) ||
+                  (Array.isArray(track.purchasableFormats) && track.purchasableFormats.length > 0))
+            );
 
             return (
               <button
@@ -582,16 +904,29 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
                     {cleanTrackTitle}
                   </p>
                   <p className="text-[11px] text-zinc-400 truncate leading-tight mt-0.5">
-                    {track.bandName} · {track.releaseTitle}
+                    {track.displayArtist || track.bandName}
+                    {String(track.releaseType || '').toLowerCase() === 'split' ? ' [Split]' : ''} · {track.releaseTitle}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 pl-1">
-                  {rowAction.kind === 'in_app_buy' && (
-                    <span className="text-[10px] font-mono font-semibold text-purple-300">
-                      ${rowAction.price}
+                  {hasExplicitTrackPrice ? (
+                    <span
+                      data-queue-track-price="true"
+                      className="text-[10px] font-mono font-semibold text-purple-300"
+                    >
+                      {formatCurrencyPrice(Number(track.trackPrice))}
                     </span>
-                  )}
+                  ) : hasReleaseForSale ? (
+                    <span
+                      data-queue-release-available="true"
+                      title="Available on release"
+                      aria-label="Available on release"
+                      className="inline-flex items-center text-zinc-500"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                    </span>
+                  ) : null}
                   <span className="text-[10px] font-mono tabular-nums text-zinc-500">
                     {formatRadioTime(track.durationSec)}
                   </span>

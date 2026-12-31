@@ -14,7 +14,9 @@ import {
   Ban,
   Clock,
   CheckCircle2,
+  Wrench,
 } from 'lucide-react';
+import { OwnerAdminToolsPanel } from '../../admin/OwnerAdminToolsPanel';
 import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
 import {
   AdminBlacklistRecord,
@@ -52,7 +54,7 @@ export interface AdminConsoleModalProps {
   portalRole?: string;
 }
 
-type ConsoleTab = 'blacklist' | 'reports';
+type ConsoleTab = 'blacklist' | 'reports' | 'tools';
 type ReportFilter = 'pending' | 'resolved' | 'all';
 
 function formatShortDate(iso?: string | null): string {
@@ -92,6 +94,7 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
   reports,
   setReports,
   triggerNotification,
+  supabase,
   userProfile,
   portalRole,
 }) => {
@@ -500,6 +503,18 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
                     {pendingReportsCount}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tools')}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2 ${
+                    activeTab === 'tools'
+                      ? `${theme.bgTint} ${theme.text} border ${theme.border}`
+                      : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                  }`}
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  <span>Platform Tools</span>
+                </button>
               </div>
 
               {syncNotice && (
@@ -511,7 +526,13 @@ export const AdminConsoleModal: React.FC<AdminConsoleModalProps> = ({
 
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-6 bg-[#070709]">
-              {activeTab === 'blacklist' ? (
+              {activeTab === 'tools' ? (
+                <OwnerAdminToolsPanel
+                  userProfile={userProfile}
+                  triggerNotification={triggerNotification}
+                  supabase={supabase}
+                />
+              ) : activeTab === 'blacklist' ? (
                 <>
                   {/* Add Restriction Form */}
                   <section className="rounded-xl bg-[#0e0e13] border border-zinc-800/80 p-4 sm:p-5">

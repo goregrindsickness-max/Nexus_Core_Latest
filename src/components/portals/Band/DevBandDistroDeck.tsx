@@ -107,7 +107,7 @@ export default function DevBandDistroDeck({
 
   // --- Persistent & Customize Settings ---
   const [bandName, setBandName] = useState<string>(() => {
-    return effectiveBandName || localStorage.getItem('distro_db_band_name') || 'Virulent Excision';
+    return effectiveBandName || localStorage.getItem(`distro_db_band_name_${effectiveBandId}`) || 'Virulent Excision';
   });
 
   useEffect(() => {
@@ -121,16 +121,48 @@ export default function DevBandDistroDeck({
   });
 
   const [profileBannerMode, setProfileBannerMode] = useState<string>(() => {
-    return activeBand?.cover_url || localStorage.getItem('distro_db_banner_url') || 'linear-gradient(135deg, #1d1e22 0%, #0b0c10 100%)';
+    return (
+      activeBand?.cover_url ||
+      (activeBand as any)?.banner_url ||
+      localStorage.getItem(`nexus_core_band_cover_${effectiveBandId}`) ||
+      localStorage.getItem(`distro_db_banner_url_${effectiveBandId}`) ||
+      'linear-gradient(135deg, #1d1e22 0%, #0b0c10 100%)'
+    );
   });
 
   const [bandLogoUrl, setBandLogoUrl] = useState<string>(() => {
-    return activeBand?.logo_url || activeBand?.avatar_url || localStorage.getItem('distro_db_band_logo') || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=150&auto=format&fit=crop';
+    return (
+      activeBand?.logo_url ||
+      activeBand?.avatar_url ||
+      localStorage.getItem(`nexus_core_band_logo_${effectiveBandId}`) ||
+      localStorage.getItem(`distro_db_band_logo_${effectiveBandId}`) ||
+      'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=150&auto=format&fit=crop'
+    );
   });
 
   const [bandBio, setBandBio] = useState<string>(() => {
-    return activeBand?.bio || localStorage.getItem('distro_db_band_bio') || 'Heavy DIY death metal sound systems & intense underground physical distribution networks.';
+    return activeBand?.bio || localStorage.getItem(`nexus_band_bio_${effectiveBandId}`) || 'Heavy DIY death metal sound systems & intense underground physical distribution networks.';
   });
+
+  useEffect(() => {
+    const dbCover = activeBand?.cover_url || (activeBand as any)?.banner_url || '';
+    const dbLogo = activeBand?.logo_url || activeBand?.avatar_url || '';
+    setProfileBannerMode(
+      dbCover ||
+        localStorage.getItem(`nexus_core_band_cover_${effectiveBandId}`) ||
+        localStorage.getItem(`distro_db_banner_url_${effectiveBandId}`) ||
+        'linear-gradient(135deg, #1d1e22 0%, #0b0c10 100%)'
+    );
+    setBandLogoUrl(
+      dbLogo ||
+        localStorage.getItem(`nexus_core_band_logo_${effectiveBandId}`) ||
+        localStorage.getItem(`distro_db_band_logo_${effectiveBandId}`) ||
+        'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=150&auto=format&fit=crop'
+    );
+    if (activeBand?.bio) {
+      setBandBio(activeBand.bio);
+    }
+  }, [effectiveBandId, activeBand?.cover_url, activeBand?.logo_url, activeBand?.avatar_url, activeBand?.bio]);
 
   const [featuredDistroItemId, setFeaturedDistroItemId] = useState<string>(() => {
     return localStorage.getItem('distro_db_featured_id') || '';
@@ -780,7 +812,9 @@ export default function DevBandDistroDeck({
 
   const handleUpdateBannerPreset = (bannerUrl: string) => {
     setProfileBannerMode(bannerUrl);
-    localStorage.setItem('distro_db_banner_url', bannerUrl);
+    if (effectiveBandId) {
+      localStorage.setItem(`distro_db_banner_url_${effectiveBandId}`, bannerUrl);
+    }
     logUpdate(`Banner layout preset selection updated.`);
     if (triggerNotification) triggerNotification('Hero profile banner updated!');
   };
@@ -945,12 +979,16 @@ export default function DevBandDistroDeck({
     cropAndApplyFilters(originalSrc, cropZoom, cropRotate, cropFilter, imageType, cropX, cropY, (resultDataUrl) => {
       if (imageType === 'logo') {
         setBandLogoUrl(resultDataUrl);
-        localStorage.setItem('distro_db_band_logo', resultDataUrl);
+        if (effectiveBandId) {
+          localStorage.setItem(`nexus_core_band_logo_${effectiveBandId}`, resultDataUrl);
+        }
         if (triggerNotification) triggerNotification('Custom cropped Band logo successfully deployed!');
       } else if (imageType === 'banner') {
         const bannerStyle = `url(${resultDataUrl})`;
         setProfileBannerMode(bannerStyle);
-        localStorage.setItem('distro_db_banner_url', bannerStyle);
+        if (effectiveBandId) {
+          localStorage.setItem(`distro_db_banner_url_${effectiveBandId}`, bannerStyle);
+        }
         if (triggerNotification) triggerNotification('Custom cropped Hero banner successfully deployed!');
       } else if (imageType === 'item' && itemId) {
         setStagedDistroItems(prev => prev.map(item => {

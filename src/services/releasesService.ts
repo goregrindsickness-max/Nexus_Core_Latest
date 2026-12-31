@@ -11,6 +11,16 @@ import {
   invalidateSupabaseQueryCache,
   isMissingColumnQueryError,
 } from '../lib/supabaseQueryCache';
+import {
+  ReleaseSplitShare,
+  extractCollaboratorBandIds,
+  getReleaseCollaboratorBandIds,
+  getReleaseSplitShares,
+  normalizeSplitShares,
+  releaseIncludesBand,
+} from '../utils/splitReleaseUtils';
+
+export type { ReleaseSplitShare };
 
 
 
@@ -56,6 +66,9 @@ export interface CatalogRelease {
   audio_vault_path?: string;
   band_id?: string;
   label_id?: string;
+  split_shares?: ReleaseSplitShare[];
+  collaborator_band_ids?: string[];
+  collaborators?: ReleaseSplitShare[];
   status?: string;
   created_at?: string;
   updated_at?: string;
@@ -127,6 +140,36 @@ export function sanitizeReleaseForDb(release: any): any {
   delete clean.year;
   delete clean.release_info;
 
+  // Normalize Split release metadata (split_shares & collaborator_band_ids)
+  const rawSplitInput = clean.split_shares ?? clean.splitShares ?? clean.collaborators;
+  const hasExplicitSplit = rawSplitInput !== undefined && rawSplitInput !== null;
+  if (hasExplicitSplit) {
+    const normalizedShares = normalizeSplitShares(rawSplitInput, {
+      band_id: clean.band_id,
+      band_name: clean.band,
+    });
+    const collabIds = extractCollaboratorBandIds(normalizedShares);
+    clean.split_shares = normalizedShares;
+    clean.collaborator_band_ids = collabIds;
+
+    // Mirror inside formats JSONB so pre-migration DBs preserve 100% of split data
+    // even if schemaResilienceService strips top-level split_shares/collaborator_band_ids columns.
+    if (normalizedShares.length > 0) {
+      const existingFormats =
+        clean.formats && typeof clean.formats === 'object' && !Array.isArray(clean.formats)
+          ? clean.formats
+          : {};
+      clean.formats = {
+        ...existingFormats,
+        split_shares: normalizedShares,
+        collaborator_band_ids: collabIds,
+      };
+    }
+  }
+  delete clean.splitShares;
+  delete clean.collaborators;
+  delete clean.collaboratorBandIds;
+
   const allowedColumns = new Set([
     'id',
     'band_id',
@@ -145,6 +188,8 @@ export function sanitizeReleaseForDb(release: any): any {
     'sync_status',
     'price',
     'variants',
+    'split_shares',
+    'collaborator_band_ids',
     'spotify_url',
     'apple_music_url',
     'bandcamp_url',
@@ -597,6 +642,16 @@ function mapDbRowToRelease(row: any): CatalogRelease {
         ? Number(parsedFormats.meta.retailPrice)
         : undefined;
 
+  const resolvedSplitShares = getReleaseSplitShares({
+    ...row,
+    formats: typeof parsedFormats === 'object' && parsedFormats && !Array.isArray(parsedFormats) ? parsedFormats : {},
+  });
+  const resolvedCollabIds = getReleaseCollaboratorBandIds({
+    ...row,
+    split_shares: resolvedSplitShares,
+    formats: typeof parsedFormats === 'object' && parsedFormats && !Array.isArray(parsedFormats) ? parsedFormats : {},
+  });
+
   return {
     id: row.id,
     catalogId: row.catalog_id || row.catalogId,
@@ -616,6 +671,8 @@ function mapDbRowToRelease(row: any): CatalogRelease {
     formats: typeof parsedFormats === 'object' && parsedFormats && !Array.isArray(parsedFormats) ? parsedFormats : {},
     digital: Array.isArray(parsedDigital) ? parsedDigital : [],
     variants: Array.isArray(parsedVariants) && parsedVariants.length > 0 ? parsedVariants : undefined,
+    split_shares: resolvedSplitShares.length > 0 ? resolvedSplitShares : undefined,
+    collaborator_band_ids: resolvedCollabIds.length > 0 ? resolvedCollabIds : undefined,
     audio_vault_path: row.audio_vault_path,
     band_id: row.band_id,
     band: row.band || row.band_name || row.artist || row.artist_name || '',
@@ -654,16 +711,29 @@ export async function fetchReleasesFromDatabase(
     async () => {
       try {
         const client = getActiveSupabase(portalType);
+        const PAGE_SIZE = 500;
+        const MAX_PAGES = 25;
         const runReleaseQuery = async (cols: string) => {
-          let q = client
-            .from('releases')
-            .select(cols)
-            .order('created_at', { ascending: false })
-            .limit(200);
-          if (bandId) {
-            q = q.eq('band_id', bandId);
+          const allRows: any[] = [];
+          for (let page = 0; page < MAX_PAGES; page++) {
+            const from = page * PAGE_SIZE;
+            const to = from + PAGE_SIZE - 1;
+            const q = client
+              .from('releases')
+              .select(cols)
+              .order('created_at', { ascending: false })
+              .range(from, to);
+            const res = await q;
+            if (res.error) {
+              return { data: allRows.length > 0 ? allRows : null, error: res.error };
+            }
+            const batch = Array.isArray(res.data) ? res.data : [];
+            allRows.push(...batch);
+            if (batch.length < PAGE_SIZE) {
+              break;
+            }
           }
-          return await q;
+          return { data: allRows, error: null };
         };
         let { data, error } = await runReleaseQuery(RELEASE_LIST_COLUMNS);
         if (error && isMissingColumnQueryError(error)) {
@@ -671,7 +741,11 @@ export async function fetchReleasesFromDatabase(
         }
 
         if (!error && data && Array.isArray(data) && data.length > 0) {
-          const { deduped } = deduplicateCatalogReleases<CatalogRelease>(data.map(mapDbRowToRelease), {
+          const mappedRows = data.map(mapDbRowToRelease);
+          const scopedRows = bandId
+            ? mappedRows.filter((rel) => releaseIncludesBand(rel, bandId))
+            : mappedRows;
+          const { deduped } = deduplicateCatalogReleases<CatalogRelease>(scopedRows, {
             groupByBand: !bandId,
           });
           // Cache into IndexedDB/localStorage for offline resilience without invalidating the active query cache

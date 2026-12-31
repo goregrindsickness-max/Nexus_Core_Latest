@@ -26,7 +26,7 @@ export const RELEASE_LIST_CORE_COLUMNS =
   'id, band_id, label_id, title, catalog_id, type, release_date, label, genre, cover_image, cover_url, cover_color, tracks, formats, digital, audio_vault_path, status, created_by, created_at, updated_at';
 
 export const RELEASE_LIST_COLUMNS =
-  `${RELEASE_LIST_CORE_COLUMNS}, price, variants`;
+  `${RELEASE_LIST_CORE_COLUMNS}, band, price, variants, split_shares, collaborator_band_ids`;
 
 export const BAND_CARD_COLUMNS =
   'id, creator_id, band_name, custom_slug, logo_url, cover_url, avatar_url, banner_url, bio, founded_year, micro_genres, city, state_province, country, verification_platform, is_verified, status, is_split_up, created_at';
@@ -87,6 +87,9 @@ export const CREATIVE_DETAIL_COLUMNS =
   `${CREATIVE_CARD_COLUMNS}, top_song_title, top_song_artist, top_song_url, live_update_ticker, broadcast_bulletin, availability_status, instagram, artstation`;
 
 export const LABEL_CARD_COLUMNS = 'id, name, contact_email, created_at';
+
+export const LABEL_DETAIL_COLUMNS =
+  'id, owner_id, name, company_name, label_name, slug, custom_slug, handle, logo_url, avatar_url, cover_url, banner_url, bio, founded_year, location, headquarters, city, state_province, country, contact_email, website, bandcamp, instagram, spotify, genres, verification_status, is_verified, metadata, created_at, updated_at';
 
 export const PROMOTER_CARD_COLUMNS =
   'id, user_id, name, entity_name, email, location, active_venues, bio, genres, promoter_logo, promoter_cover_image, top_song_url, featured_youtube_url, top_song_artist, top_song_title, created_at';

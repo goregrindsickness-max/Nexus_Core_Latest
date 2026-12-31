@@ -18,11 +18,11 @@ interface BandState {
   crewMembers: { id: string; name: string; role: string; contact?: string }[];
   setCrewMembers: (crew: any[] | ((prev: any[]) => any[])) => void;
   bandLogoUrl: string;
-  setBandLogoUrl: (url: string) => void;
+  setBandLogoUrl: (url: string, bandId?: string) => void;
   bandCoverUrl: string;
-  setBandCoverUrl: (url: string) => void;
+  setBandCoverUrl: (url: string, bandId?: string) => void;
   selectedMicroGenres: string[];
-  setSelectedMicroGenres: (genres: string[]) => void;
+  setSelectedMicroGenres: (genres: string[] | ((prev: string[]) => string[])) => void;
   bandJoinRequests: BandJoinRequest[];
   setBandJoinRequests: (requests: BandJoinRequest[] | ((prev: BandJoinRequest[]) => BandJoinRequest[])) => void;
 }
@@ -35,7 +35,7 @@ const getInitialJoinRequests = () => {
   return [];
 };
 
-export const useBandState = create<BandState>((set) => ({
+export const useBandState = create<BandState>((set, get) => ({
   bands: [],
   setBands: (bands) => set((state) => ({ bands: typeof bands === 'function' ? bands(state.bands) : bands })),
   activeBandId: '',
@@ -51,18 +51,22 @@ export const useBandState = create<BandState>((set) => ({
   crewMembers: [],
   setCrewMembers: (crew) => set((state) => ({ crewMembers: typeof crew === 'function' ? crew(state.crewMembers) : crew })),
   bandLogoUrl: '',
-  setBandLogoUrl: (url) => {
+  setBandLogoUrl: (url, bandId) => {
     set({ bandLogoUrl: url });
     try {
-      if (url) {
-        verifyAndResyncBandLogo(url);
+      const targetId = String(bandId || get().currentLoadedBandId || get().activeBandId || '').trim();
+      if (url && targetId) {
+        verifyAndResyncBandLogo(url, targetId);
       }
     } catch (_) {}
   },
   bandCoverUrl: '',
   setBandCoverUrl: (url) => set({ bandCoverUrl: url }),
   selectedMicroGenres: [],
-  setSelectedMicroGenres: (genres) => set({ selectedMicroGenres: genres }),
+  setSelectedMicroGenres: (genres) =>
+    set((state) => ({
+      selectedMicroGenres: typeof genres === 'function' ? genres(state.selectedMicroGenres) : genres,
+    })),
   bandJoinRequests: getInitialJoinRequests(),
   setBandJoinRequests: (requests) => set((state) => {
     const newVal = typeof requests === 'function' ? requests(state.bandJoinRequests) : requests;

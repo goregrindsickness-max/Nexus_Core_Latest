@@ -119,11 +119,19 @@ export const ensureProfileRowExists = async (
     }
   }
 
-  // 2. Try auth session user ID
+  // 2. Try auth session user ID (only real auth.users IDs satisfy profiles_id_fkey)
   try {
     const { data: { session } } = await supabase.auth.getSession();
     if (session?.user?.id) {
       const authId = session.user.id;
+      const { data: existingAuth } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('id', authId)
+        .maybeSingle();
+
+      if (existingAuth?.id) return authId;
+
       const roleStr = String(postAuthor?.role || '').toLowerCase();
       const accountType = (roleStr.includes('fan') || roleStr.includes('user') || !roleStr) ? 'fan' : 'industry pro';
       const stub = {
@@ -143,35 +151,9 @@ export const ensureProfileRowExists = async (
     /* ignore */
   }
 
-  // 3. Resolve or generate a persistent UUID specifically for THIS user/session
-  const targetUuid = getPersistentUserUuid(requestedId, postAuthor);
-
-  try {
-    const roleStr = String(postAuthor?.role || '').toLowerCase();
-    const accountType = (roleStr.includes('fan') || roleStr.includes('user') || !roleStr) ? 'fan' : 'industry pro';
-    const stub = {
-      id: targetUuid,
-      full_name: postAuthor?.name || 'Nexus Member',
-      name: postAuthor?.name || 'Nexus Member',
-      account_type: accountType,
-      role: postAuthor?.role || 'Fan Listener',
-      avatar_url: postAuthor?.avatar || '',
-      updated_at: new Date().toISOString()
-    };
-
-    const { error: upsertErr } = await executeSanitizedProfileUpsert(supabase, stub);
-
-    if (!upsertErr) {
-      console.log('[ensureProfileRowExists] Upserted profile stub for user UUID:', targetUuid);
-      return targetUuid;
-    } else {
-      console.warn('[ensureProfileRowExists] Stub upsert warning:', upsertErr.message);
-    }
-  } catch (err) {
-    console.warn('[ensureProfileRowExists] Stub upsert exception:', err);
-  }
-
-  return targetUuid;
+  // 3. Do NOT upsert a locally generated UUID into public.profiles (violates profiles_id_fkey).
+  // Return a stable local identifier for offline/guest UI continuity only.
+  return requestedId || getPersistentUserUuid(requestedId, postAuthor);
 };
 
 export function extractYouTubeId(urlOrText: string | undefined | null): string | undefined {

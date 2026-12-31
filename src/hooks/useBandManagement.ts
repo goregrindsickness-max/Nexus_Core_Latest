@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { uploadBase64ToStorage, uploadCommunityBandMedia, getSupabase, executeWithSchemaResilience, sanitizeBandPayload, upsertBandToDatabase, verifyAndResyncBandLogo } from '../supabase';
+import { uploadBase64ToStorage, uploadCommunityBandMedia, upsertBandToDatabase, verifyAndResyncBandLogo } from '../supabase';
+import { patchBandFields, sanitizeMicroGenres } from '../services/bandService';
+import { cacheBandImage } from '../services/profileImageCacheService';
 
 interface UseBandManagementParams {
   activeBand: any;
@@ -10,6 +12,9 @@ interface UseBandManagementParams {
   addLog?: (msg: string) => void;
   editingBand?: any;
   setEditingBand?: (band: any) => void;
+  setBandLogoUrl?: (url: string, bandId?: string) => void;
+  setBandCoverUrl?: (url: string, bandId?: string) => void;
+  setSelectedMicroGenres?: (genres: string[] | ((prev: string[]) => string[])) => void;
 }
 
 export function useBandManagement({
@@ -20,7 +25,10 @@ export function useBandManagement({
   triggerNotification,
   addLog,
   editingBand,
-  setEditingBand
+  setEditingBand,
+  setBandLogoUrl: externalSetBandLogoUrl,
+  setBandCoverUrl: externalSetBandCoverUrl,
+  setSelectedMicroGenres: externalSetSelectedMicroGenres
 }: UseBandManagementParams) {
   const [newBandForm, setNewBandForm] = useState({
     name: '',
@@ -77,9 +85,16 @@ export function useBandManagement({
   const [bandInfoTechRider, setBandInfoTechRider] = useState('');
   const [bandInfoTourVehicle, setBandInfoTourVehicle] = useState('');
   const [bandInfoMetalArchivesUrl, setBandInfoMetalArchivesUrl] = useState('');
-  const [selectedMicroGenres, setSelectedMicroGenres] = useState<string[]>([]);
-  const [bandLogoUrl, setBandLogoUrl] = useState('');
-  const [bandCoverUrl, setBandCoverUrl] = useState('');
+  const [selectedMicroGenres, setInternalSelectedMicroGenres] = useState<string[]>([]);
+  const [bandLogoUrl, setInternalBandLogoUrl] = useState('');
+  const [bandCoverUrl, setInternalBandCoverUrl] = useState('');
+
+  const setBandLogoUrl = externalSetBandLogoUrl || setInternalBandLogoUrl;
+  const setBandCoverUrl = externalSetBandCoverUrl || setInternalBandCoverUrl;
+  const setSelectedMicroGenres = externalSetSelectedMicroGenres || setInternalSelectedMicroGenres;
+
+  const activeBandIdRef = useRef<string>(String(activeBand?.id || ''));
+  activeBandIdRef.current = String(activeBand?.id || '');
 
   const [logoUploaderDragActive, setLogoUploaderDragActive] = useState(false);
   const [coverUploaderDragActive, setCoverUploaderDragActive] = useState(false);
@@ -88,7 +103,7 @@ export function useBandManagement({
 
   useEffect(() => {
     if (activeBand) {
-      setBandInfoName(activeBand.name || '');
+      setBandInfoName(activeBand.name || activeBand.band_name || '');
       setBandInfoHomebase(activeBand.homebase || '');
       setBandInfoFoundedYear(activeBand.founded_year || '');
       setBandInfoBio(activeBand.bio || '');
@@ -100,12 +115,39 @@ export function useBandManagement({
       setBandInfoTechRider(activeBand.tech_rider_url || '');
       setBandInfoTourVehicle(activeBand.tour_vehicle || '');
       setBandInfoMetalArchivesUrl(activeBand.metal_archives_url || '');
-      const parsedGenres = Array.isArray(activeBand.micro_genres) 
-        ? activeBand.micro_genres 
-        : (activeBand.genre ? activeBand.genre.split(' / ').filter((g: string) => g !== 'Alternative') : []);
+      const parsedGenres = sanitizeMicroGenres(
+        Array.isArray(activeBand.micro_genres) && activeBand.micro_genres.length > 0
+          ? activeBand.micro_genres
+          : (Array.isArray(activeBand.genres) && activeBand.genres.length > 0
+              ? activeBand.genres
+              : (activeBand.genre && activeBand.genre !== 'Metal / Hardcore' && activeBand.genre !== 'Alternative'
+                  ? activeBand.genre.split(/[•/]/).map((g: string) => g.trim()).filter(Boolean)
+                  : []))
+      );
       setSelectedMicroGenres(parsedGenres);
-      setBandLogoUrl(activeBand.logo_url || '');
-      setBandCoverUrl(activeBand.cover_url || '');
+      if (externalSetSelectedMicroGenres) setInternalSelectedMicroGenres(parsedGenres);
+      const nextLogo = activeBand.logo_url || activeBand.avatar_url || '';
+      const nextCover = activeBand.cover_url || activeBand.banner_url || '';
+      setBandLogoUrl(nextLogo, activeBand.id);
+      if (externalSetBandLogoUrl) setInternalBandLogoUrl(nextLogo);
+      setBandCoverUrl(nextCover, activeBand.id);
+      if (externalSetBandCoverUrl) setInternalBandCoverUrl(nextCover);
+    } else {
+      setBandInfoName('');
+      setBandInfoHomebase('');
+      setBandInfoFoundedYear('');
+      setBandInfoBio('');
+      setBandInfoCustomSlug('');
+      setBandInfoBookingEmail('');
+      setBandInfoBookingPhone('');
+      setBandInfoYoutubeVideo('');
+      setBandInfoStreamingUrl('');
+      setBandInfoTechRider('');
+      setBandInfoTourVehicle('');
+      setBandInfoMetalArchivesUrl('');
+      setSelectedMicroGenres([]);
+      setBandLogoUrl('');
+      setBandCoverUrl('');
     }
   }, [activeBand]);
 
@@ -172,31 +214,33 @@ export function useBandManagement({
       triggerNotification?.('Please upload a smaller image (under 20MB).');
       return;
     }
+    const targetBand = activeBand;
+    const targetBandId = String(targetBand?.id || '').trim();
     const reader = new FileReader();
     reader.onload = (e) => {
       const dataUrl = e.target?.result as string;
       if (dataUrl) {
         compressLogoImage(dataUrl, 400, async (compressedUrl) => {
           try {
-            const bandIdToUse = activeBand?.id || 'band';
+            const bandIdToUse = targetBandId || 'band';
             const publicUrl = await uploadCommunityBandMedia(compressedUrl, bandIdToUse, 'logo');
             if (publicUrl && !publicUrl.startsWith('data:')) {
-              setBandLogoUrl(publicUrl);
-              verifyAndResyncBandLogo(publicUrl, activeBand?.id);
-              if (activeBand?.id) {
-                localStorage.setItem(`nexus_core_band_logo_${activeBand.id}`, publicUrl);
+              if (targetBandId && activeBandIdRef.current === targetBandId) {
+                setBandLogoUrl(publicUrl, targetBandId);
+                if (externalSetBandLogoUrl) setInternalBandLogoUrl(publicUrl);
               }
-              const updated = { 
-                ...activeBand, 
-                logo_url: publicUrl, 
-                avatar_url: publicUrl, 
-                avatar: publicUrl, 
-                image: publicUrl 
-              };
-              setBands(prev => prev.map(b => b.id === activeBand?.id ? updated : b));
-              
-              if (activeBand?.id) {
-                await upsertBandToDatabase(updated);
+              if (targetBandId) {
+                verifyAndResyncBandLogo(publicUrl, targetBandId);
+                localStorage.setItem(`nexus_core_band_logo_${targetBandId}`, publicUrl);
+                cacheBandImage(targetBandId, 'logo', publicUrl);
+                setBands(prev => prev.map(b => b.id === targetBandId ? {
+                  ...b,
+                  logo_url: publicUrl,
+                  avatar_url: publicUrl,
+                  avatar: publicUrl,
+                  image: publicUrl
+                } : b));
+                await patchBandFields(targetBandId, { logo_url: publicUrl }, { triggerNotification });
               }
             } else {
               triggerNotification?.('⚠️ Failed to store logo.');
@@ -216,21 +260,30 @@ export function useBandManagement({
       triggerNotification?.('Please upload a smaller image (under 20MB).');
       return;
     }
+    const targetBand = activeBand;
+    const targetBandId = String(targetBand?.id || '').trim();
     const reader = new FileReader();
     reader.onload = (e) => {
       const dataUrl = e.target?.result as string;
       if (dataUrl) {
         compressLogoImage(dataUrl, 1000, async (compressedUrl) => {
           try {
-            const bandIdToUse = activeBand?.id || 'band';
+            const bandIdToUse = targetBandId || 'band';
             const publicUrl = await uploadCommunityBandMedia(compressedUrl, bandIdToUse, 'cover');
             if (publicUrl && !publicUrl.startsWith('data:')) {
-              setBandCoverUrl(publicUrl);
-              const updated = { ...activeBand, cover_url: publicUrl };
-              setBands(prev => prev.map(b => b.id === activeBand?.id ? updated : b));
-              
-              if (activeBand?.id) {
-                await upsertBandToDatabase(updated);
+              if (targetBandId && activeBandIdRef.current === targetBandId) {
+                setBandCoverUrl(publicUrl, targetBandId);
+                if (externalSetBandCoverUrl) setInternalBandCoverUrl(publicUrl);
+              }
+              if (targetBandId) {
+                localStorage.setItem(`nexus_core_band_cover_${targetBandId}`, publicUrl);
+                cacheBandImage(targetBandId, 'cover', publicUrl);
+                setBands(prev => prev.map(b => b.id === targetBandId ? {
+                  ...b,
+                  cover_url: publicUrl,
+                  banner_url: publicUrl
+                } : b));
+                await patchBandFields(targetBandId, { cover_url: publicUrl }, { triggerNotification });
               }
             } else {
               triggerNotification?.('⚠️ Failed to store cover banner in community-bands bucket.');

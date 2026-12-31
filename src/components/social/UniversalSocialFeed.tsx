@@ -72,6 +72,7 @@ import {
   MIGUEL_DEFAULT_AVATAR
 } from '../../utils/bandProfileUtils';
 import {
+  getProfileCacheKey,
   loadDiscoverProfilesCache,
   saveDiscoverProfilesCache,
   loadProfileLocalStorageCache,
@@ -2652,12 +2653,13 @@ export function UniversalSocialFeed({
       setPrefPushNotifications(defaultPushNotifications);
       setPrefLocationServices(defaultLocationServices);
 
-      const profileCacheKey = `nexus_${portalRole}_profile_v1_${userProfile?.id || 'guest'}`;
+      const activeScopedBandId = resolvedActiveBand?.id || activeBand?.id || null;
+      const profileCacheKey = getProfileCacheKey(portalRole, userProfile?.id, activeScopedBandId);
 
       // Initial load sequence
 let loadedFromLocalStorage = false;
 try {
-  const parsed = loadProfileLocalStorageCache(portalRole, userProfile?.id);
+  const parsed = loadProfileLocalStorageCache(portalRole, userProfile?.id, activeScopedBandId);
   if (parsed) {
     const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
 
@@ -2808,7 +2810,7 @@ try {
 }
 
       // Try IndexedDB as secondary robust backup
-loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
+loadProfileIndexedDBCache(portalRole, userProfile?.id, activeScopedBandId).then((data: any) => {
   if (data) {
     // Helper to reject base64 strings from being treated as valid image URLs
     const getCleanUrl = (url: string | null | undefined) => {
@@ -2818,13 +2820,27 @@ loadProfileIndexedDBCache(portalRole, userProfile?.id).then((data: any) => {
     };
 
     // Restore avatar and cover urls using centralized resolvers and only if valid
-    const resolvedHydratedAvatar = resolveEffectiveAvatar(portalRole, resolvedActiveBand || activeBand, userProfile, data?.profileAvatarUrl);
+    const resolvedHydratedAvatar = resolveEffectiveAvatar(
+      portalRole,
+      resolvedActiveBand || activeBand,
+      userProfile,
+      portalRole === 'band' ? null : data?.profileAvatarUrl
+    );
     if (resolvedHydratedAvatar && isValidStorageOrImageUrl(resolvedHydratedAvatar)) {
       setProfileAvatarUrl(resolvedHydratedAvatar);
+    } else if (portalRole === 'band') {
+      setProfileAvatarUrl('');
     }
-    const resolvedHydratedCover = resolveEffectiveCover(portalRole, resolvedActiveBand || activeBand, userProfile, data?.profileCoverUrl);
+    const resolvedHydratedCover = resolveEffectiveCover(
+      portalRole,
+      resolvedActiveBand || activeBand,
+      userProfile,
+      portalRole === 'band' ? null : data?.profileCoverUrl
+    );
     if (resolvedHydratedCover && isValidStorageOrImageUrl(resolvedHydratedCover)) {
       setProfileCoverUrl(resolvedHydratedCover);
+    } else if (portalRole === 'band') {
+      setProfileCoverUrl(null);
     }
 
     if (!loadedFromLocalStorage) {

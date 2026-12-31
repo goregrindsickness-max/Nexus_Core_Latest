@@ -495,7 +495,13 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
         ...(existing?.formats || {}),
         ...(parsedPrice > 0
           ? {
-              digital: { ...(existing?.formats?.digital || {}), price: parsedPrice },
+              digital: {
+                ...(existing?.formats?.digital || {}),
+                enabled: (existing?.formats?.digital as any)?.enabled === false ? false : true,
+                price: parsedPrice,
+                stock: null,
+                shipping_class: 'digital',
+              },
               meta: {
                 ...((existing?.formats as any)?.meta || {}),
                 retailPrice: (existing?.formats as any)?.meta?.retailPrice ?? parsedPrice,

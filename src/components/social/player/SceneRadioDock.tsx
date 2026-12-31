@@ -9,6 +9,7 @@ import {
   Volume2,
   VolumeX,
   Heart,
+  X,
 } from 'lucide-react';
 import {
   formatRadioTime,
@@ -17,7 +18,9 @@ import {
 } from './useSceneRadioPlayer';
 import {
   clampPillPosition,
+  getMountedBottomNavClearancePx,
   isDragMovementExceeded,
+  isPillOverDismissZone,
   readSavedPillPosition,
   writeSavedPillPosition,
   type PillPosition,
@@ -45,18 +48,27 @@ export interface SceneRadioDockProps {
   onNextSong: () => void;
   onExpandSheet: () => void;
   onRestoreFromPill: () => void;
+  onDismiss?: () => void;
+  hasBottomNavOverride?: boolean;
   onVolumeChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onToggleMute: () => void;
 }
 
-function getPillSafeViewport(isSocialPortal: boolean) {
+function getPillSafeViewport(options: { bottomNavClearancePx?: number; allowDismissEdge?: boolean } = {}) {
   const width = typeof window !== 'undefined' ? window.innerWidth : 390;
   const height = typeof window !== 'undefined' ? window.innerHeight : 844;
+  const bottomNavPx = Math.max(0, options.bottomNavClearancePx ?? 0);
+  // While actively dragging, relax safeBottom right down to the safe edge so the user can drop onto the Dismiss zone.
+  const safeBottom = options.allowDismissEdge
+    ? 8
+    : bottomNavPx > 0
+      ? bottomNavPx + 8
+      : 10;
   return {
     width,
     height,
     safeTop: 12,
-    safeBottom: isSocialPortal ? 12 : 76,
+    safeBottom,
     safeLeft: 8,
     safeRight: 8,
   };
@@ -83,6 +95,8 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
   onNextSong,
   onExpandSheet,
   onRestoreFromPill,
+  onDismiss,
+  hasBottomNavOverride,
   onVolumeChange,
   onToggleMute,
 }) => {
@@ -105,6 +119,17 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
   const pillRef = useRef<HTMLDivElement | null>(null);
   const [pillPos, setPillPos] = useState<PillPosition | null>(() => readSavedPillPosition(userId));
   const [isDragging, setIsDragging] = useState(false);
+  const [isOverDismissZone, setIsOverDismissZone] = useState(false);
+  const [bottomNavClearancePx, setBottomNavClearancePx] = useState<number>(() =>
+    hasBottomNavOverride !== undefined
+      ? hasBottomNavOverride
+        ? 84
+        : 0
+      : getMountedBottomNavClearancePx()
+  );
+  const hasMountedBottomNav =
+    hasBottomNavOverride !== undefined ? hasBottomNavOverride : bottomNavClearancePx > 0;
+
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -115,7 +140,40 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
     height: number;
     hasDragged: boolean;
     suppressClick: boolean;
+    overDismiss: boolean;
   } | null>(null);
+
+  // Measure whether the Band bottom navigation dock is actually mounted so non-feed workspaces sit flush at bottom-0
+  const measureBottomNav = useCallback(() => {
+    if (hasBottomNavOverride !== undefined) {
+      setBottomNavClearancePx(hasBottomNavOverride ? 84 : 0);
+      return;
+    }
+    setBottomNavClearancePx(getMountedBottomNavClearancePx());
+  }, [hasBottomNavOverride]);
+
+  useEffect(() => {
+    measureBottomNav();
+    if (typeof window === 'undefined' || hasBottomNavOverride !== undefined) return;
+    const rafId = window.requestAnimationFrame(measureBottomNav);
+    const timerId = window.setTimeout(measureBottomNav, 120);
+    window.addEventListener('resize', measureBottomNav);
+    window.addEventListener('orientationchange', measureBottomNav);
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      observer = new MutationObserver(() => {
+        measureBottomNav();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      window.removeEventListener('resize', measureBottomNav);
+      window.removeEventListener('orientationchange', measureBottomNav);
+      observer?.disconnect();
+    };
+  }, [isSocialPortal, isAutoTucked, measureBottomNav, hasBottomNavOverride]);
 
   // Re-read saved pill position when account scope changes
   useEffect(() => {
@@ -131,17 +189,21 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
           width: rect && rect.width > 0 ? rect.width : 240,
           height: rect && rect.height > 0 ? rect.height : 48,
         };
-        const clamped = clampPillPosition(prev, size, getPillSafeViewport(isSocialPortal));
+        const clamped = clampPillPosition(
+          prev,
+          size,
+          getPillSafeViewport({ bottomNavClearancePx })
+        );
         if (persist && (clamped.x !== prev.x || clamped.y !== prev.y)) {
           writeSavedPillPosition(clamped, userId);
         }
         return clamped;
       });
     },
-    [isSocialPortal, userId]
+    [bottomNavClearancePx, userId]
   );
 
-  // Clamp saved/current pill position inside viewport on mount, portal change, resize & orientationchange
+  // Clamp saved/current pill position inside viewport on mount, nav change, resize & orientationchange
   useEffect(() => {
     if (!isAutoTucked) return;
     clampCurrentPill(false);
@@ -154,6 +216,9 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
       window.removeEventListener('orientationchange', handleResize);
     };
   }, [isAutoTucked, clampCurrentPill]);
+
+  const getDismissZoneCenterBottomOffsetPx = () =>
+    hasMountedBottomNav && bottomNavClearancePx > 0 ? bottomNavClearancePx + 36 : 48;
 
   const handlePillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -170,6 +235,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
       height: rect.height || 48,
       hasDragged: false,
       suppressClick: false,
+      overDismiss: false,
     };
   };
 
@@ -193,12 +259,28 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
 
     const dx = e.clientX - state.startX;
     const dy = e.clientY - state.startY;
+    const viewport = getPillSafeViewport({
+      bottomNavClearancePx,
+      allowDismissEdge: Boolean(onDismiss),
+    });
     const nextPos = clampPillPosition(
       { x: state.originX + dx, y: state.originY + dy },
       { width: state.width, height: state.height },
-      getPillSafeViewport(isSocialPortal)
+      viewport
     );
     setPillPos(nextPos);
+
+    if (onDismiss) {
+      const over = isPillOverDismissZone(
+        nextPos.x + state.width / 2,
+        nextPos.y + state.height / 2,
+        viewport.width,
+        viewport.height,
+        getDismissZoneCenterBottomOffsetPx()
+      );
+      state.overDismiss = over;
+      setIsOverDismissZone(over);
+    }
   };
 
   const finishPillDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -213,14 +295,44 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
       }
       const dx = e.clientX - state.startX;
       const dy = e.clientY - state.startY;
-      const finalPos = clampPillPosition(
+      const dragViewport = getPillSafeViewport({
+        bottomNavClearancePx,
+        allowDismissEdge: Boolean(onDismiss),
+      });
+      const droppedPos = clampPillPosition(
         { x: state.originX + dx, y: state.originY + dy },
         { width: state.width, height: state.height },
-        getPillSafeViewport(isSocialPortal)
+        dragViewport
       );
-      setPillPos(finalPos);
-      writeSavedPillPosition(finalPos, userId);
+      const shouldDismiss =
+        Boolean(onDismiss) &&
+        (state.overDismiss ||
+          isPillOverDismissZone(
+            droppedPos.x + state.width / 2,
+            droppedPos.y + state.height / 2,
+            dragViewport.width,
+            dragViewport.height,
+            getDismissZoneCenterBottomOffsetPx()
+          ));
+
       setIsDragging(false);
+      setIsOverDismissZone(false);
+
+      if (shouldDismiss) {
+        dragRef.current = null;
+        // Restore a clean resting position next time the user re-opens Scene Radio
+        setPillPos(null);
+        onDismiss?.();
+        return;
+      }
+
+      const settledPos = clampPillPosition(
+        droppedPos,
+        { width: state.width, height: state.height },
+        getPillSafeViewport({ bottomNavClearancePx })
+      );
+      setPillPos(settledPos);
+      writeSavedPillPosition(settledPos, userId);
 
       // Keep suppressClick active across the immediate post-pointerup synthetic click event
       window.setTimeout(() => {
@@ -256,45 +368,90 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
 
   if (isAutoTucked) {
     // Defaults to bottom-left so it never collides with right-anchored FloatingChatHead / FloatingCartBubble.
-    // On non-Social portals, sits safely above AppNavigationBar (~64px + 12px bottom offset).
-    const verticalClearance = isSocialPortal
-      ? 'bottom-[calc(0.9rem+env(safe-area-inset-bottom))]'
-      : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]';
+    // Only clears the bottom nav dock when AppNavigationBar is actually mounted.
+    const verticalClearance = hasMountedBottomNav
+      ? ''
+      : 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]';
 
-    const positionClasses = pillPos ? '' : `${verticalClearance} left-3 sm:left-5`;
-    const pillStyle: React.CSSProperties = pillPos
+    const restingStyle: React.CSSProperties = pillPos
       ? {
           left: `${pillPos.x}px`,
           top: `${pillPos.y}px`,
           touchAction: 'none',
         }
-      : {
-          touchAction: 'none',
-        };
+      : hasMountedBottomNav
+        ? {
+            bottom: `calc(${bottomNavClearancePx + 8}px + env(safe-area-inset-bottom))`,
+            touchAction: 'none',
+          }
+        : {
+            touchAction: 'none',
+          };
+
+    const positionClasses = pillPos ? '' : `${verticalClearance} left-3 sm:left-5`;
+    const dismissBottomStyle: React.CSSProperties =
+      hasMountedBottomNav && bottomNavClearancePx > 0
+        ? { bottom: `calc(${bottomNavClearancePx + 12}px + env(safe-area-inset-bottom))` }
+        : { bottom: 'calc(1.25rem + env(safe-area-inset-bottom))' };
 
     return (
-      <motion.div
-        ref={pillRef}
-        key="scene-radio-tucked-pill"
-        initial={{ y: 20, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 20, opacity: 0 }}
-        transition={{ duration: 0.18 }}
-        onPointerDown={handlePillPointerDown}
-        onPointerMove={handlePillPointerMove}
-        onPointerUp={finishPillDrag}
-        onPointerCancel={finishPillDrag}
-        onClickCapture={handlePillClickCapture}
-        data-scene-radio-pill="true"
-        data-radio-mode={activeMode}
-        data-dragging={isDragging ? 'true' : 'false'}
-        style={pillStyle}
-        className={`fixed ${positionClasses} z-[9995] max-w-[260px] sm:max-w-[300px] rounded-full bg-[#090a0f]/95 backdrop-blur-xl border ${
-          isNexusAudioMode ? 'border-emerald-500/40' : theme.border
-        } shadow-[0_8px_28px_rgba(0,0,0,0.85)] flex items-center gap-1.5 pl-1.5 pr-1.5 py-1 select-none touch-none ${
-          isDragging ? 'cursor-grabbing scale-[1.02]' : 'cursor-grab'
-        }`}
-      >
+      <>
+        {isDragging && onDismiss && (
+          <div
+            data-scene-radio-dismiss-zone="true"
+            data-dismiss-active={isOverDismissZone ? 'true' : 'false'}
+            aria-label="Drop here to dismiss Scene Radio"
+            style={dismissBottomStyle}
+            className="fixed left-1/2 -translate-x-1/2 z-[9994] pointer-events-none flex flex-col items-center gap-1.5"
+          >
+            <div
+              className={`w-14 h-14 rounded-full border-2 flex items-center justify-center transition-all duration-150 backdrop-blur-xl ${
+                isOverDismissZone
+                  ? 'scale-110 bg-rose-600/90 border-rose-300 text-white shadow-[0_0_28px_rgba(244,63,94,0.55)]'
+                  : 'bg-[#090a0f]/90 border-zinc-600/80 text-zinc-200 shadow-[0_8px_28px_rgba(0,0,0,0.85)]'
+              }`}
+            >
+              <X className="w-6 h-6" />
+            </div>
+            <span
+              className={`text-[10px] font-semibold tracking-wide px-2 py-0.5 rounded-full bg-[#090a0f]/85 border transition-colors ${
+                isOverDismissZone
+                  ? 'border-rose-400/60 text-rose-200'
+                  : 'border-white/[0.08] text-zinc-300'
+              }`}
+            >
+              {isOverDismissZone ? 'Release to Dismiss' : 'Dismiss'}
+            </span>
+          </div>
+        )}
+
+        <motion.div
+          ref={pillRef}
+          key="scene-radio-tucked-pill"
+          initial={{ y: 20, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: 20, opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          onPointerDown={handlePillPointerDown}
+          onPointerMove={handlePillPointerMove}
+          onPointerUp={finishPillDrag}
+          onPointerCancel={finishPillDrag}
+          onClickCapture={handlePillClickCapture}
+          data-scene-radio-pill="true"
+          data-radio-mode={activeMode}
+          data-dragging={isDragging ? 'true' : 'false'}
+          data-has-bottom-nav={hasMountedBottomNav ? 'true' : 'false'}
+          style={restingStyle}
+          className={`fixed ${positionClasses} z-[9995] max-w-[260px] sm:max-w-[300px] rounded-full bg-[#090a0f]/95 backdrop-blur-xl border ${
+            isOverDismissZone
+              ? 'border-rose-400/80 shadow-[0_0_24px_rgba(244,63,94,0.45)]'
+              : isNexusAudioMode
+                ? 'border-emerald-500/40'
+                : theme.border
+          } shadow-[0_8px_28px_rgba(0,0,0,0.85)] flex items-center gap-1.5 pl-1.5 pr-1.5 py-1 select-none touch-none ${
+            isDragging ? 'cursor-grabbing scale-[1.02]' : 'cursor-grab'
+          }`}
+        >
         {/* Inline Play / Pause */}
         <button
           type="button"
@@ -374,6 +531,7 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
           <SkipForward className="w-3.5 h-3.5" />
         </button>
       </motion.div>
+      </>
     );
   }
 
@@ -392,10 +550,17 @@ export const SceneRadioDock: React.FC<SceneRadioDockProps> = ({
       exit={{ y: 72, opacity: 0 }}
       transition={{ duration: 0.18 }}
       data-radio-mode={activeMode}
+      data-scene-radio-bar="true"
+      data-has-bottom-nav={hasMountedBottomNav ? 'true' : 'false'}
+      style={
+        hasMountedBottomNav && bottomNavClearancePx > 0
+          ? { bottom: `calc(${bottomNavClearancePx}px + env(safe-area-inset-bottom))` }
+          : undefined
+      }
       className={`fixed ${
-        isSocialPortal
-          ? 'bottom-0 pb-[env(safe-area-inset-bottom)]'
-          : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
+        hasMountedBottomNav
+          ? ''
+          : 'bottom-0 pb-[env(safe-area-inset-bottom)]'
       } left-0 right-0 z-[9990] w-full bg-[#090a0f]/95 backdrop-blur-xl border-t ${
         isNexusAudioMode ? 'border-emerald-500/35' : theme.border
       } shadow-[0_-6px_28px_rgba(0,0,0,0.85)] transition-all duration-200 ${

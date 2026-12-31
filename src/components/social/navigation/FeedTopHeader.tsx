@@ -19,8 +19,13 @@ import {
   MessageSquare,
   Plus,
   Sparkles,
-  Check
+  Check,
+  Radio,
 } from 'lucide-react';
+import {
+  SCENE_RADIO_RESTORE_EVENT,
+  SCENE_RADIO_VISIBILITY_EVENT,
+} from '../player/sceneRadioHelpers';
 import { BAND_PORTAL_BILLING } from '../../../config/billingMatrix';
 import { isClientAdmin } from '../../../utils/apiConfig';
 import { hasRegisteredWorkspace, normalizeRegisteredWorkspaces } from '../../../types';
@@ -265,6 +270,20 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
   const [paginatedDiscoverRows, setPaginatedDiscoverRows] = React.useState<any[]>([]);
   const [hasMoreDiscover, setHasMoreDiscover] = React.useState(false);
   const [followedState, setFollowedState] = React.useState<Record<string, boolean>>({});
+  const [isSceneRadioVisible, setIsSceneRadioVisible] = React.useState(true);
+
+  React.useEffect(() => {
+    const handleRadioVisibility = (e: Event) => {
+      const visible = (e as CustomEvent)?.detail?.visible;
+      if (typeof visible === 'boolean') {
+        setIsSceneRadioVisible(visible);
+      }
+    };
+    window.addEventListener(SCENE_RADIO_VISIBILITY_EVENT, handleRadioVisibility);
+    return () => {
+      window.removeEventListener(SCENE_RADIO_VISIBILITY_EVENT, handleRadioVisibility);
+    };
+  }, []);
 
   React.useEffect(() => {
     setFollowedState({});
@@ -657,7 +676,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
           {/* Persistent Header Cart Icon — always accessible even when floating bubble is dismissed */}
           {(() => {
             const activeCartCount = (cartItems || []).reduce(
@@ -690,14 +709,43 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
             );
           })()}
 
-          <div className="relative z-[99999]">
+          {/* Subtle Radio Restore Button — brings Scene Radio back anytime after dismissing */}
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(
+                new CustomEvent(SCENE_RADIO_RESTORE_EVENT, {
+                  detail: { expand: isSceneRadioVisible },
+                })
+              );
+            }}
+            data-header-radio-restore="true"
+            aria-label={isSceneRadioVisible ? 'Open Scene Radio player' : 'Restore Scene Radio player'}
+            title={isSceneRadioVisible ? 'Scene Radio' : 'Restore Scene Radio'}
+            className={`relative w-9 h-9 rounded-full bg-[#090a0f]/90 hover:bg-zinc-900 border flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0 ${
+              !isSceneRadioVisible
+                ? 'border-purple-400/55 text-purple-300 shadow-[0_0_12px_rgba(168,85,247,0.22)]'
+                : 'border-zinc-800 text-zinc-400 hover:text-purple-200 hover:border-purple-500/40'
+            }`}
+          >
+            <Radio className="w-4 h-4" />
+            {!isSceneRadioVisible && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-purple-400 border border-[#090a0f]"
+              />
+            )}
+          </button>
+
+          <div className="relative z-[99999] shrink-0">
             <button
               type="button"
+              data-testid="header-portal-switcher-pill"
               onClick={() => setRoleMenuOpen(!roleMenuOpen)}
               title="Switch Workspace / Profile"
               aria-expanded={roleMenuOpen}
               aria-haspopup="menu"
-              className={`group px-3.5 py-1.5 rounded-full hover:bg-zinc-900 border transition-all duration-200 cursor-pointer text-right active:scale-[0.98] focus:outline-none ${
+              className={`group inline-flex flex-col items-center justify-center w-fit min-w-0 max-w-[168px] sm:max-w-[230px] px-2.5 sm:px-3 py-1 rounded-full hover:bg-zinc-900 border transition-all duration-200 cursor-pointer text-center active:scale-[0.98] focus:outline-none shrink-0 ${
                 portalRole === 'creative' ? 'bg-[#090a0f]/90' : 'bg-zinc-900/75'
               } ${
                 portalRole === 'fan_only'
@@ -713,8 +761,8 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   : 'border-[#9d4edf]/40 hover:border-[#9d4edf]/80 shadow-[0_0_12px_rgba(157,78,223,0.18)]'
               }`}
             >
-              <div className="flex items-center justify-end gap-1.5 mb-0.5">
-                <span className={`text-[9px] font-mono font-bold tracking-wider leading-none ${
+              <div className="flex items-center justify-center gap-1 max-w-full min-w-0 mb-0.5">
+                <span className={`text-[9px] font-mono font-bold tracking-wider leading-none truncate whitespace-nowrap ${
                   portalRole === 'fan_only'
                     ? 'text-cyan-400'
                     : portalRole === 'promoter'
@@ -741,7 +789,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                 </span>
                 <span
                   aria-hidden="true"
-                  className={`text-[7px] leading-none transition-transform duration-200 ${
+                  className={`text-[7px] leading-none shrink-0 transition-transform duration-200 ${
                     roleMenuOpen ? 'rotate-180' : ''
                   } ${
                     portalRole === 'fan_only'
@@ -760,7 +808,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   ▼
                 </span>
               </div>
-              <p className="text-xs sm:text-sm font-black text-white leading-none">
+              <p className="text-xs sm:text-sm font-black text-white leading-none whitespace-nowrap truncate max-w-full text-center">
                 Hi {(() => {
                   const rawGreeting =
                     portalRole === 'band'

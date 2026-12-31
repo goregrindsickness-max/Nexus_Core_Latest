@@ -43,7 +43,7 @@ import { resolveObsidianWorkspaceTheme } from "../../../utils/obsidianWorkspaceT
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME } from "../../../utils/followSyncService";
 import { bugMonitor } from "../../../services/bugMonitorService";
 import { useModalStore } from "../../../store/useModalStore";
-import { handleImageErrorWithCache } from "../../../services/profileImageCacheService";
+import { handleImageErrorWithCache, cacheBandImage } from "../../../services/profileImageCacheService";
 import { AffiliatedEntitiesSection } from '../cards/AffiliatedEntitiesSection';
 import { hasRegisteredWorkspace } from '../../../types';
 import { NativeTicketsWallet } from '../../boxoffice/NativeTicketsWallet';
@@ -4186,6 +4186,11 @@ if (!leftDrawerOpen) return null;
                       throw new Error("Storage upload returned an empty public URL.");
                     }
 
+                    const activeBandTargetId =
+                      isBandRole
+                        ? String((props as any)?.activeBand?.id || (userProfile as any)?.band_id || '').trim()
+                        : '';
+
                     if (cropperType === 'avatar') {
                       if (setProfileAvatarUrl) setProfileAvatarUrl(publicUrl);
                       if (typeof window !== 'undefined') {
@@ -4198,8 +4203,9 @@ if (!leftDrawerOpen) return null;
                           localStorage.setItem('nexus_creative_avatar', publicUrl);
                         } else if (isLabelRole) {
                           localStorage.setItem('nexus_label_avatar', publicUrl);
-                        } else if (isBandRole) {
-                          localStorage.setItem('nexus_band_logo', publicUrl);
+                        } else if (isBandRole && activeBandTargetId) {
+                          localStorage.setItem(`nexus_core_band_logo_${activeBandTargetId}`, publicUrl);
+                          cacheBandImage(activeBandTargetId, 'logo', publicUrl).catch(() => {});
                         }
                       }
                     } else {
@@ -4214,8 +4220,9 @@ if (!leftDrawerOpen) return null;
                           localStorage.setItem('nexus_creative_banner', publicUrl);
                         } else if (isLabelRole) {
                           localStorage.setItem('nexus_label_banner', publicUrl);
-                        } else if (isBandRole) {
-                          localStorage.setItem('nexus_band_cover', publicUrl);
+                        } else if (isBandRole && activeBandTargetId) {
+                          localStorage.setItem(`nexus_core_band_cover_${activeBandTargetId}`, publicUrl);
+                          cacheBandImage(activeBandTargetId, 'cover', publicUrl).catch(() => {});
                         }
                       }
                     }
@@ -4259,8 +4266,9 @@ if (!leftDrawerOpen) return null;
                                 avatar_url: publicUrl,
                               },
                             };
-                          } else if (isBandRole) {
+                          } else if (isBandRole && activeBandTargetId && (!prev.band_id || String(prev.band_id).trim().toLowerCase() === activeBandTargetId.toLowerCase())) {
                             rolePatch = {
+                              band_id: activeBandTargetId,
                               band_logo: publicUrl,
                             };
                           }
@@ -4292,8 +4300,9 @@ if (!leftDrawerOpen) return null;
                             rolePatch = {
                               label_banner: publicUrl,
                             };
-                          } else if (isBandRole) {
+                          } else if (isBandRole && activeBandTargetId && (!prev.band_id || String(prev.band_id).trim().toLowerCase() === activeBandTargetId.toLowerCase())) {
                             rolePatch = {
+                              band_id: activeBandTargetId,
                               band_cover: publicUrl,
                             };
                           }
@@ -4392,6 +4401,9 @@ if (!leftDrawerOpen) return null;
                       window.dispatchEvent(new CustomEvent('nexus_avatar_updated', {
                         detail: {
                           id: userProfile?.id,
+                          bandId: activeBandTargetId || undefined,
+                          entityId: activeBandTargetId || undefined,
+                          role: portalRole || 'User',
                           avatarUrl: publicUrl,
                           avatar_url: publicUrl,
                           logo_url: publicUrl,
@@ -4405,6 +4417,9 @@ if (!leftDrawerOpen) return null;
                       window.dispatchEvent(new CustomEvent('nexus_cover_updated', {
                         detail: {
                           id: userProfile?.id,
+                          bandId: activeBandTargetId || undefined,
+                          entityId: activeBandTargetId || undefined,
+                          role: portalRole || 'User',
                           coverUrl: publicUrl,
                           cover_url: publicUrl,
                           banner_url: publicUrl,

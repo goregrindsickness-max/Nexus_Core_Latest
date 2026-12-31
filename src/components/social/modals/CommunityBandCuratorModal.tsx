@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { useSessionStore } from '../../../store/useSessionStore';
 import { useCommunityBandsStore } from '../../../store/useCommunityBandsStore';
+import { useModalStore } from '../../../store/useModalStore';
 import {
   communityBandManager,
   CommunityBandRecord,
@@ -91,6 +92,11 @@ import {
   loadCommunityBandDraft,
   saveCommunityBandDraft,
 } from '../../../utils/bandProfileUtils';
+import {
+  CommunityLabelRecord,
+  fetchLabelsFromDatabase,
+} from '../../../services/labelService';
+import { CommunityLabelsTab } from './CommunityLabelsTab';
 
 const getReleaseCoverUrl = (r: any, bandName?: string): string => {
   if (!r) return '';
@@ -265,6 +271,7 @@ interface CommunityBandCuratorModalProps {
   onClose: () => void;
   initialBand?: CommunityBandRecord | null;
   initialPage?: 'list' | 'editor' | 'claims';
+  initialHubTab?: 'bands' | 'labels';
   userProfile?: any;
   portalRole?: string;
   onSaved?: (band: CommunityBandRecord) => void;
@@ -276,6 +283,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   onClose,
   initialBand,
   initialPage,
+  initialHubTab,
   userProfile,
   portalRole,
   onSaved,
@@ -286,6 +294,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     portalRole || userProfile?.active_workspace || userProfile?.role || userProfile?.account_type,
     userProfile?.active_workspace
   );
+  const [hubTab, setHubTab] = useState<'bands' | 'labels'>(initialHubTab || 'bands');
+  const [labelsList, setLabelsList] = useState<CommunityLabelRecord[]>([]);
+  const [isLoadingLabels, setIsLoadingLabels] = useState(false);
+  const [isEditingLabel, setIsEditingLabel] = useState(false);
   const [activePage, setActivePage] = useState<'list' | 'editor' | 'claims'>('list');
   const [pendingClaims, setPendingClaims] = useState<any[]>([]);
   const [claimsLoading, setClaimsLoading] = useState(false);
@@ -588,7 +600,13 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       const isDifferentBand = currentBandKey !== prevBandKeyRef.current;
 
       if (isOpening) {
+        if (initialHubTab) setHubTab(initialHubTab);
         loadBands();
+        setIsLoadingLabels(true);
+        fetchLabelsFromDatabase()
+          .then((list) => setLabelsList(list))
+          .catch(() => {})
+          .finally(() => setIsLoadingLabels(false));
         if (isAdmin) {
           loadPendingClaims();
         }
@@ -1950,6 +1968,73 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     return Math.min(100, score);
   })();
 
+  const handleViewPublicProfile = (band: CommunityBandRecord | null | undefined) => {
+    if (!band) return;
+    const bandName = String(band.name || (band as any).band_name || '').trim();
+    if (!bandName && !band.id) return;
+    const rawSlug = String(
+      band.custom_slug || (band as any).slug || bandName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    ).trim();
+    const isGorg = isGorgasmBand(band.id || bandName, rawSlug);
+    const bestLogo = pickBestBandImage(
+      band.logo_url,
+      (band as any).avatar_url,
+      (band as any).avatar,
+      isGorg ? GORGASM_OFFICIAL_LOGO : ''
+    );
+    const bestBanner = pickBestBandImage(
+      band.banner_url,
+      band.cover_url,
+      (band as any).cover,
+      (band as any).banner
+    );
+    const genreLabel =
+      (Array.isArray(band.micro_genres) && band.micro_genres[0]) ||
+      band.genre ||
+      'Extreme Metal';
+    const locationLabel = [band.city, band.state_province, band.country]
+      .filter(Boolean)
+      .join(', ') || (band as any).homebase || (band as any).location || '';
+    const isVerified = Boolean(
+      (band as any).is_verified === true ||
+        band.verification_status === 'verified_official' ||
+        band.verification_status === 'verified'
+    );
+
+    const detailPayload = {
+      ...band,
+      id: band.id,
+      band_id: band.id,
+      name: bandName,
+      band_name: bandName,
+      handle: rawSlug ? `@${rawSlug}` : undefined,
+      console_handle: rawSlug || undefined,
+      custom_slug: rawSlug || undefined,
+      avatar: bestLogo || undefined,
+      avatar_url: bestLogo || undefined,
+      logo_url: bestLogo || undefined,
+      banner: bestBanner || undefined,
+      banner_url: bestBanner || undefined,
+      cover_url: bestBanner || undefined,
+      genre: genreLabel,
+      micro_genres: Array.isArray(band.micro_genres) ? band.micro_genres : [],
+      location: locationLabel,
+      homebase: locationLabel,
+      bio: band.bio || '',
+      role: 'Band / Artist',
+      account_type: 'band',
+      type: 'band',
+      isBandProfile: true,
+      isPersonal: false,
+      isCommunityArchive: !isVerified,
+      is_verified: isVerified,
+    };
+
+    onClose();
+    useModalStore.getState().openPublicProfile({ profile: detailPayload });
+    triggerNotification?.(`Opening ${bandName || 'band'} public profile`);
+  };
+
   return (
     <div className="fixed inset-0 z-[1000005] bg-black/85 backdrop-blur-md flex items-center justify-center p-0 sm:p-4 md:p-6 pb-0 sm:pb-6 overflow-y-auto animate-in fade-in duration-200">
       <div className="w-full max-w-4xl bg-[#070709] border border-zinc-800/80 rounded-none sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col h-full max-h-[100dvh] sm:max-h-[88vh] sm:h-[88vh]">
@@ -1964,13 +2049,15 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
             <div className="min-w-0">
               <div className="flex items-center gap-2 min-w-0">
                 <h3 className="text-sm sm:text-base font-semibold text-zinc-100 tracking-tight truncate">
-                  {activePage === 'editor'
+                  {hubTab === 'labels'
+                    ? (isEditingLabel ? 'Label Editor' : 'Community Label Hub')
+                    : activePage === 'editor'
                     ? (name.trim() ? name : (isCreatingNew ? 'New Archive' : 'Edit Archive'))
                     : activePage === 'claims'
                     ? 'Pending Band Claims'
                     : 'Community Band Hub'}
                 </h3>
-                {activePage === 'editor' && (
+                {hubTab === 'bands' && activePage === 'editor' && (
                   <span
                     className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium shrink-0 ${workspaceTheme.badge}`}
                   >
@@ -1979,7 +2066,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                 )}
               </div>
               <p className="text-xs text-zinc-400 truncate hidden sm:block mt-0.5">
-                {activePage === 'list'
+                {hubTab === 'labels'
+                  ? 'Seed unclaimed label pages, edit links, and connect band rosters.'
+                  : activePage === 'list'
                   ? 'Select an existing archive or create a new community band profile.'
                   : activePage === 'claims'
                   ? 'Verify artist proof of ownership to transfer page control and start 14-day trials.'
@@ -1991,7 +2080,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {isAdmin && activePage !== 'editor' && (
+            {isAdmin && hubTab === 'bands' && activePage !== 'editor' && (
               <button
                 type="button"
                 onClick={() => {
@@ -2018,7 +2107,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
               </button>
             )}
 
-            {activePage === 'editor' && (
+            {hubTab === 'bands' && activePage === 'editor' && (
               <>
                 <button
                   type="button"
@@ -2039,6 +2128,20 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                   <Plus className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Blank</span>
                 </button>
+
+                {selectedBand && !isCreatingNew && (
+                  <button
+                    type="button"
+                    onClick={() => handleViewPublicProfile(selectedBand)}
+                    data-curator-view-profile="editor"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0d0d11] hover:bg-zinc-900 text-zinc-200 hover:text-white border border-zinc-800/80 text-xs font-medium transition-colors cursor-pointer"
+                    title={`View ${selectedBand.name || 'band'} public profile`}
+                    aria-label={`View ${selectedBand.name || 'band'} public profile`}
+                  >
+                    <Eye className={`w-3.5 h-3.5 ${workspaceTheme.text}`} />
+                    <span className="hidden sm:inline">View Profile</span>
+                  </button>
+                )}
 
                 {selectedBand && !isCreatingNew && (
                   <button
@@ -2066,8 +2169,98 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
           </div>
         </div>
 
+        {/* Obsidian 2.0 Bands | Labels Tab Switcher */}
+        {!(hubTab === 'bands' && activePage === 'editor') && !isEditingLabel && (
+          <div className="px-4 sm:px-6 py-2.5 border-b border-zinc-800/70 bg-[#08080b] shrink-0">
+            <div
+              role="tablist"
+              aria-label="Community Hub Sections"
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0d0d11] border border-zinc-800/90"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={hubTab === 'bands'}
+                onClick={() => setHubTab('bands')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  hubTab === 'bands'
+                    ? workspaceTheme.ctaSolid
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Bands</span>
+                <span className="font-mono tabular-nums text-[10px] opacity-80">
+                  ({bandsList.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={hubTab === 'labels'}
+                onClick={() => setHubTab('labels')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  hubTab === 'labels'
+                    ? workspaceTheme.ctaSolid
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                <Disc className="w-3.5 h-3.5" />
+                <span>Labels</span>
+                <span className="font-mono tabular-nums text-[10px] opacity-80">
+                  ({labelsList.length})
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* LABELS HUB TAB */}
+        {hubTab === 'labels' && (
+          <CommunityLabelsTab
+            labelsList={labelsList}
+            setLabelsList={setLabelsList}
+            bandsList={bandsList}
+            onBandsLinkedChange={(labelId, linkedIds, unlinkedIds, labelName) => {
+              const linkedSet = new Set(linkedIds.map((id) => String(id)));
+              const unlinkedSet = new Set(unlinkedIds.map((id) => String(id)));
+              setBandsList((prev) =>
+                prev.map((b) => {
+                  const bid = String(b.id);
+                  if (linkedSet.has(bid)) {
+                    return {
+                      ...b,
+                      label_id: labelId,
+                      ...(labelName && !b.record_label ? { record_label: labelName } : {}),
+                    } as CommunityBandRecord;
+                  }
+                  if (unlinkedSet.has(bid)) {
+                    return { ...b, label_id: null } as CommunityBandRecord;
+                  }
+                  return b;
+                })
+              );
+            }}
+            onRefreshLabels={async () => {
+              setIsLoadingLabels(true);
+              try {
+                const remote = await fetchLabelsFromDatabase({ authoritative: true });
+                setLabelsList(remote);
+                triggerNotification?.(`Synced ${remote.length} label archives.`);
+              } finally {
+                setIsLoadingLabels(false);
+              }
+            }}
+            isRefreshing={isLoadingLabels}
+            workspaceTheme={workspaceTheme}
+            onCloseModal={onClose}
+            triggerNotification={triggerNotification}
+            onEditorModeChange={setIsEditingLabel}
+          />
+        )}
+
         {/* PAGE 1: EXISTING ARCHIVES LIST (Obsidian 2.0 Explorer) */}
-        {activePage === 'list' && (
+        {hubTab === 'bands' && activePage === 'list' && (
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 sm:pb-6 space-y-4 bg-[#070709]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
@@ -2414,6 +2607,20 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleViewPublicProfile(band);
+                          }}
+                          data-curator-view-profile="card"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#111116] hover:bg-zinc-900 border border-zinc-800/90 hover:border-zinc-700 text-[11px] font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                          title={`View ${band.name} public profile`}
+                          aria-label={`View ${band.name} public profile`}
+                        >
+                          <Eye className={`w-3 h-3 ${workspaceTheme.text}`} />
+                          <span>View</span>
+                        </button>
                         <span className={`text-xs font-medium group-hover:underline ${workspaceTheme.text}`}>
                           Edit
                         </span>
@@ -2445,7 +2652,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
         )}
 
         {/* PAGE 1B: ADMIN PENDING CLAIMS QUEUE (Obsidian 2.0) */}
-        {activePage === 'claims' && isAdmin && (
+        {hubTab === 'bands' && activePage === 'claims' && isAdmin && (
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-[#070709]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
               <div>
@@ -2656,7 +2863,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
         )}
 
         {/* PAGE 2: EDITOR & CREATOR PAGE (Obsidian 2.0) */}
-        {activePage === 'editor' && (
+        {hubTab === 'bands' && activePage === 'editor' && (
           <div className="flex-1 flex flex-col overflow-hidden bg-[#070709]">
             {/* Top Sub-navigation Tabs */}
             <div className="flex items-center justify-between gap-2 px-4 sm:px-6 border-b border-zinc-800/80 bg-[#0a0a0d] shrink-0 overflow-x-auto no-scrollbar">

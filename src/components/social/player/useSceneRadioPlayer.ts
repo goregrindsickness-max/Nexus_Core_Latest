@@ -38,6 +38,8 @@ import {
   ALL_MIX_GENRE_KEY,
   AUTO_SKIP_COUNTDOWN_SECONDS,
   CLIPS_VIEW_VISIBILITY_EVENT,
+  SCENE_RADIO_RESTORE_EVENT,
+  SCENE_RADIO_VISIBILITY_EVENT,
   buildSceneRadioQueue,
   findLocalBandMatch,
   fisherYatesShuffle,
@@ -748,15 +750,34 @@ export function useSceneRadioPlayer({
         setIsClipsViewMounted(e.detail.active);
       }
     };
+    const handleRestoreRadioEvent = (e: any) => {
+      setShowSceneRadio(true);
+      if (e?.detail?.expand === true) {
+        setIsTucked(false);
+        setUserForceUntucked(true);
+        setIsRadioExpanded(true);
+      }
+    };
     window.addEventListener('nexus_social_subtab_changed', handleSubTabChange);
     window.addEventListener(SCENE_RADIO_TRAYS_EVENT, handleTraysToggle);
     window.addEventListener(CLIPS_VIEW_VISIBILITY_EVENT, handleClipsVisibility);
+    window.addEventListener(SCENE_RADIO_RESTORE_EVENT, handleRestoreRadioEvent);
     return () => {
       window.removeEventListener('nexus_social_subtab_changed', handleSubTabChange);
       window.removeEventListener(SCENE_RADIO_TRAYS_EVENT, handleTraysToggle);
       window.removeEventListener(CLIPS_VIEW_VISIBILITY_EVENT, handleClipsVisibility);
+      window.removeEventListener(SCENE_RADIO_RESTORE_EVENT, handleRestoreRadioEvent);
     };
-  }, []);
+  }, [setShowSceneRadio]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent(SCENE_RADIO_VISIBILITY_EVENT, {
+        detail: { visible: Boolean(showSceneRadio) },
+      })
+    );
+  }, [showSceneRadio]);
 
   useEffect(() => {
     userSelectedTrackRef.current = userSelectedTrack;

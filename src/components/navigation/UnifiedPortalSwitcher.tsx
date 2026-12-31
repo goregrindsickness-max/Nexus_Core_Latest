@@ -8,6 +8,7 @@ import {
   cacheProfileImage,
   cacheProfileMetadata,
   getCachedProfileImage,
+  syncBandCachedMediaWithRemote,
 } from '../../services/profileImageCacheService';
 import { saveWorkspacePreference } from '../../utils/workspacePreference';
 import { useSessionStore } from '../../store/useSessionStore';
@@ -539,18 +540,27 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
   ) => {
     onClose();
     if (workspaceKey === 'band' && selectedEntity.id) {
+      const selectedCover =
+        selectedEntity.rawEntity?.cover_url || selectedEntity.rawEntity?.banner_url || '';
+      const selectedLogo = selectedEntity.logoUrl || selectedEntity.rawEntity?.logo_url || '';
       useSessionStore.getState().setActiveBandId(selectedEntity.id);
       if (setActiveBandId) {
         setActiveBandId(selectedEntity.id);
       }
       if (typeof window !== 'undefined') {
         try {
+          localStorage.setItem('nexus_active_band_id', selectedEntity.id);
+          if (userProfile?.id) {
+            localStorage.setItem(`nexus_core_${userProfile.id}_active_band_id`, selectedEntity.id);
+          }
           localStorage.setItem(
             'nexus_active_band',
             JSON.stringify({
+              ...(selectedEntity.rawEntity || {}),
               id: selectedEntity.id,
               name: selectedEntity.name,
-              logo_url: selectedEntity.logoUrl || '',
+              logo_url: selectedLogo,
+              cover_url: selectedCover,
               handle: selectedEntity.handle || '',
             })
           );
@@ -558,6 +568,11 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
           // ignore storage errors
         }
       }
+      syncBandCachedMediaWithRemote({
+        id: selectedEntity.id,
+        logo_url: selectedLogo,
+        cover_url: selectedCover,
+      }).catch(() => {});
     }
     if (setPortalRole) setPortalRole(workspaceKey);
     if (switchRole) switchRole(workspaceKey);
@@ -578,7 +593,10 @@ export const UnifiedPortalSwitcher: React.FC<UnifiedPortalSwitcherProps> = ({
       updatedProfile.band_name = selectedEntity.name || userProfile?.band_name;
       updatedProfile.bandName = selectedEntity.name || userProfile?.bandName;
       updatedProfile.band_handle = selectedEntity.handle || userProfile?.band_handle;
-      updatedProfile.band_logo = selectedEntity.logoUrl || userProfile?.band_logo;
+      updatedProfile.band_logo =
+        selectedEntity.logoUrl || selectedEntity.rawEntity?.logo_url || '';
+      updatedProfile.band_cover =
+        selectedEntity.rawEntity?.cover_url || selectedEntity.rawEntity?.banner_url || '';
       await persistProfileSwitch(updatedProfile, 'band', 'industry_pro', 'home-v2');
       return;
     }

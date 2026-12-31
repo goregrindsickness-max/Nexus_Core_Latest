@@ -184,8 +184,13 @@ export function normalizeLoadedProfile(data: any): any {
   }
 
   // Normalize genre_tags and genres for consistent micro-genre arrays from top-level columns
-  const rawGenreSource = data.genre_tags || data.genres;
-  if (rawGenreSource) {
+  const rawGenreSource =
+    (Array.isArray(data.genre_tags) && data.genre_tags.length > 0)
+      ? data.genre_tags
+      : (Array.isArray(data.genres) && data.genres.length > 0)
+        ? data.genres
+        : (data.genre_tags ?? data.genres);
+  if (rawGenreSource !== undefined && rawGenreSource !== null) {
     if (Array.isArray(rawGenreSource)) {
       normalized.genres = rawGenreSource;
       normalized.genre_tags = rawGenreSource;
@@ -320,6 +325,14 @@ export function normalizeLoadedProfile(data: any): any {
     'screen_name',
     'nexus_consent_checked',
     'label_tax_registration_number',
+    'label_name',
+    'label_company_name',
+    'label_url_slug',
+    'label_avatar',
+    'label_banner',
+    'label_bio',
+    'label_headquarters',
+    'label_genres',
     'metal_archives_url',
     'metal_archives',
     'creative_id',
@@ -413,6 +426,35 @@ export function normalizeLoadedProfile(data: any): any {
     }
     if (!normalized.creative_handle && normalized.creative_metadata.handle) {
       normalized.creative_handle = normalized.creative_metadata.handle;
+    }
+  }
+
+  // Explicit top-level label resolution (mirrors creative_metadata & supports logo_url / cover_url aliases)
+  if (normalized.label_metadata && typeof normalized.label_metadata === 'object') {
+    const lm = normalized.label_metadata;
+    if (!normalized.label_avatar && (lm.label_avatar || lm.logo_url || lm.avatar_url || lm.image)) {
+      normalized.label_avatar = lm.label_avatar || lm.logo_url || lm.avatar_url || lm.image;
+    }
+    if (!normalized.label_banner && (lm.label_banner || lm.cover_url || lm.banner_url)) {
+      normalized.label_banner = lm.label_banner || lm.cover_url || lm.banner_url;
+    }
+    if (!normalized.label_name && (lm.label_name || lm.company_name || lm.name)) {
+      normalized.label_name = lm.label_name || lm.company_name || lm.name;
+    }
+    if (!normalized.label_company_name && (lm.label_company_name || lm.label_name || lm.company_name || lm.name)) {
+      normalized.label_company_name = lm.label_company_name || lm.label_name || lm.company_name || lm.name;
+    }
+    if (!normalized.label_url_slug && (lm.label_url_slug || lm.custom_slug || lm.slug)) {
+      normalized.label_url_slug = lm.label_url_slug || lm.custom_slug || lm.slug;
+    }
+    if (!normalized.label_bio && lm.bio) {
+      normalized.label_bio = lm.bio;
+    }
+    if (!normalized.label_headquarters && (lm.label_headquarters || lm.headquarters || lm.location)) {
+      normalized.label_headquarters = lm.label_headquarters || lm.headquarters || lm.location;
+    }
+    if (!normalized.label_genres && lm.genres) {
+      normalized.label_genres = lm.genres;
     }
   }
 
@@ -876,7 +918,19 @@ export function extractGlobalProfilePayload(rawPayload: any, userId?: string): R
   }
 
   if (rawPayload.genre_tags !== undefined || rawPayload.genres !== undefined) {
-    payload.genre_tags = Array.isArray(rawPayload.genre_tags) ? rawPayload.genre_tags : (Array.isArray(rawPayload.genres) ? rawPayload.genres : undefined);
+    const resolvedGenres =
+      Array.isArray(rawPayload.genre_tags) && rawPayload.genre_tags.length > 0
+        ? rawPayload.genre_tags
+        : Array.isArray(rawPayload.genres) && rawPayload.genres.length > 0
+          ? rawPayload.genres
+          : Array.isArray(rawPayload.genre_tags)
+            ? rawPayload.genre_tags
+            : Array.isArray(rawPayload.genres)
+              ? rawPayload.genres
+              : undefined;
+    if (resolvedGenres !== undefined) {
+      payload.genre_tags = resolvedGenres;
+    }
   }
   if (rawPayload.top_song_title !== undefined || rawPayload.favoriteSong !== undefined) {
     payload.top_song_title = rawPayload.top_song_title || rawPayload.favoriteSong;
@@ -1229,6 +1283,16 @@ export async function executeSanitizedProfileUpsert(
     }
   }
 
+  // Skip remote DB writes for non-UUID placeholder/local-only profile IDs (prevents 22P02 / 23503 errors)
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (
+    typeof userId === 'string' &&
+    !Array.isArray(sanitizedPayload) &&
+    (!uuidRegex.test(userId) || ['guest', 'profile_admin', 'default', 'anon'].includes(userId.toLowerCase()))
+  ) {
+    return { error: null, data: [] };
+  }
+
   // If updating a single user profile record, attempt targeted UPDATE first to protect un-passed fields
   if (userId && !Array.isArray(sanitizedPayload) && supabaseClient) {
     const updateResult = await executeWithSchemaResilience(async (payload) => {
@@ -1244,9 +1308,17 @@ export async function executeSanitizedProfileUpsert(
     return await supabaseClient.from('profiles').upsert(payload, options);
   }, sanitizedPayload);
 
-  // Catch and expose the exact 400 error details if it fails
+  // Catch and expose the exact error details if it fails
   if (result && result.error) {
-    console.error('Supabase Profile Upsert Failed (400 Bad Request):', JSON.stringify(result.error, null, 2));
+    const errCode = result.error?.code;
+    const errMsg = String(result.error?.message || '');
+    if (errCode === '23503' && errMsg.includes('profiles_id_fkey')) {
+      console.warn(
+        `[executeSanitizedProfileUpsert] Skipped profile upsert for ID "${userId}" because no matching row exists in auth.users (profiles_id_fkey).`
+      );
+    } else {
+      console.error('Supabase Profile Upsert Failed (400 Bad Request):', JSON.stringify(result.error, null, 2));
+    }
   }
 
   return result;

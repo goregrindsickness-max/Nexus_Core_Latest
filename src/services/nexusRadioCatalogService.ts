@@ -10,6 +10,12 @@ import {
   normalizeCatalogTitleKey,
   parseVaultFilenameMetadata,
 } from '../utils/audioVaultCatalog';
+import { RELEASE_LIST_CORE_COLUMNS } from '../lib/supabaseQueryCache';
+import {
+  formatSplitArtistCredit,
+  getReleaseCollaboratorBandIds,
+  getReleaseSplitShares,
+} from '../utils/splitReleaseUtils';
 import type {
   NexusRadioPurchasableFormat,
   NexusRadioTrack,
@@ -103,9 +109,16 @@ export function resolveAudioVaultPublicUrl(
   return '';
 }
 
+export function isAudioVaultMasterPath(url?: string | null): boolean {
+  const raw = String(url || '').trim();
+  if (!raw) return false;
+  return /audio-vault(?:\/|%2f)masters(?:\/|%2f)/i.test(raw) || /^masters\//i.test(raw);
+}
+
 export function extractReleaseCommerceMetadata(
   rel: any,
-  bandMeta?: BandCommerceMeta
+  bandMeta?: BandCommerceMeta,
+  options?: { hasVaultMasters?: boolean }
 ): {
   price?: number;
   isForSale: boolean;
@@ -123,63 +136,152 @@ export function extractReleaseCommerceMetadata(
 
   const purchasableFormats: NexusRadioPurchasableFormat[] = [];
 
+  const metaRetailPrice = Number(formats?.meta?.retailPrice ?? rel?.price);
+  const hasMetaPrice = Number.isFinite(metaRetailPrice) && metaRetailPrice > 0;
+  const digitalCfg =
+    formats?.digital && typeof formats.digital === 'object' ? formats.digital : null;
+  const digitalMetaVariants = metaVariants.filter(
+    (v: any) => String(v?.format || '').trim().toLowerCase() === 'digital'
+  );
+  const hasEnabledDigitalMetaVariant = digitalMetaVariants.some(
+    (v: any) => v?.enabled !== false
+  );
+  const digitalExplicitlyDisabled =
+    digitalCfg?.enabled === false ||
+    (digitalMetaVariants.length > 0 && !hasEnabledDigitalMetaVariant);
+
   if (metaVariants.length > 0) {
     metaVariants.forEach((v: any, idx: number) => {
-      const price = Number(v?.price);
+      const price = Number(v?.price ?? (hasMetaPrice ? metaRetailPrice : NaN));
       if (v?.enabled === false) return;
       if (!Number.isFinite(price) || price <= 0) return;
+      const fmtName = String(v.format || 'Digital');
       purchasableFormats.push({
         id: v.id || `${rel?.id || 'rel'}_var_${idx}`,
-        format: String(v.format || 'Digital'),
+        format: fmtName,
         label: v.label ? String(v.label) : undefined,
         price,
         stock: v.stock === null || v.stock === undefined ? null : Number(v.stock),
-        shipping_class: v.shipping_class || (String(v.format || '').toLowerCase() === 'digital' ? 'digital' : 'standard'),
+        shipping_class: v.shipping_class || (fmtName.toLowerCase() === 'digital' ? 'digital' : fmtName.toLowerCase() === 'vinyl' ? 'heavy' : 'standard'),
         enabled: true,
+        scope: 'release',
       });
     });
   } else {
     const formatEntries: Array<[string, any]> = [
       ['Digital', formats?.digital],
       ['CD', formats?.cd],
-      ['Cassette', formats?.cassette],
       ['Vinyl', formats?.vinyl],
+      ['Cassette', formats?.cassette],
     ];
     for (const [fmtName, cfg] of formatEntries) {
       if (!cfg || typeof cfg !== 'object') continue;
-      const p = Number(cfg.price);
-      const qty = Number(cfg.warehouse_qty ?? cfg.stock ?? 0);
-      if (Number.isFinite(p) && p > 0) {
-        purchasableFormats.push({
-          format: fmtName,
-          price: p,
-          stock: fmtName === 'Digital' ? null : qty,
-          shipping_class: fmtName === 'Digital' ? 'digital' : fmtName === 'Vinyl' ? 'heavy' : 'standard',
-          enabled: true,
-        });
-      }
+      if (cfg.enabled === false) continue;
+      const explicitFmtPrice = Number(cfg.price);
+      const effectivePrice =
+        Number.isFinite(explicitFmtPrice) && explicitFmtPrice > 0
+          ? explicitFmtPrice
+          : hasMetaPrice
+            ? metaRetailPrice
+            : NaN;
+      if (!Number.isFinite(effectivePrice) || effectivePrice <= 0) continue;
+
+      const variantsArr = Array.isArray(cfg.variants) ? cfg.variants : [];
+      const variantQty = variantsArr.reduce(
+        (sum: number, v: any) => sum + Math.max(0, Number(v?.qty ?? v?.stock ?? 0) || 0),
+        0
+      );
+      const rawQty = Number(cfg.warehouse_qty ?? cfg.stock ?? 0);
+      const totalQty = variantsArr.length > 0 ? Math.max(rawQty, variantQty) : rawQty;
+      const firstVariantLabel =
+        variantsArr.length > 0 && variantsArr[0]?.name
+          ? String(variantsArr[0].name)
+          : cfg.label
+            ? String(cfg.label)
+            : undefined;
+
+      purchasableFormats.push({
+        id: `${rel?.id || 'rel'}_${fmtName.toLowerCase()}`,
+        format: fmtName,
+        label: firstVariantLabel,
+        price: effectivePrice,
+        stock: fmtName === 'Digital' ? null : totalQty,
+        shipping_class: fmtName === 'Digital' ? 'digital' : fmtName === 'Vinyl' ? 'heavy' : 'standard',
+        enabled: true,
+        scope: 'release',
+      });
     }
   }
 
-  const metaRetailPrice = Number(formats?.meta?.retailPrice ?? rel?.price);
-  if (purchasableFormats.length === 0 && Number.isFinite(metaRetailPrice) && metaRetailPrice > 0) {
-    const cdQty = Number(formats?.cd?.warehouse_qty ?? 0);
-    const vinylQty = Number(formats?.vinyl?.warehouse_qty ?? 0);
-    const tapeQty = Number(formats?.cassette?.warehouse_qty ?? 0);
-    const defaultFormat = cdQty > 0 ? 'CD' : vinylQty > 0 ? 'Vinyl' : tapeQty > 0 ? 'Cassette' : 'Digital';
+  // Ensure Digital appears alongside physical formats whenever formats.digital is
+  // enabled or the release has downloadable masters in audio-vault/masters/
+  // (unless the creator explicitly disabled Digital). Never invent a fake price.
+  const hasDigitalFormat = purchasableFormats.some((f) => {
+    const fmtLower = String(f.format || '').trim().toLowerCase();
+    return fmtLower === 'digital' || fmtLower === 'digital album' || fmtLower === 'digital release';
+  });
+  const explicitDigitalPrice = Number(
+    digitalCfg?.price ?? digitalMetaVariants.find((v: any) => v?.enabled !== false)?.price
+  );
+  const hasExplicitDigitalPrice =
+    Number.isFinite(explicitDigitalPrice) && explicitDigitalPrice > 0;
+  const digitalEnabledInFormats =
+    !digitalExplicitlyDisabled &&
+    Boolean(digitalCfg && (digitalCfg.enabled === true || hasExplicitDigitalPrice));
+  const shouldIncludeDigital =
+    !hasDigitalFormat &&
+    !digitalExplicitlyDisabled &&
+    (digitalEnabledInFormats || Boolean(options?.hasVaultMasters));
+
+  if (shouldIncludeDigital) {
+    const physicalMinPrice =
+      purchasableFormats.length > 0
+        ? Math.min(...purchasableFormats.map((f) => f.price))
+        : NaN;
+    const resolvedDigitalPrice = hasExplicitDigitalPrice
+      ? explicitDigitalPrice
+      : hasMetaPrice
+        ? metaRetailPrice
+        : Number.isFinite(physicalMinPrice) && physicalMinPrice > 0
+          ? physicalMinPrice
+          : NaN;
+
+    if (Number.isFinite(resolvedDigitalPrice) && resolvedDigitalPrice > 0) {
+      purchasableFormats.unshift({
+        id: `${rel?.id || 'rel'}_digital`,
+        format: 'Digital',
+        label: digitalCfg?.label ? String(digitalCfg.label) : 'Lossless Digital',
+        price: resolvedDigitalPrice,
+        stock: null,
+        shipping_class: 'digital',
+        enabled: true,
+        scope: 'release',
+      });
+    }
+  }
+
+  // Fall back to a generic Digital release format when no other formats exist and meta price is set
+  if (purchasableFormats.length === 0 && hasMetaPrice && !digitalExplicitlyDisabled) {
     purchasableFormats.push({
-      format: defaultFormat,
+      id: `${rel?.id || 'rel'}_digital`,
+      format: 'Digital',
+      label: digitalCfg?.label ? String(digitalCfg.label) : 'Lossless Digital',
       price: metaRetailPrice,
-      stock: defaultFormat === 'Digital' ? null : Math.max(cdQty, vinylQty, tapeQty),
-      shipping_class: defaultFormat === 'Digital' ? 'digital' : defaultFormat === 'Vinyl' ? 'heavy' : 'standard',
+      stock: null,
+      shipping_class: 'digital',
       enabled: true,
+      scope: 'release',
     });
   }
 
-  const minFormatPrice = purchasableFormats.length > 0
-    ? Math.min(...purchasableFormats.map((f) => f.price))
+  const inStockFormats = purchasableFormats.filter(
+    (f) => f.stock === null || f.stock === undefined || f.format === 'Digital' || Number(f.stock) > 0
+  );
+  const pricePool = inStockFormats.length > 0 ? inStockFormats : purchasableFormats;
+  const minFormatPrice = pricePool.length > 0
+    ? Math.min(...pricePool.map((f) => f.price))
     : undefined;
-  const price = minFormatPrice ?? (Number.isFinite(metaRetailPrice) && metaRetailPrice > 0 ? metaRetailPrice : undefined);
+  const releasePrice = minFormatPrice ?? (hasMetaPrice ? metaRetailPrice : undefined);
 
   const digitalFirst = Array.isArray(rel?.digital) ? rel.digital[0] : null;
   const candidateBandcamp = String(
@@ -191,11 +293,11 @@ export function extractReleaseCommerceMetadata(
   ).trim();
   const bandcampUrl = /^https?:\/\//i.test(candidateBandcamp) ? candidateBandcamp : undefined;
   const stripeEnabled = Boolean(bandMeta?.stripeEnabled);
-  const isForSale = Boolean((price && price > 0) || purchasableFormats.length > 0);
+  const isForSale = Boolean((releasePrice && releasePrice > 0) || purchasableFormats.length > 0);
   const storefrontItemId = isForSale && rel?.id ? `release_${rel.id}` : undefined;
 
   return {
-    price,
+    price: releasePrice,
     isForSale,
     purchasableFormats,
     bandcampUrl,
@@ -357,10 +459,15 @@ export function buildNexusRadioCatalog({
     const name = String(b.band_name || b.name || '').trim();
     const id = String(b.id || '').trim();
     if (!id && !name) return;
+    const rawGenre =
+      String(b.genre || '').trim() ||
+      (Array.isArray(b.micro_genres) && b.micro_genres.length > 0
+        ? String(b.micro_genres[0] || '').trim()
+        : '');
     const meta: BandCommerceMeta = {
       id: id || ensureUUID(name),
       name: name || 'Independent Band',
-      genre: String(b.genre || '').trim() || undefined,
+      genre: rawGenre || undefined,
       avatarUrl: String(b.logo_url || b.avatar_url || b.image || '').trim() || undefined,
       coverUrl: String(b.cover_url || b.banner_url || '').trim() || undefined,
       bandcampUrl: String(b.bandcamp || b.bandcamp_url || '').trim() || undefined,
@@ -432,8 +539,6 @@ export function buildNexusRadioCatalog({
     const genreKey = String(rel.genre || bandMeta?.genre || 'Underground Metal').trim();
     const releaseYear = String(rel.releaseDate || rel.release_date || rel.year || '').trim().slice(0, 4) || undefined;
     const labelName = String(rel.label || '').trim() || undefined;
-    const commerce = extractReleaseCommerceMetadata(rel, bandMeta);
-
     const rawTracks = Array.isArray(rel.tracks) ? rel.tracks : [];
     const digitalTracks = Array.isArray(rel.digital) ? rel.digital : [];
     const vaultFolderMatch = titleKey ? vaultFolderMap.get(titleKey) : undefined;
@@ -455,18 +560,49 @@ export function buildNexusRadioCatalog({
     }
 
     const releaseAudioFallback = resolveAudioVaultPublicUrl(rel.audio_vault_path, supabaseClient);
+    const releaseHasVaultMasters = Boolean(
+      (vaultFolderMatch && vaultFolderMatch.files.length > 0) ||
+        isAudioVaultMasterPath(rel.audio_vault_path) ||
+        isAudioVaultMasterPath(releaseAudioFallback) ||
+        rawTracks.some((t: any) =>
+          [
+            t?.audioUrl,
+            t?.url,
+            t?.streamUrl,
+            t?.audio_url,
+            t?.fileUrl,
+            t?.file_url,
+            t?.vaultUrl,
+            t?.vault_url,
+            t?.audio_vault_path,
+          ].some(isAudioVaultMasterPath)
+        ) ||
+        digitalTracks.some((d: any) =>
+          [d?.audioUrl, d?.url, d?.streamUrl, d?.audio_url, d?.fileUrl, d?.file_url].some(
+            isAudioVaultMasterPath
+          )
+        )
+    );
+    const commerce = extractReleaseCommerceMetadata(rel, bandMeta, {
+      hasVaultMasters: releaseHasVaultMasters,
+    });
 
     rawTracks.forEach((t: any, idx: number) => {
       if (!t) return;
-      const matchingDigital =
-        digitalTracks.find(
-          (d: any) =>
-            d &&
-            ((t.id && d.id === t.id) ||
-              (t.title &&
-                d.title &&
-                String(d.title).toLowerCase().trim() === String(t.title).toLowerCase().trim()))
-        ) || digitalTracks[idx];
+      // Strict match only (by id, normalized title, or explicit track number) —
+      // NEVER positional digitalTracks[idx], which steals Track #2's audio onto Track #1
+      // when only a subset of tracks have uploaded masters!
+      const rawTrackNum = String(t.num ?? t.number ?? t.trackNumber ?? '').trim();
+      const normTrackTitle = normalizeCatalogTitleKey(t.title || '');
+      const matchingDigital = digitalTracks.find((d: any) => {
+        if (!d) return false;
+        if (t.id && d.id && String(d.id) === String(t.id)) return true;
+        const normDigTitle = normalizeCatalogTitleKey(d.title || '');
+        if (normTrackTitle && normDigTitle && normTrackTitle === normDigTitle) return true;
+        const digNum = String(d.num ?? d.number ?? d.trackNumber ?? '').trim();
+        if (rawTrackNum && digNum && rawTrackNum === digNum) return true;
+        return false;
+      });
 
       const explicitUrl =
         matchedVaultUrlByTrackIdx.get(idx) ||
@@ -488,12 +624,24 @@ export function buildNexusRadioCatalog({
       const audioUrl = resolveAudioVaultPublicUrl(explicitUrl, supabaseClient);
       if (!isFullBandMasterAudioUrl(audioUrl, false)) return;
 
+      const rawIndividualPrice = Number(t.track_price ?? t.trackPrice ?? t.price ?? matchingDigital?.track_price ?? matchingDigital?.price);
+      const trackPrice =
+        Number.isFinite(rawIndividualPrice) && rawIndividualPrice > 0
+          ? rawIndividualPrice
+          : undefined;
+      const splitShares = getReleaseSplitShares(rel);
+      const collaboratorBandIds = getReleaseCollaboratorBandIds(rel);
+      const displayArtist = formatSplitArtistCredit(bandName, splitShares);
       const trackTitle = String(t.title || `${albumTitle} — Track ${idx + 1}`).trim();
       candidateTracks.push({
         id: t.id ? `${rel.id || albumTitle}::${t.id}` : `${rel.id || albumTitle}::track-${idx}`,
         title: trackTitle,
         bandId,
         bandName,
+        displayArtist,
+        releaseType: String(rel.type || 'Album'),
+        splitShares: splitShares.length > 0 ? splitShares : undefined,
+        collaboratorBandIds: collaboratorBandIds.length > 0 ? collaboratorBandIds : undefined,
         releaseTitle: albumTitle,
         releaseId: String(rel.id || ''),
         genreKey,
@@ -504,6 +652,10 @@ export function buildNexusRadioCatalog({
         releaseYear,
         labelName,
         ...commerce,
+        trackPrice,
+        releasePrice: commerce.price,
+        price: trackPrice ?? commerce.price,
+        isForSale: Boolean(commerce.isForSale || trackPrice),
       });
     });
 
@@ -513,6 +665,11 @@ export function buildNexusRadioCatalog({
       const explicitUrl = d.audioUrl || d.url || d.streamUrl || d.audio_url || d.fileUrl || d.file_url || '';
       const audioUrl = resolveAudioVaultPublicUrl(explicitUrl, supabaseClient);
       if (!isFullBandMasterAudioUrl(audioUrl, false)) return;
+      const rawIndividualPrice = Number(d.track_price ?? d.trackPrice ?? d.price);
+      const trackPrice =
+        Number.isFinite(rawIndividualPrice) && rawIndividualPrice > 0
+          ? rawIndividualPrice
+          : undefined;
       const trackTitle = String(d.title || `${albumTitle} — Track ${idx + 1}`).trim();
       candidateTracks.push({
         id: d.id ? `${rel.id || albumTitle}::digital-${d.id}` : `${rel.id || albumTitle}::digital-${idx}`,
@@ -529,6 +686,10 @@ export function buildNexusRadioCatalog({
         releaseYear,
         labelName,
         ...commerce,
+        trackPrice,
+        releasePrice: commerce.price,
+        price: trackPrice ?? commerce.price,
+        isForSale: Boolean(commerce.isForSale || trackPrice),
       });
     });
 
@@ -551,6 +712,7 @@ export function buildNexusRadioCatalog({
         releaseYear,
         labelName,
         ...commerce,
+        releasePrice: commerce.price,
       });
     });
   }
@@ -579,15 +741,22 @@ export function buildNexusRadioCatalog({
         ''
     ).trim();
 
-    const releaseCommerce = linkedRelease ? extractReleaseCommerceMetadata(linkedRelease, bandMeta) : null;
-    const trackPrice = Number(mt.track_price);
-    const price = releaseCommerce?.price ?? (Number.isFinite(trackPrice) && trackPrice > 0 ? trackPrice : undefined);
+    const releaseCommerce = linkedRelease
+      ? extractReleaseCommerceMetadata(linkedRelease, bandMeta, {
+          hasVaultMasters:
+            isAudioVaultMasterPath(audioUrl) ||
+            isAudioVaultMasterPath(rawUrl) ||
+            isAudioVaultMasterPath(linkedRelease.audio_vault_path),
+        })
+      : null;
+    const rawTrackPrice = Number(mt.track_price ?? mt.price);
+    const trackPrice = Number.isFinite(rawTrackPrice) && rawTrackPrice > 0 ? rawTrackPrice : undefined;
+    const releasePrice = releaseCommerce?.price;
+    const price = trackPrice ?? releasePrice;
     const purchasableFormats: NexusRadioPurchasableFormat[] =
       releaseCommerce?.purchasableFormats?.length
         ? releaseCommerce.purchasableFormats
-        : price && price > 0
-          ? [{ format: 'Digital Track', price, stock: null, shipping_class: 'digital', enabled: true }]
-          : [];
+        : [];
 
     candidateTracks.push({
       id: `music_track::${mt.id}`,
@@ -602,11 +771,13 @@ export function buildNexusRadioCatalog({
       durationSec: parseDurationToSeconds(mt.duration, 210),
       verified: Boolean(bandMeta?.isVerified || /audio-vault/i.test(audioUrl)),
       price,
-      isForSale: Boolean((price && price > 0) || purchasableFormats.length > 0),
+      trackPrice,
+      releasePrice,
+      isForSale: Boolean((trackPrice && trackPrice > 0) || (releasePrice && releasePrice > 0) || purchasableFormats.length > 0),
       purchasableFormats,
       bandcampUrl: releaseCommerce?.bandcampUrl || (bandMeta?.bandcampUrl && /^https?:\/\//i.test(bandMeta.bandcampUrl) ? bandMeta.bandcampUrl : undefined),
       stripeEnabled: Boolean(bandMeta?.stripeEnabled),
-      storefrontItemId: releaseCommerce?.storefrontItemId || (price && price > 0 ? `track_${mt.id}` : undefined),
+      storefrontItemId: releaseCommerce?.storefrontItemId || (trackPrice && trackPrice > 0 ? `track_${mt.id}` : undefined),
     });
   }
 
@@ -722,14 +893,29 @@ export async function fetchLiveNexusRadioCatalog(options?: {
 
   const client = getSupabase() || singletonSupabase;
 
-  const [releases, bandsResp, musicTracksResp, vaultScan] = await Promise.all([
-    fetchReleasesFromDatabase().catch(() => []),
+  const [releasesResp, bandsResp, musicTracksResp, vaultScan] = await Promise.all([
+    client
+      ? Promise.resolve(
+          client
+            .from('releases')
+            .select(RELEASE_LIST_CORE_COLUMNS)
+            .order('created_at', { ascending: false })
+            .limit(500)
+        )
+          .then(async (res: any) => {
+            if (!res?.error && Array.isArray(res?.data) && res.data.length > 0) {
+              return res.data;
+            }
+            return await fetchReleasesFromDatabase().catch(() => []);
+          })
+          .catch(() => fetchReleasesFromDatabase().catch(() => []))
+      : fetchReleasesFromDatabase().catch(() => []),
     client
       ? Promise.resolve(
           client
             .from('bands')
-            .select('id, name, genre, logo_url, cover_url, bandcamp, stripe_charges_enabled, is_verified')
-            .limit(200)
+            .select('id, band_name, micro_genres, logo_url, cover_url, bandcamp, stripe_charges_enabled, is_verified')
+            .limit(300)
         )
           .then((res: any) => (res?.error ? [] : res?.data || []))
           .catch(() => [])
@@ -750,7 +936,7 @@ export async function fetchLiveNexusRadioCatalog(options?: {
   ]);
 
   return buildNexusRadioCatalog({
-    releases,
+    releases: releasesResp,
     musicTracks: musicTracksResp,
     bands: bandsResp,
     vaultFolderMap: vaultScan.folderMap,

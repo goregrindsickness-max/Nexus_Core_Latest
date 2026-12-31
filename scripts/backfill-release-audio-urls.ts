@@ -254,8 +254,9 @@ async function main() {
 
   for (const f of feedMediaMasterFiles) {
     // Drug-Induced Psychosis WAVs landed in feed_media/masters/<band_uuid>/...
+    // Preserve original extension & MIME type on direct copy — never label raw WAV bytes as .mp3 / audio/mpeg.
     const targetFolder = 'Drug-Induced Psychosis';
-    const targetFileName = f.fileName.replace(/\.wav$/i, '.mp3');
+    const targetFileName = f.fileName;
     const targetPath = `masters/${targetFolder}/${targetFileName}`;
     const { data } = supabase.storage.from('audio-vault').getPublicUrl(targetPath);
     feedMigrations.push({
@@ -466,7 +467,11 @@ async function main() {
       .upload(fm.targetPath, buf, {
         upsert: true,
         cacheControl: '31536000',
-        contentType: fm.targetPath.endsWith('.mp3') ? 'audio/mpeg' : fm.source.mimeType || 'audio/wav',
+        contentType: fm.targetPath.toLowerCase().endsWith('.wav')
+          ? 'audio/wav'
+          : fm.targetPath.toLowerCase().endsWith('.mp3')
+            ? 'audio/mpeg'
+            : fm.source.mimeType || 'audio/mpeg',
       });
     if (upErr) {
       console.error(`  [ERROR] Failed to upload ${fm.targetPath}:`, upErr.message);

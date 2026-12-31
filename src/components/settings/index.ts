@@ -29,3 +29,9 @@ export {
   SharedSupportLegalPanel,
   type SharedSupportLegalPanelProps,
 } from './panels/SharedSupportLegalPanel';
+
+export {
+  HardwarePosSettingsCard,
+  type HardwarePosSettingsCardProps,
+} from './panels/HardwarePosSettingsCard';
+

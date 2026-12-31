@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { profileStore } from '../utils/indexedDB';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
-import { getSupabase, executeWithSchemaResilience, sanitizeCreativePayload, formatCreativePayload, sanitizeBandPayload, ensureValidSupabaseAuthSession } from '../supabase';
+import { getSupabase, executeWithSchemaResilience, sanitizeCreativePayload, formatCreativePayload, ensureValidSupabaseAuthSession } from '../supabase';
 import { executeSanitizedProfileUpsert, extractGlobalProfilePayload } from '../services/profileService';
+import { patchLabelFields } from '../services/labelService';
+import { patchBandFields, sanitizeMicroGenres } from '../services/bandService';
 import { 
   resolveBandLogo, 
   resolveBandCover, 
@@ -35,6 +37,8 @@ import {
   saveBirthdayPrefsToStorage,
   resolveBirthdayUserKey,
 } from '../utils/birthdayUtils';
+import { getProfileCacheKey, getActiveProfileCacheKey } from '../components/social/utils/feedCacheUtils';
+import { cacheBandImage } from '../services/profileImageCacheService';
 
 export interface UseUserProfileStateProps {
   portalRole: string;
@@ -177,6 +181,11 @@ export function useUserProfileState({
 
   const [profileZip, setProfileZip] = useState(userProfile?.zip_code || '');
   const [profileGenres, setProfileGenres] = useState<string[]>(() => {
+    if (portalRole === 'band') {
+      const bandG = sanitizeMicroGenres(activeBand?.micro_genres || activeBand?.genres || activeBand?.genre_tags);
+      if (bandG.length > 0) return bandG;
+      return [];
+    }
     const rawG = userProfile?.promoter_metadata?.genres || userProfile?.genres || userProfile?.genre_tags || userProfile?.fan_genres;
     if (Array.isArray(rawG) && rawG.length > 0) return rawG;
     if (portalRole === 'fan_only') return ['Goregrind', 'Slam', 'Brutal Death Metal', 'Death Metal'];
@@ -186,15 +195,25 @@ export function useUserProfileState({
   const [expandedClusters, setExpandedClusters] = useState<Record<string, boolean>>({});
   const [genreClusterExpanded, setGenreClusterExpanded] = useState(false);
   const [profilePrimaryGenres, setProfilePrimaryGenres] = useState<string[]>(() => {
+    if (portalRole === 'band') {
+      return sanitizeMicroGenres(activeBand?.micro_genres || activeBand?.genres || activeBand?.genre_tags).slice(0, 3);
+    }
     const rawG = userProfile?.promoter_metadata?.genres || userProfile?.genres || userProfile?.genre_tags || userProfile?.fan_genres;
     if (Array.isArray(rawG) && rawG.length > 0) return rawG.slice(0, 3);
     return ['Goregrind', 'Slamming BDM'];
   });
   const [profileMicroGenres, setProfileMicroGenres] = useState<string[]>(() => {
+    if (portalRole === 'band') {
+      return sanitizeMicroGenres(activeBand?.micro_genres || activeBand?.genre_tags);
+    }
     const rawG = userProfile?.micro_genres || userProfile?.promoter_metadata?.micro_genres;
     if (Array.isArray(rawG) && rawG.length > 0) return rawG;
     return ['Groovy Goregrind', 'Cybergrind'];
   });
+
+  const activeBandGenresKey = Array.isArray(activeBand?.micro_genres)
+    ? activeBand.micro_genres.join('::')
+    : '';
 
   const userProfileGenresKey = [
     Array.isArray(userProfile?.promoter_metadata?.genres) ? userProfile.promoter_metadata.genres.join('::') : '',
@@ -204,6 +223,20 @@ export function useUserProfileState({
   ].join('|');
 
   useEffect(() => {
+    if (portalRole === 'band') {
+      const bandGenres = sanitizeMicroGenres(
+        activeBand?.micro_genres || activeBand?.genres || activeBand?.genre_tags
+      );
+      setProfileGenres(bandGenres);
+      setProfilePrimaryGenres(bandGenres.slice(0, 3));
+      setProfileMicroGenres(bandGenres);
+      const bandLoc = resolveBandLocation(activeBand, userProfile);
+      if (bandLoc) {
+        setProfileLocation(prev => (prev === bandLoc ? prev : bandLoc));
+      }
+      return;
+    }
+
     const rawG = userProfile?.promoter_metadata?.genres || userProfile?.genres || userProfile?.genre_tags || userProfile?.fan_genres;
     if (Array.isArray(rawG) && rawG.length > 0) {
       setProfileGenres(prev => {
@@ -220,7 +253,7 @@ export function useUserProfileState({
         return primary;
       });
     }
-  }, [userProfileGenresKey]);
+  }, [portalRole, activeBand?.id, activeBandGenresKey, activeBand?.city, activeBand?.state_province, activeBand?.country, userProfileGenresKey]);
 
   const parseSongParts = (raw: string) => {
     if (!raw || raw === 'None Selected') return { artist: '', title: '' };
@@ -295,31 +328,40 @@ export function useUserProfileState({
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
 
+  const currentEntityScope = `${portalRole}:${portalRole === 'band' ? (activeBand?.id || '') : (userProfile?.id || '')}`;
   const userAvatarManualRef = useRef<boolean>(false);
   const userCoverManualRef = useRef<boolean>(false);
+  const avatarScopeRef = useRef<string>(currentEntityScope);
+  const coverScopeRef = useRef<string>(currentEntityScope);
 
   const customSetProfileAvatarUrl = (val: string | null) => {
     userAvatarManualRef.current = true;
+    avatarScopeRef.current = currentEntityScope;
     setProfileAvatarUrl(val);
   };
 
   const customSetProfileCoverUrl = (val: string | null) => {
     userCoverManualRef.current = true;
+    coverScopeRef.current = currentEntityScope;
     setProfileCoverUrl(val);
   };
 
   useEffect(() => {
     userAvatarManualRef.current = false;
     userCoverManualRef.current = false;
-  }, [portalRole]);
+    avatarScopeRef.current = currentEntityScope;
+    coverScopeRef.current = currentEntityScope;
+  }, [currentEntityScope]);
 
   useEffect(() => {
-    // Only auto-sync avatar from props if user has NOT manually set a new avatar in this session
-    if (!userAvatarManualRef.current) {
+    // Only auto-sync avatar from props if user has NOT manually set a new avatar for this entity scope
+    const isManualForCurrentScope = userAvatarManualRef.current && avatarScopeRef.current === currentEntityScope;
+    if (!isManualForCurrentScope) {
       const avatar = resolveEffectiveAvatar(portalRole, activeBand, userProfile);
+      avatarScopeRef.current = currentEntityScope;
       if (avatar) {
         setProfileAvatarUrl(prev => (prev === avatar ? prev : avatar));
-      } else if (portalRole === 'label') {
+      } else if (portalRole === 'label' || portalRole === 'band') {
         setProfileAvatarUrl('');
       }
     }
@@ -332,6 +374,7 @@ export function useUserProfileState({
     activeBand?.image, 
     activeBand?.name,
     userProfile?.id,
+    userProfile?.band_id,
     userProfile?.band_logo, 
     userProfile?.avatar_url, 
     userProfile?.avatar,
@@ -347,12 +390,14 @@ export function useUserProfileState({
   ]);
 
   useEffect(() => {
-    // Only auto-sync cover from props if user has NOT manually set a new cover in this session
-    if (!userCoverManualRef.current) {
+    // Only auto-sync cover from props if user has NOT manually set a new cover for this entity scope
+    const isManualForCurrentScope = userCoverManualRef.current && coverScopeRef.current === currentEntityScope;
+    if (!isManualForCurrentScope) {
       const cover = resolveEffectiveCover(portalRole, activeBand, userProfile);
+      coverScopeRef.current = currentEntityScope;
       if (cover) {
         setProfileCoverUrl(prev => (prev === cover ? prev : cover));
-      } else if (portalRole === 'label') {
+      } else if (portalRole === 'label' || portalRole === 'band') {
         setProfileCoverUrl(null);
       }
     }
@@ -363,6 +408,7 @@ export function useUserProfileState({
     activeBand?.banner_url, 
     activeBand?.name,
     userProfile?.id,
+    userProfile?.band_id,
     userProfile?.band_cover, 
     userProfile?.banner_url, 
     userProfile?.banner,
@@ -647,25 +693,60 @@ export function useUserProfileState({
       show_birthday_shoutout: profileShowBirthdayShoutout,
     });
 
-    const profileCacheKey = `nexus_${portalRole}_profile_v1_${userProfile?.id || 'guest'}`;
+    const profileCacheKey = getProfileCacheKey(portalRole, userProfile?.id, activeBand?.id);
+    const activeProfileCacheKey = getActiveProfileCacheKey(portalRole, userProfile?.id, activeBand?.id);
+
+    const isScopeMismatchForAvatar =
+      portalRole === 'band' && avatarScopeRef.current !== currentEntityScope;
+    const isScopeMismatchForCover =
+      portalRole === 'band' && coverScopeRef.current !== currentEntityScope;
+    const scopedAvatarUrl = isScopeMismatchForAvatar
+      ? (resolveEffectiveAvatar(portalRole, activeBand, userProfile) || null)
+      : profileAvatarUrl;
+    const scopedCoverUrl = isScopeMismatchForCover
+      ? (resolveEffectiveCover(portalRole, activeBand, userProfile) || null)
+      : profileCoverUrl;
+
+    const isManualAvatarForBand =
+      portalRole === 'band' &&
+      userAvatarManualRef.current &&
+      avatarScopeRef.current === currentEntityScope;
+    const isManualCoverForBand =
+      portalRole === 'band' &&
+      userCoverManualRef.current &&
+      coverScopeRef.current === currentEntityScope;
 
     try {
-      localStorage.setItem(profileCacheKey, JSON.stringify(dataToSave));
-      localStorage.setItem('nexus_user_location', cleanLoc);
-      localStorage.setItem('nexus_user_city', resolvedCity);
-      localStorage.setItem('nexus_user_state', resolvedState);
-      localStorage.setItem('nexus_user_location_code', cleanLoc);
-      if (profileTopSongUrl) localStorage.setItem('nexus_user_top_song_url', profileTopSongUrl);
-      if (profileTopSongArtist) localStorage.setItem('nexus_user_top_song_artist', profileTopSongArtist);
-      if (profileTopSongTitle) localStorage.setItem('nexus_user_top_song_title', profileTopSongTitle);
-      if (profileFavoriteSong) localStorage.setItem('nexus_user_favorite_song', profileFavoriteSong);
-      if (combinedGenres.length > 0) localStorage.setItem('nexus_user_genres', JSON.stringify(combinedGenres));
+      localStorage.setItem(profileCacheKey, JSON.stringify({
+        ...dataToSave,
+        profileAvatarUrl: scopedAvatarUrl,
+        profileCoverUrl: scopedCoverUrl,
+      }));
+      if (portalRole !== 'band' && portalRole !== 'label' && portalRole !== 'creative' && portalRole !== 'promoter') {
+        localStorage.setItem('nexus_user_location', cleanLoc);
+        localStorage.setItem('nexus_user_city', resolvedCity);
+        localStorage.setItem('nexus_user_state', resolvedState);
+        localStorage.setItem('nexus_user_location_code', cleanLoc);
+        if (profileTopSongUrl) localStorage.setItem('nexus_user_top_song_url', profileTopSongUrl);
+        if (profileTopSongArtist) localStorage.setItem('nexus_user_top_song_artist', profileTopSongArtist);
+        if (profileTopSongTitle) localStorage.setItem('nexus_user_top_song_title', profileTopSongTitle);
+        if (profileFavoriteSong) localStorage.setItem('nexus_user_favorite_song', profileFavoriteSong);
+        if (combinedGenres.length > 0) localStorage.setItem('nexus_user_genres', JSON.stringify(combinedGenres));
+      }
 
       if (portalRole === 'band') {
         if (activeBand?.id) {
-          if (profileAvatarUrl) localStorage.setItem(`nexus_band_logo_${activeBand.id}`, profileAvatarUrl);
-          if (profileCoverUrl) localStorage.setItem(`nexus_core_band_cover_${activeBand.id}`, profileCoverUrl);
-          localStorage.setItem(`nexus_band_bio_${activeBand.id}`, profileBlurb);
+          if (isManualAvatarForBand && scopedAvatarUrl) {
+            localStorage.setItem(`nexus_core_band_logo_${activeBand.id}`, scopedAvatarUrl);
+            cacheBandImage(activeBand.id, 'logo', scopedAvatarUrl).catch(() => {});
+          }
+          if (isManualCoverForBand && scopedCoverUrl) {
+            localStorage.setItem(`nexus_core_band_cover_${activeBand.id}`, scopedCoverUrl);
+            cacheBandImage(activeBand.id, 'cover', scopedCoverUrl).catch(() => {});
+          }
+          if (profileBlurb && profileBlurb !== 'Official Nexus Artist Profile.') {
+            localStorage.setItem(`nexus_band_bio_${activeBand.id}`, profileBlurb);
+          }
           if (profileTopSongUrl) localStorage.setItem(`nexus_band_top_song_url_${activeBand.id}`, profileTopSongUrl);
         }
       } else if (portalRole === 'promoter') {
@@ -694,7 +775,7 @@ export function useUserProfileState({
     }
 
     try {
-      profileStore.setItem(`active_${portalRole}_${userProfile?.id || 'guest'}`, dataToSave).catch(e => console.warn("profileStore write warning:", e));
+      profileStore.setItem(activeProfileCacheKey, dataToSave).catch(e => console.warn("profileStore write warning:", e));
     } catch (err) {
       console.warn("Failed to write to IndexedDB profileStore:", err);
     }
@@ -745,12 +826,19 @@ export function useUserProfileState({
             }
           };
         } else if (portalRole === 'band') {
+          const isSamePrimaryBand =
+            activeBand?.id &&
+            prev?.band_id &&
+            String(prev.band_id).trim().toLowerCase() === String(activeBand.id).trim().toLowerCase();
           nextProfile = {
             ...prev,
-            ...sharedUpdates,
-            band_logo: profileAvatarUrl || prev?.band_logo,
-            band_cover: profileCoverUrl || prev?.band_cover,
-            band_bio: profileBlurb || prev?.band_bio
+            band_id: activeBand?.id || prev?.band_id,
+            band_logo: (isManualAvatarForBand && scopedAvatarUrl) ? scopedAvatarUrl : ((isSamePrimaryBand ? (prev?.band_logo || activeBand?.logo_url) : '') || ''),
+            band_cover: (isManualCoverForBand && scopedCoverUrl) ? scopedCoverUrl : ((isSamePrimaryBand ? (prev?.band_cover || activeBand?.cover_url) : '') || ''),
+            band_bio: profileBlurb || (isSamePrimaryBand ? prev?.band_bio : '') || '',
+            birthday_month: profileBirthdayMonth,
+            birthday_day: profileBirthdayDay,
+            show_birthday_shoutout: profileShowBirthdayShoutout,
           };
         } else if (portalRole === 'creative') {
           nextProfile = {
@@ -819,30 +907,30 @@ export function useUserProfileState({
         ? (userProfile?.promoter_id || userProfile?.registered_promoter_id || undefined)
         : undefined;
 
-    if (profileAvatarUrl && typeof window !== 'undefined') {
+    if (scopedAvatarUrl && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nexus_avatar_updated', {
         detail: {
           id: userProfile?.id,
           entityId: resolvedEventEntityId,
-          avatarUrl: profileAvatarUrl,
-          avatar_url: profileAvatarUrl,
-          logo_url: profileAvatarUrl,
-          logoUrl: profileAvatarUrl,
+          avatarUrl: scopedAvatarUrl,
+          avatar_url: scopedAvatarUrl,
+          logo_url: scopedAvatarUrl,
+          logoUrl: scopedAvatarUrl,
           authorName: profileFullLegalName || userProfile?.name || 'User',
           authorRole: portalRole || 'industry_pro'
         }
       }));
     }
 
-    if (profileCoverUrl && typeof window !== 'undefined') {
+    if (scopedCoverUrl && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nexus_cover_updated', {
         detail: {
           id: userProfile?.id,
           entityId: resolvedEventEntityId,
-          coverUrl: profileCoverUrl,
-          cover_url: profileCoverUrl,
-          banner_url: profileCoverUrl,
-          bannerUrl: profileCoverUrl,
+          coverUrl: scopedCoverUrl,
+          cover_url: scopedCoverUrl,
+          banner_url: scopedCoverUrl,
+          bannerUrl: scopedCoverUrl,
           authorName: profileFullLegalName || userProfile?.name || 'User',
           authorRole: portalRole || 'industry_pro'
         }
@@ -858,34 +946,34 @@ export function useUserProfileState({
 
         const finalTopSongUrl = profileTopSongUrl.trim() || userProfile?.top_song_url || '';
 
-        // 1. Separate Workspace Save: Save to specific workspace tables if in a professional portal
+        // 1. Separate Workspace Save: Save ONLY explicitly owned partial fields when in a professional portal
         if (portalRole === 'band') {
-          const bandId = activeBand?.id || userProfile?.band_id || userProfile?.id;
-          if (bandId) {
-            const bandPayload = {
-              id: bandId,
-              band_name: profileFullLegalName || activeBand?.name || userProfile?.name,
-              name: profileFullLegalName || activeBand?.name || userProfile?.name,
-              logo_url: profileAvatarUrl || activeBand?.logo_url,
-              avatar_url: profileAvatarUrl || activeBand?.logo_url,
-              cover_url: profileCoverUrl || activeBand?.cover_url,
-              banner_url: profileCoverUrl || activeBand?.cover_url,
-              bio: profileBlurb || activeBand?.bio,
-              micro_genres: combinedGenres,
-              city: profileLocation,
-              creator_id: userProfile.id,
-            };
-            const sanitizedBand = sanitizeBandPayload(bandPayload);
-            executeWithSchemaResilience(
-              async (payload) => await supabase.from('bands').upsert([payload]),
-              sanitizedBand
-            ).then(({ error }) => {
-              if (error) console.error('[Supabase Band Profile Sync Error]:', error);
-              else {
-                console.log('[Supabase Band Profile Sync Success] Band profile saved.');
-                window.dispatchEvent(new CustomEvent('nexus_band_updated', { detail: sanitizedBand }));
-              }
-            });
+          const bandId = activeBand?.id ? String(activeBand.id).trim() : '';
+          if (bandId && bandId !== userProfile.id) {
+            const bandPatch: Record<string, any> = {};
+            const trimmedBio = String(profileBlurb || '').trim();
+            if (trimmedBio && trimmedBio !== 'Official Nexus Artist Profile.' && trimmedBio !== String(activeBand?.bio || '').trim()) {
+              bandPatch.bio = trimmedBio;
+            }
+            if (isManualAvatarForBand && scopedAvatarUrl && !String(scopedAvatarUrl).startsWith('data:')) {
+              bandPatch.logo_url = scopedAvatarUrl;
+            }
+            if (isManualCoverForBand && scopedCoverUrl && !String(scopedCoverUrl).startsWith('data:')) {
+              bandPatch.cover_url = scopedCoverUrl;
+            }
+            if (finalTopSongUrl && finalTopSongUrl !== String(activeBand?.featured_youtube_url || '').trim()) {
+              bandPatch.featured_youtube_url = finalTopSongUrl;
+            }
+            if (Object.keys(bandPatch).length > 0) {
+              patchBandFields(bandId, bandPatch).then(({ success, error }) => {
+                if (!success || error) {
+                  console.error('[Supabase Band Profile Sync Error]:', error);
+                } else {
+                  console.log('[Supabase Band Profile Sync Success] Partial band profile patched.');
+                  window.dispatchEvent(new CustomEvent('nexus_band_updated', { detail: { id: bandId, ...bandPatch } }));
+                }
+              });
+            }
           }
         } else if (portalRole === 'creative') {
           const creativeId = userProfile?.creative_id || userProfile?.registered_creative_id;
@@ -988,27 +1076,61 @@ export function useUserProfileState({
         } else if (portalRole === 'label') {
           const labelId = userProfile?.label_id || userProfile?.registered_label_id;
           if (labelId && labelId !== userProfile.id) {
-            const labelName = userProfile?.label_company_name || profileFullLegalName;
-            const labelPayload = {
-              id: labelId,
+            const labelName = String(userProfile?.label_company_name || profileFullLegalName || '').trim();
+            const labelPayload: Record<string, any> = {
               owner_id: userProfile.id,
-              name: labelName,
-              company_name: labelName,
-              logo_url: profileAvatarUrl,
-              avatar_url: profileAvatarUrl,
-              banner_url: profileCoverUrl,
-              bio: profileBlurb,
-              genres: combinedGenres,
-              headquarters: profileLocation,
+              creator_id: userProfile.id,
+              user_id: userProfile.id,
               updated_at: new Date().toISOString(),
             };
-            executeWithSchemaResilience(
-              async (payload) => await supabase.from('labels').upsert([payload], { onConflict: 'id' }),
-              labelPayload
-            ).then(({ error }) => {
-              if (error) console.error('[Supabase Label Profile Sync Error]:', error);
-              else console.log('[Supabase Label Profile Sync Success] Label profile saved.');
-            });
+            if (labelName) {
+              labelPayload.label_name = labelName;
+              labelPayload.name = labelName;
+              labelPayload.company_name = labelName;
+            }
+            if (profileAvatarUrl) {
+              labelPayload.logo_url = profileAvatarUrl;
+              labelPayload.avatar_url = profileAvatarUrl;
+            }
+            if (profileCoverUrl) {
+              labelPayload.cover_url = profileCoverUrl;
+              labelPayload.banner_url = profileCoverUrl;
+            }
+            if (typeof profileBlurb === 'string' && profileBlurb.trim()) {
+              labelPayload.bio = profileBlurb;
+            }
+            if (Array.isArray(combinedGenres) && combinedGenres.length > 0) {
+              labelPayload.genres = combinedGenres;
+            }
+            if (typeof profileLocation === 'string' && profileLocation.trim()) {
+              labelPayload.headquarters = profileLocation;
+              labelPayload.location = profileLocation;
+            }
+
+            patchLabelFields(labelId, labelPayload)
+              .then(async (res) => {
+                if (!res.success && String(res.error || '').includes('0 rows')) {
+                  const insertRes = await executeWithSchemaResilience(
+                    async (payload) =>
+                      await supabase.from('labels').upsert(payload, { onConflict: 'id' }),
+                    { id: labelId, ...labelPayload }
+                  );
+                  if (insertRes?.error) {
+                    console.error('[Supabase Label Profile Sync Error]:', insertRes.error);
+                  } else {
+                    console.log('[Supabase Label Profile Sync Success] Label profile created.');
+                  }
+                  return;
+                }
+                if (!res.success) {
+                  console.error('[Supabase Label Profile Sync Error]:', res.error);
+                } else {
+                  console.log('[Supabase Label Profile Sync Success] Label profile patched.');
+                }
+              })
+              .catch((err) => {
+                console.error('[Supabase Label Profile Sync Error]:', err);
+              });
           }
         }
 

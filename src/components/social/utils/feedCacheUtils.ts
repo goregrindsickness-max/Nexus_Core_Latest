@@ -30,11 +30,45 @@ export const getFeedCacheKey = (portalRole: string, userId?: string, workspaceEn
   return `feed_posts_${portalRole}${entityPart}_${userId || 'guest'}`;
 };
 
-export const getProfileCacheKey = (portalRole: string, userId?: string) =>
-  `nexus_${portalRole}_profile_v1_${userId || 'guest'}`;
+const INVALID_PROFILE_BAND_IDS = new Set([
+  '',
+  'band:active',
+  'my_band_id',
+  'default',
+  'undefined',
+  'null',
+  'band',
+  'artist',
+  'band_primary',
+]);
 
-export const getActiveProfileCacheKey = (portalRole: string, userId?: string) =>
-  `active_${portalRole}_${userId || 'guest'}`;
+function normalizeConcreteProfileBandId(bandId?: string | null): string {
+  const clean = String(bandId || '').trim();
+  if (!clean || INVALID_PROFILE_BAND_IDS.has(clean.toLowerCase())) return '';
+  return clean.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+export const getProfileCacheKey = (portalRole: string, userId?: string, bandId?: string | null) => {
+  const normRole = String(portalRole || '').toLowerCase();
+  if (normRole === 'band') {
+    const cleanBandId = normalizeConcreteProfileBandId(bandId);
+    if (cleanBandId) {
+      return `nexus_band_${cleanBandId}_profile_v1_${userId || 'guest'}`;
+    }
+  }
+  return `nexus_${portalRole}_profile_v1_${userId || 'guest'}`;
+};
+
+export const getActiveProfileCacheKey = (portalRole: string, userId?: string, bandId?: string | null) => {
+  const normRole = String(portalRole || '').toLowerCase();
+  if (normRole === 'band') {
+    const cleanBandId = normalizeConcreteProfileBandId(bandId);
+    if (cleanBandId) {
+      return `active_band_${cleanBandId}_${userId || 'guest'}`;
+    }
+  }
+  return `active_${portalRole}_${userId || 'guest'}`;
+};
 
 export const getDiscoverProfilesCacheKey = (userId?: string) =>
   `discoverProfiles_${userId || 'guest'}`;
@@ -205,9 +239,12 @@ export async function saveDiscoverProfilesCache(profiles: any[], userId?: string
 /**
  * Load active profile data from IndexedDB
  */
-export async function loadProfileIndexedDBCache(portalRole: string, userId?: string): Promise<any | null> {
+export async function loadProfileIndexedDBCache(portalRole: string, userId?: string, bandId?: string | null): Promise<any | null> {
   try {
-    const key = getActiveProfileCacheKey(portalRole, userId);
+    if (String(portalRole || '').toLowerCase() === 'band' && !normalizeConcreteProfileBandId(bandId)) {
+      return null;
+    }
+    const key = getActiveProfileCacheKey(portalRole, userId, bandId);
     const data = await profileStore.getItem(key);
     return data || null;
   } catch (e) {
@@ -219,9 +256,12 @@ export async function loadProfileIndexedDBCache(portalRole: string, userId?: str
 /**
  * Load profile data from localStorage
  */
-export function loadProfileLocalStorageCache(portalRole: string, userId?: string): any | null {
+export function loadProfileLocalStorageCache(portalRole: string, userId?: string, bandId?: string | null): any | null {
   try {
-    const key = getProfileCacheKey(portalRole, userId);
+    if (String(portalRole || '').toLowerCase() === 'band' && !normalizeConcreteProfileBandId(bandId)) {
+      return null;
+    }
+    const key = getProfileCacheKey(portalRole, userId, bandId);
     const stored = localStorage.getItem(key);
     return stored ? JSON.parse(stored) : null;
   } catch (e) {

@@ -230,10 +230,16 @@ export const ProfileStatsStrip: React.FC<ProfileStatsStripProps> = ({
   );
 };
 
+type ProfileMetaItem =
+  | string
+  | { label: string; onClick?: () => void; title?: string }
+  | null
+  | undefined;
+
 interface ProfileHandleAndMetaProps {
   theme: ProfileCardTheme;
   handle: string;
-  metaItems: Array<string | null | undefined>;
+  metaItems: ProfileMetaItem[];
   triggerNotification?: (msg: string) => void;
 }
 
@@ -245,9 +251,15 @@ export const ProfileHandleAndMeta: React.FC<ProfileHandleAndMetaProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const formattedHandle = handle ? `@${handle.replace(/^@+/, '')}` : '@user';
-  const cleanMeta = metaItems
-    .map((m) => (typeof m === 'string' ? m.trim() : ''))
-    .filter(Boolean);
+  const cleanMeta: Array<{ label: string; onClick?: () => void; title?: string }> = [];
+  for (const m of metaItems) {
+    if (typeof m === 'string') {
+      const trimmed = m.trim();
+      if (trimmed) cleanMeta.push({ label: trimmed });
+    } else if (m && typeof m === 'object' && typeof m.label === 'string' && m.label.trim()) {
+      cleanMeta.push({ label: m.label.trim(), onClick: m.onClick, title: m.title });
+    }
+  }
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -279,9 +291,23 @@ export const ProfileHandleAndMeta: React.FC<ProfileHandleAndMetaProps> = ({
       </button>
 
       {cleanMeta.map((item, idx) => (
-        <React.Fragment key={`${item}-${idx}`}>
+        <React.Fragment key={`${item.label}-${idx}`}>
           <span aria-hidden="true" className="text-zinc-600 select-none">·</span>
-          <span className="text-zinc-400 font-medium truncate max-w-[220px]">{item}</span>
+          {item.onClick ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                item.onClick?.();
+              }}
+              title={item.title || `Open ${item.label}`}
+              className="text-zinc-300 hover:text-purple-300 underline decoration-zinc-600 hover:decoration-purple-400 underline-offset-2 font-medium truncate max-w-[220px] transition-colors cursor-pointer"
+            >
+              {item.label}
+            </button>
+          ) : (
+            <span className="text-zinc-400 font-medium truncate max-w-[220px]">{item.label}</span>
+          )}
         </React.Fragment>
       ))}
     </div>

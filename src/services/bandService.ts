@@ -9,6 +9,7 @@ import {
   invalidateSupabaseQueryCache,
 } from '../lib/supabaseQueryCache';
 import { isBandUnclaimedSeeded, isBandClaimPending } from '../utils/bandClaimUtils';
+import { cacheBandImage, syncBandCachedMediaWithRemote } from './profileImageCacheService';
 
 export const PRIMARY_GENRE_KEYWORDS = new Set([
   'extreme metal',
@@ -120,6 +121,7 @@ export const VALID_BAND_COLUMNS = new Set([
   'featured_video_band_name',
   'user_role_in_band',
   'record_label',
+  'label_id',
   'tax_id',
   'legal_entity_type',
   'verification_platform',
@@ -145,8 +147,15 @@ export const VALID_BAND_COLUMNS = new Set([
   'timezone',
 ]);
 
-export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
+export function sanitizeBandPayload(
+  rawPayload: any,
+  options?: { partial?: boolean }
+): Record<string, any> {
   if (!rawPayload || typeof rawPayload !== 'object') return {};
+
+  const isPartial = Boolean(options?.partial);
+  const hasAny = (...keys: string[]) =>
+    keys.some((k) => rawPayload[k] !== undefined);
 
   const clean: Record<string, any> = { ...rawPayload };
 
@@ -156,24 +165,34 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   }
 
   // 1. Genres - Map strictly to micro_genres array
-  const rawGenreSources = [
-    clean.micro_genres,
-    clean.sub_genres,
-    clean.subgenres,
-    clean.genre_tags,
-    clean.genres,
-    clean.genre,
-  ];
-  let combinedGenres: string[] = [];
-  for (const src of rawGenreSources) {
-    if (src) {
-      const sanitized = sanitizeMicroGenres(src);
-      if (sanitized.length > 0) {
-        combinedGenres = Array.from(new Set([...combinedGenres, ...sanitized]));
+  const hasGenreInput = hasAny(
+    'micro_genres',
+    'sub_genres',
+    'subgenres',
+    'genre_tags',
+    'genres',
+    'genre'
+  );
+  if (!isPartial || hasGenreInput) {
+    const rawGenreSources = [
+      clean.micro_genres,
+      clean.sub_genres,
+      clean.subgenres,
+      clean.genre_tags,
+      clean.genres,
+      clean.genre,
+    ];
+    let combinedGenres: string[] = [];
+    for (const src of rawGenreSources) {
+      if (src) {
+        const sanitized = sanitizeMicroGenres(src);
+        if (sanitized.length > 0) {
+          combinedGenres = Array.from(new Set([...combinedGenres, ...sanitized]));
+        }
       }
     }
+    clean.micro_genres = combinedGenres;
   }
-  clean.micro_genres = combinedGenres;
 
   delete clean.genre;
   delete clean.sub_genres;
@@ -182,60 +201,85 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   delete clean.genres;
 
   // 2. Location columns (city, state_province, country)
-  let city = clean.city || '';
-  let state_province = clean.state_province || clean.state || '';
-  let country = clean.country || '';
+  const hasLocationInput = hasAny('city', 'state_province', 'state', 'country', 'homebase', 'location');
+  if (!isPartial || hasLocationInput) {
+    let city = clean.city || '';
+    let state_province = clean.state_province || clean.state || '';
+    let country = clean.country || '';
 
-  if (!city && !state_province && !country && (clean.homebase || clean.location)) {
-    const parsed = parseLocationFields(clean.homebase || clean.location);
-    city = parsed.city;
-    state_province = parsed.state_province;
-    country = parsed.country;
+    if (!city && !state_province && !country && (clean.homebase || clean.location)) {
+      const parsed = parseLocationFields(clean.homebase || clean.location);
+      city = parsed.city;
+      state_province = parsed.state_province;
+      country = parsed.country;
+    }
+
+    if (!isPartial || hasAny('city', 'homebase', 'location')) {
+      clean.city = city ? String(city).trim() : null;
+    }
+    if (!isPartial || hasAny('state_province', 'state', 'homebase', 'location')) {
+      clean.state_province = state_province ? String(state_province).trim() : null;
+    }
+    if (!isPartial || hasAny('country', 'homebase', 'location')) {
+      clean.country = country ? String(country).trim() : null;
+    }
   }
-
-  clean.city = city ? String(city).trim() : null;
-  clean.state_province = state_province ? String(state_province).trim() : null;
-  clean.country = country ? String(country).trim() : null;
 
   delete clean.state;
   delete clean.homebase;
   delete clean.location;
 
   // 3. YouTube and Streaming URLs (featured_youtube_url and streaming_url)
-  const featYt = clean.featured_youtube_url || clean.youtube_url || '';
-  clean.featured_youtube_url = featYt ? String(featYt).trim() : null;
+  if (!isPartial || hasAny('featured_youtube_url', 'youtube_url')) {
+    const featYt = clean.featured_youtube_url || clean.youtube_url || '';
+    clean.featured_youtube_url = featYt ? String(featYt).trim() : null;
+  }
   delete clean.youtube_url;
 
-  const streamUrl = clean.streaming_url || clean.music_link || '';
-  clean.streaming_url = streamUrl ? String(streamUrl).trim() : null;
+  if (!isPartial || hasAny('streaming_url', 'music_link')) {
+    const streamUrl = clean.streaming_url || clean.music_link || '';
+    clean.streaming_url = streamUrl ? String(streamUrl).trim() : null;
+  }
   delete clean.music_link;
 
   // 4. Metal Archives URL
-  const maUrl = clean.metal_archives_url || clean.metal_archives || '';
-  clean.metal_archives_url = maUrl ? String(maUrl).trim() : null;
+  if (!isPartial || hasAny('metal_archives_url', 'metal_archives')) {
+    const maUrl = clean.metal_archives_url || clean.metal_archives || '';
+    clean.metal_archives_url = maUrl ? String(maUrl).trim() : null;
+  }
   delete clean.metal_archives;
 
   // Social & Web URLs (instagram, spotify, bandcamp, website)
-  clean.instagram = clean.instagram ? String(clean.instagram).trim() : null;
-  
-  const spotUrl = clean.spotify || clean.spotify_url || '';
-  clean.spotify = spotUrl ? String(spotUrl).trim() : null;
+  if (!isPartial || hasAny('instagram')) {
+    clean.instagram = clean.instagram ? String(clean.instagram).trim() : null;
+  }
+
+  if (!isPartial || hasAny('spotify', 'spotify_url')) {
+    const spotUrl = clean.spotify || clean.spotify_url || '';
+    clean.spotify = spotUrl ? String(spotUrl).trim() : null;
+  }
   delete clean.spotify_url;
 
-  const bcUrl = clean.bandcamp || clean.bandcamp_url || '';
-  clean.bandcamp = bcUrl ? String(bcUrl).trim() : null;
+  if (!isPartial || hasAny('bandcamp', 'bandcamp_url')) {
+    const bcUrl = clean.bandcamp || clean.bandcamp_url || '';
+    clean.bandcamp = bcUrl ? String(bcUrl).trim() : null;
+  }
   delete clean.bandcamp_url;
 
-  const webUrl = clean.website || clean.website_url || '';
-  clean.website = webUrl ? String(webUrl).trim() : null;
+  if (!isPartial || hasAny('website', 'website_url')) {
+    const webUrl = clean.website || clean.website_url || '';
+    clean.website = webUrl ? String(webUrl).trim() : null;
+  }
   delete clean.website_url;
 
-  const rawVerif = String(clean.verification_status || '').trim().toLowerCase();
-  const isVerifiedVal =
-    clean.is_verified !== undefined
-      ? Boolean(clean.is_verified)
-      : rawVerif === 'verified_official' || rawVerif === 'verified';
-  clean.is_verified = isVerifiedVal;
+  if (!isPartial || hasAny('is_verified', 'verification_status')) {
+    const rawVerif = String(clean.verification_status || '').trim().toLowerCase();
+    const isVerifiedVal =
+      clean.is_verified !== undefined
+        ? Boolean(clean.is_verified)
+        : rawVerif === 'verified_official' || rawVerif === 'verified';
+    clean.is_verified = isVerifiedVal;
+  }
   delete clean.verification_status;
   delete clean.claimed_by_user_id;
   delete clean.claim_token;
@@ -248,8 +292,10 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   delete clean.discography;
 
   // 5. Creator ID (strictly creator_id in database)
-  const rawCreatorId = clean.creator_id || clean.user_id || clean.owner_id || clean.profile_id || null;
-  clean.creator_id = rawCreatorId ? ensureUUID(rawCreatorId) : null;
+  if (!isPartial || hasAny('creator_id', 'user_id', 'owner_id', 'profile_id')) {
+    const rawCreatorId = clean.creator_id || clean.user_id || clean.owner_id || clean.profile_id || null;
+    clean.creator_id = rawCreatorId ? ensureUUID(rawCreatorId) : null;
+  }
   delete clean.user_id;
   delete clean.owner_id;
   delete clean.profile_id;
@@ -277,72 +323,85 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
     'gorgasm': 'Gorgasm'
   };
 
-  let bName = (clean.band_name || clean.name || '').trim();
-  const rawSlugCandidate = (clean.custom_slug || clean.slug || '').trim().toLowerCase();
+  if (!isPartial || hasAny('band_name', 'name', 'custom_slug', 'slug')) {
+    let bName = (clean.band_name || clean.name || '').trim();
+    const rawSlugCandidate = (clean.custom_slug || clean.slug || '').trim().toLowerCase();
 
-  // If bName is generic or missing, attempt resolution from slug without reading stale local caches
-  if (!bName || bName.toLowerCase() === 'underground label' || bName.toLowerCase() === 'nexus artist') {
-    if (rawSlugCandidate && KNOWN_SEEDED_NAMES[rawSlugCandidate]) {
-      bName = KNOWN_SEEDED_NAMES[rawSlugCandidate];
-    } else if (rawSlugCandidate) {
-      bName = rawSlugCandidate
-        .split('-')
-        .filter(Boolean)
-        .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(' ');
+    // If bName is generic or missing, attempt resolution from slug without reading stale local caches
+    if (!bName || bName.toLowerCase() === 'underground label' || bName.toLowerCase() === 'nexus artist') {
+      if (rawSlugCandidate && KNOWN_SEEDED_NAMES[rawSlugCandidate]) {
+        bName = KNOWN_SEEDED_NAMES[rawSlugCandidate];
+      } else if (rawSlugCandidate) {
+        bName = rawSlugCandidate
+          .split('-')
+          .filter(Boolean)
+          .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ');
+      }
+    }
+
+    if (!isPartial || hasAny('band_name', 'name')) {
+      if (!bName || bName.toLowerCase() === 'underground label') {
+        bName = 'Nexus Artist';
+      }
+      clean.band_name = bName;
+    }
+    delete clean.name;
+
+    // Custom slug
+    if (!isPartial || hasAny('custom_slug', 'slug')) {
+      const rawSlug = clean.custom_slug || clean.slug || '';
+      if (rawSlug) {
+        clean.custom_slug = String(rawSlug).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+      } else if (!isPartial && clean.band_name) {
+        clean.custom_slug = clean.band_name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+      }
+    }
+    delete clean.slug;
+  } else {
+    delete clean.name;
+    delete clean.slug;
+  }
+
+  // Preserve and normalize band activity status ('active' | 'split-up' | 'on-hold' | 'unknown')
+  if (!isPartial || hasAny('status', 'is_split_up')) {
+    const rawStatus = String(clean.status || '').toLowerCase().trim();
+    if (rawStatus === 'split-up' || rawStatus === 'split_up' || rawStatus === 'split up' || rawStatus === 'disbanded' || clean.is_split_up === true) {
+      clean.status = 'split-up';
+      clean.is_split_up = true;
+    } else if (rawStatus === 'on-hold' || rawStatus === 'on_hold' || rawStatus === 'on hold' || rawStatus === 'hiatus') {
+      clean.status = 'on-hold';
+      clean.is_split_up = false;
+    } else if (rawStatus === 'unknown') {
+      clean.status = 'unknown';
+      clean.is_split_up = false;
+    } else {
+      clean.status = 'active';
+      clean.is_split_up = false;
     }
   }
 
-  if (!bName || bName.toLowerCase() === 'underground label') {
-    bName = 'Nexus Artist';
-  }
-  clean.band_name = bName;
-  delete clean.name;
-
-  // Custom slug
-  const rawSlug = clean.custom_slug || clean.slug || '';
-  if (rawSlug) {
-    clean.custom_slug = String(rawSlug).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
-  } else if (clean.band_name) {
-    clean.custom_slug = clean.band_name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
-  }
-  delete clean.slug;
-
-  // Preserve and normalize band activity status ('active' | 'split-up' | 'on-hold' | 'unknown')
-  const rawStatus = String(clean.status || '').toLowerCase().trim();
-  if (rawStatus === 'split-up' || rawStatus === 'split_up' || rawStatus === 'split up' || rawStatus === 'disbanded' || clean.is_split_up === true) {
-    clean.status = 'split-up';
-    clean.is_split_up = true;
-  } else if (rawStatus === 'on-hold' || rawStatus === 'on_hold' || rawStatus === 'on hold' || rawStatus === 'hiatus') {
-    clean.status = 'on-hold';
-    clean.is_split_up = false;
-  } else if (rawStatus === 'unknown') {
-    clean.status = 'unknown';
-    clean.is_split_up = false;
-  } else {
-    clean.status = 'active';
-    clean.is_split_up = false;
-  }
-
   // 7. Sanitize logo_url and cover_url strictly from explicit payload (never overwrite with stale localStorage)
-  const rawLogo =
-    clean.logo_url ??
-    clean.avatar_url ??
-    clean.logo ??
-    clean.band_logo ??
-    clean.image ??
-    clean.avatar ??
-    null;
+  if (!isPartial || hasAny('logo_url', 'avatar_url', 'logo', 'band_logo', 'image', 'avatar')) {
+    const rawLogo =
+      clean.logo_url ??
+      clean.avatar_url ??
+      clean.logo ??
+      clean.band_logo ??
+      clean.image ??
+      clean.avatar ??
+      null;
 
-  if (
-    typeof rawLogo === 'string' &&
-    rawLogo.trim().length > 0 &&
-    !rawLogo.trim().toLowerCase().startsWith('data:') &&
-    !rawLogo.includes('Nexus%20Icon%20Circuits.png')
-  ) {
-    clean.logo_url = rawLogo.trim();
-  } else {
-    clean.logo_url = null;
+    if (
+      typeof rawLogo === 'string' &&
+      rawLogo.trim().length > 0 &&
+      !rawLogo.trim().toLowerCase().startsWith('data:') &&
+      !rawLogo.includes('Nexus%20Icon%20Circuits.png')
+    ) {
+      clean.logo_url = rawLogo.trim();
+    } else {
+      clean.logo_url = null;
+    }
   }
   delete clean.avatar_url;
   delete clean.logo;
@@ -350,23 +409,25 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   delete clean.image;
   delete clean.avatar;
 
-  const rawCover =
-    clean.cover_url ??
-    clean.banner_url ??
-    clean.cover ??
-    clean.band_cover ??
-    clean.banner ??
-    null;
+  if (!isPartial || hasAny('cover_url', 'banner_url', 'cover', 'band_cover', 'banner')) {
+    const rawCover =
+      clean.cover_url ??
+      clean.banner_url ??
+      clean.cover ??
+      clean.band_cover ??
+      clean.banner ??
+      null;
 
-  if (
-    typeof rawCover === 'string' &&
-    rawCover.trim().length > 0 &&
-    !rawCover.trim().toLowerCase().startsWith('data:') &&
-    !rawCover.includes('Nexus%20Icon%20Circuits.png')
-  ) {
-    clean.cover_url = rawCover.trim();
-  } else {
-    clean.cover_url = null;
+    if (
+      typeof rawCover === 'string' &&
+      rawCover.trim().length > 0 &&
+      !rawCover.trim().toLowerCase().startsWith('data:') &&
+      !rawCover.includes('Nexus%20Icon%20Circuits.png')
+    ) {
+      clean.cover_url = rawCover.trim();
+    } else {
+      clean.cover_url = null;
+    }
   }
   delete clean.banner_url;
   delete clean.cover;
@@ -374,49 +435,67 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   delete clean.banner;
 
   // 8. Bio mapping strictly to 'bio' (remove any 'description' column mapping)
-  const rawBio = clean.bio ?? clean.description ?? clean.about ?? null;
-  if (rawBio !== null && rawBio !== undefined) {
-    const trimmedBio = typeof rawBio === 'string' ? rawBio.trim() : String(rawBio);
-    clean.bio = trimmedBio.length > 0 ? trimmedBio : null;
-  } else {
-    clean.bio = null;
+  if (!isPartial || hasAny('bio', 'description', 'about')) {
+    const rawBio = clean.bio ?? clean.description ?? clean.about ?? null;
+    if (rawBio !== null && rawBio !== undefined) {
+      const trimmedBio = typeof rawBio === 'string' ? rawBio.trim() : String(rawBio);
+      clean.bio = trimmedBio.length > 0 ? trimmedBio : null;
+    } else {
+      clean.bio = null;
+    }
   }
   delete clean.description;
   delete clean.about;
 
   // Record label mapping strictly to 'record_label'
-  const rawLabel = clean.record_label ?? clean.label_name ?? clean.label ?? null;
-  if (typeof rawLabel === 'string' && rawLabel.trim().length > 0) {
-    clean.record_label = rawLabel.trim();
-  } else {
-    clean.record_label = null;
+  if (!isPartial || hasAny('record_label', 'label_name', 'label')) {
+    const rawLabel = clean.record_label ?? clean.label_name ?? clean.label ?? null;
+    if (typeof rawLabel === 'string' && rawLabel.trim().length > 0) {
+      clean.record_label = rawLabel.trim();
+    } else {
+      clean.record_label = null;
+    }
   }
   delete clean.label_name;
   delete clean.label;
-  delete clean.label_id;
-
-  // 9. Numeric field sanitization (prevent 22P02 invalid integer syntax on empty string)
-  if (clean.founded_year !== undefined && clean.founded_year !== null && String(clean.founded_year).trim() !== '') {
-    const yr = parseInt(String(clean.founded_year), 10);
-    clean.founded_year = !isNaN(yr) && yr > 0 ? yr : null;
-  } else {
-    clean.founded_year = null;
+  if (!isPartial || hasAny('label_id')) {
+    clean.label_id = clean.label_id ? ensureUUID(String(clean.label_id).trim()) : null;
   }
 
-  if (clean.headcount !== undefined && clean.headcount !== null && String(clean.headcount).trim() !== '') {
-    const hc = parseInt(String(clean.headcount), 10);
-    clean.headcount = !isNaN(hc) && hc > 0 ? hc : null;
-  } else {
-    clean.headcount = null;
+  // 9. Numeric field sanitization (prevent 22P02 invalid integer syntax on empty string)
+  if (!isPartial || hasAny('founded_year')) {
+    if (clean.founded_year !== undefined && clean.founded_year !== null && String(clean.founded_year).trim() !== '') {
+      const yr = parseInt(String(clean.founded_year), 10);
+      clean.founded_year = !isNaN(yr) && yr > 0 ? yr : null;
+    } else {
+      clean.founded_year = null;
+    }
+  }
+
+  if (!isPartial || hasAny('headcount')) {
+    if (clean.headcount !== undefined && clean.headcount !== null && String(clean.headcount).trim() !== '') {
+      const hc = parseInt(String(clean.headcount), 10);
+      clean.headcount = !isNaN(hc) && hc > 0 ? hc : null;
+    } else {
+      clean.headcount = null;
+    }
   }
 
   // 10. Booking and contact details
-  clean.booking_email = clean.booking_email ? String(clean.booking_email).trim() : null;
-  clean.booking_phone = clean.booking_phone ? String(clean.booking_phone).trim() : null;
+  if (!isPartial || hasAny('booking_email')) {
+    clean.booking_email = clean.booking_email ? String(clean.booking_email).trim() : null;
+  }
+  if (!isPartial || hasAny('booking_phone')) {
+    clean.booking_phone = clean.booking_phone ? String(clean.booking_phone).trim() : null;
+  }
 
   // 11. Logistics & Technical specifications
-  clean.tour_vehicle = clean.tour_vehicle ? String(clean.tour_vehicle).trim() : null;
-  clean.tech_rider_url = clean.tech_rider_url ? String(clean.tech_rider_url).trim() : null;
+  if (!isPartial || hasAny('tour_vehicle')) {
+    clean.tour_vehicle = clean.tour_vehicle ? String(clean.tour_vehicle).trim() : null;
+  }
+  if (!isPartial || hasAny('tech_rider_url')) {
+    clean.tech_rider_url = clean.tech_rider_url ? String(clean.tech_rider_url).trim() : null;
+  }
   if (clean.tech_rider_json !== undefined && clean.tech_rider_json !== null) {
     if (typeof clean.tech_rider_json === 'string') {
       try {
@@ -428,8 +507,12 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
       clean.tech_rider_json = null;
     }
   }
-  clean.apparel_sizes = clean.apparel_sizes || null;
-  clean.user_role_in_band = clean.user_role_in_band ? String(clean.user_role_in_band).trim() : null;
+  if (!isPartial || hasAny('apparel_sizes')) {
+    clean.apparel_sizes = clean.apparel_sizes || null;
+  }
+  if (!isPartial || hasAny('user_role_in_band')) {
+    clean.user_role_in_band = clean.user_role_in_band ? String(clean.user_role_in_band).trim() : null;
+  }
 
   // 12. Lineup sanitization - preserve rich LineupMember array (including explicit empty arrays '[]' when cleared)
   if (clean.lineup !== undefined && clean.lineup !== null) {
@@ -483,14 +566,30 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   }
 
   // 13. Legal, Verification, & Routing
-  clean.tax_id = clean.tax_id ? String(clean.tax_id).trim() : null;
-  clean.legal_entity_type = clean.legal_entity_type ? String(clean.legal_entity_type).trim() : null;
-  clean.verification_platform = clean.verification_platform ? String(clean.verification_platform).trim() : null;
-  clean.legal_name = clean.legal_name ? String(clean.legal_name).trim() : null;
-  clean.payment_routing = clean.payment_routing ? String(clean.payment_routing).trim() : null;
-  clean.live_update = clean.live_update ? String(clean.live_update).trim() : null;
-  clean.featured_video_band_name = clean.featured_video_band_name ? String(clean.featured_video_band_name).trim() : null;
-  clean.featured_video_track_name = clean.featured_video_track_name ? String(clean.featured_video_track_name).trim() : null;
+  if (!isPartial || hasAny('tax_id')) {
+    clean.tax_id = clean.tax_id ? String(clean.tax_id).trim() : null;
+  }
+  if (!isPartial || hasAny('legal_entity_type')) {
+    clean.legal_entity_type = clean.legal_entity_type ? String(clean.legal_entity_type).trim() : null;
+  }
+  if (!isPartial || hasAny('verification_platform')) {
+    clean.verification_platform = clean.verification_platform ? String(clean.verification_platform).trim() : null;
+  }
+  if (!isPartial || hasAny('legal_name')) {
+    clean.legal_name = clean.legal_name ? String(clean.legal_name).trim() : null;
+  }
+  if (!isPartial || hasAny('payment_routing')) {
+    clean.payment_routing = clean.payment_routing ? String(clean.payment_routing).trim() : null;
+  }
+  if (!isPartial || hasAny('live_update')) {
+    clean.live_update = clean.live_update ? String(clean.live_update).trim() : null;
+  }
+  if (!isPartial || hasAny('featured_video_band_name')) {
+    clean.featured_video_band_name = clean.featured_video_band_name ? String(clean.featured_video_band_name).trim() : null;
+  }
+  if (!isPartial || hasAny('featured_video_track_name')) {
+    clean.featured_video_track_name = clean.featured_video_track_name ? String(clean.featured_video_track_name).trim() : null;
+  }
 
   // 14. Timestamps
   if (clean.created_at) {
@@ -562,7 +661,108 @@ export function sanitizeBandPayload(rawPayload: any): Record<string, any> {
   return clean;
 }
 
-registerSchemaSanitizers({ sanitizeBandPayload });
+registerSchemaSanitizers({
+  sanitizeBandPayload: (payload: any) => sanitizeBandPayload(payload, { partial: true }),
+});
+
+/**
+ * Safely updates ONLY the explicitly provided fields on an existing public.bands row
+ * without ever coercing omitted columns (cover_url, logo_url, micro_genres, is_verified,
+ * creator_id, featured_youtube_url, etc.) to null, [], or false.
+ */
+export async function patchBandFields(
+  bandId: string,
+  partial: Record<string, any>,
+  options?: { triggerNotification?: (msg: string) => void }
+): Promise<{ success: boolean; data?: any; error?: any }> {
+  const cleanId = String(bandId || '').trim();
+  if (!cleanId || !partial || typeof partial !== 'object') {
+    return { success: false, error: new Error('Invalid band patch arguments') };
+  }
+
+  const targetBandId = ensureUUID(cleanId);
+  const patchPayload = sanitizeBandPayload(partial, { partial: true });
+  delete patchPayload.id;
+  if (Object.keys(patchPayload).length === 0) {
+    return { success: true, data: { id: targetBandId } };
+  }
+
+  const mergedLocalPatch = { ...patchPayload, id: targetBandId };
+
+  // Merge strictly the patched fields into local caches (never wipe omitted fields)
+  try {
+    const regRaw = localStorage.getItem('nexus_registered_bands');
+    if (regRaw) {
+      const reg = JSON.parse(regRaw);
+      if (Array.isArray(reg)) {
+        const idx = reg.findIndex((b: any) => b?.id === targetBandId || (b?.id && ensureUUID(b.id) === targetBandId));
+        if (idx >= 0) {
+          reg[idx] = { ...reg[idx], ...mergedLocalPatch };
+          localStorage.setItem('nexus_registered_bands', JSON.stringify(reg));
+        }
+      }
+    }
+    const activeRaw = localStorage.getItem('nexus_active_band');
+    if (activeRaw) {
+      const activeParsed = JSON.parse(activeRaw);
+      if (activeParsed?.id === targetBandId || (activeParsed?.id && ensureUUID(activeParsed.id) === targetBandId)) {
+        localStorage.setItem('nexus_active_band', JSON.stringify({ ...activeParsed, ...mergedLocalPatch }));
+      }
+    }
+    const commRaw = localStorage.getItem('nexus_community_bands_v2');
+    if (commRaw) {
+      const commList = JSON.parse(commRaw);
+      if (Array.isArray(commList)) {
+        const cIdx = commList.findIndex((b: any) => b?.id === targetBandId || (b?.id && ensureUUID(b.id) === targetBandId));
+        if (cIdx >= 0) {
+          commList[cIdx] = { ...commList[cIdx], ...mergedLocalPatch };
+          localStorage.setItem('nexus_community_bands_v2', JSON.stringify(commList));
+        }
+      }
+    }
+    invalidateSupabaseQueryCache('bands:');
+    invalidateSupabaseQueryCache('communityBands:');
+    invalidateSupabaseQueryCache('user_bands:');
+  } catch (storageErr) {
+    console.warn('[bandService] patchBandFields local cache notice:', storageErr);
+  }
+
+  if (typeof window !== 'undefined') {
+    useCommunityBandsStore.getState().notifyUpdated(mergedLocalPatch);
+  }
+
+  const supabase = getSupabase();
+  if (!supabase) {
+    return { success: true, data: mergedLocalPatch };
+  }
+
+  try {
+    const updateRes = await executeWithSchemaResilience(
+      async (payload) =>
+        await supabase
+          .from('bands')
+          .update(payload)
+          .eq('id', targetBandId)
+          .select('id, band_name, bio, updated_at'),
+      patchPayload
+    );
+    const updatedRows = Array.isArray(updateRes?.data)
+      ? updateRes.data
+      : updateRes?.data
+        ? [updateRes.data]
+        : [];
+    if (!updateRes?.error && updatedRows.length > 0) {
+      return { success: true, data: { ...mergedLocalPatch, ...updatedRows[0] } };
+    }
+    const errMsg = updateRes?.error?.message || 'Band patch affected 0 rows';
+    options?.triggerNotification?.(`❌ Band update failed: ${errMsg}`);
+    return { success: false, data: mergedLocalPatch, error: errMsg };
+  } catch (err: any) {
+    const errMsg = err?.message || String(err);
+    options?.triggerNotification?.(`❌ Band update error: ${errMsg}`);
+    return { success: false, data: mergedLocalPatch, error: errMsg };
+  }
+}
 
 /**
  * Robustly saves a band row to Supabase 'bands' table with multi-tier schema resilience,
@@ -652,7 +852,8 @@ export async function upsertBandToDatabase(
       }
 
       const memoryBand: any = {
-        ...cleanBand,
+        ...sanitizeBandPayload(bandInput, { partial: true }),
+        id: bandId,
       };
       if (hasExplicitLineupField) {
         memoryBand.lineup = parsedLineupArray;
@@ -716,6 +917,14 @@ export async function upsertBandToDatabase(
   const matchedActiveBand = Boolean((cleanBand as any).__matchedActiveBand);
   delete (cleanBand as any).__matchedActiveBand;
 
+  if (cleanBand.id) {
+    syncBandCachedMediaWithRemote({
+      id: cleanBand.id,
+      logo_url: cleanBand.logo_url,
+      cover_url: cleanBand.cover_url,
+    });
+  }
+
   // Broadcast window events to all UI listeners (always pass parsed array lineup, never raw JSON string)
   const eventDetail = {
     ...cleanBand,
@@ -759,8 +968,13 @@ export async function upsertBandToDatabase(
     }
 
     if (existingRowId) {
-      console.log(`[bandService] Record exists (${existingRowId}). Performing targeted verified UPDATE...`);
-      const updatePayload = { ...cleanBand, id: existingRowId };
+      console.log(`[bandService] Record exists (${existingRowId}). Performing targeted partial UPDATE...`);
+      const partialUpdatePayload = sanitizeBandPayload(bandInput, { partial: true });
+      partialUpdatePayload.id = existingRowId;
+      if (parsedLineupArray.length === 0 && !isExplicitlyClearedLineup) {
+        delete partialUpdatePayload.lineup;
+      }
+      const updatePayload = partialUpdatePayload;
       const updateRes = await executeWithSchemaResilience(
         async (payload) => await supabase.from('bands').update(payload).eq('id', existingRowId).select('id, band_name, lineup, updated_at'),
         updatePayload
@@ -1144,9 +1358,146 @@ export const fetchUserBands = async (userId: string, userProfile?: any) => {
   );
 };
 
+export const VIRULENT_EXCISION_BAND_ID = 'cbddb810-259b-4230-9968-3d402dfdb872';
+export const MEDICAL_MALPRACTICE_BAND_ID = 'ca689dd7-25a9-4aa0-9d27-31af1ab47634';
+export const VIRULENT_EXCISION_CANONICAL_LOGO =
+  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396';
+export const VIRULENT_EXCISION_CANONICAL_COVER =
+  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123';
+export const VIRULENT_EXCISION_CANONICAL_BIO =
+  'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam. Driven by themes of biological reconfiguration and systemic depopulation, the project stands as an uncompromising, heavy-hitting soundtrack to humanity’s extinction..';
+const VIRULENT_EXCISION_TRUNCATED_BIO =
+  'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam.';
+
+export function isMedicalMalpracticeContaminatedMediaUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const lower = url.trim().toLowerCase();
+  // Scope strictly to the real Supabase storage URLs belonging to Medical Malpractice
+  if (!lower.includes('cyjnpuneruonskfzpmqo.supabase.co')) return false;
+  return (
+    lower.includes('band-logo_1797460204899') ||
+    lower.includes('band-cover_1797464515926')
+  );
+}
+
+/**
+ * Safely heals Miguel's Virulent Excision band record when contaminated by Medical Malpractice
+ * artwork or stripped by a legacy non-partial profile upsert. Never overwrites legitimate user edits
+ * or unrelated bands.
+ */
+export function reconcileVirulentExcisionRecord(
+  band: any,
+  userProfile?: any
+): { band: any; patch: Record<string, any>; needsHeal: boolean } {
+  if (!band || typeof band !== 'object') {
+    return { band, patch: {}, needsHeal: false };
+  }
+
+  const bandId = String(band.id || '').trim().toLowerCase();
+  const bandName = String(band.band_name || band.name || '').trim().toLowerCase();
+  const bandSlug = String(band.custom_slug || band.slug || '').trim().toLowerCase();
+  const isVirulent =
+    bandId === VIRULENT_EXCISION_BAND_ID ||
+    bandName === 'virulent excision' ||
+    bandSlug === 'virulent-excision';
+
+  const isMiguelRecordOrUser =
+    isMiguelOwnerProfile(userProfile) ||
+    String(band.creator_id || band.owner_id || '').trim().toLowerCase() === MIGUEL_USER_ID;
+
+  if (!isVirulent || !isMiguelRecordOrUser) {
+    return { band, patch: {}, needsHeal: false };
+  }
+
+  const patch: Record<string, any> = {};
+
+  const currentLogo = String(band.logo_url || band.avatar_url || '').trim();
+  if (!currentLogo || isMedicalMalpracticeContaminatedMediaUrl(currentLogo)) {
+    patch.logo_url = VIRULENT_EXCISION_CANONICAL_LOGO;
+  }
+
+  const currentCover = String(band.cover_url || band.banner_url || '').trim();
+  if (!currentCover || isMedicalMalpracticeContaminatedMediaUrl(currentCover)) {
+    patch.cover_url = VIRULENT_EXCISION_CANONICAL_COVER;
+  }
+
+  const currentBio = String(band.bio || band.description || '').trim();
+  if (!currentBio || currentBio === VIRULENT_EXCISION_TRUNCATED_BIO) {
+    patch.bio = VIRULENT_EXCISION_CANONICAL_BIO;
+  }
+
+  const rawCity = String(band.city || '').trim();
+  const rawState = String(band.state_province || band.state || '').trim();
+  const rawCountry = String(band.country || '').trim();
+  const looksCorruptLocation =
+    (!rawCity && !rawState && !rawCountry) ||
+    (!rawState && !rawCountry && (rawCity.toUpperCase() === 'USA' || rawCity.toLowerCase() === 'denison'));
+  if (looksCorruptLocation) {
+    patch.city = 'Denison';
+    patch.state_province = 'TX';
+    patch.country = 'USA';
+  }
+
+  const currentGenres = sanitizeMicroGenres(band.micro_genres);
+  const hasLeakedPersonalDefaults = currentGenres.some(
+    (g) => g.toLowerCase() === 'groovy goregrind' || g.toLowerCase() === 'cybergrind'
+  );
+  if (currentGenres.length === 0 || hasLeakedPersonalDefaults) {
+    patch.micro_genres = ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'];
+  }
+
+  if (band.is_verified !== true) {
+    patch.is_verified = true;
+  }
+  if (!band.custom_slug) {
+    patch.custom_slug = 'virulent-excision';
+  }
+  if (!band.metal_archives_url) {
+    patch.metal_archives_url = 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437';
+  }
+  if (!band.record_label && !band.label) {
+    patch.record_label = 'Comatose Music';
+  }
+
+  const needsHeal = Object.keys(patch).length > 0;
+  if (!needsHeal) {
+    return { band, patch: {}, needsHeal: false };
+  }
+
+  const resolvedCity = patch.city ?? band.city ?? 'Denison';
+  const resolvedState = patch.state_province ?? band.state_province ?? 'TX';
+  const resolvedCountry = patch.country ?? band.country ?? 'USA';
+  const resolvedHomebase =
+    [resolvedCity, resolvedState, resolvedCountry].filter(Boolean).join(', ') || 'Denison, TX, USA';
+  const resolvedGenres = patch.micro_genres ?? currentGenres;
+  const resolvedLogo = patch.logo_url ?? currentLogo;
+  const resolvedCover = patch.cover_url ?? currentCover;
+
+  const healedBand = {
+    ...band,
+    ...patch,
+    band_name: band.band_name || band.name || 'Virulent Excision',
+    name: band.name || band.band_name || 'Virulent Excision',
+    avatar_url: resolvedLogo,
+    logo_url: resolvedLogo,
+    cover_url: resolvedCover,
+    banner_url: resolvedCover,
+    homebase: resolvedHomebase,
+    location: resolvedHomebase,
+    genre: resolvedGenres.length > 0 ? resolvedGenres.join(' • ') : 'Brutal Death Metal',
+    genres: resolvedGenres,
+    genre_tags: resolvedGenres,
+    record_label: patch.record_label ?? band.record_label ?? band.label ?? 'Comatose Music',
+    label: patch.record_label ?? band.label ?? band.record_label ?? 'Comatose Music',
+  };
+
+  return { band: healedBand, patch, needsHeal: true };
+}
+
 /**
  * Verification step after setBandLogoUrl that cross-references the Supabase storage URL
  * with the local cache and forces a re-sync if they mismatch.
+ * Strictly requires an explicit concrete `bandId` so one band can never overwrite another.
  */
 export function verifyAndResyncBandLogo(url: string, bandId?: string) {
   if (!url || typeof window === 'undefined') return;
@@ -1155,19 +1506,33 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
     if (!isStorageUrl) return;
 
     const normalizedBandId = bandId ? String(bandId).trim() : '';
-    const normalizedBandUUID = normalizedBandId ? ensureUUID(normalizedBandId) : '';
+    const invalidScopeIds = new Set(['', 'undefined', 'null', 'band', 'artist', 'default', 'band:active', 'my_band_id']);
+    if (invalidScopeIds.has(normalizedBandId.toLowerCase())) {
+      return;
+    }
 
-    // 1. Check nexus_active_band
+    const normalizedBandUUID = ensureUUID(normalizedBandId);
+
+    try {
+      localStorage.setItem(`nexus_core_band_logo_${normalizedBandId}`, url);
+    } catch (_) {}
+    cacheBandImage(normalizedBandId, 'logo', url);
+
+    const matchesTargetBand = (b: any): boolean => {
+      if (!b) return false;
+      return Boolean(
+        b.id === normalizedBandId ||
+        (b.id && ensureUUID(b.id) === normalizedBandUUID) ||
+        (b.custom_slug && b.custom_slug === normalizedBandId)
+      );
+    };
+
+    // 1. Check nexus_active_band (ONLY when its id/slug explicitly matches bandId)
     const activeRaw = localStorage.getItem('nexus_active_band');
-    let activeBandObj: any = null;
     if (activeRaw) {
       try {
-        activeBandObj = JSON.parse(activeRaw);
-        const targetMatch = !normalizedBandId ||
-          activeBandObj.id === normalizedBandId ||
-          ensureUUID(activeBandObj.id) === normalizedBandUUID ||
-          activeBandObj.custom_slug === normalizedBandId;
-        if (targetMatch && activeBandObj.logo_url !== url) {
+        const activeBandObj = JSON.parse(activeRaw);
+        if (matchesTargetBand(activeBandObj) && activeBandObj.logo_url !== url) {
           console.log('[verifyAndResyncBandLogo] Mismatch detected in nexus_active_band. Forcing re-sync...', { cached: activeBandObj.logo_url, newUrl: url });
           activeBandObj.logo_url = url;
           activeBandObj.avatar_url = url;
@@ -1177,29 +1542,6 @@ export function verifyAndResyncBandLogo(url: string, bandId?: string) {
         }
       } catch (_) {}
     }
-
-    // Only fall back to activeBandObj matching when no explicit bandId was supplied.
-    // When bandId IS provided (e.g. saving a curated/seeded band), NEVER overwrite the active band's logo!
-    const useActiveFallback = !normalizedBandId;
-    const activeId = useActiveFallback ? activeBandObj?.id : undefined;
-    const activeSlug = useActiveFallback ? activeBandObj?.custom_slug : undefined;
-    const activeName = useActiveFallback ? (activeBandObj?.name || activeBandObj?.band_name)?.toLowerCase() : undefined;
-
-    const matchesTargetBand = (b: any): boolean => {
-      if (!b) return false;
-      if (normalizedBandId) {
-        return Boolean(
-          b.id === normalizedBandId ||
-          (b.id && ensureUUID(b.id) === normalizedBandUUID) ||
-          (b.custom_slug && b.custom_slug === normalizedBandId)
-        );
-      }
-      return Boolean(
-        (activeId && (b.id === activeId || (b.id && ensureUUID(b.id) === ensureUUID(activeId)))) ||
-        (activeSlug && b.custom_slug === activeSlug) ||
-        (activeName && (b.name?.toLowerCase() === activeName || b.band_name?.toLowerCase() === activeName))
-      );
-    };
 
     // 2. Check nexus_registered_bands
     const regRaw = localStorage.getItem('nexus_registered_bands');

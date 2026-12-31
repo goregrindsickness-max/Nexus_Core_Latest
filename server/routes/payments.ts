@@ -29,6 +29,14 @@ import {
   redeemPromoCodeForUser,
 } from '../services/promoCodeService';
 import {
+  sendOrderReceiptEmail,
+  sendSellerOrderAlertEmail,
+  sendTicketConfirmationEmail,
+  sendRefundConfirmationEmail,
+  sendInvoicePaidEmail,
+  sendPayoutSettledEmail,
+} from '../services/emailService';
+import {
   resolveSafeAppOrigin,
   resolveSafeRedirectUrl,
   paymentLimiter,
@@ -1578,6 +1586,141 @@ paymentsRouter.post(
             if (isInstantSettle) {
               await executeTransfersForOrder(supabase, stripe, orderId, { onlyReady: true });
             }
+
+            // Fire-and-forget transactional email safety net (idempotent per orderId)
+            void (async () => {
+              try {
+                let buyerEmail = String(
+                  session.customer_details?.email ||
+                    session.customer_email ||
+                    existingOrder?.buyer_email ||
+                    existingOrder?.customer_email ||
+                    ''
+                )
+                  .trim()
+                  .toLowerCase();
+                if (!buyerEmail && userId) {
+                  const { data: bp } = await supabase
+                    .from('profiles')
+                    .select('email')
+                    .eq('id', userId)
+                    .maybeSingle();
+                  buyerEmail = String(bp?.email || '').trim().toLowerCase();
+                }
+
+                const resolvedItems = Array.isArray(existingOrder?.items)
+                  ? existingOrder.items
+                  : Array.isArray(existingOrder?.metadata?.items)
+                    ? existingOrder.metadata.items
+                    : [];
+                const resolvedCurrency = String(session.currency || existingOrder?.currency || 'usd');
+                const buyerName = String(session.customer_details?.name || '').trim() || undefined;
+
+                if (buyerEmail && (orderType === 'ticket' || orderType === 'ticket_resale')) {
+                  await sendTicketConfirmationEmail({
+                    to: buyerEmail,
+                    showTitle: String(
+                      session.metadata?.showTitle ||
+                        existingOrder?.metadata?.showTitle ||
+                        'Live Show'
+                    ),
+                    showDate: session.metadata?.showDate || existingOrder?.metadata?.showDate || undefined,
+                    venueName: session.metadata?.venueName || existingOrder?.metadata?.venueName || undefined,
+                    city: session.metadata?.city || existingOrder?.metadata?.city || undefined,
+                    tierName: session.metadata?.tierName || existingOrder?.metadata?.tierName || 'General Admission',
+                    quantity: Number(session.metadata?.quantity || existingOrder?.metadata?.quantity || 1) || 1,
+                    orderId,
+                    amountCents: amountTotal,
+                    currency: resolvedCurrency,
+                  });
+                } else if (buyerEmail && amountTotal > 0) {
+                  await sendOrderReceiptEmail({
+                    to: buyerEmail,
+                    orderId,
+                    orderType: String(orderType),
+                    amountCents: amountTotal,
+                    currency: resolvedCurrency,
+                    items: resolvedItems,
+                    shippingAddress: stripeShippingAddress || existingOrder?.shipping_address,
+                    buyerName,
+                  });
+                }
+
+                // Notify seller/band/label of new order via payout_ledger_entries
+                if (amountTotal > 0 && orderType !== 'pos') {
+                  const { data: ledgerRows } = await supabase
+                    .from('payout_ledger_entries')
+                    .select('recipient_entity_type, recipient_entity_id, recipient_name, gross_cents')
+                    .eq('order_id', orderId)
+                    .limit(5);
+                  const itemSummary =
+                    resolvedItems.length > 0
+                      ? resolvedItems
+                          .slice(0, 4)
+                          .map((it: any) => `${Number(it?.quantity ?? it?.qty ?? 1) || 1}× ${it?.name || it?.title || 'Item'}`)
+                          .join(', ')
+                      : undefined;
+                  for (const lr of ledgerRows || []) {
+                    const entId = String(lr.recipient_entity_id || '').trim();
+                    if (!entId) continue;
+                    let sellerEmail = '';
+                    if (lr.recipient_entity_type === 'profile') {
+                      const { data: sp } = await supabase
+                        .from('profiles')
+                        .select('email')
+                        .eq('id', entId)
+                        .maybeSingle();
+                      sellerEmail = String(sp?.email || '').trim().toLowerCase();
+                    } else if (lr.recipient_entity_type === 'band') {
+                      const { data: b } = await supabase
+                        .from('bands')
+                        .select('contact_email, owner_id, creator_id, user_id')
+                        .eq('id', entId)
+                        .maybeSingle();
+                      sellerEmail = String(b?.contact_email || '').trim().toLowerCase();
+                      const ownerUid = b?.owner_id || b?.creator_id || b?.user_id;
+                      if (!sellerEmail && ownerUid) {
+                        const { data: op } = await supabase
+                          .from('profiles')
+                          .select('email')
+                          .eq('id', ownerUid)
+                          .maybeSingle();
+                        sellerEmail = String(op?.email || '').trim().toLowerCase();
+                      }
+                    } else if (lr.recipient_entity_type === 'label') {
+                      const { data: l } = await supabase
+                        .from('labels')
+                        .select('contact_email, email, owner_id')
+                        .eq('id', entId)
+                        .maybeSingle();
+                      sellerEmail = String(l?.contact_email || l?.email || '').trim().toLowerCase();
+                      if (!sellerEmail && l?.owner_id) {
+                        const { data: lp } = await supabase
+                          .from('profiles')
+                          .select('email')
+                          .eq('id', l.owner_id)
+                          .maybeSingle();
+                        sellerEmail = String(lp?.email || '').trim().toLowerCase();
+                      }
+                    }
+                    if (sellerEmail && sellerEmail !== buyerEmail) {
+                      await sendSellerOrderAlertEmail({
+                        to: sellerEmail,
+                        sellerName: lr.recipient_name || undefined,
+                        orderId,
+                        amountCents: Number(lr.gross_cents) || amountTotal,
+                        currency: resolvedCurrency,
+                        buyerEmail: buyerEmail || undefined,
+                        shippingAddress: stripeShippingAddress || existingOrder?.shipping_address,
+                        itemSummary,
+                      });
+                    }
+                  }
+                }
+              } catch (emailErr) {
+                console.warn('[STRIPE WEBHOOK EMAIL WARN]:', emailErr);
+              }
+            })();
           }
 
           if (supabase && escrowId) {
@@ -1635,6 +1778,32 @@ paymentsRouter.post(
                 ? { subscriptionTier: targetTier, subTier: normalizeAppSubTier(targetTier) }
                 : {}),
             });
+
+            void (async () => {
+              try {
+                let recipientEmail = String(invoice.customer_email || '').trim().toLowerCase();
+                if (!recipientEmail) {
+                  const { data: prof } = await supabase
+                    .from('profiles')
+                    .select('email')
+                    .eq('stripe_customer_id', customerId)
+                    .maybeSingle();
+                  recipientEmail = String(prof?.email || '').trim().toLowerCase();
+                }
+                if (recipientEmail && Number(invoice.amount_paid) > 0) {
+                  await sendInvoicePaidEmail({
+                    to: recipientEmail,
+                    invoiceId: invoice.id,
+                    amountCents: Number(invoice.amount_paid) || 0,
+                    currency: invoice.currency || 'usd',
+                    planName: targetTier ? String(targetTier).replace(/_/g, ' ').toUpperCase() : undefined,
+                    hostedInvoiceUrl: invoice.hosted_invoice_url,
+                  });
+                }
+              } catch (invEmailErr) {
+                console.warn('[INVOICE EMAIL WARN]:', invEmailErr);
+              }
+            })();
           }
           break;
         }
@@ -1791,6 +1960,27 @@ paymentsRouter.post(
               .eq('stripe_account_id', connectAccountId)
               .eq('payout_status', 'ready_for_payout');
             console.log(`[STRIPE WEBHOOK] Payout ${payout.id} settled to Connect account ${connectAccountId}`);
+            void (async () => {
+              try {
+                const { data: prof } = await supabase
+                  .from('profiles')
+                  .select('email, full_name, display_name')
+                  .eq('stripe_account_id', connectAccountId)
+                  .maybeSingle();
+                const email = String(prof?.email || '').trim().toLowerCase();
+                if (email) {
+                  await sendPayoutSettledEmail({
+                    to: email,
+                    payoutId: payout.id,
+                    amountCents: Number(payout.amount) || 0,
+                    currency: payout.currency || 'usd',
+                    recipientName: prof?.display_name || prof?.full_name || undefined,
+                  });
+                }
+              } catch (payoutEmailErr) {
+                console.warn('[PAYOUT EMAIL WARN]:', payoutEmailErr);
+              }
+            })();
           }
           break;
         }
@@ -1843,6 +2033,36 @@ paymentsRouter.post(
                 updated_at: new Date().toISOString(),
               })
               .eq('stripe_payment_intent_id', paymentIntentId);
+
+            void (async () => {
+              try {
+                const { data: ord } = await supabase
+                  .from('orders')
+                  .select('id, buyer_email, customer_email')
+                  .eq('payment_intent_id', paymentIntentId)
+                  .maybeSingle();
+                const buyerEmail = String(
+                  charge.billing_details?.email ||
+                    charge.receipt_email ||
+                    ord?.buyer_email ||
+                    ord?.customer_email ||
+                    ''
+                )
+                  .trim()
+                  .toLowerCase();
+                if (buyerEmail) {
+                  await sendRefundConfirmationEmail({
+                    to: buyerEmail,
+                    chargeId: charge.id,
+                    amountCents: Number(charge.amount_refunded || charge.amount) || 0,
+                    currency: charge.currency || 'usd',
+                    orderId: ord?.id || undefined,
+                  });
+                }
+              } catch (refundEmailErr) {
+                console.warn('[REFUND EMAIL WARN]:', refundEmailErr);
+              }
+            })();
           }
           break;
         }

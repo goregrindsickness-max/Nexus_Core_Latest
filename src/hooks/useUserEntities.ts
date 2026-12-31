@@ -12,9 +12,23 @@ import {
 import { profileStore } from '../utils/indexedDB';
 import { safeSetLocalStorageItem } from '../lib/storageManager';
 import { communityBandManager, isCommunityBandRecord } from '../lib/communityBands';
-import { filterOwnedManagedBands } from '../services/bandService';
+import {
+  filterOwnedManagedBands,
+  reconcileVirulentExcisionRecord,
+  patchBandFields,
+  VIRULENT_EXCISION_BAND_ID,
+  VIRULENT_EXCISION_CANONICAL_LOGO,
+  VIRULENT_EXCISION_CANONICAL_COVER,
+  VIRULENT_EXCISION_CANONICAL_BIO,
+  isMedicalMalpracticeContaminatedMediaUrl,
+} from '../services/bandService';
 import { isMiguelNameOrProfile } from '../components/social/utils/profileUtils';
 import { BAND_PORTAL_BILLING } from '../config/billingMatrix';
+import {
+  ensureScopedBandImageCacheMigration,
+  syncBandCachedMediaWithRemote,
+  clearBandImageCache,
+} from '../services/profileImageCacheService';
 import {
   resolveBandLogo,
   resolveBandCover,
@@ -171,6 +185,7 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
 
     const loadCaches = async () => {
       try {
+        ensureScopedBandImageCacheMigration();
         let cachedBands = await profileStore.getItem(`nexus_core_${userProfile?.id}_bands`);
         let cachedActiveBandIdStr = await profileStore.getItem(
           `nexus_core_${userProfile?.id}_active_band_id`
@@ -228,32 +243,62 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
           const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
 
           if (isOwnerMiguel) {
+            let vePatchToPersist: Record<string, any> | null = null;
+            let shouldClearVeMediaCache = false;
+
+            userBands = userBands.map((b: any) => {
+              const healed = reconcileVirulentExcisionRecord(b, userProfile);
+              if (healed.needsHeal) {
+                vePatchToPersist = { ...(vePatchToPersist || {}), ...healed.patch };
+                if (healed.patch.logo_url || healed.patch.cover_url) {
+                  shouldClearVeMediaCache = true;
+                }
+                return healed.band;
+              }
+              return b;
+            });
+
+            if (shouldClearVeMediaCache) {
+              await clearBandImageCache(VIRULENT_EXCISION_BAND_ID).catch(() => {});
+            }
+
             const hasVirulent = userBands.some((b: any) => {
               const bId = String(b.id || '').trim();
               const bName = String(b.name || b.band_name || '')
                 .trim()
                 .toLowerCase();
               return (
-                bId === 'cbddb810-259b-4230-9968-3d402dfdb872' ||
+                bId === VIRULENT_EXCISION_BAND_ID ||
                 bName.includes('virulent excision')
               );
             });
             if (!hasVirulent) {
               userBands = [
                 {
-                  id: 'cbddb810-259b-4230-9968-3d402dfdb872',
+                  id: VIRULENT_EXCISION_BAND_ID,
                   name: 'Virulent Excision',
                   band_name: 'Virulent Excision',
-                  genre: 'Brutal Death Metal',
-                  logo_url:
-                    'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396',
-                  cover_url:
-                    'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
+                  custom_slug: 'virulent-excision',
+                  genre: 'Brutal Death Metal • Death Metal • Slamming BDM',
+                  micro_genres: ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'],
+                  city: 'Denison',
+                  state_province: 'TX',
+                  country: 'USA',
+                  homebase: 'Denison, TX, USA',
+                  bio: VIRULENT_EXCISION_CANONICAL_BIO,
+                  metal_archives_url: 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437',
+                  record_label: 'Comatose Music',
+                  logo_url: VIRULENT_EXCISION_CANONICAL_LOGO,
+                  cover_url: VIRULENT_EXCISION_CANONICAL_COVER,
                   owner_id: userProfile?.id,
                   is_verified: true,
                 },
                 ...userBands,
               ];
+            }
+
+            if (vePatchToPersist && supabase && navigator.onLine) {
+              patchBandFields(VIRULENT_EXCISION_BAND_ID, vePatchToPersist).catch(() => {});
             }
           } else {
             userBands = userBands.filter((b: any) => {
@@ -262,7 +307,7 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
                 .trim()
                 .toLowerCase();
               return (
-                bId !== 'cbddb810-259b-4230-9968-3d402dfdb872' &&
+                bId !== VIRULENT_EXCISION_BAND_ID &&
                 !bName.includes('virulent excision')
               );
             });
@@ -275,6 +320,10 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
                 localStorage.removeItem('nexus_my_band_profile');
               } catch (_) {}
             }
+          }
+
+          if (remoteBands !== null) {
+            userBands.forEach((b: any) => syncBandCachedMediaWithRemote(b));
           }
 
           if (userProfile?.id) {
@@ -668,51 +717,66 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
 
   const activeBand = useMemo(() => {
     if (!isBandRegistered) return null;
+    if (bands && bands.length > 0) {
+      if (activeBandId) {
+        const matched = bands.find((b) => String(b.id) === String(activeBandId));
+        if (matched) return matched;
+      }
+      if (userProfile?.band_id) {
+        const matchedByProfile = bands.find((b) => String(b.id) === String(userProfile.band_id));
+        if (matchedByProfile) return matchedByProfile;
+      }
+    }
+
     const isOwnerMiguel = isMiguelNameOrProfile(userProfile);
     if (isOwnerMiguel) {
       const veBand =
         bands.find(
           (b) =>
-            b.id === 'cbddb810-259b-4230-9968-3d402dfdb872' ||
+            b.id === VIRULENT_EXCISION_BAND_ID ||
             (b.name || '').toLowerCase().includes('virulent excision')
         ) || bands[0];
-      if (
-        veBand &&
-        (veBand.id === 'cbddb810-259b-4230-9968-3d402dfdb872' ||
-          (veBand.name || veBand.band_name || '').toLowerCase().includes('virulent excision'))
-      ) {
+      if (veBand) {
         return veBand;
       }
       return {
-        id: 'cbddb810-259b-4230-9968-3d402dfdb872',
+        id: VIRULENT_EXCISION_BAND_ID,
         name: 'Virulent Excision',
         band_name: 'Virulent Excision',
-        genre: 'Brutal Death Metal',
-        logo_url:
-          'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396',
-        cover_url:
-          'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
+        custom_slug: 'virulent-excision',
+        genre: 'Brutal Death Metal • Death Metal • Slamming BDM',
+        micro_genres: ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'],
+        city: 'Denison',
+        state_province: 'TX',
+        country: 'USA',
+        homebase: 'Denison, TX, USA',
+        bio: VIRULENT_EXCISION_CANONICAL_BIO,
+        metal_archives_url: 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437',
+        record_label: 'Comatose Music',
+        logo_url: VIRULENT_EXCISION_CANONICAL_LOGO,
+        cover_url: VIRULENT_EXCISION_CANONICAL_COVER,
         owner_id: userProfile?.id,
+        is_verified: true,
       };
     }
 
     if (!bands || bands.length === 0) return null;
-    if (activeBandId) {
-      const matched = bands.find((b) => String(b.id) === String(activeBandId));
-      if (matched) return matched;
-    }
-    if (userProfile?.band_id) {
-      const matchedByProfile = bands.find((b) => String(b.id) === String(userProfile.band_id));
-      if (matchedByProfile) return matchedByProfile;
-    }
     return bands[0] || null;
   }, [bands, activeBandId, isBandRegistered, userProfile]);
 
   // Hydrate bandLineup, bandCoverUrl, bandLogoUrl, and crewMembers when activeBand changes
   useEffect(() => {
-    if (!activeBand) return;
+    if (!activeBand) {
+      setBandCoverUrl('');
+      setBandLogoUrl('');
+      setBandLineup([]);
+      setCrewMembers([]);
+      setCurrentLoadedBandId(null);
+      return;
+    }
     const bandId = activeBand.id;
     const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+    syncBandCachedMediaWithRemote(activeBand);
 
     let loadedLineup: any[] | null = null;
     const rawLineup = (activeBand as any).lineup;
@@ -769,16 +833,30 @@ export function useUserEntities(options: UseUserEntitiesOptions) {
 
     setBandLineup(loadedLineup ?? []);
 
+    const isVirulentBand = String(bandId || '').trim().toLowerCase() === VIRULENT_EXCISION_BAND_ID;
+    const hasExplicitCover =
+      Object.prototype.hasOwnProperty.call(activeBand, 'cover_url') ||
+      Object.prototype.hasOwnProperty.call(activeBand, 'banner_url');
     const dbCover = activeBand.cover_url || (activeBand as any).banner_url || '';
-    const savedCover = isOnlineNow
-      ? dbCover || localStorage.getItem(`nexus_core_band_cover_${bandId}`) || ''
+    let savedCover = isOnlineNow
+      ? (dbCover || (!hasExplicitCover ? localStorage.getItem(`nexus_core_band_cover_${bandId}`) || '' : ''))
       : localStorage.getItem(`nexus_core_band_cover_${bandId}`) || dbCover || '';
+    if (isVirulentBand && isMedicalMalpracticeContaminatedMediaUrl(savedCover)) {
+      savedCover = VIRULENT_EXCISION_CANONICAL_COVER;
+    }
     setBandCoverUrl(savedCover);
 
+    const hasExplicitLogo =
+      Object.prototype.hasOwnProperty.call(activeBand, 'logo_url') ||
+      Object.prototype.hasOwnProperty.call(activeBand, 'avatar_url') ||
+      Object.prototype.hasOwnProperty.call(activeBand, 'avatar');
     const dbLogo = activeBand.logo_url || (activeBand as any).avatar_url || (activeBand as any).avatar || '';
-    const savedLogo = isOnlineNow
-      ? dbLogo || localStorage.getItem(`nexus_core_band_logo_${bandId}`) || ''
+    let savedLogo = isOnlineNow
+      ? (dbLogo || (!hasExplicitLogo ? localStorage.getItem(`nexus_core_band_logo_${bandId}`) || '' : ''))
       : localStorage.getItem(`nexus_core_band_logo_${bandId}`) || dbLogo || '';
+    if (isVirulentBand && isMedicalMalpracticeContaminatedMediaUrl(savedLogo)) {
+      savedLogo = VIRULENT_EXCISION_CANONICAL_LOGO;
+    }
     setBandLogoUrl(savedLogo);
 
     const savedCrew = localStorage.getItem(`nexus_core_crew_members_${bandId}`);

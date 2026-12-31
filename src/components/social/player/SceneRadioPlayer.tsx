@@ -400,6 +400,8 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = (props) => {
               isPlaying: nexusRadio.isPlaying,
               isShuffle: nexusRadio.isShuffle,
               searchQuery: nexusRadio.searchQuery,
+              availableBands: nexusRadio.availableBands,
+              selectedBandFilter: nexusRadio.selectedBandFilter,
               currentTime: nexusRadio.currentTime,
               duration: nexusRadio.duration,
               radioVolume: radio.radioVolume,
@@ -409,6 +411,8 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = (props) => {
               playbackError: nexusRadio.playbackError,
               usingOfflineFallback: nexusRadio.usingOfflineFallback,
               onSearchChange: nexusRadio.setSearchQuery,
+              onSelectBandFilter: nexusRadio.setSelectedBandFilter,
+              onPlayBand: nexusRadio.handlePlayBand,
               onSelectTrack: nexusRadio.handleSelectTrack,
               onTogglePlayPause: nexusRadio.togglePlayPause,
               onRetryPlayback: nexusRadio.retryPlayback,
@@ -531,6 +535,7 @@ export const SceneRadioPlayer: React.FC<SceneRadioPlayerProps> = (props) => {
             }
             onExpandSheet={() => radio.setIsRadioExpanded(true)}
             onRestoreFromPill={radio.handleRestoreFromPill}
+            onDismiss={handleHideRadioAll}
             onVolumeChange={radio.handleRadioVolumeChange}
             onToggleMute={radio.handleToggleMute}
           />

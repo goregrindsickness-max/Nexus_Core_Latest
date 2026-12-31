@@ -449,3 +449,401 @@ export async function handleImageErrorWithCache(
     target.style.display = 'none';
   }
 }
+
+// ==========================================
+// 4. BAND-ID-SCOPED CACHE ISOLATION & BUSTING
+// ==========================================
+
+const BAND_IMAGE_CACHE_MIGRATION_FLAG = 'nexus_band_media_cache_scoped_v2';
+
+export const LEGACY_UNSCOPED_BAND_IMAGE_LOCAL_KEYS = [
+  'nexus_band_logo',
+  'nexus_band_cover',
+  'nexus_my_band_profile',
+  'distro_db_band_logo',
+  'distro_db_banner_url',
+] as const;
+
+export const LEGACY_UNSCOPED_BAND_IMAGE_CACHE_KEYS = [
+  'band_logo',
+  'band_cover',
+  'band_avatar',
+  'band_banner',
+  'nexus_band_logo',
+  'nexus_band_cover',
+  'nexus_core_band_logo',
+  'nexus_core_band_cover',
+  'distro_db_band_logo',
+  'distro_db_banner_url',
+] as const;
+
+const INVALID_BAND_SCOPE_IDS = new Set([
+  '',
+  'band:active',
+  'my_band_id',
+  'default',
+  'undefined',
+  'null',
+  'band',
+  'artist',
+]);
+
+export function normalizeConcreteBandId(bandId?: string | null): string {
+  const clean = String(bandId || '').trim().toLowerCase();
+  if (!clean || INVALID_BAND_SCOPE_IDS.has(clean)) return '';
+  return clean;
+}
+
+export function getBandLogoStorageKey(bandId?: string | null): string {
+  const clean = String(bandId || '').trim();
+  const norm = normalizeConcreteBandId(clean);
+  return norm ? `nexus_core_band_logo_${clean}` : '';
+}
+
+export function getBandCoverStorageKey(bandId?: string | null): string {
+  const clean = String(bandId || '').trim();
+  const norm = normalizeConcreteBandId(clean);
+  return norm ? `nexus_core_band_cover_${clean}` : '';
+}
+
+export function getBandLogoCacheKey(bandId?: string | null): string {
+  const norm = normalizeConcreteBandId(bandId);
+  return norm ? toCacheKey(`band_logo_${norm}`) : '';
+}
+
+export function getBandCoverCacheKey(bandId?: string | null): string {
+  const norm = normalizeConcreteBandId(bandId);
+  return norm ? toCacheKey(`band_cover_${norm}`) : '';
+}
+
+export async function cacheBandImage(
+  bandId: string | null | undefined,
+  kind: 'logo' | 'cover',
+  urlOrBlob: string | Blob
+): Promise<void> {
+  const cleanBandId = String(bandId || '').trim();
+  const cacheKey = kind === 'logo' ? getBandLogoCacheKey(cleanBandId) : getBandCoverCacheKey(cleanBandId);
+  if (!cacheKey || !urlOrBlob) return;
+
+  await cacheProfileImage(cacheKey, urlOrBlob);
+
+  if (typeof urlOrBlob === 'string') {
+    const trimmed = urlOrBlob.trim();
+    if (trimmed && /^https?:\/\//i.test(trimmed)) {
+      await cacheProfileImage(trimmed, trimmed);
+    }
+    if (typeof window !== 'undefined' && trimmed && !trimmed.startsWith('blob:')) {
+      try {
+        const storageKey =
+          kind === 'logo' ? getBandLogoStorageKey(cleanBandId) : getBandCoverStorageKey(cleanBandId);
+        if (storageKey) {
+          localStorage.setItem(storageKey, trimmed);
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }
+}
+
+export async function getCachedBandImage(
+  bandId: string | null | undefined,
+  kind: 'logo' | 'cover'
+): Promise<string | null> {
+  const cacheKey = kind === 'logo' ? getBandLogoCacheKey(bandId) : getBandCoverCacheKey(bandId);
+  if (!cacheKey) return null;
+  return getCachedProfileImage(cacheKey);
+}
+
+export async function clearBandImageCache(bandId?: string | null): Promise<{
+  removedLocalKeys: string[];
+  removedIndexedDbKeys: string[];
+}> {
+  const removedLocalKeys: string[] = [];
+  const removedIndexedDbKeys: string[] = [];
+  const cleanBandId = String(bandId || '').trim();
+  const normId = normalizeConcreteBandId(cleanBandId);
+
+  if (!normId) {
+    return { removedLocalKeys, removedIndexedDbKeys };
+  }
+
+  const candidateIdForms = Array.from(new Set([cleanBandId, normId]));
+  const localKeys = candidateIdForms.flatMap((idForm) => [
+    `nexus_core_band_logo_${idForm}`,
+    `nexus_core_band_avatar_${idForm}`,
+    `nexus_band_logo_${idForm}`,
+    `nexus_core_band_cover_${idForm}`,
+    `nexus_band_cover_${idForm}`,
+    `distro_db_band_logo_${idForm}`,
+    `distro_db_banner_url_${idForm}`,
+  ]);
+
+  if (typeof window !== 'undefined') {
+    for (const k of localKeys) {
+      try {
+        if (localStorage.getItem(k) !== null) {
+          localStorage.removeItem(k);
+          removedLocalKeys.push(k);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const idbKeys = Array.from(
+    new Set(
+      [
+        getBandLogoCacheKey(cleanBandId),
+        getBandCoverCacheKey(cleanBandId),
+        toCacheKey(`band_avatar_${normId}`),
+        toCacheKey(`band_banner_${normId}`),
+      ].filter(Boolean)
+    )
+  );
+
+  for (const k of idbKeys) {
+    memoryImageCache.delete(k);
+    try {
+      await profileMediaCacheStore.removeItem(k);
+      removedIndexedDbKeys.push(k);
+    } catch {
+      // ignore
+    }
+  }
+
+  return { removedLocalKeys, removedIndexedDbKeys };
+}
+
+/**
+ * Synchronizes local caches (localStorage + IndexedDB) for a specific band against authoritative
+ * Supabase `public.bands` artwork URLs. Fresh remote URLs always win over stale local values.
+ */
+export async function syncBandCachedMediaWithRemote(band: {
+  id?: string | null;
+  logo_url?: string | null;
+  avatar_url?: string | null;
+  cover_url?: string | null;
+  banner_url?: string | null;
+} | null | undefined): Promise<void> {
+  if (!band || typeof band !== 'object') return;
+  const cleanId = String(band.id || '').trim();
+  const normId = normalizeConcreteBandId(cleanId);
+  if (!normId) return;
+
+  const hasExplicitLogoField =
+    Object.prototype.hasOwnProperty.call(band, 'logo_url') ||
+    Object.prototype.hasOwnProperty.call(band, 'avatar_url');
+  const hasExplicitCoverField =
+    Object.prototype.hasOwnProperty.call(band, 'cover_url') ||
+    Object.prototype.hasOwnProperty.call(band, 'banner_url');
+
+  const freshLogo = String(band.logo_url || band.avatar_url || '').trim();
+  const freshCover = String(band.cover_url || band.banner_url || '').trim();
+
+  const logoStorageKey = `nexus_core_band_logo_${cleanId}`;
+  const legacyLogoKey = `nexus_band_logo_${cleanId}`;
+  const coverStorageKey = `nexus_core_band_cover_${cleanId}`;
+  const legacyCoverKey = `nexus_band_cover_${cleanId}`;
+
+  if (typeof window !== 'undefined') {
+    try {
+      if (freshLogo) {
+        const prevLogo = localStorage.getItem(logoStorageKey);
+        if (prevLogo !== freshLogo) {
+          localStorage.setItem(logoStorageKey, freshLogo);
+        }
+        if (localStorage.getItem(legacyLogoKey) !== null) {
+          localStorage.removeItem(legacyLogoKey);
+        }
+      } else if (hasExplicitLogoField) {
+        const cached = localStorage.getItem(logoStorageKey);
+        if (cached && !cached.startsWith('data:image/')) {
+          localStorage.removeItem(logoStorageKey);
+        }
+        localStorage.removeItem(legacyLogoKey);
+      }
+
+      if (freshCover) {
+        const prevCover = localStorage.getItem(coverStorageKey);
+        if (prevCover !== freshCover) {
+          localStorage.setItem(coverStorageKey, freshCover);
+        }
+        if (localStorage.getItem(legacyCoverKey) !== null) {
+          localStorage.removeItem(legacyCoverKey);
+        }
+      } else if (hasExplicitCoverField) {
+        const cached = localStorage.getItem(coverStorageKey);
+        if (cached && !cached.startsWith('data:image/')) {
+          localStorage.removeItem(coverStorageKey);
+        }
+        localStorage.removeItem(legacyCoverKey);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  const logoIdbKey = getBandLogoCacheKey(cleanId);
+  const coverIdbKey = getBandCoverCacheKey(cleanId);
+
+  if (freshLogo && logoIdbKey) {
+    const existingIdbLogo = await getCachedProfileImage(logoIdbKey).catch(() => null);
+    if (!existingIdbLogo || (existingIdbLogo !== freshLogo && !existingIdbLogo.startsWith('data:image/'))) {
+      await cacheProfileImage(logoIdbKey, freshLogo).catch(() => {});
+    }
+  } else if (hasExplicitLogoField && logoIdbKey) {
+    memoryImageCache.delete(logoIdbKey);
+    await profileMediaCacheStore.removeItem(logoIdbKey).catch(() => {});
+  }
+
+  if (freshCover && coverIdbKey) {
+    const existingIdbCover = await getCachedProfileImage(coverIdbKey).catch(() => null);
+    if (!existingIdbCover || (existingIdbCover !== freshCover && !existingIdbCover.startsWith('data:image/'))) {
+      await cacheProfileImage(coverIdbKey, freshCover).catch(() => {});
+    }
+  } else if (hasExplicitCoverField && coverIdbKey) {
+    memoryImageCache.delete(coverIdbKey);
+    await profileMediaCacheStore.removeItem(coverIdbKey).catch(() => {});
+  }
+}
+
+/**
+ * Purges legacy un-scoped band image keys across localStorage, in-memory maps, and IndexedDB
+ * so stale or previous-band artwork cannot leak onto another band.
+ */
+export async function clearLegacyUnscopedBandImageCaches(options?: {
+  bandIdsToClear?: string[];
+  clearMigrationFlag?: boolean;
+}): Promise<{ removedLocalKeys: string[]; removedIndexedDbKeys: string[] }> {
+  const removedLocalKeys: string[] = [];
+  const removedIndexedDbKeys: string[] = [];
+
+  if (typeof window !== 'undefined') {
+    for (const k of LEGACY_UNSCOPED_BAND_IMAGE_LOCAL_KEYS) {
+      try {
+        if (localStorage.getItem(k) !== null) {
+          localStorage.removeItem(k);
+          removedLocalKeys.push(k);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // Scrub un-scoped band profile caches (legacy `nexus_band_profile_v1_<userId>`)
+    try {
+      const keysToInspect: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key) keysToInspect.push(key);
+      }
+      for (const key of keysToInspect) {
+        if (key.startsWith('nexus_band_profile_v1_')) {
+          localStorage.removeItem(key);
+          removedLocalKeys.push(key);
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    // Scrub legacy band_logo / band_cover from nexus_core_user_profile if it lacks a matching concrete band_id
+    try {
+      const rawProf = localStorage.getItem('nexus_core_user_profile');
+      if (rawProf) {
+        const parsed = JSON.parse(rawProf);
+        if (parsed && typeof parsed === 'object') {
+          let mutated = false;
+          if ('band_logo' in parsed && !parsed.band_id) {
+            delete parsed.band_logo;
+            mutated = true;
+          }
+          if ('band_cover' in parsed && !parsed.band_id) {
+            delete parsed.band_cover;
+            mutated = true;
+          }
+          if (mutated) {
+            localStorage.setItem('nexus_core_user_profile', JSON.stringify(parsed));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    if (options?.clearMigrationFlag) {
+      try {
+        localStorage.removeItem(BAND_IMAGE_CACHE_MIGRATION_FLAG);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  for (const rawKey of LEGACY_UNSCOPED_BAND_IMAGE_CACHE_KEYS) {
+    const k = toCacheKey(rawKey);
+    if (!k) continue;
+    memoryImageCache.delete(k);
+    try {
+      await profileMediaCacheStore.removeItem(k);
+      removedIndexedDbKeys.push(k);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Also clear un-scoped `active_band_<userId>` keys from IndexedDB data cache if present
+  try {
+    const dataKeys = await profileDataCacheStore.keys();
+    for (const k of dataKeys) {
+      if (typeof k === 'string' && /^active_band_[^_]+$/i.test(k)) {
+        memoryDataCache.delete(k);
+        await profileDataCacheStore.removeItem(k).catch(() => {});
+        removedIndexedDbKeys.push(k);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  if (Array.isArray(options?.bandIdsToClear)) {
+    for (const id of options.bandIdsToClear) {
+      const res = await clearBandImageCache(id);
+      removedLocalKeys.push(...res.removedLocalKeys);
+      removedIndexedDbKeys.push(...res.removedIndexedDbKeys);
+    }
+  }
+
+  return { removedLocalKeys, removedIndexedDbKeys };
+}
+
+let bandCacheMigrationPromise: Promise<void> | null = null;
+
+/**
+ * Runs once per browser profile to purge legacy un-scoped band image caches before loading active bands.
+ */
+export function ensureScopedBandImageCacheMigration(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  try {
+    if (localStorage.getItem(BAND_IMAGE_CACHE_MIGRATION_FLAG) === '1') {
+      return Promise.resolve();
+    }
+  } catch {
+    // ignore
+  }
+
+  if (!bandCacheMigrationPromise) {
+    bandCacheMigrationPromise = clearLegacyUnscopedBandImageCaches()
+      .then(() => {
+        try {
+          localStorage.setItem(BAND_IMAGE_CACHE_MIGRATION_FLAG, '1');
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {});
+  }
+  return bandCacheMigrationPromise;
+}

@@ -2,6 +2,8 @@ import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  getTrackFormatOptions,
+  isFormatInStock,
   stripLeadingArtistPrefix,
   resolveNexusPurchaseAction,
   type NexusRadioTrack,
@@ -258,6 +260,211 @@ describe('Nexus Radio & Band Audio Pipeline Overhaul', () => {
       expect(meta.price).toBe(7);
       expect(meta.purchasableFormats).toHaveLength(2);
     });
+
+    it('matches Drug-Induced Psychosis EP digital tracks strictly by id/title/trackNumber without positional stealing', () => {
+      const catalog = buildNexusRadioCatalog({
+        bands: [
+          {
+            id: 'band-ve',
+            band_name: 'Virulent Excision',
+            micro_genres: ['Brutal Death Metal'],
+            is_verified: false,
+          },
+        ],
+        releases: [
+          {
+            id: 'f631cf6a-2b30-43fc-82f7-4084301da692',
+            band_id: 'band-ve',
+            title: 'Drug-Induced Psychosis - EP',
+            formats: {},
+            tracks: [
+              { id: 't1', num: 1, title: 'Ephemeral Eradication', duration: '3:10' },
+              {
+                id: 't2',
+                num: 2,
+                title: 'Psychoactive Pathogenesis (feat. Josh Welshman)',
+                duration: '4:15',
+                audioUrl:
+                  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/audio-vault/masters/Drug-Induced%20Psychosis/1786776223037_2._Psychoactive_Pathogenesis_ft._Josh_Welshman__Defeated_Sanity_.mp3',
+              },
+              { id: 't3', num: 3, title: 'Visceral Halluncinations', duration: '3:30' },
+              {
+                id: 't4',
+                num: 4,
+                title: 'Deranged Rampage',
+                duration: '3:48',
+                audioUrl:
+                  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/audio-vault/masters/Drug-Induced%20Psychosis/1786776365064_4._Deranged_Rampage.mp3',
+              },
+              { id: 't5', num: 5, title: 'Apocalyptic Transcendence', duration: '4:05' },
+            ],
+            digital: [
+              {
+                id: 't2',
+                num: 2,
+                title: 'Psychoactive Pathogenesis (feat. Josh Welshman)',
+                audioUrl:
+                  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/audio-vault/masters/Drug-Induced%20Psychosis/1786776223037_2._Psychoactive_Pathogenesis_ft._Josh_Welshman__Defeated_Sanity_.mp3',
+              },
+              {
+                id: 't4',
+                num: 4,
+                title: 'Deranged Rampage',
+                audioUrl:
+                  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/audio-vault/masters/Drug-Induced%20Psychosis/1786776365064_4._Deranged_Rampage.mp3',
+              },
+            ],
+          },
+        ],
+        musicTracks: [],
+        vaultRootFiles: [],
+      });
+
+      const titles = catalog.tracks.map((t) => t.title);
+      expect(titles).toContain('Psychoactive Pathogenesis (feat. Josh Welshman)');
+      expect(titles).toContain('Deranged Rampage');
+      expect(titles).not.toContain('Ephemeral Eradication');
+      expect(titles).not.toContain('Visceral Halluncinations');
+      expect(titles).not.toContain('Apocalyptic Transcendence');
+      expect(catalog.tracks).toHaveLength(2);
+    });
+
+    it('extracts all configured physical formats including sold-out Vinyl/Cassette stock and variant labels', () => {
+      const meta = extractReleaseCommerceMetadata({
+        id: 'bf6f47db-f8e7-4b98-bcae-4162c904bae5',
+        formats: {
+          cd: { warehouse_qty: 25 },
+          meta: { retailPrice: 10, wholesalePrice: 5, pressingRunTotal: 300 },
+          vinyl: {
+            variants: [{ id: 'v1', qty: 0, name: 'Pitch Black Wax', pressingLabel: '1st Pressing' }],
+            warehouse_qty: 0,
+          },
+          cassette: { warehouse_qty: 0 },
+        },
+      });
+
+      expect(meta.isForSale).toBe(true);
+      expect(meta.price).toBe(10);
+      expect(meta.purchasableFormats).toHaveLength(3);
+
+      const cd = meta.purchasableFormats.find((f) => f.format === 'CD')!;
+      const vinyl = meta.purchasableFormats.find((f) => f.format === 'Vinyl')!;
+      const cassette = meta.purchasableFormats.find((f) => f.format === 'Cassette')!;
+
+      expect(cd.stock).toBe(25);
+      expect(isFormatInStock(cd)).toBe(true);
+      expect(vinyl.stock).toBe(0);
+      expect(vinyl.label).toBe('Pitch Black Wax');
+      expect(isFormatInStock(vinyl)).toBe(false);
+      expect(cassette.stock).toBe(0);
+      expect(isFormatInStock(cassette)).toBe(false);
+    });
+
+    it('includes Digital alongside CD/Vinyl/Cassette when a release has downloadable audio-vault/masters/ tracks', () => {
+      const catalog = buildNexusRadioCatalog({
+        bands: [
+          {
+            id: 'band-ve',
+            band_name: 'Virulent Excision',
+            micro_genres: ['Brutal Death Metal'],
+            is_verified: true,
+          },
+        ],
+        releases: [
+          {
+            id: 'bf6f47db-f8e7-4b98-bcae-4162c904bae5',
+            band_id: 'band-ve',
+            title: 'Heinous Interstellar Malformations',
+            formats: {
+              cd: { warehouse_qty: 25 },
+              meta: { retailPrice: 10, wholesalePrice: 5, pressingRunTotal: 300 },
+              vinyl: {
+                variants: [{ id: 'v1', qty: 0, name: 'Pitch Black Wax', pressingLabel: '1st Pressing' }],
+                warehouse_qty: 0,
+              },
+              cassette: { warehouse_qty: 0 },
+            },
+            tracks: [
+              {
+                id: 't1',
+                title: 'Symbiotic Voracity',
+                duration: '4:04',
+                audioUrl:
+                  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/audio-vault/masters/Heinous%20Interstellar%20Malformations/01.mp3',
+              },
+            ],
+          },
+        ],
+        musicTracks: [],
+        vaultRootFiles: [],
+      });
+
+      expect(catalog.tracks).toHaveLength(1);
+      const track = catalog.tracks[0];
+      const options = getTrackFormatOptions(track);
+      expect(options.map((f) => f.format)).toEqual(['Digital', 'CD', 'Vinyl', 'Cassette']);
+
+      const digital = options[0];
+      expect(digital.price).toBe(10);
+      expect(digital.stock).toBeNull();
+      expect(digital.shipping_class).toBe('digital');
+      expect(isFormatInStock(digital)).toBe(true);
+
+      expect(options.find((f) => f.format === 'CD')?.stock).toBe(25);
+      expect(options.find((f) => f.format === 'Vinyl')?.label).toBe('Pitch Black Wax');
+      expect(isFormatInStock(options.find((f) => f.format === 'Vinyl'))).toBe(false);
+      expect(isFormatInStock(options.find((f) => f.format === 'Cassette'))).toBe(false);
+    });
+
+    it('respects formats.digital.enabled === false, supports enabled:true without vault masters, and avoids inventing a price on unpriced releases', () => {
+      // Explicitly disabled Digital stays excluded even when audio-vault masters exist
+      const disabledMeta = extractReleaseCommerceMetadata(
+        {
+          id: 'rel-disabled-dig',
+          formats: {
+            digital: { enabled: false, price: 8 },
+            cd: { price: 14, warehouse_qty: 10 },
+          },
+        },
+        undefined,
+        { hasVaultMasters: true }
+      );
+      expect(disabledMeta.purchasableFormats.map((f) => f.format)).toEqual(['CD']);
+
+      // Explicit enabled Digital is included alongside physical formats even without vault masters
+      const enabledMeta = extractReleaseCommerceMetadata(
+        {
+          id: 'rel-enabled-dig',
+          formats: {
+            digital: { enabled: true, price: 7, label: 'FLAC / MP3' },
+            meta: {
+              retailPrice: 15,
+              variants: [
+                { id: 'cd-1', format: 'CD', label: 'Digipak', price: 15, stock: 5, shipping_class: 'standard', enabled: true },
+              ],
+            },
+          },
+        },
+        undefined,
+        { hasVaultMasters: false }
+      );
+      expect(enabledMeta.purchasableFormats.map((f) => f.format)).toEqual(['Digital', 'CD']);
+      expect(enabledMeta.purchasableFormats[0].price).toBe(7);
+      expect(enabledMeta.purchasableFormats[0].label).toBe('FLAC / MP3');
+
+      // Release with vault masters but zero price anywhere does NOT invent a fake $10 Digital option
+      const unpricedMeta = extractReleaseCommerceMetadata(
+        {
+          id: 'f631cf6a-2b30-43fc-82f7-4084301da692',
+          formats: {},
+        },
+        undefined,
+        { hasVaultMasters: true }
+      );
+      expect(unpricedMeta.purchasableFormats).toHaveLength(0);
+      expect(unpricedMeta.price).toBeUndefined();
+      expect(unpricedMeta.isForSale).toBe(false);
+    });
   });
 
   describe('3. Real Error Surfacing & Listen → Purchase CTAs in NexusRadioPanel', () => {
@@ -288,8 +495,26 @@ describe('Nexus Radio & Band Audio Pipeline Overhaul', () => {
 
       expect(resolveNexusPurchaseAction(base)).toMatchObject({
         kind: 'in_app_buy',
-        label: 'Buy $8',
+        scope: 'release',
+        label: 'Buy Release · From $8',
         price: 8,
+      });
+
+      expect(
+        resolveNexusPurchaseAction({
+          ...base,
+          trackPrice: 2,
+          releasePrice: 10,
+          purchasableFormats: [
+            { id: 'cd', format: 'CD', price: 10, stock: 25, scope: 'release' },
+          ],
+        })
+      ).toMatchObject({
+        kind: 'in_app_buy',
+        scope: 'track',
+        label: 'Buy Track $2',
+        price: 2,
+        hasMultipleFormats: true,
       });
 
       expect(
@@ -316,9 +541,9 @@ describe('Nexus Radio & Band Audio Pipeline Overhaul', () => {
       ).toMatchObject({ kind: 'none' });
     });
 
-    it('renders Buy $X CTA and real playback error banner with Retry inside NexusRadioPanel', () => {
+    it('renders Buy Release · From $X, hides release-level price on queue rows, shows explicit trackPrice, and renders All Bands dropdown', () => {
       const theme = getRoleAccentTheme('band', 'social');
-      const track: NexusRadioTrack = {
+      const releaseOnlyTrack: NexusRadioTrack = {
         id: 't1',
         title: 'Virulent Excision - Symbiotic Voracity',
         bandName: 'Virulent Excision',
@@ -330,17 +555,57 @@ describe('Nexus Radio & Band Audio Pipeline Overhaul', () => {
         artworkUrl: '',
         audioUrl: 'https://example.com/master.mp3',
         verified: true,
-        price: 8,
+        price: 10,
+        releasePrice: 10,
+        isForSale: true,
+        stripeEnabled: true,
+        purchasableFormats: [
+          { id: 'cd', format: 'CD', price: 10, stock: 25, scope: 'release' },
+          { id: 'vinyl', format: 'Vinyl', label: 'Pitch Black Wax', price: 10, stock: 0, scope: 'release' },
+        ],
+      };
+      const pricedSingleTrack: NexusRadioTrack = {
+        id: 't2',
+        title: 'Extermination Protocol',
+        bandName: 'Virulent Excision',
+        bandId: 'band-ve',
+        releaseTitle: 'Single',
+        releaseId: 'rel-single',
+        durationSec: 195,
+        genreKey: 'Brutal Death Metal',
+        artworkUrl: '',
+        audioUrl: 'https://example.com/single.mp3',
+        verified: true,
+        price: 2,
+        trackPrice: 2,
         isForSale: true,
         stripeEnabled: true,
       };
+      const otherBandTrack: NexusRadioTrack = {
+        id: 't3',
+        title: 'Rotting Abyss',
+        bandName: 'Cryptic Rot',
+        bandId: 'band-cr',
+        releaseTitle: 'Tomb Demo',
+        releaseId: 'rel-cr',
+        durationSec: 200,
+        genreKey: 'Death Metal',
+        artworkUrl: '',
+        audioUrl: 'https://example.com/cr.mp3',
+        verified: false,
+      };
+
+      const options = getTrackFormatOptions(releaseOnlyTrack);
+      expect(options).toHaveLength(2);
+      expect(options[0].format).toBe('CD');
+      expect(options[1].label).toBe('Pitch Black Wax');
 
       const html = renderToStaticMarkup(
         <NexusRadioPanel
           theme={theme}
-          tracks={[track]}
+          tracks={[releaseOnlyTrack, pricedSingleTrack, otherBandTrack]}
           currentIndex={0}
-          currentTrack={track}
+          currentTrack={releaseOnlyTrack}
           isPlaying={false}
           isShuffle={false}
           searchQuery=""
@@ -371,7 +636,17 @@ describe('Nexus Radio & Band Audio Pipeline Overhaul', () => {
       );
 
       expect(html).toContain('>Symbiotic Voracity<');
-      expect(html).toContain('Buy $8');
+      expect(html).toContain('Buy Release · From $10');
+      // Release-only track shows subtle bag icon instead of stamping "$10" in the queue
+      expect(html).toContain('data-queue-release-available="true"');
+      // Explicit single-track price shows "$2" in the queue
+      expect(html).toContain('data-queue-track-price="true"');
+      expect(html).toContain('>$2<');
+      // Band filter dropdown lists All Bands (3) and per-band counts
+      expect(html).toContain('data-nexus-band-filter="true"');
+      expect(html).toContain('All Bands (3)');
+      expect(html).toContain('Virulent Excision (2)');
+      expect(html).toContain('Cryptic Rot (1)');
       expect(html).toContain('data-nexus-playback-error="true"');
       expect(html).toContain('Network error while loading audio stream.');
       expect(html).toContain('Retry');

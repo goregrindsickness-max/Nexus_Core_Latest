@@ -19,6 +19,16 @@ import { formatLocationDisplay } from '../../../constants/location';
 import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { getSupabase, executeWithSchemaResilience, upsertBandToDatabase, generateUUID, verifyAndResyncBandLogo } from '../../../supabase';
+import {
+  patchBandFields,
+  reconcileVirulentExcisionRecord,
+  VIRULENT_EXCISION_BAND_ID,
+  VIRULENT_EXCISION_CANONICAL_LOGO,
+  VIRULENT_EXCISION_CANONICAL_COVER,
+  VIRULENT_EXCISION_CANONICAL_BIO,
+} from '../../../services/bandService';
+import { syncBandCachedMediaWithRemote, clearBandImageCache } from '../../../services/profileImageCacheService';
+import { resolveLabelByIdOrName, openLabelPublicProfile } from '../../../services/labelService';
 import { normalizeLoadedProfile, executeSanitizedProfileUpsert } from '../../../services/profileService';
 import { BAND_DETAIL_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList, selectProfilesSafe } from '../../../lib/supabaseQueryCache';
 import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, isFallbackPersonalCover, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
@@ -64,6 +74,7 @@ import { ReleaseDetailsModal } from './ReleaseDetailsModal';
 import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { MasterAudioUploaderModal } from './MasterAudioUploaderModal';
 import { fetchReleasesFromDatabase } from '../../../services/releasesService';
+import { getCoArtistNames, releaseIncludesBand } from '../../../utils/splitReleaseUtils';
 import { VORTEX_GRAPHICS_SVG_AVATAR, PROMOTER_SVG_AVATAR } from '../../../utils/imageFallbacks';
 import { resolvePublicBandData, enrichBandMetadataAsync } from '../../../services/bandEnrichmentService';
 import { AffiliatedEntitiesSection } from '../../social/cards/AffiliatedEntitiesSection';
@@ -541,19 +552,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
         const targetName = bandName.toLowerCase().trim();
 
-        const matching = allDbReleases.filter(r => {
-          if (!r) return false;
-          const rBandId = String(r.band_id || '').toLowerCase().trim();
-          const rBandName = String(r.band_name || r.artist || r.artist_name || '').toLowerCase().trim();
-
-          if (bandIdToUse && (rBandId === bandIdToUse.toLowerCase() || (validBandUUID && rBandId === validBandUUID.toLowerCase()))) return true;
-          if (targetName && rBandName) {
-            const normT = targetName.replace(/[^a-z0-9]/g, '');
-            const normR = rBandName.replace(/[^a-z0-9]/g, '');
-            if (normT.length > 2 && normR.length > 2 && normT === normR) return true;
-          }
-          return false;
-        });
+        const matching = allDbReleases.filter(r =>
+          releaseIncludesBand(r, bandIdToUse || validBandUUID, bandName)
+        );
 
         const matchedCommunityBand = bandName ? communityBandManager.findMatch(bandName) : null;
         const communityDisco = matchedCommunityBand?.discography || [];
@@ -777,12 +778,19 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     }
     setIsEditingTicker(false);
 
-    if (targetId && targetId !== 'guest') {
+    const ownProfileId = userProfile?.id && userProfile.id !== 'guest' ? String(userProfile.id) : null;
+    const isOwnProfileTarget = Boolean(
+      ownProfileId && (
+        selectedUserProfile?.isYou ||
+        String(targetId) === ownProfileId
+      )
+    );
+    if (isOwnProfileTarget && ownProfileId) {
       const supabase = getSupabase();
       if (supabase) {
         executeSanitizedProfileUpsert(
           supabase,
-          { id: targetId, update_ticker: cleanText }
+          { id: ownProfileId, update_ticker: cleanText }
         ).catch(err => console.error('[Supabase update_ticker error]:', err));
       }
     }
@@ -1068,21 +1076,40 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
             if (!record) {
               record = {
-                id: 'cbddb810-259b-4230-9968-3d402dfdb872',
+                id: VIRULENT_EXCISION_BAND_ID,
                 band_name: 'Virulent Excision',
                 name: 'Virulent Excision',
-                genre: 'Brutal Death Metal',
-                bio: 'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam.',
-                avatar_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396',
-                logo_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396',
-                cover_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
-                banner_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123',
+                custom_slug: 'virulent-excision',
+                genre: 'Brutal Death Metal • Death Metal • Slamming BDM',
+                micro_genres: ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'],
+                city: 'Denison',
+                state_province: 'TX',
+                country: 'USA',
+                homebase: 'Denison, TX, USA',
+                bio: VIRULENT_EXCISION_CANONICAL_BIO,
+                metal_archives_url: 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437',
+                record_label: 'Comatose Music',
+                avatar_url: VIRULENT_EXCISION_CANONICAL_LOGO,
+                logo_url: VIRULENT_EXCISION_CANONICAL_LOGO,
+                cover_url: VIRULENT_EXCISION_CANONICAL_COVER,
+                banner_url: VIRULENT_EXCISION_CANONICAL_COVER,
+                is_verified: true,
                 verification_status: 'verified_official'
               };
             }
           }
 
           if (isMounted && record) {
+            const healedVe = reconcileVirulentExcisionRecord(record, userProfile || selectedUserProfile || base);
+            if (healedVe.needsHeal) {
+              record = healedVe.band;
+              if (healedVe.patch.logo_url || healedVe.patch.cover_url) {
+                clearBandImageCache(VIRULENT_EXCISION_BAND_ID).catch(() => {});
+              }
+              if (isOwnerMiguel && navigator.onLine) {
+                patchBandFields(VIRULENT_EXCISION_BAND_ID, healedVe.patch).catch(() => {});
+              }
+            }
             const recNameLower = (record.band_name || record.name || '').toLowerCase().trim();
             const isGorgRec = isGorgasmBand(record.id || recNameLower, record.custom_slug || record.slug);
             const cleanRecAvatar = pickBestBandImage(record.avatar_url, record.logo_url, record.avatar, record.image, isGorgRec ? GORGASM_OFFICIAL_LOGO : '');
@@ -1115,6 +1142,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 : normalizedRecord
             );
             try {
+              if (normalizedRecord.id) {
+                syncBandCachedMediaWithRemote(normalizedRecord).catch(() => {});
+              }
               if (cleanRecAvatar && normalizedRecord.id) {
                 verifyAndResyncBandLogo(cleanRecAvatar, normalizedRecord.id);
               }
@@ -1551,40 +1581,52 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       fetchedBandData?.id ||
       (targetBandExplicitId || '') ||
       (doesUserPrimaryBandMatchTarget ? (userProfile?.band_id || '') : '');
-    const scopedBandLogo = typeof window !== 'undefined' && targetBandUUID
-      ? (localStorage.getItem('nexus_core_band_avatar_' + targetBandUUID) || localStorage.getItem('nexus_core_band_logo_' + targetBandUUID))
+    const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+    const remoteExplicitEmptyLogo = Boolean(
+      isOnlineNow &&
+      fetchedBandData &&
+      Object.prototype.hasOwnProperty.call(fetchedBandData, 'logo_url') &&
+      !fetchedBandData.logo_url &&
+      !fetchedBandData.avatar_url
+    );
+    const scopedBandLogo = typeof window !== 'undefined' && targetBandUUID && !remoteExplicitEmptyLogo
+      ? (localStorage.getItem('nexus_core_band_logo_' + targetBandUUID) || localStorage.getItem('nexus_core_band_avatar_' + targetBandUUID))
       : null;
     const customUserLogo = isOwnBand
-      ? (scopedBandLogo || (doesUserPrimaryBandMatchTarget ? userProfile?.band_logo : null))
-      : null;
+      ? (!remoteExplicitEmptyLogo ? ((doesUserPrimaryBandMatchTarget ? userProfile?.band_logo : null) || scopedBandLogo) : null)
+      : scopedBandLogo;
     const rawLogo = pickBestBandImage(
       fetchedBandData?.logo_url,
       fetchedBandData?.avatar_url,
-      customUserLogo,
       isOwnBand ? matchingLocalSavedBand?.logo_url : null,
       directMatch?.logo_url,
       directMatch?.avatar_url,
+      customUserLogo,
       isGorg ? GORGASM_OFFICIAL_LOGO : null
-    ) || fetchedBandData?.logo_url || fetchedBandData?.avatar_url || customUserLogo || (isOwnBand ? matchingLocalSavedBand?.logo_url : null) || directMatch?.logo_url || directMatch?.avatar_url;
+    ) || fetchedBandData?.logo_url || fetchedBandData?.avatar_url || (isOwnBand ? matchingLocalSavedBand?.logo_url : null) || directMatch?.logo_url || directMatch?.avatar_url || customUserLogo;
     const rawAvatar = rawLogo;
 
-    const scopedBandBannerFromStorage = typeof window !== 'undefined' && targetBandUUID
+    const remoteExplicitEmptyCover = Boolean(
+      isOnlineNow &&
+      fetchedBandData &&
+      Object.prototype.hasOwnProperty.call(fetchedBandData, 'cover_url') &&
+      !fetchedBandData.cover_url &&
+      !fetchedBandData.banner_url
+    );
+    const scopedBandBannerFromStorage = typeof window !== 'undefined' && targetBandUUID && !remoteExplicitEmptyCover
       ? localStorage.getItem('nexus_core_band_cover_' + targetBandUUID)
       : null;
-    const legacyUnscopedBandBanner = typeof window !== 'undefined' && doesUserPrimaryBandMatchTarget
-      ? localStorage.getItem('nexus_band_cover')
-      : null;
     const customUserCover = isOwnBand
-      ? (scopedBandBannerFromStorage || legacyUnscopedBandBanner || (doesUserPrimaryBandMatchTarget ? userProfile?.band_cover : null))
-      : null;
+      ? (!remoteExplicitEmptyCover ? ((doesUserPrimaryBandMatchTarget ? userProfile?.band_cover : null) || scopedBandBannerFromStorage) : null)
+      : scopedBandBannerFromStorage;
     let rawCover = pickBestBandImage(
-      customUserCover,
       fetchedBandData?.cover_url,
       fetchedBandData?.banner_url,
       directMatch?.cover_url,
       directMatch?.banner_url,
-      isOwnBand ? (matchingLocalSavedBand?.cover_url || matchingLocalSavedBand?.banner_url) : null
-    ) || customUserCover || fetchedBandData?.cover_url || fetchedBandData?.banner_url || directMatch?.cover_url || directMatch?.banner_url || (isOwnBand ? (matchingLocalSavedBand?.cover_url || matchingLocalSavedBand?.banner_url) : null);
+      isOwnBand ? (matchingLocalSavedBand?.cover_url || matchingLocalSavedBand?.banner_url) : null,
+      customUserCover
+    ) || fetchedBandData?.cover_url || fetchedBandData?.banner_url || directMatch?.cover_url || directMatch?.banner_url || (isOwnBand ? (matchingLocalSavedBand?.cover_url || matchingLocalSavedBand?.banner_url) : null) || customUserCover;
 
     const parsedOwnLineup = isOwnBand ? parseBandLineup(matchingLocalSavedBand?.lineup) : [];
     const parsedFetchedLineup = parseBandLineup(fetchedBandData?.lineup);
@@ -3007,6 +3049,10 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     const labelName = isBandProfile
                       ? (prof?.record_label || prof?.label_name || prof?.labelName || prof?.label || bData?.record_label || bData?.label_name || selectedUserProfile?.record_label || selectedUserProfile?.label_name || selectedUserProfile?.labelName || selectedUserProfile?.label || '')
                       : '';
+                    const linkedLabelId = isBandProfile
+                      ? (prof?.label_id || bData?.label_id || communityArchiveMatch?.label_id || selectedUserProfile?.label_id || null)
+                      : null;
+                    const trimmedLabelName = typeof labelName === 'string' ? labelName.trim() : '';
 
                     let rawList: string[] = [];
                     if (isBandProfile) {
@@ -3041,7 +3087,22 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             cleanLoc,
                             foundedYear ? `Est. ${foundedYear}` : null,
                             statusLabel,
-                            typeof labelName === 'string' && labelName.trim() ? labelName.trim() : null,
+                            trimmedLabelName || linkedLabelId
+                              ? {
+                                  label: trimmedLabelName || 'Record Label',
+                                  title: `View ${trimmedLabelName || 'label'} profile`,
+                                  onClick: async () => {
+                                    const resolved = await resolveLabelByIdOrName(linkedLabelId, trimmedLabelName);
+                                    openLabelPublicProfile(
+                                      resolved || {
+                                        id: linkedLabelId || undefined,
+                                        label_name: trimmedLabelName || 'Record Label',
+                                      },
+                                      { triggerNotification }
+                                    );
+                                  },
+                                }
+                              : null,
                           ]}
                           triggerNotification={triggerNotification}
                         />
@@ -3514,18 +3575,20 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   const isProfExplicitFan = (prof?.account_type === 'fan' || prof?.account_type === 'fan_only' || r === 'fan' || r === 'fan_only' || r === 'fan listener') && !isPro;
                   const isBandProfile = !isExplicitPersonal && !!(prof?.isBandProfile || prof?.type === 'band' || ((r.includes('artist') || r.includes('band')) && !prof?.isPersonal && prof?.type !== 'user' && !r.includes('industry') && !r.includes('creative') && !r.includes('pro')));
 
-                  if (!isBandProfile) {
-                    if (isProAccount) {
-                      badgesToRender.push({
-                        label: '⚡ INDUSTRY PRO',
-                        classes: 'bg-violet-950/80 border border-violet-500/50 text-violet-300'
-                      });
-                    } else {
-                      badgesToRender.push({
-                        label: '🤘 FAN SUPPORTER',
-                        classes: 'bg-cyan-950/80 border border-cyan-500/50 text-cyan-300'
-                      });
-                    }
+                  if (isBandProfile || isBandTarget) {
+                    return null;
+                  }
+
+                  if (isProAccount) {
+                    badgesToRender.push({
+                      label: '⚡ INDUSTRY PRO',
+                      classes: 'bg-violet-950/80 border border-violet-500/50 text-violet-300'
+                    });
+                  } else {
+                    badgesToRender.push({
+                      label: '🤘 FAN SUPPORTER',
+                      classes: 'bg-cyan-950/80 border border-cyan-500/50 text-cyan-300'
+                    });
                   }
 
                   const isMiguelProfile = !selectedUserProfile.isBandProfile && selectedUserProfile.type !== 'band' && isMiguelNameOrProfile(selectedUserProfile);
@@ -3563,37 +3626,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     (isTargetSelf && isMiguelProfile)
                   );
 
-                  // On Band profiles, avoid stamping individual 'Musician' / duplicate 'Artist' / 'Official Band' pills here.
-                  // Consolidate legitimate unique custom scene tags once (and NEVER show 'Official Band' on a Fan-Curated Archive).
-                  if (isBandProfile) {
-                    const customList = Array.isArray(selectedUserProfile?.customBadges)
-                      ? selectedUserProfile.customBadges
-                      : [];
-                    for (const rawBadge of customList) {
-                      if (typeof rawBadge !== 'string' || !rawBadge.trim()) continue;
-                      const bLower = rawBadge.toLowerCase();
-                      // Strip redundant role labels & never allow Official Band on unclaimed/pending archives
-                      if (
-                        bLower.includes('official band') ||
-                        bLower.includes('musician') ||
-                        bLower === 'artist' ||
-                        bLower === '🎸 artist' ||
-                        bLower === 'band' ||
-                        bLower.includes('fan') ||
-                        bLower.includes('supporter') ||
-                        bLower.includes('industry') ||
-                        bLower.includes('pro') ||
-                        bLower.includes('member') ||
-                        bLower === 'operator'
-                      ) {
-                        continue;
-                      }
-                      badgesToRender.push({
-                        label: rawBadge.trim(),
-                        classes: 'bg-emerald-950/60 border border-emerald-500/35 text-emerald-300',
-                      });
-                    }
-                  } else if (isTiedToBand) {
+                  if (isTiedToBand) {
                     badgesToRender.push({
                       label: '🎸 Musician',
                       classes: 'bg-emerald-950/80 border border-emerald-500 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.25)]'
@@ -4364,16 +4397,23 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   }
 
                   let localSavedBand: any = null;
-                  if (isTargetSelf) {
+                  if (isTargetSelf && targetBandId) {
                     try {
-                      const localStr = localStorage.getItem('nexus_my_band_profile');
-                      if (localStr) localSavedBand = JSON.parse(localStr);
+                      const regRaw = localStorage.getItem('nexus_registered_bands');
+                      if (regRaw) {
+                        const reg = JSON.parse(regRaw);
+                        if (Array.isArray(reg)) {
+                          localSavedBand = reg.find((b: any) => String(b?.id || '').trim().toLowerCase() === String(targetBandId).trim().toLowerCase()) || null;
+                        }
+                      }
                     } catch (e) {}
                   }
 
                   const lbd = matchingBandProfile || (
                     isTargetSelf && (userProfile?.band_name || (userProfile?.band_id && String(userProfile.band_id) !== String(userProfile?.id || ''))) ? (
-                      (typeof fetchedBandData !== 'undefined' && fetchedBandData) ? fetchedBandData : localSavedBand
+                      (typeof fetchedBandData !== 'undefined' && fetchedBandData && (!targetBandId || String(fetchedBandData.id || '').trim().toLowerCase() === String(targetBandId).trim().toLowerCase()))
+                        ? fetchedBandData
+                        : localSavedBand
                     ) : null
                   );
 
@@ -4448,23 +4488,31 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     const veLogo = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-logo_1786739491396.jpg?t=1786739491396';
                     const veBanner = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/band-cover_1787467851123.jpg?t=1787467851123';
                     const commBandFallback = !isVirulentExcision ? (communityBandManager.findByName(name) || communityBandManager.findMatch(name)) : null;
-                    
-                    const savedCoreBandLogo = (typeof window !== 'undefined') ? (
-                      (isVirulentExcision ? (localStorage.getItem('nexus_core_band_logo_cbddb810-259b-4230-9968-3d402dfdb872') || localStorage.getItem('nexus_band_logo_cbddb810-259b-4230-9968-3d402dfdb872')) : null) ||
-                      (isTargetSelf && targetBandId ? localStorage.getItem(`nexus_core_band_logo_${targetBandId}`) : null)
+                    const resolvedCardBandId = isVirulentExcision
+                      ? 'cbddb810-259b-4230-9968-3d402dfdb872'
+                      : (matchingBandProfile?.id || targetBandId || lbd?.id || '');
+                    const userPrimaryMatchesCardBand = Boolean(
+                      isTargetSelf &&
+                      userProfile?.band_id &&
+                      resolvedCardBandId &&
+                      String(userProfile.band_id).trim().toLowerCase() === String(resolvedCardBandId).trim().toLowerCase()
+                    );
+
+                    const savedCoreBandLogo = (typeof window !== 'undefined' && resolvedCardBandId) ? (
+                      localStorage.getItem(`nexus_core_band_logo_${resolvedCardBandId}`)
                     ) : null;
 
                     const candidateBandLogo = (
                       (!isVirulentExcision && matchingBandProfile?.logo_url && isValidBandLogo(matchingBandProfile.logo_url) ? matchingBandProfile.logo_url : null) ||
                       (!isVirulentExcision && matchingBandProfile?.avatar_url && isValidBandLogo(matchingBandProfile.avatar_url) ? matchingBandProfile.avatar_url : null) ||
                       (!isVirulentExcision && matchingBandProfile?.avatar && isValidBandLogo(matchingBandProfile.avatar) ? matchingBandProfile.avatar : null) ||
-                      (savedCoreBandLogo && isValidBandLogo(savedCoreBandLogo) ? savedCoreBandLogo : null) ||
-                      (isTargetSelf && userProfile?.band_logo && isValidBandLogo(userProfile.band_logo) ? userProfile.band_logo : null) ||
-                      (isTargetSelf && userProfile?.band_metadata?.logo_url && isValidBandLogo(userProfile.band_metadata.logo_url) ? userProfile.band_metadata.logo_url : null) ||
-                      (isTargetSelf && localSavedBand?.logo_url && isValidBandLogo(localSavedBand.logo_url) ? localSavedBand.logo_url : null) ||
                       (lbd?.logo_url && isValidBandLogo(lbd.logo_url) ? lbd.logo_url : null) ||
                       (lbd?.avatar_url && isValidBandLogo(lbd.avatar_url) ? lbd.avatar_url : null) ||
                       (lbd?.avatar && isValidBandLogo(lbd.avatar) ? lbd.avatar : null) ||
+                      (savedCoreBandLogo && isValidBandLogo(savedCoreBandLogo) ? savedCoreBandLogo : null) ||
+                      (userPrimaryMatchesCardBand && userProfile?.band_logo && isValidBandLogo(userProfile.band_logo) ? userProfile.band_logo : null) ||
+                      (userPrimaryMatchesCardBand && userProfile?.band_metadata?.logo_url && isValidBandLogo(userProfile.band_metadata.logo_url) ? userProfile.band_metadata.logo_url : null) ||
+                      (isTargetSelf && localSavedBand?.logo_url && isValidBandLogo(localSavedBand.logo_url) ? localSavedBand.logo_url : null) ||
                       (commBandFallback?.logo_url && isValidBandLogo(commBandFallback.logo_url) ? commBandFallback.logo_url : null) ||
                       (commBandFallback?.avatar_url && isValidBandLogo(commBandFallback.avatar_url) ? commBandFallback.avatar_url : null) ||
                       (isGorgasmBand(name) ? GORGASM_OFFICIAL_LOGO : null) ||
@@ -5196,11 +5244,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                              const bandUUID = targetBandId || (isCurrentUserBand ? userProfile?.band_id : null);
                              if (bandUUID) {
-                               await upsertBandToDatabase({
-                                 id: bandUUID,
-                                 band_name: effTarget?.band_name || effTarget?.name || "Nexus Band",
-                                 bio: val
-                               });
+                               await patchBandFields(bandUUID, { bio: val });
                              }
                              setIsEditingBio(false);
                            }}
@@ -5251,11 +5295,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                              (baseTarget?.id && baseTarget.id !== userProfile?.id ? baseTarget.id : null);
                            const bandUUID = targetBandId || (isCurrentUserBand ? userProfile?.band_id : null);
                            if (bandUUID) {
-                             await upsertBandToDatabase({
-                               id: bandUUID,
-                               band_name: effTarget?.band_name || effTarget?.name || "Nexus Band",
-                               bio: val
-                             });
+                             await patchBandFields(bandUUID, { bio: val });
                            }
                          }
                        }}
@@ -6926,13 +6966,32 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                         title="View Release Details & Full Tracklist"
                                       >
                                         <div className="flex items-center gap-2 min-w-0 w-full overflow-hidden">
-                                          <span className="px-1.5 py-0.5 rounded bg-[#FF9900]/10 text-[#FF9900] border border-[#FF9900]/20 text-[8px] font-mono font-black uppercase tracking-widest shrink-0">
+                                          <span
+                                            className={`px-1.5 py-0.5 rounded border text-[8px] font-mono font-black uppercase tracking-widest shrink-0 ${
+                                              String(release.type || fullRel.type || '').toLowerCase() === 'split'
+                                                ? 'bg-purple-950/70 text-purple-200 border-purple-500/45'
+                                                : 'bg-[#FF9900]/10 text-[#FF9900] border-[#FF9900]/20'
+                                            }`}
+                                          >
                                             {release.format || release.type || fullRel.type || 'Release'}
                                           </span>
                                           <h4 className="text-xs font-bold text-white uppercase tracking-wider group-hover/title:text-[#FF9900] transition-colors truncate min-w-0 flex-1">
                                             {release.title || fullRel.title}
                                           </h4>
                                         </div>
+                                        {(() => {
+                                          const coArtists = getCoArtistNames(
+                                            fullRel,
+                                            selectedUserProfile?.band_id || selectedUserProfile?.id,
+                                            selectedUserProfile?.band_name || selectedUserProfile?.name
+                                          );
+                                          if (coArtists.length === 0) return null;
+                                          return (
+                                            <span className="text-[9px] font-mono text-purple-300/90 truncate max-w-full">
+                                              Split w/ {coArtists.join(' / ')}
+                                            </span>
+                                          );
+                                        })()}
                                         {!hasAnyAudio && (
                                           <span className="text-[9px] font-mono text-amber-500/90 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded inline-flex items-center gap-1 shrink-0">
                                             <span className="text-amber-400 font-bold">*</span> audio files not loaded yet

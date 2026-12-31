@@ -28,7 +28,7 @@
         justify-content: center;
         min-height: 100vh;
         background-color: #0c0e12;
-        color: #00ffcc;
+        color: #c084fc;
         text-align: center;
         padding: 24px;
         box-sizing: border-box;
@@ -36,11 +36,19 @@
       .nexus-spinner {
         width: 44px;
         height: 44px;
-        border: 3px solid rgba(0, 255, 204, 0.2);
-        border-top-color: #00ffcc;
+        border: 3px solid rgba(168, 85, 247, 0.22);
+        border-top-color: #a855f7;
         border-radius: 50%;
         animation: nexus-spin 0.8s linear infinite;
         margin-bottom: 20px;
+        box-shadow: 0 0 18px rgba(168, 85, 247, 0.18);
+      }
+      #nexus-boot-status {
+        margin-top: 10px;
+        font-family: monospace;
+        font-size: 11px;
+        color: #a1a1aa;
+        min-height: 16px;
       }
       @keyframes nexus-spin {
         to { transform: rotate(360deg); }
@@ -125,11 +133,23 @@
                s.indexOf('429') !== -1 ||
                s.indexOf('abort') !== -1;
       }
+      function isDevPreviewHost() {
+        try {
+          var host = ((window.location && window.location.hostname) || '').toLowerCase();
+          return (
+            host.indexOf('ais-dev-') === 0 ||
+            /\.run\.app$/i.test(host) ||
+            host === 'localhost' ||
+            host === '127.0.0.1'
+          );
+        } catch (_) {
+          return false;
+        }
+      }
       function isViteDevRuntime() {
         try {
           if (document.querySelector('script[src*="/@vite/client"]')) return true;
-          var host = (window.location && window.location.hostname) || '';
-          return host.indexOf('ais-dev-') === 0 || host === 'localhost' || host === '127.0.0.1';
+          return isDevPreviewHost();
         } catch (_) {
           return false;
         }
@@ -153,19 +173,60 @@
         }
       }
       var __isCapacitorNative = isCapacitorNativeShell();
+      var __nexusBootProbing = false;
+      var __nexusRetryStateKey = 'nexus_boot_script_retry_state';
 
       function clearSwAndBrowserCachesOnly() {
+        var tasks = [];
         try {
           if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
-            window.caches.keys().then(function(keys) {
-              return Promise.all(keys.map(function(k) { return window.caches.delete(k); }));
-            }).catch(function() {});
+            tasks.push(
+              window.caches.keys().then(function(keys) {
+                return Promise.all(keys.map(function(k) { return window.caches.delete(k).catch(function() {}); }));
+              }).catch(function() {})
+            );
           }
           if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
-            navigator.serviceWorker.getRegistrations().then(function(regs) {
-              regs.forEach(function(r) { r.unregister().catch(function() {}); });
-            }).catch(function() {});
+            tasks.push(
+              navigator.serviceWorker.getRegistrations().then(function(regs) {
+                return Promise.all(regs.map(function(r) { return r.unregister().catch(function() {}); }));
+              }).catch(function() {})
+            );
           }
+        } catch (_) {}
+        if (!tasks.length) return Promise.resolve();
+        return Promise.race([
+          Promise.all(tasks).then(function() {}),
+          new Promise(function(resolve) { setTimeout(resolve, 1200); })
+        ]);
+      }
+
+      function buildCacheBustedUrl() {
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.set('_nexus_retry', String(Date.now()));
+          return url.toString();
+        } catch (_) {
+          var sep = window.location.href.indexOf('?') === -1 ? '?' : '&';
+          return window.location.href.split('#')[0] + sep + '_nexus_retry=' + Date.now() + (window.location.hash || '');
+        }
+      }
+
+      function reloadWithCacheBust(resetRetryState) {
+        if (resetRetryState) {
+          try { window.sessionStorage.removeItem(__nexusRetryStateKey); } catch (_) {}
+        }
+        clearSwAndBrowserCachesOnly().then(function() {
+          window.location.replace(buildCacheBustedUrl());
+        }).catch(function() {
+          window.location.replace(buildCacheBustedUrl());
+        });
+      }
+
+      function setBootStatus(text) {
+        try {
+          var el = document.getElementById('nexus-boot-status');
+          if (el) el.textContent = text || '';
         } catch (_) {}
       }
 
@@ -174,19 +235,125 @@
         clearSwAndBrowserCachesOnly();
       }
 
-      function attemptSingleShotBootRetry(reasonDetail) {
+      function probeMainScript(scriptSrc) {
+        var probePath = '/src/main.tsx';
         try {
-          var key = 'nexus_boot_script_retry_at';
-          var now = Date.now();
-          var prev = Number(window.sessionStorage.getItem(key) || '0');
-          if (!prev || (now - prev) >= 15000) {
-            window.sessionStorage.setItem(key, String(now));
-            console.warn('[Nexus Core Boot] Transient script failure; clearing caches and retrying once:', reasonDetail);
-            clearSwAndBrowserCachesOnly();
-            setTimeout(function() { window.location.reload(); }, 180);
-            return true;
+          if (scriptSrc && scriptSrc.indexOf('/src/main') !== -1) {
+            var parsed = new URL(scriptSrc, window.location.origin);
+            probePath = parsed.pathname || '/src/main.tsx';
           }
         } catch (_) {}
+        var probeUrl = probePath + (probePath.indexOf('?') === -1 ? '?' : '&') + '_nexus_probe=' + Date.now();
+        return fetch(probeUrl, { method: 'GET', cache: 'no-store', credentials: 'same-origin' })
+          .then(function(res) {
+            if (!res || !res.ok) return false;
+            var ct = (res.headers && res.headers.get('content-type') || '').toLowerCase();
+            return ct.indexOf('text/html') === -1;
+          })
+          .catch(function() { return false; });
+      }
+
+      function attemptSingleShotBootRetry(reasonDetail, failedSrc) {
+        try {
+          var now = Date.now();
+          var isDevMain = !__isCapacitorNative && isDevPreviewHost() && (!failedSrc || failedSrc.indexOf('/src/main') !== -1);
+
+          // Resilient dev-server probe & backoff loop: 1.5s, 3s, 5s, 8s
+          if (isDevMain) {
+            if (__nexusBootProbing) return true;
+            var backoffs = [1500, 3000, 5000, 8000];
+            var autoReloadKey = 'nexus_boot_auto_bust_done';
+            var alreadyAutoReloaded = false;
+            try {
+              var lastAuto = Number(window.sessionStorage.getItem(autoReloadKey) || '0');
+              if (lastAuto && (now - lastAuto) < 25000) {
+                alreadyAutoReloaded = true;
+              }
+            } catch (_) {}
+
+            __nexusBootProbing = true;
+            var attemptIdx = 0;
+
+            var runProbeAttempt = function() {
+              if (!document.getElementById('nexus-boot-loader')) {
+                __nexusBootProbing = false;
+                return;
+              }
+              var delayMs = backoffs[attemptIdx];
+              var displayStep = attemptIdx + 1;
+              setBootStatus('Waiting for dev server (' + displayStep + '/' + backoffs.length + ')...');
+              console.warn(
+                '[Nexus Core Boot] Dev script unavailable; probing /src/main.tsx (' +
+                  displayStep + '/' + backoffs.length + ') in ' + delayMs + 'ms:',
+                reasonDetail
+              );
+              setTimeout(function() {
+                if (!document.getElementById('nexus-boot-loader')) {
+                  __nexusBootProbing = false;
+                  return;
+                }
+                probeMainScript(failedSrc).then(function(ok) {
+                  if (ok) {
+                    var isFinalAttempt = attemptIdx >= backoffs.length - 1;
+                    __nexusBootProbing = false;
+                    setBootStatus('Dev server ready. Reloading...');
+                    if (isFinalAttempt || !alreadyAutoReloaded) {
+                      try { window.sessionStorage.setItem(autoReloadKey, String(Date.now())); } catch (_) {}
+                      reloadWithCacheBust(true);
+                    } else {
+                      clearSwAndBrowserCachesOnly().then(function() {
+                        window.location.reload();
+                      });
+                    }
+                    return;
+                  }
+                  attemptIdx += 1;
+                  if (attemptIdx < backoffs.length) {
+                    runProbeAttempt();
+                  } else {
+                    __nexusBootProbing = false;
+                    setBootStatus('');
+                    console.error('[Nexus Core Boot Error] Core script failed to load after dev probes:', reasonDetail);
+                    showBootError('Dev server is still restarting or unreachable. Please wait a moment and reload.', reasonDetail);
+                  }
+                });
+              }, delayMs);
+            };
+
+            runProbeAttempt();
+            return true;
+          }
+
+          var isDev = isViteDevRuntime();
+          var maxRetries = isDev ? 2 : 1;
+          var state = { count: 0, at: 0 };
+          try {
+            var parsedState = JSON.parse(window.sessionStorage.getItem(__nexusRetryStateKey) || 'null');
+            if (parsedState && typeof parsedState === 'object') {
+              state.count = Number(parsedState.count) || 0;
+              state.at = Number(parsedState.at) || 0;
+            }
+          } catch (_) {}
+
+          if (!state.at || (now - state.at) >= 30000) {
+            state.count = 0;
+          }
+          if (state.count < maxRetries) {
+            state.count += 1;
+            state.at = now;
+            window.sessionStorage.setItem(__nexusRetryStateKey, JSON.stringify(state));
+            var delayMs = isDev ? (state.count === 1 ? 1500 : 3000) : 500;
+            console.warn(
+              '[Nexus Core Boot] Transient script failure; clearing caches and retrying (' +
+                state.count + '/' + maxRetries + ') in ' + delayMs + 'ms:',
+              reasonDetail
+            );
+            setTimeout(function() { reloadWithCacheBust(false); }, delayMs);
+            return true;
+          }
+        } catch (_) {
+          __nexusBootProbing = false;
+        }
         return false;
       }
 
@@ -202,12 +369,14 @@
             return;
           }
           var scriptDetail = 'Failed script URL: ' + (src || '(unknown)') + ' | origin: ' + ((window.location && window.location.origin) || '') + ' | native: ' + __isCapacitorNative;
-          console.error('[Nexus Core Boot Error] Core script failed to load:', scriptDetail);
           if (document.getElementById('nexus-boot-loader')) {
-            if (attemptSingleShotBootRetry(scriptDetail)) {
+            if (attemptSingleShotBootRetry(scriptDetail, src)) {
               return;
             }
+            console.error('[Nexus Core Boot Error] Core script failed to load:', scriptDetail);
             showBootError('Failed to load application script. Please wait a moment and reload.', scriptDetail);
+          } else {
+            console.error('[Nexus Core Boot Error] Core script failed to load:', scriptDetail);
           }
           return;
         }
@@ -252,10 +421,10 @@
         if (root && (!root.children.length || document.getElementById('nexus-boot-loader'))) {
           root.textContent = '';
           var wrap = document.createElement('div');
-          wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#0c0e12;color:#ff3366;padding:24px;text-align:center;box-sizing:border-box;';
+          wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#0c0e12;color:#e4e4e7;padding:24px;text-align:center;box-sizing:border-box;';
 
           var h2 = document.createElement('h2');
-          h2.style.cssText = 'font-size:20px;margin:0 0 8px 0;font-family:monospace;';
+          h2.style.cssText = 'font-size:20px;margin:0 0 8px 0;font-family:monospace;color:#c084fc;letter-spacing:0.06em;';
           h2.textContent = '// NEXUS CORE BOOT NOTICE';
           wrap.appendChild(h2);
 
@@ -267,22 +436,26 @@
           var retryBtn = document.createElement('button');
           retryBtn.id = 'nexus-boot-retry-btn';
           retryBtn.type = 'button';
-          retryBtn.style.cssText = 'background:#00ffcc;color:#000;border:none;padding:12px 24px;font-weight:bold;border-radius:8px;cursor:pointer;';
+          retryBtn.style.cssText = 'background:linear-gradient(135deg,#9333ea 0%,#a855f7 100%);color:#fafafa;border:1px solid rgba(192,132,252,0.45);padding:12px 24px;font-weight:700;font-size:13px;border-radius:10px;cursor:pointer;box-shadow:0 0 22px rgba(168,85,247,0.28);transition:opacity 0.15s ease;';
+          retryBtn.onmouseenter = function() { retryBtn.style.opacity = '0.9'; };
+          retryBtn.onmouseleave = function() { retryBtn.style.opacity = '1'; };
           retryBtn.textContent = 'Clear Browser Cache & Reload';
           retryBtn.onclick = function() {
-            clearSwAndBrowserCachesOnly();
-            setTimeout(function() { window.location.reload(); }, 150);
+            retryBtn.disabled = true;
+            retryBtn.style.opacity = '0.7';
+            retryBtn.textContent = 'Clearing cache & reloading...';
+            reloadWithCacheBust(true);
           };
           wrap.appendChild(retryBtn);
 
           if (detail) {
             var detailsEl = document.createElement('details');
-            detailsEl.style.cssText = 'margin-top:16px;max-width:460px;width:100%;text-align:left;background:#111116;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:8px 12px;color:#a1a1aa;font-family:monospace;font-size:11px;';
+            detailsEl.style.cssText = 'margin-top:16px;max-width:460px;width:100%;text-align:left;background:#111116;border:1px solid rgba(168,85,247,0.24);border-radius:10px;padding:8px 12px;color:#a1a1aa;font-family:monospace;font-size:11px;';
             var summaryEl = document.createElement('summary');
-            summaryEl.style.cssText = 'cursor:pointer;color:#d4d4d8;user-select:none;';
+            summaryEl.style.cssText = 'cursor:pointer;color:#c084fc;user-select:none;';
             summaryEl.textContent = 'Technical details';
             var preEl = document.createElement('pre');
-            preEl.style.cssText = 'margin:8px 0 0 0;white-space:pre-wrap;word-break:break-all;color:#f87171;font-size:10.5px;';
+            preEl.style.cssText = 'margin:8px 0 0 0;white-space:pre-wrap;word-break:break-all;color:#e9d5ff;font-size:10.5px;';
             preEl.textContent = String(detail);
             detailsEl.appendChild(summaryEl);
             detailsEl.appendChild(preEl);
@@ -294,12 +467,12 @@
       }
       setTimeout(function() {
         var loader = document.getElementById('nexus-boot-loader');
-        if (loader && document.getElementById('root')) {
+        if (loader && document.getElementById('root') && !__nexusBootProbing) {
           var watchdogDetail = 'Boot watchdog timeout | origin: ' + ((window.location && window.location.origin) || '') + ' | native: ' + __isCapacitorNative;
           console.warn('Nexus Core boot watchdog: loading took longer than expected.', watchdogDetail);
           showBootError('Initialization took longer than expected. Please wait a few seconds and reload.', watchdogDetail);
         }
-      }, __isCapacitorNative ? 35000 : (isViteDevRuntime() ? 30000 : 20000));
+      }, __isCapacitorNative ? 35000 : (isViteDevRuntime() ? 35000 : 20000));
     </script>
   </head>
   <body>
@@ -307,6 +480,7 @@
       <div id="nexus-boot-loader">
         <div class="nexus-spinner"></div>
         <div style="font-family: monospace; font-size: 13px; letter-spacing: 2px; text-transform: uppercase;">Initializing Nexus Core...</div>
+        <div id="nexus-boot-status"></div>
       </div>
     </div>
     
@@ -318,15 +492,7 @@
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           var isNative = isCapacitorNativeShell();
-          var isDev = false;
-          try {
-            isDev = Boolean(
-              document.querySelector('script[src*="/@vite/client"]') ||
-              window.location.hostname.indexOf('ais-dev-') === 0 ||
-              window.location.hostname === 'localhost' ||
-              window.location.hostname === '127.0.0.1'
-            );
-          } catch (_) {}
+          var isDev = isViteDevRuntime();
 
           if (isNative || isDev) {
             clearSwAndBrowserCachesOnly();

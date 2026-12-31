@@ -22,8 +22,12 @@ import {
   type TrackMetricsMap,
 } from './sceneRadioHelpers';
 import {
+  formatCurrencyPrice,
   getNexusRadioMetricKey,
+  getTrackFormatOptions,
+  isFormatInStock,
   resolveNexusPurchaseAction,
+  type NexusRadioPurchasableFormat,
   type NexusRadioTrack,
 } from './nexusRadioTypes';
 import { countVerifiedBandsInCatalog } from './nexusRadioFallback';
@@ -84,6 +88,7 @@ export function useNexusRadioPlayer({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isShuffle, setIsShuffle] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedBandFilter, setSelectedBandFilter] = useState<string>('all');
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(
     initialCatalog?.[0]?.durationSec ?? 0
@@ -105,6 +110,8 @@ export function useNexusRadioPlayer({
   const isShuffleRef = useRef<boolean>(isShuffle);
   const tracksRef = useRef<NexusRadioTrack[]>(tracks);
   const isActiveModeRef = useRef<boolean>(isActiveMode);
+  const selectedBandFilterRef = useRef<string>(selectedBandFilter);
+  const activeQueueTracksRef = useRef<NexusRadioTrack[]>(tracks);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -129,6 +136,10 @@ export function useNexusRadioPlayer({
   useEffect(() => {
     isActiveModeRef.current = isActiveMode;
   }, [isActiveMode]);
+
+  useEffect(() => {
+    selectedBandFilterRef.current = selectedBandFilter;
+  }, [selectedBandFilter]);
 
   useEffect(() => {
     setLikedTracks(readTrackLikesMap(userId));
@@ -170,6 +181,48 @@ export function useNexusRadioPlayer({
       window.removeEventListener('nexus_band_discography_updated', handleCatalogUpdated);
     };
   }, [initialCatalog, refreshLiveCatalog]);
+
+  const availableBands = useMemo(() => {
+    const map = new Map<string, { bandName: string; bandId: string; count: number }>();
+    for (const track of tracks) {
+      const name = String(track.bandName || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, {
+          bandName: name,
+          bandId: track.bandId || key,
+          count: 1,
+        });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.bandName.localeCompare(b.bandName)
+    );
+  }, [tracks]);
+
+  useEffect(() => {
+    if (selectedBandFilter === 'all') return;
+    const stillExists = availableBands.some(
+      (b) => b.bandName.toLowerCase() === selectedBandFilter.toLowerCase()
+    );
+    if (!stillExists) {
+      setSelectedBandFilter('all');
+    }
+  }, [availableBands, selectedBandFilter]);
+
+  const activeQueueTracks = useMemo(() => {
+    if (selectedBandFilter === 'all') return tracks;
+    const target = selectedBandFilter.toLowerCase();
+    return tracks.filter((t) => String(t.bandName || '').trim().toLowerCase() === target);
+  }, [tracks, selectedBandFilter]);
+
+  useEffect(() => {
+    activeQueueTracksRef.current = activeQueueTracks;
+  }, [activeQueueTracks]);
 
   const currentTrack = tracks[currentIndex] || null;
   const verifiedBandCount = useMemo(
@@ -301,27 +354,42 @@ export function useNexusRadioPlayer({
 
   const advanceTrack = useCallback(
     (direction: 1 | -1, shouldAutoPlay?: boolean) => {
-      const list = tracksRef.current;
-      if (list.length === 0) return;
+      const fullList = tracksRef.current;
+      if (fullList.length === 0) return;
+
+      const queuePool =
+        selectedBandFilterRef.current !== 'all' && activeQueueTracksRef.current.length > 0
+          ? activeQueueTracksRef.current
+          : fullList;
+
+      const currentTrackObj = fullList[currentIndexRef.current] || null;
+      const currentPoolIdx = currentTrackObj
+        ? queuePool.findIndex((t) => t.id === currentTrackObj.id)
+        : -1;
 
       lastCountedPlayIdRef.current = null;
       setCurrentTime(0);
       setPlaybackError(null);
 
-      let nextIdx: number;
-      if (list.length === 1) {
-        nextIdx = 0;
+      let nextPoolIdx: number;
+      if (queuePool.length === 1) {
+        nextPoolIdx = 0;
       } else if (direction === 1 && isShuffleRef.current) {
-        const candidates = list
+        const candidates = queuePool
           .map((_, idx) => idx)
-          .filter((idx) => idx !== currentIndexRef.current);
-        nextIdx = candidates[Math.floor(Math.random() * candidates.length)] ?? 0;
+          .filter((idx) => idx !== currentPoolIdx);
+        nextPoolIdx = candidates[Math.floor(Math.random() * candidates.length)] ?? 0;
+      } else if (currentPoolIdx === -1) {
+        nextPoolIdx = direction === 1 ? 0 : queuePool.length - 1;
       } else {
-        nextIdx = (currentIndexRef.current + direction + list.length) % list.length;
+        nextPoolIdx = (currentPoolIdx + direction + queuePool.length) % queuePool.length;
       }
 
-      const nextTrack = list[nextIdx];
-      setCurrentIndex(nextIdx);
+      const nextTrack = queuePool[nextPoolIdx];
+      const nextFullIdx = nextTrack
+        ? fullList.findIndex((t) => t.id === nextTrack.id)
+        : -1;
+      setCurrentIndex(nextFullIdx >= 0 ? nextFullIdx : 0);
       setDuration(nextTrack?.durationSec || 0);
 
       const wantPlay = shouldAutoPlay !== undefined ? shouldAutoPlay : isPlayingRef.current;
@@ -370,6 +438,29 @@ export function useNexusRadioPlayer({
       setCurrentTime(0);
       setDuration(track.durationSec || 0);
       playTrackSynchronously(track);
+    },
+    [playTrackSynchronously]
+  );
+
+  const handlePlayBand = useCallback(
+    (bandName: string) => {
+      const normalized = String(bandName || '').trim();
+      if (!normalized) return;
+      const targetLower = normalized.toLowerCase();
+      const bandTracks = tracksRef.current.filter(
+        (t) => String(t.bandName || '').trim().toLowerCase() === targetLower
+      );
+      setSelectedBandFilter(normalized);
+      selectedBandFilterRef.current = normalized;
+      activeQueueTracksRef.current = bandTracks;
+      if (bandTracks.length === 0) return;
+      const firstTrack = bandTracks[0];
+      const fullIdx = tracksRef.current.findIndex((t) => t.id === firstTrack.id);
+      lastCountedPlayIdRef.current = null;
+      setCurrentIndex(fullIdx >= 0 ? fullIdx : 0);
+      setCurrentTime(0);
+      setDuration(firstTrack.durationSec || 0);
+      playTrackSynchronously(firstTrack);
     },
     [playTrackSynchronously]
   );
@@ -612,37 +703,89 @@ export function useNexusRadioPlayer({
   );
 
   const handleBuyTrack = useCallback(
-    (track?: NexusRadioTrack | null) => {
+    (track?: NexusRadioTrack | null, selectedFormat?: NexusRadioPurchasableFormat | null) => {
       const target = track || currentTrack;
       if (!target) return;
       const action = resolveNexusPurchaseAction(target);
-      if (action.kind !== 'in_app_buy') {
+      if (action.kind !== 'in_app_buy' && !selectedFormat) {
         handleGoToRelease(target);
         return;
       }
 
+      const formatOptions = getTrackFormatOptions(target);
+      const chosenFormat =
+        selectedFormat ||
+        formatOptions.find((f) => isFormatInStock(f)) ||
+        formatOptions[0] ||
+        null;
+
+      if (chosenFormat && !isFormatInStock(chosenFormat)) {
+        triggerNotification?.(`${chosenFormat.format} is currently sold out.`);
+        return;
+      }
+
+      const resolvedFormatName =
+        chosenFormat?.format ||
+        (action.kind === 'in_app_buy' ? action.formatLabel : 'Digital');
+      const resolvedScope =
+        chosenFormat?.scope ||
+        (action.kind === 'in_app_buy' ? action.scope : 'release');
+      const resolvedVariantLabel =
+        chosenFormat?.label && chosenFormat.label !== target.title
+          ? `${resolvedFormatName} — ${chosenFormat.label}`
+          : resolvedFormatName;
+      const resolvedPrice =
+        chosenFormat && Number.isFinite(Number(chosenFormat.price)) && Number(chosenFormat.price) > 0
+          ? Number(chosenFormat.price)
+          : action.kind === 'in_app_buy'
+            ? action.price
+            : 0;
+
+      if (resolvedPrice <= 0) {
+        handleGoToRelease(target);
+        return;
+      }
+
+      const isDigital =
+        resolvedFormatName.toLowerCase().includes('digital') ||
+        chosenFormat?.shipping_class === 'digital';
+      const itemName =
+        resolvedScope === 'track'
+          ? target.title
+          : target.releaseTitle || target.title;
+      const baseProductId =
+        resolvedScope === 'track'
+          ? `track_${target.id}`
+          : target.storefrontItemId || `release_${target.releaseId || target.id}`;
+      const sizeKey = chosenFormat?.id
+        ? `${resolvedVariantLabel}`
+        : resolvedFormatName;
+
       const cartPayload = {
-        id: target.storefrontItemId || `release_${target.releaseId || target.id}`,
-        productId: target.storefrontItemId || `release_${target.releaseId || target.id}`,
-        name: target.releaseTitle || target.title,
-        price: action.price,
+        id: chosenFormat?.id ? `${baseProductId}_${chosenFormat.id}` : baseProductId,
+        productId: baseProductId,
+        name: itemName,
+        price: resolvedPrice,
         currency: 'USD',
         image: target.artworkUrl || '/icon-512.png',
         bandName: target.bandName,
         bandId: target.bandId,
         band_id: target.bandId,
         quantity: 1,
-        size: action.formatLabel,
-        variant: action.formatLabel,
-        category: action.formatLabel === 'Digital' || action.formatLabel === 'Digital Track' ? 'Digital Music' : 'Physical Media',
-        subcategory: action.formatLabel,
-        shippingPrice: action.formatLabel.toLowerCase().includes('digital') ? 0 : undefined,
+        size: sizeKey,
+        variant: resolvedVariantLabel,
+        variantId: chosenFormat?.id,
+        category: isDigital ? 'Digital Music' : 'Physical Media',
+        subcategory: resolvedFormatName,
+        shippingClass: chosenFormat?.shipping_class || (isDigital ? 'digital' : undefined),
+        shippingPrice: isDigital ? 0 : undefined,
         releaseId: target.releaseId || undefined,
+        scope: resolvedScope,
       };
 
       // Dispatch to UniversalSocialFeed's live cart state; also persist to shared cart storage as fallback
       const event = new CustomEvent('nexus_radio_add_to_cart', {
-        detail: { item: cartPayload, variant: action.formatLabel, openCart: true },
+        detail: { item: cartPayload, variant: resolvedVariantLabel, openCart: true },
         cancelable: true,
       });
       const handled = !window.dispatchEvent(event);
@@ -651,7 +794,8 @@ export function useNexusRadioPlayer({
         try {
           const existing = readStoredCart();
           const idx = existing.findIndex(
-            (line: any) => line.productId === cartPayload.productId && line.size === cartPayload.size
+            (line: any) =>
+              line.productId === cartPayload.productId && line.size === cartPayload.size
           );
           const next =
             idx >= 0
@@ -666,7 +810,7 @@ export function useNexusRadioPlayer({
       }
 
       triggerNotification?.(
-        `Added "${cartPayload.name}" (${action.formatLabel} · ${action.label.replace('Buy ', '')}) to Cart`
+        `Added "${cartPayload.name}" (${resolvedVariantLabel} · ${formatCurrencyPrice(resolvedPrice)}) to Cart`
       );
     },
     [currentTrack, handleGoToRelease, triggerNotification]
@@ -683,6 +827,10 @@ export function useNexusRadioPlayer({
     isShuffle,
     searchQuery,
     setSearchQuery,
+    selectedBandFilter,
+    setSelectedBandFilter,
+    availableBands,
+    activeQueueTracks,
     currentTime,
     duration,
     isScrubbing,
@@ -700,6 +848,7 @@ export function useNexusRadioPlayer({
     handleNextTrack,
     handlePrevTrack,
     handleSelectTrack,
+    handlePlayBand,
     handleSeek,
     handleToggleLike,
     handleViewBand,

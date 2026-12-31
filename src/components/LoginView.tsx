@@ -1668,6 +1668,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (newPromoterId && !registeredPromoterId) setRegisteredPromoterId(newPromoterId);
 
       let newProfileId = (isUpgradeMode && userProfile?.id) ? userProfile.id : generateUUID();
+      let hasVerifiedAuthUser = Boolean(isUpgradeMode && userProfile?.id);
 
       if (supabase && !isUpgradeMode) {
         setStatusMessage('Creating platform security credentials...');
@@ -1716,6 +1717,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           }
         } else if (authData?.user) {
           newProfileId = authData.user.id;
+          hasVerifiedAuthUser = true;
           // Ensure native JWT session token is active and retained
           if (authData.session) {
             console.log('[Supabase Auth] Active auth session established via signUp for:', rootEmail);
@@ -1756,7 +1758,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         hide_legal_name_publicly: Boolean(initialProfile.hide_legal_name_publicly),
       });
 
-      if (supabase && newProfileId) {
+      if (supabase && newProfileId && hasVerifiedAuthUser) {
         setStatusMessage('Establishing secure database credentials...');
         const profileRes = await executeSanitizedProfileUpsert(supabase, initialProfile);
         if (profileRes?.error) {

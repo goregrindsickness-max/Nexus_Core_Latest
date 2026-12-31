@@ -19,6 +19,11 @@ import {
   getStripeAsync,
 } from '../lib/clients';
 import {
+  fetchPersistentEmailLogs,
+  sendOrderShippedEmail,
+  isValidEmail,
+} from '../services/emailService';
+import {
   requireAuth,
   requireAdmin,
 } from '../middleware/auth';
@@ -411,8 +416,71 @@ authRouter.get('/api/emails/test-connectivity', requireAdmin, async (_req, res) 
   }
 });
 
-authRouter.get('/api/emails/dispatch-logs', requireAdmin, (_req, res) => {
-  res.json({ logs: emailLogs });
+authRouter.get('/api/emails/dispatch-logs', requireAdmin, async (_req, res) => {
+  try {
+    const logs = await fetchPersistentEmailLogs(80);
+    res.json({ logs });
+  } catch {
+    res.json({ logs: emailLogs });
+  }
+});
+
+authRouter.post('/api/emails/order-shipped', requireAuth, emailLimiter, async (req, res) => {
+  try {
+    const {
+      toEmail,
+      orderId,
+      carrier,
+      trackingNumber,
+      trackingUrl,
+      sellerName,
+      entityId,
+    } = req.body || {};
+
+    if (!isValidEmail(toEmail) || !orderId || !trackingNumber) {
+      return res.status(400).json({
+        error: 'Valid toEmail, orderId, and trackingNumber are required.',
+      });
+    }
+
+    if (!req.authUser!.isAdmin) {
+      const targetEntity = String(entityId || '').trim();
+      if (!targetEntity) {
+        return res.status(403).json({
+          error: 'Forbidden: A verified entityId is required to send shipping confirmations.',
+        });
+      }
+      const ownsEntity = await assertBandOrEntityOwner(getSupabaseService(), req.authUser!, targetEntity);
+      if (!ownsEntity) {
+        return res.status(403).json({
+          error: 'Forbidden: You are not authorized to send shipping updates for this entity.',
+        });
+      }
+    }
+
+    const result = await sendOrderShippedEmail({
+      to: String(toEmail).trim(),
+      orderId: String(orderId).trim(),
+      carrier: typeof carrier === 'string' ? carrier.trim().slice(0, 80) : undefined,
+      trackingNumber: String(trackingNumber).trim().slice(0, 120),
+      trackingUrl: typeof trackingUrl === 'string' ? trackingUrl.trim().slice(0, 500) : undefined,
+      sellerName: typeof sellerName === 'string' ? sellerName.trim().slice(0, 120) : undefined,
+      appUrl: resolveSafeAppOrigin(req),
+    });
+
+    if (result.status === 'FAILED') {
+      return res.status(502).json({ success: false, error: result.error });
+    }
+    return res.json({
+      success: true,
+      status: result.status,
+      simulated: Boolean(result.simulated),
+      skipped: Boolean(result.skipped),
+      data: result.data,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to dispatch shipping email.' });
+  }
 });
 
 authRouter.post('/api/emails/send-test', requireAdmin, emailLimiter, async (req, res) => {
@@ -434,25 +502,26 @@ authRouter.post('/api/emails/send-test', requireAdmin, emailLimiter, async (req,
     }
 
     const rawBody = `
-      <h2 style="color: #ffffff; font-size: 20px; font-weight: 800; margin-top: 0; margin-bottom: 16px; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase; letter-spacing: 1px;">
-        <span style="color: #00ffcc;">//</span> Live Email Diagnostic
-      </h2>
-      <p style="margin: 0 0 20px 0; color: #d4d4d8;">
-        If you are reading this transmission, your <strong>Resend API integration</strong> on <strong>Nexus Core</strong> is 100% operational and routing properly through your domain DNS records.
+      <div style="font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 10.5px; font-weight: 700; color: #34d399; text-transform: uppercase; letter-spacing: 1.6px; margin-bottom: 8px;">DELIVERY VERIFIED</div>
+      <h1 style="margin: 0 0 10px 0; font-size: 21px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">
+        Resend Email Gateway Operational
+      </h1>
+      <p style="margin: 0 0 20px 0; color: #a1a1aa; font-size: 14px; line-height: 1.55;">
+        If you're reading this, your <strong style="color: #f4f4f5;">Resend API integration</strong> on <strong style="color: #f4f4f5;">Nexus Core</strong> is active and routing properly through your verified domain DNS records.
       </p>
 
-      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #171d29; border-left: 4px solid #00ffcc; border-radius: 6px; margin-bottom: 24px;">
+      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #111116; border: 1px solid #23232e; border-left: 3px solid #a855f7; border-radius: 10px; margin-bottom: 20px;">
         <tr>
-          <td style="padding: 16px 20px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; color: #e4e4e7;">
-            <div style="margin-bottom: 8px;"><strong style="color: #8f9cae;">DISPATCH ORIGIN:</strong> ${fromLine.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
-            <div style="margin-bottom: 8px;"><strong style="color: #8f9cae;">RECIPIENT TARGET:</strong> ${escapeHtml(toEmail)}</div>
-            <div><strong style="color: #8f9cae;">TIMESTAMP (UTC):</strong> ${new Date().toISOString()}</div>
+          <td style="padding: 16px 18px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 11.5px; color: #e4e4e7; line-height: 1.7;">
+            <div><strong style="color: #71717a; text-transform: uppercase; letter-spacing: 0.7px;">Origin:</strong> ${fromLine.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
+            <div><strong style="color: #71717a; text-transform: uppercase; letter-spacing: 0.7px;">Recipient:</strong> ${escapeHtml(toEmail)}</div>
+            <div><strong style="color: #71717a; text-transform: uppercase; letter-spacing: 0.7px;">Timestamp (UTC):</strong> ${new Date().toISOString()}</div>
           </td>
         </tr>
       </table>
 
-      <p style="margin: 0; font-size: 13px; color: #a1a1aa;">
-        All automated crew invitations, guestlist passes, and VIP loyalty transmissions will utilize this verified master layout.
+      <p style="margin: 0; font-size: 12.5px; color: #71717a; line-height: 1.55;">
+        Order receipts, show reminders, guestlist passes, crew invites, and VIP updates all share this Obsidian 2.0 layout.
       </p>
     `;
 
@@ -537,41 +606,32 @@ authRouter.post('/api/emails/invite', requireAuth, emailLimiter, async (req, res
     const safeRecipient = escapeHtml(cleanEmail);
 
     const rawHtml = `
-      <h2 style="color: #ffffff; font-size: 20px; font-weight: 800; margin-top: 0; margin-bottom: 20px; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase; color: #00ffcc;">[ Crew Invite Active ]</h2>
-      <p style="margin: 0 0 16px 0; color: #d4d4d8;">Hello,</p>
-      <p style="margin: 0 0 20px 0; color: #d4d4d8; line-height: 1.6;">
-        You have been authorized by <strong>${safeInviter}</strong> to activate an operator session. 
-        You've been invited to join the <strong>${safeBandName}</strong> workspace as a <strong>${safeRole}</strong>.
+      <div style="font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 10.5px; font-weight: 700; color: #c084fc; text-transform: uppercase; letter-spacing: 1.6px; margin-bottom: 8px;">CREW INVITATION</div>
+      <h1 style="margin: 0 0 12px 0; font-size: 21px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">Join ${safeBandName} on Nexus Core</h1>
+      <p style="margin: 0 0 18px 0; color: #a1a1aa; font-size: 14px; line-height: 1.55;">
+        <strong style="color: #f4f4f5;">${safeInviter}</strong> invited you to collaborate in the <strong style="color: #f4f4f5;">${safeBandName}</strong> workspace as <strong style="color: #c084fc;">${safeRole}</strong>.
       </p>
 
-      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #171d29; border: 1px solid #232c3f; border-radius: 8px; margin-bottom: 28px; border-collapse: collapse;">
+      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #111116; border: 1px solid #23232e; border-radius: 10px; margin-bottom: 24px; border-collapse: collapse;">
         <tr>
-          <td style="padding: 18px;">
-            <div style="font-size: 10px; font-weight: 800; color: #8f9cae; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; margin-bottom: 6px; letter-spacing: 1px;">// INTENDED CREW RECIPIENT</div>
-            <div style="font-size: 14px; font-weight: bold; color: #ffffff; margin-bottom: 14px; font-family: sans-serif;">${safeRecipient}</div>
+          <td style="padding: 16px 18px;">
+            <div style="font-size: 10px; font-weight: 700; color: #71717a; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; margin-bottom: 4px; letter-spacing: 1px;">Recipient</div>
+            <div style="font-size: 14px; font-weight: 700; color: #ffffff; margin-bottom: 12px;">${safeRecipient}</div>
             
-            <div style="font-size: 10px; font-weight: 800; color: #8f9cae; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; margin-bottom: 4px; letter-spacing: 1px;">ROLE CONFIGURATION</div>
-            <div style="font-size: 13px; font-weight: bold; color: #a855f7; font-family: sans-serif;">${safeRole}</div>
+            <div style="font-size: 10px; font-weight: 700; color: #71717a; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; margin-bottom: 4px; letter-spacing: 1px;">Assigned Role</div>
+            <div style="font-size: 13px; font-weight: 700; color: #c084fc;">${safeRole}</div>
           </td>
         </tr>
       </table>
 
-      <p style="margin: 0 0 24px 0; color: #d4d4d8;">
-        Click the link below to accept the invitation and set up your account on the secure network. This will open straight to the registration console with your email, role, and workspace parameters prefilled.
-      </p>
+      <div style="margin: 22px 0; text-align: center;">
+        <a href="${escapeHtml(inviteUrl)}" target="_blank" style="display: inline-block; background-color: #9333ea; color: #ffffff; font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 11.5px; font-weight: 800; line-height: 1.2; text-decoration: none; padding: 14px 28px; border-radius: 8px; text-transform: uppercase; letter-spacing: 1.2px;">
+          Accept Crew Invite
+        </a>
+      </div>
 
-      <table border="0" cellpadding="0" cellspacing="0" style="border-collapse: collapse; margin-top: 10px; margin-bottom: 24px;">
-        <tr>
-          <td align="center" bgcolor="#00ffcc" style="border-radius: 6px;">
-            <a href="${escapeHtml(inviteUrl)}" target="_blank" style="display: inline-block; background-color: #00ffcc; color: #080a0f; font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 12px; font-weight: 900; line-height: 1.2; text-decoration: none; padding: 15px 30px; border-radius: 6px; text-transform: uppercase; letter-spacing: 1.5px; border: 1px solid #00ffcc;">
-              [ ACTIVATE CREW CONSOLE ]
-            </a>
-          </td>
-        </tr>
-      </table>
-
-      <p style="margin: 0; font-size: 11px; color: #71717a;">
-        If you believe you received this routing invitation in error or did not ask to collaborate with ${escapeHtml(bandName || 'this artist')}, please disregard this message safely.
+      <p style="margin: 0; font-size: 11.5px; color: #71717a;">
+        If you weren't expecting an invite from ${safeBandName}, you can safely ignore this email.
       </p>
     `;
 
@@ -741,16 +801,15 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
     const safeDate = escapeHtml(showDate || '');
 
     const rawHtml = `
-      <h2 style="color: #00ffcc; font-size: 20px; font-weight: 800; margin-top: 0; margin-bottom: 16px; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase; text-align: center;">
-        [ GUESTLIST ]<br/>
-        <span style="font-size: 14px; color: #ffffff; font-weight: bold; letter-spacing: 1px;">- Pass Confirmed -</span>
-      </h2>
-      <p style="margin: 0 0 16px 0; color: #d4d4d8; text-align: center;">Hello <strong>${safeGuest}</strong>,</p>
-      <p style="margin: 0 0 24px 0; color: #d4d4d8; line-height: 1.6; text-align: center;">
-        Your credential access has been processed successfully. You are officially listed on the exclusive artist guestlist for <strong>${safeBand}</strong>. See confirmation details below:
+      <div style="text-align: center;">
+        <div style="font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 10.5px; font-weight: 700; color: #c084fc; text-transform: uppercase; letter-spacing: 1.6px; margin-bottom: 8px;">GUESTLIST PASS CONFIRMED</div>
+        <h1 style="margin: 0 0 10px 0; font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">${safeBand}</h1>
+      </div>
+      <p style="margin: 0 0 20px 0; color: #a1a1aa; font-size: 14px; line-height: 1.55; text-align: center;">
+        Hey <strong style="color: #f4f4f5;">${safeGuest}</strong>, you're officially on the artist guestlist. Keep this pass handy for check-in.
       </p>
 
-      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #171d29; border: 1px solid #232c3f; border-radius: 8px; margin-bottom: 24px; border-collapse: collapse; margin-left: auto; margin-right: auto;">
+      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #111116; border: 1px solid #23232e; border-radius: 10px; margin-bottom: 22px; border-collapse: collapse;">
         <tr>
           <td style="padding: 20px; text-align: center;" align="center">
             <table border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse;">
@@ -758,9 +817,9 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
                 safeVenue
                   ? `
               <tr>
-                <td style="padding-bottom: 12px; font-family: sans-serif; text-align: center;" align="center">
-                  <div style="font-size: 10px; font-weight: 800; color: #8f9cae; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 1px; text-align: center;">VENUE LOCATION</div>
-                  <div style="font-size: 14px; font-weight: bold; color: #ffffff; margin-top: 3px; text-align: center;">${safeVenue}</div>
+                <td style="padding-bottom: 12px; text-align: center;" align="center">
+                  <div style="font-size: 10px; font-weight: 700; color: #71717a; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 1px;">Venue</div>
+                  <div style="font-size: 14px; font-weight: 700; color: #ffffff; margin-top: 3px;">${safeVenue}</div>
                 </td>
               </tr>
               `
@@ -770,24 +829,24 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
                 safeDate
                   ? `
               <tr>
-                <td style="padding-bottom: 12px; font-family: sans-serif; text-align: center;" align="center">
-                  <div style="font-size: 10px; font-weight: 800; color: #8f9cae; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 1px; text-align: center;">EVENT DATE</div>
-                  <div style="font-size: 14px; font-weight: bold; color: #ffffff; margin-top: 3px; text-align: center;">${safeDate}</div>
+                <td style="padding-bottom: 12px; text-align: center;" align="center">
+                  <div style="font-size: 10px; font-weight: 700; color: #71717a; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 1px;">Event Date</div>
+                  <div style="font-size: 14px; font-weight: 700; color: #ffffff; margin-top: 3px;">${safeDate}</div>
                 </td>
               </tr>
               `
                   : ''
               }
               <tr>
-                <td style="padding-bottom: 12px; font-family: sans-serif; text-align: center;" align="center">
-                  <div style="font-size: 10px; font-weight: 800; color: #8f9cae; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 1px; text-align: center;">CREDENTIAL / PASS TYPE</div>
-                  <div style="font-size: 14px; font-weight: bold; color: #a855f7; margin-top: 3px; text-transform: uppercase; text-align: center;">${escapeHtml(headcountText)}</div>
+                <td style="padding-bottom: 12px; text-align: center;" align="center">
+                  <div style="font-size: 10px; font-weight: 700; color: #71717a; text-transform: uppercase; font-family: 'SFMono-Regular', Consolas, monospace; letter-spacing: 1px;">Pass Type</div>
+                  <div style="font-size: 14px; font-weight: 700; color: #c084fc; margin-top: 3px; text-transform: uppercase;">${escapeHtml(headcountText)}</div>
                 </td>
               </tr>
               <tr>
                 <td style="font-family: 'SFMono-Regular', Consolas, monospace; text-align: center;" align="center">
-                  <div style="font-size: 9px; font-weight: 800; color: #8f9cae; text-transform: uppercase; letter-spacing: 1px; text-align: center;">DOOR PASS TOKEN</div>
-                  <div style="font-size: 12px; font-weight: bold; color: #00ffcc; margin-top: 3px; text-align: center;">${escapeHtml(passToken)}</div>
+                  <div style="font-size: 10px; font-weight: 700; color: #71717a; text-transform: uppercase; letter-spacing: 1px;">Door Pass Token</div>
+                  <div style="font-size: 13px; font-weight: 800; color: #34d399; margin-top: 3px;">${escapeHtml(passToken)}</div>
                 </td>
               </tr>
             </table>
@@ -795,15 +854,15 @@ authRouter.post('/api/emails/guestlist', requireAuth, emailLimiter, async (req, 
         </tr>
       </table>
 
-      <div style="margin-top: 24px; margin-bottom: 24px; text-align: center;">
-        <a href="${escapeHtml(confirmationUrl)}" target="_blank" style="display: block; text-decoration: none; padding: 16px 12px; background-color: #080a0f; border: 1px dashed #00ffcc; text-align: center; border-radius: 8px;">
-          <div style="font-size: 8px; font-family: 'SFMono-Regular', Consolas, monospace; color: #71717a; margin-bottom: 6px; letter-spacing: 2px; text-transform: uppercase;">SECURE PASS STATUS: CLICK TO OPEN QR PASS</div>
-          <div style="font-size: 11px; font-weight: bold; letter-spacing: 1.5px; color: #00ffcc; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase; white-space: nowrap;">[ OPEN_QR_ACCESS_PASS ]</div>
+      <div style="margin: 22px 0; text-align: center;">
+        <a href="${escapeHtml(confirmationUrl)}" target="_blank" style="display: block; text-decoration: none; padding: 15px 14px; background-color: #151022; border: 1px dashed #a855f7; text-align: center; border-radius: 10px;">
+          <div style="font-size: 9px; font-family: 'SFMono-Regular', Consolas, monospace; color: #a1a1aa; margin-bottom: 5px; letter-spacing: 1.8px; text-transform: uppercase;">Tap to open digital pass</div>
+          <div style="font-size: 12px; font-weight: 800; letter-spacing: 1.4px; color: #c084fc; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase;">Open QR Access Pass</div>
         </a>
       </div>
 
       <p style="margin: 0; font-size: 12px; color: #71717a; line-height: 1.5; text-align: center;">
-        <strong>Instructions:</strong> Present the QR pass at the venue door or guestlist check-in station along with valid photo ID. Token: <strong>${escapeHtml(passToken)}</strong>.
+        Present the QR pass and a valid photo ID at the door. Token: <strong style="color: #d4d4d8;">${escapeHtml(passToken)}</strong>.
       </p>
     `;
 
@@ -881,32 +940,29 @@ authRouter.post('/api/emails/vip-loyalty', requireAuth, emailLimiter, async (req
     const safeDiscountCode = escapeHtml(discountCode || 'VIP10OFF');
 
     const rawHtml = `
-      <h2 style="color: #ffffff; font-size: 20px; font-weight: 800; margin-top: 0; margin-bottom: 16px; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase; color: #00ffcc;">[ VIP Fan Club Welcome ]</h2>
-      <p style="margin: 0 0 16px 0; color: #d4d4d8;">Hey <strong>${safeFanName}</strong>,</p>
-      <p style="margin: 0 0 24px 0; color: #d4d4d8; line-height: 1.6;">
-        You are officially registered and approved on the exclusive VIP roster update for <strong>${safeBandName}</strong>! We are deeply grateful for your loyalty and support.
-      </p>
-      <p style="margin: 0 0 24px 0; color: #d4d4d8; line-height: 1.6;">
-        As an authorized VIP member, you will receive first-priority notifications regarding private regional tour updates, exclusive merchandise line previews, and restricted pre-sale passwords.
+      <div style="font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 10.5px; font-weight: 700; color: #c084fc; text-transform: uppercase; letter-spacing: 1.6px; margin-bottom: 8px;">VIP ACCESS GRANTED</div>
+      <h1 style="margin: 0 0 12px 0; font-size: 21px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">Welcome to ${safeBandName} VIP</h1>
+      <p style="margin: 0 0 16px 0; color: #a1a1aa; font-size: 14px; line-height: 1.55;">
+        Hey <strong style="color: #f4f4f5;">${safeFanName}</strong>, you're officially on the VIP list. You'll get early word on tour dates, merch drops, and pre-sale codes.
       </p>
 
-      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #080a0f; border: 1px solid #1f2736; border-radius: 8px; margin-bottom: 24px; border-collapse: collapse;">
+      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #111116; border: 1px solid #23232e; border-radius: 10px; margin-bottom: 20px; border-collapse: collapse;">
         <tr>
           <td align="center" style="padding: 24px 16px;">
-            <div style="font-size: 10px; font-family: 'SFMono-Regular', Consolas, monospace; color: #71717a; margin-bottom: 8px; letter-spacing: 2px; text-transform: uppercase;">YOUR PERSONAL EXCLUSIVE TOURING DISCOUNT CODE</div>
-            <div style="font-size: 28px; font-weight: 900; letter-spacing: 3px; color: #00ffcc; font-family: 'SFMono-Regular', Consolas, monospace; text-shadow: 0 0 10px rgba(0, 255, 204, 0.4); margin: 6px 0 12px 0;">
+            <div style="font-size: 10px; font-family: 'SFMono-Regular', Consolas, monospace; color: #71717a; margin-bottom: 8px; letter-spacing: 1.8px; text-transform: uppercase;">Your Exclusive Merch Discount Code</div>
+            <div style="font-size: 28px; font-weight: 900; letter-spacing: 3px; color: #c084fc; font-family: 'SFMono-Regular', Consolas, monospace; margin: 6px 0 14px 0;">
               ${safeDiscountCode}
             </div>
-            <div style="height: 1px; width: 120px; background-color: #1f2736; margin: 0 auto 12px auto;"></div>
-            <p style="margin: 0; font-size: 11px; color: #a1a1aa; font-family: sans-serif;">
-              Show this transmission at the concert venue merch booth or enter during online checkout.
+            <div style="height: 1px; width: 110px; background-color: #23232e; margin: 0 auto 12px auto;"></div>
+            <p style="margin: 0; font-size: 11.5px; color: #a1a1aa;">
+              Show this at the merch booth or enter it during online checkout.
             </p>
           </td>
         </tr>
       </table>
 
       <p style="margin: 0; font-size: 11px; color: #71717a;">
-        You subscribed willingly via the Nexus Core Fan Kiosk. You may unsubscribe or edit your alert state at any time by replying directly to this thread.
+        You signed up via the Nexus Core Fan Kiosk. Reply anytime if you'd like to update your preferences.
       </p>
     `;
 
@@ -982,15 +1038,16 @@ authRouter.post('/api/emails/financial-report', requireAuth, emailLimiter, async
       : [];
 
     const rawHtml = `
-      <h2 style="color: #00ffcc; font-size: 18px; font-weight: 800; margin-top: 0; margin-bottom: 14px; font-family: 'SFMono-Regular', Consolas, monospace; text-transform: uppercase;">
-        [ Tour Financial Report ]
-      </h2>
-      <p style="margin: 0 0 18px 0; color: #d4d4d8; line-height: 1.6;">
-        Attached below is the financial summary compiled for <strong>${escapeHtml(safeBandLabel)}</strong> (${escapeHtml(String(reportType).replace(/_/g, ' ').toUpperCase())} • ${escapeHtml(String(exportFormat).toUpperCase())} • ${escapeHtml(String(currency).toUpperCase())}).
+      <div style="font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 10.5px; font-weight: 700; color: #c084fc; text-transform: uppercase; letter-spacing: 1.6px; margin-bottom: 8px;">TOUR FINANCIAL REPORT</div>
+      <h1 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">
+        ${escapeHtml(safeBandLabel)} Summary
+      </h1>
+      <p style="margin: 0 0 18px 0; color: #a1a1aa; font-size: 14px; line-height: 1.55;">
+        ${escapeHtml(String(reportType).replace(/_/g, ' ').toUpperCase())} &bull; ${escapeHtml(String(exportFormat).toUpperCase())} &bull; ${escapeHtml(String(currency).toUpperCase())}
       </p>
-      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #171d29; border: 1px solid #232c3f; border-radius: 8px; margin-bottom: 20px; border-collapse: collapse;">
+      <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #111116; border: 1px solid #23232e; border-radius: 10px; margin-bottom: 18px; border-collapse: collapse;">
         <tr>
-          <td style="padding: 16px 20px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; color: #e4e4e7;">
+          <td style="padding: 16px 18px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; color: #e4e4e7; line-height: 1.65;">
             ${
               safeLines.length > 0
                 ? safeLines.map((l) => `<div style="margin-bottom: 6px;">${l}</div>`).join('')

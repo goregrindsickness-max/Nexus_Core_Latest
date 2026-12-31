@@ -239,12 +239,12 @@ export function useSocialFeedSync({
     return await loadFeedCache(role || portalRole || 'fan_only', userId || userProfile?.id);
   }, [portalRole, userProfile?.id]);
 
-  const hydrateProfileFromIndexedDB = useCallback(async (role?: string, userId?: string) => {
-    return await loadProfileIndexedDBCache(role || portalRole || 'fan_only', userId || userProfile?.id);
+  const hydrateProfileFromIndexedDB = useCallback(async (role?: string, userId?: string, bandId?: string | null) => {
+    return await loadProfileIndexedDBCache(role || portalRole || 'fan_only', userId || userProfile?.id, bandId);
   }, [portalRole, userProfile?.id]);
 
-  const hydrateProfileFromLocalStorage = useCallback((role?: string, userId?: string) => {
-    return loadProfileLocalStorageCache(role || portalRole || 'fan_only', userId || userProfile?.id);
+  const hydrateProfileFromLocalStorage = useCallback((role?: string, userId?: string, bandId?: string | null) => {
+    return loadProfileLocalStorageCache(role || portalRole || 'fan_only', userId || userProfile?.id, bandId);
   }, [portalRole, userProfile?.id]);
 
   // Background post publisher wrapper
