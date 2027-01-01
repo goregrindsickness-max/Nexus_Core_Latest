@@ -26,6 +26,10 @@ import DaySheetPrintView from './DaySheetPrintView';
 import { getSupabase } from '../../../supabase';
 import { authFetch, getApiEndpoint } from '../../../utils/apiConfig';
 import {
+  buildAppleMapsUrl,
+  buildGoogleMapsDirectionsUrl,
+} from '../../../utils/venueAddressUtils';
+import {
   useLocalePreferences,
   formatCurrency,
   getCurrencySymbol,
@@ -478,28 +482,45 @@ export default function ShowExpandedView({
 
                 {/* Driving directions shortcuts */}
                 <div className="flex flex-wrap gap-2 mt-2">
-                  <a 
-                    href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-                      [show.venue_address, show.city, show.state_province, show.country].filter(Boolean).join(', ') || show.name
-                    )}`}
-                    target="_blank" 
-                    referrerPolicy="no-referrer"
-                    className="text-[10px] font-mono font-black tracking-wider text-[#00ffcc] hover:text-[#00ffd0] bg-[#00ffcc]/5 hover:bg-[#00ffcc]/15 border border-[#00ffd0]/20 px-2 py-1 rounded transition-all inline-flex items-center gap-1 outline-none no-underline"
-                  >
-                    <span>Google Directions</span>
-                    <ExternalLink className="w-2.5 h-2.5 text-[#00ffcc]" />
-                  </a>
-                  <a 
-                    href={`https://maps.apple.com/?daddr=${encodeURIComponent(
-                      [show.venue_address, show.city, show.state_province, show.country].filter(Boolean).join(', ') || show.name
-                    )}`}
-                    target="_blank" 
-                    referrerPolicy="no-referrer"
-                    className="text-[10px] font-mono font-black tracking-wider text-purple-300 hover:text-purple-200 bg-purple-500/5 hover:bg-purple-500/15 border border-purple-500/20 px-2 py-1 rounded transition-all inline-flex items-center gap-1 outline-none no-underline"
-                  >
-                    <span>Apple Directions</span>
-                    <ExternalLink className="w-2.5 h-2.5 text-purple-300" />
-                  </a>
+                  {(() => {
+                    const showLoc = {
+                      venue_name: show.venue_name || show.venue || show.name,
+                      street_address: show.venue_address,
+                      city: show.city,
+                      state: show.state_province,
+                      country: show.country,
+                      lat: (show as any).lat,
+                      lng: (show as any).lng,
+                    };
+                    const googleDirUrl = buildGoogleMapsDirectionsUrl(showLoc);
+                    const appleDirUrl = buildAppleMapsUrl(showLoc, 'directions');
+                    return (
+                      <>
+                        {googleDirUrl && (
+                          <a
+                            href={googleDirUrl}
+                            target="_blank"
+                            referrerPolicy="no-referrer"
+                            className="text-[10px] font-mono font-black tracking-wider text-[#00ffcc] hover:text-[#00ffd0] bg-[#00ffcc]/5 hover:bg-[#00ffcc]/15 border border-[#00ffd0]/20 px-2 py-1 rounded transition-all inline-flex items-center gap-1 outline-none no-underline"
+                          >
+                            <span>Google Directions</span>
+                            <ExternalLink className="w-2.5 h-2.5 text-[#00ffcc]" />
+                          </a>
+                        )}
+                        {appleDirUrl && (
+                          <a
+                            href={appleDirUrl}
+                            target="_blank"
+                            referrerPolicy="no-referrer"
+                            className="text-[10px] font-mono font-black tracking-wider text-purple-300 hover:text-purple-200 bg-purple-500/5 hover:bg-purple-500/15 border border-purple-500/20 px-2 py-1 rounded transition-all inline-flex items-center gap-1 outline-none no-underline"
+                          >
+                            <span>Apple Directions</span>
+                            <ExternalLink className="w-2.5 h-2.5 text-purple-300" />
+                          </a>
+                        )}
+                      </>
+                    );
+                  })()}
                   {onOpenOnRouteEssentials && (
                     <button 
                       onClick={onOpenOnRouteEssentials}

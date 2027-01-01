@@ -10,6 +10,10 @@ import {
   isPlaceholderOrInvalidVenueName,
   parseCityAndRegion,
 } from './blackBookBackfillService';
+import {
+  cleanAddressPart,
+  extractStreetAddress,
+} from '../utils/venueAddressUtils';
 
 export const BLACK_BOOK_VENUES_UPDATED_EVENT = 'BLACK_BOOK_VENUES_UPDATED';
 
@@ -208,8 +212,15 @@ export async function mergeVenueIntoIndexedDbCache(
       if (sameId || sameIdentity) {
         replaced = true;
         if (!overwriteCurated) {
-          // Preserve existing curated notes, contacts, ratings, and lock/claim status
-          return { ...venue, ...item };
+          // Preserve existing curated notes, contacts, ratings, and lock/claim status,
+          // while still filling a missing street address non-destructively.
+          const existingAddr = extractStreetAddress(item);
+          const incomingAddr = extractStreetAddress(venue);
+          const merged = { ...venue, ...item };
+          if (!existingAddr && incomingAddr) {
+            merged.address = incomingAddr;
+          }
+          return merged;
         }
         return { ...item, ...venue };
       }
@@ -308,6 +319,74 @@ function buildStubVenuePayload(params: {
  * Resolves an existing Black Book venue or creates an unclaimed Black Book stub
  * so user-submitted Community Shows organically grow the Black Book directory.
  */
+/**
+ * Non-destructively updates a venue stub's `address` field (Supabase + local IndexedDB cache)
+ * only when the existing venue has no populated address and `incomingAddress` is valid.
+ * Never overwrites curated notes, contacts, ratings, or lock/claim fields.
+ */
+export async function fillMissingVenueStubAddress(
+  venue: Record<string, any> | null | undefined,
+  incomingAddress: string
+): Promise<{ updated: boolean; venue: Record<string, any> | null }> {
+  const cleanIncoming = cleanAddressPart(incomingAddress);
+  if (!venue?.id || !cleanIncoming) {
+    return { updated: false, venue: venue ?? null };
+  }
+  const existingAddr = extractStreetAddress(venue);
+  if (existingAddr) {
+    return { updated: false, venue };
+  }
+
+  const nextVenue = { ...venue, address: cleanIncoming };
+  await mergeVenueIntoIndexedDbCache(nextVenue, { overwriteCurated: false });
+
+  const breakerActive = isEgressCircuitBreakerActive();
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  const supabase = getSupabase();
+
+  if (!breakerActive && supabase && isOnline && !String(venue.id).startsWith('ven_')) {
+    try {
+      const token = await getSupabaseAccessToken();
+      if (token) {
+        const res = await authFetch('/api/venues/check-or-stub', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            existingVenueId: String(venue.id),
+            name: String(venue.name || venue.venue_name || '').trim(),
+            city: String(venue.city || '').trim(),
+            state: String(venue.state_province || venue.state || '').trim() || undefined,
+            country: String(venue.country || '').trim() || undefined,
+            address: cleanIncoming,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.venue) {
+            await mergeVenueIntoIndexedDbCache(data.venue, { overwriteCurated: false });
+            dispatchBlackBookVenueUpdate(data.venue, false);
+            return { updated: true, venue: data.venue };
+          }
+        }
+      }
+      // Fallback: direct non-destructive address update on public.venues
+      const { error } = await supabase
+        .from('venues')
+        .update({ address: cleanIncoming })
+        .eq('id', venue.id);
+      if (!error) {
+        dispatchBlackBookVenueUpdate(nextVenue, false);
+      }
+    } catch (_) {
+      // Non-blocking: local cache already has the filled address
+    }
+  } else {
+    dispatchBlackBookVenueUpdate(nextVenue, false);
+  }
+
+  return { updated: true, venue: nextVenue };
+}
+
 export async function ensureBlackBookVenueStub(
   input: EnsureBlackBookVenueInput
 ): Promise<EnsureBlackBookVenueResult> {
@@ -355,9 +434,14 @@ export async function ensureBlackBookVenueStub(
       cleanCountry
     );
     if (existingLocal && !String(existingLocal.id || '').startsWith('ven_')) {
+      let resolvedLocal = existingLocal;
+      if (cleanAddress && !extractStreetAddress(existingLocal)) {
+        const filled = await fillMissingVenueStubAddress(existingLocal, cleanAddress);
+        if (filled.venue) resolvedLocal = filled.venue;
+      }
       return {
-        venueId: String(existingLocal.id),
-        venue: existingLocal,
+        venueId: String(resolvedLocal.id),
+        venue: resolvedLocal,
         matched: true,
         created: false,
         skipped: false,
@@ -445,13 +529,18 @@ export async function ensureBlackBookVenueStub(
           cleanCountry
         );
         if (matchedSb) {
-          await mergeVenueIntoIndexedDbCache(matchedSb, { overwriteCurated: false });
+          let resolvedSb = matchedSb;
+          if (cleanAddress && !extractStreetAddress(matchedSb)) {
+            const filled = await fillMissingVenueStubAddress(matchedSb, cleanAddress);
+            if (filled.venue) resolvedSb = filled.venue;
+          }
+          await mergeVenueIntoIndexedDbCache(resolvedSb, { overwriteCurated: false });
           if (!input.deferBroadcast) {
-            dispatchBlackBookVenueUpdate(matchedSb, false);
+            dispatchBlackBookVenueUpdate(resolvedSb, false);
           }
           return {
-            venueId: String(matchedSb.id),
-            venue: matchedSb,
+            venueId: String(resolvedSb.id),
+            venue: resolvedSb,
             matched: true,
             created: false,
             skipped: false,
@@ -471,9 +560,14 @@ export async function ensureBlackBookVenueStub(
     cleanCountry
   );
   if (localMatch) {
+    let resolvedLocal = localMatch;
+    if (cleanAddress && !extractStreetAddress(localMatch)) {
+      const filled = await fillMissingVenueStubAddress(localMatch, cleanAddress);
+      if (filled.venue) resolvedLocal = filled.venue;
+    }
     return {
-      venueId: String(localMatch.id),
-      venue: localMatch,
+      venueId: String(resolvedLocal.id),
+      venue: resolvedLocal,
       matched: true,
       created: false,
       skipped: false,

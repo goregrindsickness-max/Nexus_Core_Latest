@@ -105,6 +105,7 @@ import {
   readStoredLocalePreferences,
 } from '../../../utils/localePreferences';
 import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+import { compareShowsChronologically } from '../../../utils/showChronologicalSort';
 
 export interface EventsDirectoryModalProps {
   isOpen: boolean;
@@ -1312,7 +1313,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
 
     const archiveToursList: typeof tourMap extends Map<string, infer V> ? V[] : never[] = [];
     Array.from(tourMap.values()).forEach(tour => {
-      tour.stops.sort((a, b) => parseShowTs(a) - parseShowTs(b));
+      tour.stops.sort((a, b) => compareShowsChronologically(a, b));
       if (isStandaloneSingleCityFestivalGroup(tour.stops, tour.tourName)) {
         tour.stops.forEach(s => standaloneSingle.push({ ...s, isFestival: true, isStandaloneFestival: true }));
         return;
@@ -1570,7 +1571,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     const tours: typeof tourMap extends Map<string, infer V> ? V[] : never[] = [];
 
     Array.from(tourMap.values()).forEach(tour => {
-      tour.stops.sort((a, b) => parseShowTs(a) - parseShowTs(b));
+      tour.stops.sort((a, b) => compareShowsChronologically(a, b));
 
       // Standalone single-city festivals (e.g. Helsinki Metal Festival 2027) belong in Festivals, NOT Tours
       if (isStandaloneSingleCityFestivalGroup(tour.stops, tour.tourName)) {
@@ -1632,7 +1633,7 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     const dedupedFestivals = deduplicateCanonicalShows(festivalCandidatesRaw, {
       allowVenueHeadlinerFallback: true,
     });
-    dedupedFestivals.sort((a, b) => parseShowTs(a) - parseShowTs(b));
+    dedupedFestivals.sort((a, b) => compareShowsChronologically(a, b));
 
     // Build the final single shows list: Standalone shows + the closest tour stop for every tour package
     const combinedSingleShowsRaw = [...standaloneSingleShows];
@@ -1692,8 +1693,11 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       allowVenueHeadlinerFallback: true,
     });
 
-    // Chronologically sort all single shows & closest tour stops
-    combinedSingleShows.sort((a, b) => parseShowTs(a) - parseShowTs(b));
+    // Chronologically sort all single shows & closest tour stops (missing dates pushed to the end)
+    combinedSingleShows.sort((a, b) => compareShowsChronologically(a, b));
+
+    // Chronologically sort tours by their earliest stop (empty/undated tours pushed to the end)
+    tours.sort((a, b) => compareShowsChronologically(a.stops[0] || {}, b.stops[0] || {}));
 
     return { toursList: tours, festivalsList: dedupedFestivals, singleShowsList: combinedSingleShows };
   }, [filteredEvents, selectedCityFilter, userProfile, promoterProfile]);

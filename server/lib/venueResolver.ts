@@ -87,6 +87,7 @@ export interface ResolveVenueResult {
   venue: Record<string, any> | null;
   matched: boolean;
   created: boolean;
+  addressBackfilled?: boolean;
   matchReason:
     | 'existing_id'
     | 'normalized_name'
@@ -190,6 +191,73 @@ function isMissingColumnError(err: any): boolean {
     msg.includes('does not exist') ||
     msg.includes('could not find the')
   );
+}
+
+const PLACEHOLDER_ADDRESS_TOKENS = new Set([
+  '',
+  'null',
+  'undefined',
+  'tba',
+  'tbd',
+  'n/a',
+  'na',
+  'none',
+  'unknown',
+  'address tbd',
+  'tba street',
+]);
+
+function isCleanPopulatedAddress(raw?: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  return !PLACEHOLDER_ADDRESS_TOKENS.has(trimmed.toLowerCase());
+}
+
+/**
+ * Non-destructively fills `address` on a matched venue stub if and only if
+ * the existing row has no populated address and the incoming show supplies one.
+ * Never touches curated notes, contacts, ratings, or lock/claim fields.
+ */
+async function backfillMissingVenueAddress(
+  supabase: any,
+  row: Record<string, any>,
+  incomingAddress: string
+): Promise<{ venue: Record<string, any>; updated: boolean }> {
+  if (!row?.id || !isCleanPopulatedAddress(incomingAddress)) {
+    return { venue: row, updated: false };
+  }
+  const existingAddr = row.address ?? row.full_address ?? '';
+  if (isCleanPopulatedAddress(existingAddr)) {
+    return { venue: row, updated: false };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('venues')
+      .update({ address: incomingAddress.trim() })
+      .eq('id', row.id)
+      .select(FULL_VENUE_SELECT_COLUMNS)
+      .maybeSingle();
+
+    if (!error && data) {
+      return { venue: { ...row, ...data, address: incomingAddress.trim() }, updated: true };
+    }
+    // Retry without optional select columns if schema differs
+    if (error && isMissingColumnError(error)) {
+      const retry = await supabase
+        .from('venues')
+        .update({ address: incomingAddress.trim() })
+        .eq('id', row.id)
+        .select(FALLBACK_VENUE_SELECT_COLUMNS)
+        .maybeSingle();
+      if (!retry.error && retry.data) {
+        return { venue: { ...row, ...retry.data, address: incomingAddress.trim() }, updated: true };
+      }
+    }
+  } catch {
+    // Non-blocking: return existing row unchanged
+  }
+  return { venue: row, updated: false };
 }
 
 async function selectVenueById(supabase: any, venueId: string): Promise<Record<string, any> | null> {
@@ -297,25 +365,31 @@ export async function resolveOrCreateBlackBookVenue(
     };
   }
 
-  const existingId = String(input.existingVenueId || '').trim();
-  if (existingId) {
-    const existingRow = await selectVenueById(supabase, existingId);
-    if (existingRow) {
-      return {
-        venueId: String(existingRow.id),
-        venue: existingRow,
-        matched: true,
-        created: false,
-        matchReason: 'existing_id',
-      };
-    }
-  }
-
   const cleanName = String(input.venueName || '').trim();
   const cleanCity = String(input.city || '').trim();
   const cleanState = String(input.state || '').trim();
   const cleanCountry = String(input.country || '').trim();
-  const cleanAddress = String(input.address || '').trim();
+  const cleanAddress = isCleanPopulatedAddress(input.address) ? input.address.trim() : '';
+
+  const existingId = String(input.existingVenueId || '').trim();
+  if (existingId) {
+    const existingRow = await selectVenueById(supabase, existingId);
+    if (existingRow) {
+      const { venue: resolvedRow, updated } = await backfillMissingVenueAddress(
+        supabase,
+        existingRow,
+        cleanAddress
+      );
+      return {
+        venueId: String(resolvedRow.id),
+        venue: resolvedRow,
+        matched: true,
+        created: false,
+        addressBackfilled: updated,
+        matchReason: 'existing_id',
+      };
+    }
+  }
 
   const targetNormName = normalizeVenueName(cleanName);
   const targetCity = normalizeGeoToken(cleanCity);
@@ -363,11 +437,17 @@ export async function resolveOrCreateBlackBookVenue(
     });
 
     if (nameMatch) {
+      const { venue: resolvedRow, updated } = await backfillMissingVenueAddress(
+        supabase,
+        nameMatch,
+        cleanAddress
+      );
       return {
-        venueId: String(nameMatch.id),
-        venue: nameMatch,
+        venueId: String(resolvedRow.id),
+        venue: resolvedRow,
         matched: true,
         created: false,
+        addressBackfilled: updated,
         matchReason: 'normalized_name',
       };
     }
@@ -390,11 +470,17 @@ export async function resolveOrCreateBlackBookVenue(
     }
 
     if (bestRow) {
+      const { venue: resolvedRow, updated } = await backfillMissingVenueAddress(
+        supabase,
+        bestRow,
+        cleanAddress
+      );
       return {
-        venueId: String(bestRow.id),
-        venue: bestRow,
+        venueId: String(resolvedRow.id),
+        venue: resolvedRow,
         matched: true,
         created: false,
+        addressBackfilled: updated,
         matchReason: 'coordinates',
       };
     }

@@ -20,6 +20,10 @@ import {
   normalizeCurrencyCode,
   useLocalePreferences,
 } from '../../../utils/localePreferences';
+import {
+  buildAppleMapsUrl,
+  buildGoogleMapsSearchUrl,
+} from '../../../utils/venueAddressUtils';
 
 export interface TicketEscrowModalProps {
   viewingReceipt: any | null;
@@ -76,11 +80,17 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
   const receiptCurrency = normalizeCurrencyCode(
     viewingReceipt?.data?.currency || viewingReceipt?.currency || localePrefs.currency
   );
-  const mapsQuery =
-    viewingReceipt?.data?.venueAddress ||
-    [viewingReceipt?.data?.venue, viewingReceipt?.data?.city].filter(Boolean).join(', ') ||
-    viewingReceipt?.data?.venue ||
-    '';
+  const receiptLocation = {
+    venue_name: viewingReceipt?.data?.venue,
+    street_address: viewingReceipt?.data?.venueAddress,
+    city: viewingReceipt?.data?.city,
+    state: viewingReceipt?.data?.state_province || viewingReceipt?.data?.state,
+    country: viewingReceipt?.data?.country,
+    lat: viewingReceipt?.data?.lat,
+    lng: viewingReceipt?.data?.lng,
+  };
+  const googleMapsUrl = buildGoogleMapsSearchUrl(receiptLocation);
+  const appleMapsUrl = buildAppleMapsUrl(receiptLocation, 'search');
   return (
     <>
       {/* Receipt Modal */}
@@ -154,24 +164,30 @@ export const TicketEscrowModal: React.FC<TicketEscrowModalProps> = ({
                       </div>
 
                       {/* Direction Launchers */}
-                      <div className="pt-2.5 mt-2 border-t border-zinc-900/60 flex justify-center gap-2">
-                        <a
-                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-1.5 text-[9px] bg-zinc-900 hover:bg-zinc-800 hover:text-white px-3 py-2 rounded-lg border border-zinc-800 font-mono text-zinc-400 transition-colors"
-                        >
-                          Google Maps <ArrowUpRight className="w-2.5 h-2.5 text-rose-500" />
-                        </a>
-                        <a
-                          href={`https://maps.apple.com/?q=${encodeURIComponent(mapsQuery)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-1.5 text-[9px] bg-zinc-900 hover:bg-zinc-800 hover:text-white px-3 py-2 rounded-lg border border-zinc-800 font-mono text-zinc-400 transition-colors"
-                        >
-                          Apple Maps <ArrowUpRight className="w-2.5 h-2.5 text-rose-500" />
-                        </a>
-                      </div>
+                      {(googleMapsUrl || appleMapsUrl) && (
+                        <div className="pt-2.5 mt-2 border-t border-zinc-900/60 flex justify-center gap-2">
+                          {googleMapsUrl && (
+                            <a
+                              href={googleMapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1.5 text-[9px] bg-zinc-900 hover:bg-zinc-800 hover:text-white px-3 py-2 rounded-lg border border-zinc-800 font-mono text-zinc-400 transition-colors"
+                            >
+                              Google Maps <ArrowUpRight className="w-2.5 h-2.5 text-rose-500" />
+                            </a>
+                          )}
+                          {appleMapsUrl && (
+                            <a
+                              href={appleMapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1.5 text-[9px] bg-zinc-900 hover:bg-zinc-800 hover:text-white px-3 py-2 rounded-lg border border-zinc-800 font-mono text-zinc-400 transition-colors"
+                            >
+                              Apple Maps <ArrowUpRight className="w-2.5 h-2.5 text-rose-500" />
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Show Lineup Board */}

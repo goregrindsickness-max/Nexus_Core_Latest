@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { MapPin, ExternalLink, Navigation, Sparkles, Loader2, CheckCircle2 } from 'lucide-react';
 import { detectGroundedVenue, GroundedVenueData } from '../../../services/venueGroundingService';
+import { buildGoogleMapsDirectionsUrl } from '../../../utils/venueAddressUtils';
 
 interface GroundedVenueBadgeProps {
   postText?: string;
@@ -134,15 +135,21 @@ export const GroundedVenueBadge: React.FC<GroundedVenueBadgeProps> = ({
             <ExternalLink className="w-3 h-3 ml-0.5" />
           </a>
 
-          <a
-            href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(venueTitle)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/80 text-emerald-300 font-mono text-[11px] transition-colors cursor-pointer"
-          >
-            <span>Get Directions</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          {(() => {
+            const directionsUrl = buildGoogleMapsDirectionsUrl({ name: venueTitle });
+            if (!directionsUrl) return null;
+            return (
+              <a
+                href={directionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/80 text-emerald-300 font-mono text-[11px] transition-colors cursor-pointer"
+              >
+                <span>Get Directions</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            );
+          })()}
         </div>
       )}
     </div>

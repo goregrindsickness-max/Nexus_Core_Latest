@@ -3,6 +3,7 @@ import type { TicketTier } from '../../../types';
 export type CanonicalShowFormat = 'single_night' | 'multi_day';
 
 export interface CanonicalShowJsonInput {
+  id?: string | null;
   title?: string | null;
   subgenres?: string[] | string | null;
   package_name?: string | null;
@@ -29,6 +30,7 @@ export interface CanonicalShowJsonInput {
 }
 
 export interface NormalizedShowImport {
+  id?: string;
   title: string;
   subgenres: string[];
   packageName: string;
@@ -73,6 +75,7 @@ export interface DerivedTourBatchImport {
   notes: string;
   stops: Array<{
     id: string;
+    existingShowId?: string;
     title?: string;
     show_date: string;
     end_date?: string;
@@ -126,6 +129,7 @@ export const CANONICAL_SHOW_JSON_TEMPLATE: CanonicalShowJsonInput = {
 };
 
 const RECOGNIZED_KEYS = new Set([
+  'id',
   'title',
   'headliner',
   'name',
@@ -402,6 +406,7 @@ function normalizeSingleShowObject(
   const warnings: string[] = [];
   const labelPrefix = `Item #${index + 1}`;
 
+  const id = cleanString(raw.id);
   const title = cleanString(raw.title ?? raw.headliner ?? raw.name);
   const subgenres = normalizeStringList(raw.subgenres ?? raw.genre);
   const packageName = cleanString(raw.package_name ?? raw.festival_name ?? raw.tour_name);
@@ -474,6 +479,7 @@ function normalizeSingleShowObject(
   const notes = cleanString(raw.notes);
 
   return {
+    ...(id ? { id } : {}),
     title,
     subgenres,
     packageName,
@@ -640,6 +646,7 @@ export function deriveTourBatchFromImportedShows(
 
     stops.push({
       id: `stop_json_${idx}_${Math.random().toString(36).slice(2, 8)}`,
+      ...(s.id ? { existingShowId: s.id } : {}),
       title: s.title || undefined,
       show_date: s.date,
       end_date: s.endDate && (!s.date || s.endDate > s.date) ? s.endDate : undefined,

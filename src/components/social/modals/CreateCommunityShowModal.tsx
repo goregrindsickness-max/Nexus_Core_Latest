@@ -34,6 +34,11 @@ import {
   type NormalizedShowImport,
 } from './showJsonImportUtils';
 import {
+  mergeNonDestructiveSingleForm,
+  type ShowImportDiffEntry,
+} from './showJsonImportDiff';
+import { extractStreetAddress } from '../../../utils/venueAddressUtils';
+import {
   findMatchingTourGroupForShow,
   groupShowsIntoExistingTours,
   resolveBatchStopFlyer,
@@ -76,6 +81,7 @@ import { PhotoLightboxModal } from './PhotoLightboxModal';
 import type { TicketTier } from '../../../types';
 import {
   upsertVenueStubFromShow,
+  fillMissingVenueStubAddress,
   flushBlackBookVenuesInvalidation,
   isPlaceholderVenueNameClient,
   type EnsureBlackBookVenueResult,
@@ -1287,18 +1293,43 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           prev.venue_name.toLowerCase() === 'live venue';
         result[matchIdx] = {
           ...prev,
-          ...incoming,
           id: prev.id,
           existingShowId: prev.existingShowId || incoming.existingShowId,
+          title: incoming.title || prev.title,
+          show_date: incoming.show_date || prev.show_date,
+          end_date: incoming.end_date || prev.end_date,
           venue_name:
-            prevVenueGeneric && incoming.venue_name
+            prevVenueGeneric && incoming.venue_name && !incoming.venue_name.toLowerCase().includes('live venue')
+              ? incoming.venue_name
+              : incoming.venue_name && !incoming.venue_name.toLowerCase().includes('live venue')
               ? incoming.venue_name
               : prev.venue_name || incoming.venue_name,
-          city: prev.city || incoming.city,
-          state: prev.state || incoming.state,
-          flyer_url: incoming.flyer_url || prev.flyer_url,
+          street_address: incoming.street_address || prev.street_address,
+          city: incoming.city || prev.city,
+          state: incoming.state || prev.state,
+          country: incoming.country || prev.country,
+          capacity: incoming.capacity || prev.capacity,
+          doors_time: incoming.doors_time || prev.doors_time,
+          set_time: incoming.set_time || prev.set_time,
+          door_price: incoming.door_price || prev.door_price,
+          presale_price: incoming.presale_price || prev.presale_price,
+          age_policy: incoming.age_policy || prev.age_policy,
           ticket_url: incoming.ticket_url || prev.ticket_url,
-          end_date: incoming.end_date || prev.end_date,
+          ticket_tiers:
+            incoming.ticket_tiers && incoming.ticket_tiers.length > 0
+              ? incoming.ticket_tiers
+              : prev.ticket_tiers,
+          flyer_url: incoming.flyer_url || prev.flyer_url,
+          source_url: incoming.source_url || prev.source_url,
+          notes: incoming.notes || prev.notes,
+          subgenres:
+            incoming.subgenres && incoming.subgenres.length > 0
+              ? incoming.subgenres
+              : prev.subgenres,
+          support_lineup:
+            incoming.support_lineup && incoming.support_lineup.length > 0
+              ? incoming.support_lineup
+              : prev.support_lineup,
         };
         updatedCount++;
       } else {
@@ -1383,52 +1414,104 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     triggerNotification?.('Updated past tour stop dates to next year.');
   };
 
-  // Offline Paste JSON / Auto-Fill Handlers (zero network/Supabase calls)
-  const handleApplyJsonToSingle = (imported: NormalizedShowImport) => {
+  // Smart Upsert / Non-Destructive JSON Auto-Fill Handlers
+  const handleApplyJsonToSingle = (
+    imported: NormalizedShowImport,
+    diffEntry?: ShowImportDiffEntry
+  ) => {
     setActiveTab('single');
-    setName(imported.title);
-    setSubgenresInput(imported.subgenres.join(', '));
-    setFestivalName(imported.packageName);
-    setIsMultiDayFest(imported.isMultiDayFest);
-    setDate(imported.date);
-    setEndDate(imported.endDate);
-    setDoorsTime(imported.doorsTime || '19:00');
-    setSetTime(imported.showTime || '20:00');
-    setSupportBands(imported.supportLineup);
-    setVenueName(imported.venueName);
-    setVenueAddress(imported.streetAddress);
-    setCity(imported.city);
-    setStateProvince(imported.state);
-    setCountry(imported.country || defaultLocation.country || 'United States');
-    setCapacity(imported.capacity);
-    setDayOfShowPrice(imported.doorPrice);
-    setPresalePrice(imported.presalePrice);
-    setAgeRestriction(imported.agePolicy || 'All Ages');
-    setExternalTicketUrl(imported.ticketUrl);
-    setTicketTiers(imported.customTicketTiers);
-    setFlyerUrl(imported.flyerUrl);
-    setSourceUrl(imported.sourceUrl);
-    setShowNotes(imported.notes);
+    const mergedForm = mergeNonDestructiveSingleForm(
+      {
+        name,
+        subgenresInput,
+        festivalName,
+        isMultiDayFest,
+        date,
+        endDate,
+        doorsTime,
+        setTime,
+        supportBands,
+        venueName,
+        venueAddress,
+        city,
+        stateProvince,
+        country,
+        capacity,
+        dayOfShowPrice,
+        presalePrice,
+        ageRestriction,
+        externalTicketUrl,
+        ticketTiers,
+        flyerUrl,
+        sourceUrl,
+        showNotes,
+      },
+      imported,
+      defaultLocation.country || 'United States'
+    );
+
+    setName(mergedForm.name);
+    setSubgenresInput(mergedForm.subgenresInput);
+    setFestivalName(mergedForm.festivalName);
+    setIsMultiDayFest(mergedForm.isMultiDayFest);
+    setDate(mergedForm.date);
+    setEndDate(mergedForm.endDate);
+    setDoorsTime(mergedForm.doorsTime);
+    setSetTime(mergedForm.setTime);
+    setSupportBands(mergedForm.supportBands);
+    setVenueName(mergedForm.venueName);
+    setVenueAddress(mergedForm.venueAddress);
+    setCity(mergedForm.city);
+    setStateProvince(mergedForm.stateProvince);
+    setCountry(mergedForm.country);
+    setCapacity(mergedForm.capacity);
+    setDayOfShowPrice(mergedForm.dayOfShowPrice);
+    setPresalePrice(mergedForm.presalePrice);
+    setAgeRestriction(mergedForm.ageRestriction);
+    setExternalTicketUrl(mergedForm.externalTicketUrl);
+    setTicketTiers(mergedForm.ticketTiers);
+    setFlyerUrl(mergedForm.flyerUrl);
+    setSourceUrl(mergedForm.sourceUrl);
+    setShowNotes(mergedForm.showNotes);
+
+    if (diffEntry?.matchedVenue?.id && !venueId) {
+      setVenueId(String(diffEntry.matchedVenue.id));
+    }
+
+    // Bidirectional venue stub address fill (non-blocking, non-destructive)
+    if (diffEntry?.willUpdateVenueAddress && diffEntry.matchedVenue?.id && diffEntry.effectiveStreetAddress) {
+      void fillMissingVenueStubAddress(
+        diffEntry.matchedVenue as Record<string, any>,
+        diffEntry.effectiveStreetAddress
+      );
+      setVenueCatalog((prev) =>
+        prev.map((v) =>
+          v.id && String(v.id) === String(diffEntry.matchedVenue?.id) && !v.street_address
+            ? { ...v, street_address: diffEntry.effectiveStreetAddress }
+            : v
+        )
+      );
+    }
 
     const hasLineupData = Boolean(
-      imported.packageName ||
-        imported.supportLineup.length > 0 ||
-        imported.flyerUrl ||
-        imported.subgenres.length > 0 ||
-        imported.sourceUrl ||
-        imported.notes
+      mergedForm.festivalName ||
+        mergedForm.supportBands.length > 0 ||
+        mergedForm.flyerUrl ||
+        mergedForm.subgenresInput ||
+        mergedForm.sourceUrl ||
+        mergedForm.showNotes
     );
     const hasAdvancedData = Boolean(
-      imported.streetAddress ||
-        imported.capacity ||
-        imported.customTicketTiers.length > 0 ||
-        (imported.country && imported.country.toLowerCase() !== 'united states')
+      mergedForm.venueAddress ||
+        mergedForm.capacity ||
+        mergedForm.ticketTiers.length > 0 ||
+        (mergedForm.country && mergedForm.country.toLowerCase() !== 'united states')
     );
     const hasTicketsData = Boolean(
-      imported.doorPrice ||
-        imported.presalePrice ||
-        imported.agePolicy ||
-        imported.ticketUrl ||
+      mergedForm.dayOfShowPrice ||
+        mergedForm.presalePrice ||
+        mergedForm.ageRestriction ||
+        mergedForm.externalTicketUrl ||
         hasAdvancedData
     );
 
@@ -1440,22 +1523,51 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
     });
     setIsJsonImportOpen(false);
 
-    const summaryLocation = [imported.city, imported.state].filter(Boolean).join(', ');
+    const summaryLocation = [mergedForm.city, mergedForm.stateProvince].filter(Boolean).join(', ');
+    const actionLabel = diffEntry?.status === 'update' ? 'Merged into Single Show' : 'Auto-filled Single Show';
     triggerNotification?.(
-      `Auto-filled Single Show${imported.title ? `: ${imported.title}` : ''}${
-        imported.date ? ` (${imported.date}${summaryLocation ? ` · ${summaryLocation}` : ''})` : ''
-      }.`
+      `${actionLabel}${mergedForm.name ? `: ${mergedForm.name}` : ''}${
+        mergedForm.date ? ` (${mergedForm.date}${summaryLocation ? ` · ${summaryLocation}` : ''})` : ''
+      }.${diffEntry?.filledAddressFromVenue ? ' Venue address auto-filled.' : ''}`
     );
   };
 
   const handleApplyJsonToTourBatch = (
     importedShows: NormalizedShowImport[],
-    mode: 'append' | 'replace'
+    mode: 'append' | 'replace',
+    diffEntries?: ShowImportDiffEntry[]
   ) => {
     const derived = deriveTourBatchFromImportedShows(importedShows);
     if (derived.stops.length === 0) {
       triggerNotification?.('No valid tour stops found in the pasted JSON.');
       return;
+    }
+
+    // Trigger non-destructive bidirectional address backfill on matching venue stubs missing addresses
+    let venueBackfillCount = 0;
+    if (Array.isArray(diffEntries)) {
+      const updatedIds = new Map<string, string>();
+      for (const entry of diffEntries) {
+        if (entry.willUpdateVenueAddress && entry.matchedVenue?.id && entry.effectiveStreetAddress) {
+          const vid = String(entry.matchedVenue.id);
+          if (!updatedIds.has(vid)) {
+            updatedIds.set(vid, entry.effectiveStreetAddress);
+            venueBackfillCount += 1;
+            void fillMissingVenueStubAddress(
+              entry.matchedVenue as Record<string, any>,
+              entry.effectiveStreetAddress
+            );
+          }
+        }
+      }
+      if (updatedIds.size > 0) {
+        setVenueCatalog((prev) =>
+          prev.map((v) => {
+            const addr = v.id ? updatedIds.get(String(v.id)) : undefined;
+            return addr && !v.street_address ? { ...v, street_address: addr } : v;
+          })
+        );
+      }
     }
 
     setActiveTab('tour');
@@ -1512,9 +1624,9 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
     setIsJsonImportOpen(false);
     triggerNotification?.(
-      `Imported ${derived.stops.length} tour ${derived.stops.length === 1 ? 'stop' : 'stops'} from JSON${
+      `Merged ${derived.stops.length} tour ${derived.stops.length === 1 ? 'stop' : 'stops'} from JSON${
         derived.headliner ? ` (${derived.headliner})` : ''
-      }.`
+      }.${venueBackfillCount > 0 ? ` Backfilled ${venueBackfillCount} venue address${venueBackfillCount === 1 ? '' : 'es'}.` : ''}`
     );
   };
 
@@ -1801,9 +1913,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         const p = upsertVenueStubFromShow(
           {
             venue_name: vName,
+            venue_address: stop.street_address || existingShow?.venue_address || undefined,
             city: vCity,
             state_province: vState,
-            country: 'United States',
+            country: stop.country || existingShow?.country || 'United States',
             venue_id: existingShow?.venue_id,
           },
           {
@@ -1838,11 +1951,17 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
 
         let resolvedStopVenueId: string | undefined = existingShow?.venue_id || undefined;
         let resolvedStopVenueSource: string | undefined = existingShow?.venue_source || undefined;
+        let resolvedStopVenueAddress: string | undefined =
+          stop.street_address || existingShow?.venue_address || undefined;
         try {
           const stubResult = await resolveStopVenue(stop, existingShow);
           if (stubResult.venueId) {
             resolvedStopVenueId = stubResult.venueId;
             resolvedStopVenueSource = stubResult.created ? 'auto-stubbed' : 'matched-blackbook';
+            if (!resolvedStopVenueAddress && stubResult.venue) {
+              const stubAddr = extractStreetAddress(stubResult.venue);
+              if (stubAddr) resolvedStopVenueAddress = stubAddr;
+            }
             if (stubResult.created) {
               createdStubIds.add(stubResult.venueId);
               if (stubResult.venue) {
@@ -1939,7 +2058,7 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
           doors_time: stop.doors_time || existingShow?.doors_time || '19:00',
           set_time: stop.set_time || existingShow?.set_time || '20:00',
           venue_name: venueVal,
-          venue_address: stop.street_address || existingShow?.venue_address || undefined,
+          venue_address: resolvedStopVenueAddress || undefined,
           venue: venueVal,
           venue_id: resolvedStopVenueId,
           venue_source: resolvedStopVenueSource,
@@ -2231,6 +2350,13 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
               activeTab={activeTab}
               canSwitchToTour={true}
               existingTourStopsCount={tourStops.length}
+              existingShows={
+                editingShow &&
+                !allExistingShowsCache.some((s) => s?.id && editingShow?.id && s.id === editingShow.id)
+                  ? [editingShow, ...allExistingShowsCache]
+                  : allExistingShowsCache
+              }
+              existingVenues={venueCatalog}
               theme={{
                 accentText: theme.accentText,
                 accentSoftText: theme.accentSoftText,

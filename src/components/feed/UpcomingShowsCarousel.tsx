@@ -20,6 +20,7 @@ import {
   getCommunityShowDisplayTitle,
   getCommunityShowPreviewLineup,
 } from '../../utils/festivalDisplayHelpers';
+import { sortShowsChronologically } from '../../utils/showChronologicalSort';
 
 export interface LiveTonightGig {
   id: string;
@@ -173,7 +174,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
     featuredByProximityGigs: uniqueLiveEvents,
     availableCities,
     cityCounts,
-    filteredGigs,
+    filteredGigs: rawFilteredGigs,
     totalFeaturedCount,
     totalFilteredCount,
   } = useMemo(() => {
@@ -186,6 +187,11 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
       maxFeatured: UPCOMING_CAROUSEL_MAX_FEATURED,
     });
   }, [liveEvents, userProfile, selectedCity, gpsCoords]);
+
+  const filteredGigs = useMemo(
+    () => sortShowsChronologically(rawFilteredGigs),
+    [rawFilteredGigs]
+  );
 
   const isAllCitiesFilter = !selectedCity || selectedCity.trim().toLowerCase() === 'all';
   const totalUpcomingForView = isAllCitiesFilter

@@ -1,5 +1,6 @@
 import { Band } from '../types';
 import { haversineMiles } from './showDisplayUtils';
+import { buildGoogleMapsSearchUrl } from './venueAddressUtils';
 
 export const BLACK_BOOK_PAGE_SIZE = 20;
 
@@ -439,19 +440,7 @@ export function paginateBlackBookItems<T>(
 }
 
 export function buildVenueGoogleMapsUrl(venue: any): string | null {
-  if (!venue) return null;
-  const lat = typeof venue.lat === 'number' ? venue.lat : Number(venue.lat);
-  const lng = typeof venue.lng === 'number' ? venue.lng : Number(venue.lng);
-  if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
-    return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
-  }
-  const address = venue.address || venue.full_address || venue.fullAddress || '';
-  const state = venue.state || venue.state_province || '';
-  const query = [venue.name, address, venue.city, state, venue.country]
-    .filter((part) => typeof part === 'string' && part.trim().length > 0)
-    .join(', ');
-  if (!query) return null;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+  return buildGoogleMapsSearchUrl(venue, { includeVenueNameWithAddress: true });
 }
 
 export function buildVenueContactAction(

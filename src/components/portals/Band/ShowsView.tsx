@@ -2,6 +2,10 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ShowsFilterHeader } from '../../shows/ShowsFilterHeader';
 import { ShowsEmptyState } from '../../shows/ShowsEmptyState';
+import {
+  buildAppleMapsUrl,
+  buildGoogleMapsDirectionsUrl,
+} from '../../../utils/venueAddressUtils';
 import { 
   Calendar as CalendarIcon, 
   MapPin, 
@@ -3738,33 +3742,47 @@ export default function ShowsView({
                         )}
                         
                         {/* Dynamic Drive Directions Hyperlinks - ONLY SHOW WHEN EXPANDED */}
-                        {isCardExpanded && (
-                          <div className="flex gap-2 items-center flex-wrap pt-1" onClick={(e) => e.stopPropagation()}>
-                            <span className="text-[9px] font-mono font-bold tracking-wider text-zinc-500 uppercase">Directions:</span>
-                            <a 
-                              href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-                                [stop.venue_address, stop.city, stop.state_province, stop.country].filter(Boolean).join(', ') || stop.name
-                              )}`}
-                              target="_blank" 
-                              referrerPolicy="no-referrer"
-                              className="text-[9px] font-mono font-bold text-[#39ff14] hover:text-black hover:bg-[#39ff14] bg-[#39ff14]/10 border border-[#39ff14]/30 px-1.5 py-0.5 rounded transition-colors no-underline inline-flex items-center gap-0.5"
-                            >
-                              <span>Google</span>
-                              <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
-                            <a 
-                              href={`https://maps.apple.com/?daddr=${encodeURIComponent(
-                                [stop.venue_address, stop.city, stop.state_province, stop.country].filter(Boolean).join(', ') || stop.name
-                              )}`}
-                              target="_blank" 
-                              referrerPolicy="no-referrer"
-                              className="text-[9px] font-mono font-bold text-purple-300 hover:text-purple-200 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/25 px-1.5 py-0.5 rounded transition-colors no-underline inline-flex items-center gap-0.5"
-                            >
-                              <span>Apple</span>
-                              <ExternalLink className="w-2.5 h-2.5 text-purple-300" />
-                            </a>
-                          </div>
-                        )}
+                        {isCardExpanded && (() => {
+                          const stopLoc = {
+                            venue_name: stop.venue_name || stop.venue || stop.name,
+                            street_address: stop.venue_address,
+                            city: stop.city,
+                            state: stop.state_province,
+                            country: stop.country,
+                            lat: (stop as any).lat,
+                            lng: (stop as any).lng,
+                          };
+                          const stopGoogleUrl = buildGoogleMapsDirectionsUrl(stopLoc);
+                          const stopAppleUrl = buildAppleMapsUrl(stopLoc, 'directions');
+                          if (!stopGoogleUrl && !stopAppleUrl) return null;
+                          return (
+                            <div className="flex gap-2 items-center flex-wrap pt-1" onClick={(e) => e.stopPropagation()}>
+                              <span className="text-[9px] font-mono font-bold tracking-wider text-zinc-500 uppercase">Directions:</span>
+                              {stopGoogleUrl && (
+                                <a
+                                  href={stopGoogleUrl}
+                                  target="_blank"
+                                  referrerPolicy="no-referrer"
+                                  className="text-[9px] font-mono font-bold text-[#39ff14] hover:text-black hover:bg-[#39ff14] bg-[#39ff14]/10 border border-[#39ff14]/30 px-1.5 py-0.5 rounded transition-colors no-underline inline-flex items-center gap-0.5"
+                                >
+                                  <span>Google</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              )}
+                              {stopAppleUrl && (
+                                <a
+                                  href={stopAppleUrl}
+                                  target="_blank"
+                                  referrerPolicy="no-referrer"
+                                  className="text-[9px] font-mono font-bold text-purple-300 hover:text-purple-200 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/25 px-1.5 py-0.5 rounded transition-colors no-underline inline-flex items-center gap-0.5"
+                                >
+                                  <span>Apple</span>
+                                  <ExternalLink className="w-2.5 h-2.5 text-purple-300" />
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>

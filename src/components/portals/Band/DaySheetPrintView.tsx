@@ -26,6 +26,7 @@ import {
 } from '../../../utils/localePreferences';
 import { triggerSafeFileDownload } from '../../../utils/financeExport';
 import { registerBackHandler } from '../../../utils/swipeBackRegistry';
+import { buildGoogleMapsSearchUrl } from '../../../utils/venueAddressUtils';
 
 interface DaySheetPrintViewProps {
   show: Show;
@@ -1190,16 +1191,28 @@ export default function DaySheetPrintView({
               <span className="text-zinc-500 font-mono uppercase text-[9px] block">Venue Address</span>
               <span className="text-zinc-200 font-semibold block">{show.venue_address || 'TBA Street'}</span>
               <span className="text-zinc-400 text-xs block">{[show.city || 'TBD', show.state_province, show.country].filter(Boolean).join(', ')}</span>
-              <a
-                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                  [show.venue_address, show.city, show.state_province, show.country].filter(Boolean).join(' ')
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-2 text-[10px] text-blue-400 font-mono uppercase hover:underline inline-flex items-center gap-1 cursor-pointer"
-              >
-                Open in Maps ➔
-              </a>
+              {(() => {
+                const mapsSearchUrl = buildGoogleMapsSearchUrl({
+                  venue_name: show.venue_name || show.venue || show.name,
+                  street_address: show.venue_address,
+                  city: show.city,
+                  state: show.state_province,
+                  country: show.country,
+                  lat: (show as any).lat,
+                  lng: (show as any).lng,
+                });
+                if (!mapsSearchUrl) return null;
+                return (
+                  <a
+                    href={mapsSearchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 text-[10px] text-blue-400 font-mono uppercase hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    Open in Maps ➔
+                  </a>
+                );
+              })()}
             </div>
             {show.promoter_contact && (
               <div className="pt-2 border-t border-zinc-900">

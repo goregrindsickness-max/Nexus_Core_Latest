@@ -36,6 +36,10 @@ import {
 } from 'lucide-react';
 import { bandSetlists } from '../../../data/socialFeedMockData';
 import {
+  buildGoogleMapsDirectionsUrl,
+  buildVenueMapsQuery,
+} from '../../../utils/venueAddressUtils';
+import {
   formatTimeTo12h,
   hasGigTickets,
   getExternalTicketUrl,
@@ -1396,17 +1400,22 @@ export const EventCompanionModal: React.FC<EventCompanionModalProps> = ({
                     locationCity = `${locationCity}, ${state}`;
                   }
 
-                  const navQueryParts = [
-                    (venueName !== 'Live Venue' && venueName !== 'Underground Venue' && venueName !== 'Music Venue') ? venueName : '',
-                    streetAddress,
-                    locationCity,
-                    country
-                  ].filter(Boolean);
-                  const navDestination = navQueryParts.length > 0 ? navQueryParts.join(', ') : (venueName || 'Venue');
-                  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(navDestination)}`;
+                  const venueLocationInput = {
+                    venue_name: venueName,
+                    street_address: streetAddress,
+                    city,
+                    state,
+                    country,
+                    lat: activeEventData.lat,
+                    lng: activeEventData.lng,
+                  };
+                  const navDestination = buildVenueMapsQuery(venueLocationInput) || venueName || 'Venue';
+                  const googleMapsUrl =
+                    buildGoogleMapsDirectionsUrl(venueLocationInput) ||
+                    `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(navDestination)}`;
 
                   const handleCopy = () => {
-                    const fullText = [venueName, streetAddress, locationCity, country].filter(Boolean).join(', ');
+                    const fullText = buildVenueMapsQuery(venueLocationInput) || navDestination;
                     navigator.clipboard.writeText(fullText);
                     setCopiedAddress(true);
                     setTimeout(() => setCopiedAddress(false), 2000);

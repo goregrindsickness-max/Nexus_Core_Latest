@@ -12,6 +12,10 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { FeedPost } from '../TimelineFeed';
+import {
+  buildGoogleMapsSearchUrl,
+  buildVenueMapsQuery,
+} from '../../../utils/venueAddressUtils';
 
 function formatDoorsTime(raw?: string): string {
   const value = String(raw || '').trim();
@@ -179,10 +183,22 @@ export const EventEmbedCard: React.FC<EventEmbedCardProps> = ({
     : '';
   const datePill = parseCalendarPill(actualEventData.rawDate, actualEventData.date);
 
-  const mapsQuery = [resolvedVenue, resolvedCity].filter(Boolean).join(', ');
-  const mapsUrl = mapsQuery
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`
-    : '';
+  const eventLocationInput = {
+    venue_name: resolvedVenue,
+    street_address:
+      (actualEventData as any).venueAddress ||
+      (actualEventData as any).venue_address ||
+      (actualEventData as any).street_address,
+    city: resolvedCity,
+    state:
+      (actualEventData as any).state ||
+      (actualEventData as any).state_province,
+    country: (actualEventData as any).country,
+    lat: (actualEventData as any).lat,
+    lng: (actualEventData as any).lng,
+  };
+  const mapsQuery = buildVenueMapsQuery(eventLocationInput);
+  const mapsUrl = buildGoogleMapsSearchUrl(eventLocationInput) || '';
 
   const hasRealExternalTicketUrl = isSafeExternalTicketUrl(actualEventData.ticketUrl);
 

@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   ClipboardPaste,
   Copy,
   FileJson,
   Layers,
+  MapPin,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -15,6 +17,11 @@ import {
   parseShowImportJson,
   type NormalizedShowImport,
 } from './showJsonImportUtils';
+import {
+  buildShowImportPreview,
+  type ShowImportDiffEntry,
+} from './showJsonImportDiff';
+import type { VenueLocationLike } from '../../../utils/venueAddressUtils';
 
 export interface ShowJsonImportPanelTheme {
   accentText: string;
@@ -28,17 +35,52 @@ export interface ShowJsonImportPanelProps {
   activeTab: 'single' | 'tour';
   canSwitchToTour: boolean;
   existingTourStopsCount: number;
+  existingShows?: Array<Record<string, any>>;
+  existingVenues?: VenueLocationLike[];
   theme: ShowJsonImportPanelTheme;
-  onApplySingle: (show: NormalizedShowImport) => void;
-  onApplyTourBatch: (shows: NormalizedShowImport[], mode: 'append' | 'replace') => void;
+  onApplySingle: (show: NormalizedShowImport, diffEntry?: ShowImportDiffEntry) => void;
+  onApplyTourBatch: (
+    shows: NormalizedShowImport[],
+    mode: 'append' | 'replace',
+    diffEntries?: ShowImportDiffEntry[]
+  ) => void;
   onClose: () => void;
   triggerNotification?: (msg: string) => void;
+}
+
+function renderStatusBadge(entry: ShowImportDiffEntry) {
+  if (entry.status === 'new') {
+    return (
+      <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 text-[9px] font-mono font-bold uppercase tracking-wider whitespace-nowrap shrink-0">
+        New
+      </span>
+    );
+  }
+  if (entry.status === 'update') {
+    const count = entry.changedFields.length;
+    const label =
+      count > 0
+        ? `Update (${count} ${count === 1 ? 'field' : 'fields'})`
+        : 'Update (venue)';
+    return (
+      <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-300 text-[9px] font-mono font-bold uppercase tracking-wider whitespace-nowrap shrink-0 tabular-nums">
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-white/[0.08] bg-white/[0.04] text-zinc-400 text-[9px] font-mono font-bold uppercase tracking-wider whitespace-nowrap shrink-0">
+      Unchanged
+    </span>
+  );
 }
 
 export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
   activeTab,
   canSwitchToTour,
   existingTourStopsCount,
+  existingShows = [],
+  existingVenues = [],
   theme,
   onApplySingle,
   onApplyTourBatch,
@@ -50,29 +92,51 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
   const [batchMergeMode, setBatchMergeMode] = useState<'append' | 'replace'>('append');
   const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [clipboardNotice, setClipboardNotice] = useState('');
+  const [pendingConfirm, setPendingConfirm] = useState<'single' | 'tour' | null>(null);
 
   const parsedResult = useMemo(() => {
     if (!rawJson.trim()) return null;
     return parseShowImportJson(rawJson);
   }, [rawJson]);
 
-  const batchPreview = useMemo(() => {
+  const diffPreview = useMemo(() => {
     if (!parsedResult?.ok || parsedResult.shows.length === 0) return null;
-    return deriveTourBatchFromImportedShows(parsedResult.shows);
-  }, [parsedResult]);
+    return buildShowImportPreview(parsedResult.shows, existingShows, existingVenues);
+  }, [parsedResult, existingShows, existingVenues]);
+
+  const mergedShows = useMemo(() => {
+    if (diffPreview) {
+      return diffPreview.items.map((item) => item.mergedImport);
+    }
+    return parsedResult?.shows || [];
+  }, [diffPreview, parsedResult]);
+
+  const batchPreview = useMemo(() => {
+    if (!parsedResult?.ok || mergedShows.length === 0) return null;
+    return deriveTourBatchFromImportedShows(mergedShows);
+  }, [parsedResult, mergedShows]);
 
   const safeSingleIndex =
     parsedResult?.ok && parsedResult.shows.length > 0
       ? Math.min(selectedSingleIdx, parsedResult.shows.length - 1)
       : 0;
 
+  const activeSingleDiff =
+    diffPreview && diffPreview.items.length > 0 ? diffPreview.items[safeSingleIndex] : null;
+
   const activeSingleShow =
-    parsedResult?.ok && parsedResult.shows.length > 0
+    activeSingleDiff?.mergedImport ??
+    (parsedResult?.ok && parsedResult.shows.length > 0
       ? parsedResult.shows[safeSingleIndex]
-      : null;
+      : null);
+
+  const resetPendingConfirm = () => {
+    if (pendingConfirm !== null) setPendingConfirm(null);
+  };
 
   const handlePasteFromClipboard = async () => {
     setClipboardNotice('');
+    resetPendingConfirm();
     try {
       if (!navigator?.clipboard?.readText) {
         setClipboardNotice('Clipboard read unavailable here — press Ctrl/Cmd+V inside the box.');
@@ -105,6 +169,7 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
     }
     setRawJson(formatted);
     setSelectedSingleIdx(0);
+    resetPendingConfirm();
     triggerNotification?.('Loaded canonical show JSON template into the editor.');
   };
 
@@ -117,6 +182,41 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
     }
     return merged;
   }, [parsedResult, activeTab, batchPreview]);
+
+  const executeApplySingle = () => {
+    if (!activeSingleShow) return;
+    setPendingConfirm(null);
+    onApplySingle(activeSingleShow, activeSingleDiff ?? undefined);
+  };
+
+  const executeApplyTour = () => {
+    if (!parsedResult?.ok || mergedShows.length === 0) return;
+    setPendingConfirm(null);
+    onApplyTourBatch(mergedShows, batchMergeMode, diffPreview?.items);
+  };
+
+  const requestApplySingle = () => {
+    if (!activeSingleShow) return;
+    if (activeSingleDiff && (activeSingleDiff.status === 'update' || activeSingleDiff.willUpdateVenueAddress)) {
+      setPendingConfirm('single');
+      return;
+    }
+    executeApplySingle();
+  };
+
+  const requestApplyTour = () => {
+    if (!parsedResult?.ok || mergedShows.length === 0) return;
+    if (
+      diffPreview &&
+      (diffPreview.updateCount > 0 ||
+        diffPreview.venueStubUpdateCount > 0 ||
+        diffPreview.unchangedCount > 0)
+    ) {
+      setPendingConfirm('tour');
+      return;
+    }
+    executeApplyTour();
+  };
 
   return (
     <div
@@ -134,7 +234,7 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
               </h4>
             </div>
             <p className="text-[11px] text-zinc-400 mt-0.5">
-              Paste a single show object or an array of tour dates. Works completely offline.
+              Smart upsert by id or title + date + city/state. Null fields never erase values. Works completely offline.
             </p>
           </div>
 
@@ -171,6 +271,7 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
                   setRawJson('');
                   setSelectedSingleIdx(0);
                   setClipboardNotice('');
+                  setPendingConfirm(null);
                 }}
                 className="px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.09] text-zinc-400 hover:text-zinc-200 font-mono text-[11px] transition cursor-pointer whitespace-nowrap shrink-0"
               >
@@ -201,6 +302,7 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
           onChange={(e) => {
             setRawJson(e.target.value);
             setSelectedSingleIdx(0);
+            resetPendingConfirm();
             if (clipboardNotice) setClipboardNotice('');
           }}
           spellCheck={false}
@@ -209,7 +311,7 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
           className={`w-full bg-[#070709] border border-white/[0.09] rounded-lg p-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none ${theme.focusBorder} resize-y`}
         />
 
-        {/* Live Parse Status & Preview */}
+        {/* Live Parse Status & Diff-Merge Preview */}
         {parsedResult && !parsedResult.ok && (
           <div
             role="alert"
@@ -220,55 +322,42 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
           </div>
         )}
 
-        {parsedResult?.ok && activeSingleShow && (
+        {parsedResult?.ok && activeSingleShow && diffPreview && (
           <div className="space-y-2">
-            {/* Unboxed Metadata Summary Line */}
-            <div className="px-3 py-2 rounded-lg bg-[#070709] border border-white/[0.08] space-y-1.5">
+            <div className="px-3 py-2.5 rounded-lg bg-[#070709] border border-white/[0.08] space-y-2">
+              {/* Summary Header + Diff Tally */}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-200 flex-wrap tabular-nums">
                   <span className={`font-bold ${theme.accentSoftText}`}>
                     {parsedResult.shows.length}{' '}
-                    {parsedResult.shows.length === 1 ? 'show ready' : 'shows ready'}
+                    {parsedResult.shows.length === 1 ? 'entry' : 'entries'}
                   </span>
-                  <span className="text-zinc-600" aria-hidden="true">·</span>
-                  <span className="text-white font-semibold truncate max-w-[220px]">
-                    {isMultipleShows
-                      ? batchPreview?.headliner || activeSingleShow.title || 'Untitled Tour'
-                      : activeSingleShow.isMultiDayFest && activeSingleShow.packageName
-                      ? activeSingleShow.packageName
-                      : activeSingleShow.title || 'Untitled Show'}
-                  </span>
-                  {!isMultipleShows && activeSingleShow.date && (
-                    <>
-                      <span className="text-zinc-600" aria-hidden="true">·</span>
-                      <span>
-                        {activeSingleShow.date}
-                        {activeSingleShow.endDate ? ` to ${activeSingleShow.endDate}` : ''}
-                      </span>
-                    </>
+                  <span className="text-zinc-700" aria-hidden="true">·</span>
+                  {diffPreview.newCount > 0 && (
+                    <span className="text-emerald-300 font-semibold">
+                      {diffPreview.newCount} New
+                    </span>
                   )}
-                  {!isMultipleShows && (activeSingleShow.venueName || activeSingleShow.city) && (
-                    <>
-                      <span className="text-zinc-600" aria-hidden="true">·</span>
-                      <span className="text-zinc-400 truncate max-w-[240px]">
-                        {[
-                          activeSingleShow.venueName,
-                          [activeSingleShow.city, activeSingleShow.state].filter(Boolean).join(', '),
-                        ]
-                          .filter(Boolean)
-                          .join(' — ')}
-                      </span>
-                    </>
+                  {diffPreview.updateCount > 0 && (
+                    <span className="text-amber-300 font-semibold">
+                      {diffPreview.updateCount} Update
+                    </span>
                   )}
-                  {isMultipleShows && batchPreview && batchPreview.stops.length > 0 && (
+                  {diffPreview.unchangedCount > 0 && (
+                    <span className="text-zinc-400">
+                      {diffPreview.unchangedCount} Unchanged
+                    </span>
+                  )}
+                  {(diffPreview.venueFillCount > 0 || diffPreview.venueStubUpdateCount > 0) && (
                     <>
-                      <span className="text-zinc-600" aria-hidden="true">·</span>
-                      <span className="text-zinc-400">
-                        {batchPreview.stops[0]?.show_date || 'Date TBD'}
-                        {batchPreview.stops.length > 1 &&
-                        batchPreview.stops[batchPreview.stops.length - 1]?.show_date
-                          ? ` to ${batchPreview.stops[batchPreview.stops.length - 1].show_date}`
-                          : ''}
+                      <span className="text-zinc-700" aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 text-zinc-300 text-[10px]">
+                        <MapPin className="w-3 h-3 text-zinc-400" />
+                        {diffPreview.venueFillCount > 0 &&
+                          `${diffPreview.venueFillCount} addr filled`}
+                        {diffPreview.venueFillCount > 0 && diffPreview.venueStubUpdateCount > 0 && ', '}
+                        {diffPreview.venueStubUpdateCount > 0 &&
+                          `${diffPreview.venueStubUpdateCount} venue stub${diffPreview.venueStubUpdateCount === 1 ? '' : 's'} to update`}
                       </span>
                     </>
                   )}
@@ -281,7 +370,10 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
                     <div className="inline-flex items-center rounded-md bg-[#111116] border border-white/[0.09] p-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setBatchMergeMode('append')}
+                        onClick={() => {
+                          setBatchMergeMode('append');
+                          resetPendingConfirm();
+                        }}
                         className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold transition cursor-pointer whitespace-nowrap ${
                           batchMergeMode === 'append'
                             ? theme.pillActive
@@ -292,7 +384,10 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setBatchMergeMode('replace')}
+                        onClick={() => {
+                          setBatchMergeMode('replace');
+                          resetPendingConfirm();
+                        }}
                         className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold transition cursor-pointer whitespace-nowrap ${
                           batchMergeMode === 'replace'
                             ? theme.pillActive
@@ -305,82 +400,130 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
                   )}
               </div>
 
-              {/* Extra detected fields summary (unboxed text with · separators) */}
-              {!isMultipleShows && (
-                <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-1.5 flex-wrap">
-                  {activeSingleShow.subgenres.length > 0 && (
-                    <span>{activeSingleShow.subgenres.join(', ')}</span>
-                  )}
-                  {activeSingleShow.supportLineup.length > 0 && (
-                    <>
-                      {activeSingleShow.subgenres.length > 0 && (
-                        <span className="text-zinc-700" aria-hidden="true">·</span>
+              {/* Single Entry Diff Row */}
+              {!isMultipleShows && activeSingleDiff && (
+                <div className="pt-1.5 border-t border-white/[0.06] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0 text-[11px] font-mono tabular-nums">
+                      {renderStatusBadge(activeSingleDiff)}
+                      <span className="text-white font-semibold truncate max-w-[240px]">
+                        {activeSingleShow.isMultiDayFest && activeSingleShow.packageName
+                          ? activeSingleShow.packageName
+                          : activeSingleShow.title || 'Untitled Show'}
+                      </span>
+                      {activeSingleShow.date && (
+                        <>
+                          <span className="text-zinc-700" aria-hidden="true">·</span>
+                          <span className="text-zinc-300">
+                            {activeSingleShow.date}
+                            {activeSingleShow.endDate ? ` to ${activeSingleShow.endDate}` : ''}
+                          </span>
+                        </>
                       )}
-                      <span>
-                        {activeSingleShow.supportLineup.length} support{' '}
-                        {activeSingleShow.supportLineup.length === 1 ? 'act' : 'acts'}
+                    </div>
+                    {(activeSingleShow.venueName || activeSingleShow.city) && (
+                      <span className="text-[10px] font-mono text-zinc-400 truncate max-w-[260px]">
+                        {[
+                          activeSingleShow.venueName,
+                          [activeSingleShow.city, activeSingleShow.state].filter(Boolean).join(', '),
+                        ]
+                          .filter(Boolean)
+                          .join(' — ')}
                       </span>
-                    </>
+                    )}
+                  </div>
+
+                  {/* Changing fields list */}
+                  {activeSingleDiff.changedFields.length > 0 && (
+                    <div className="text-[10px] font-mono text-amber-200/90 flex items-center gap-1.5 flex-wrap">
+                      <span className="text-zinc-500">Will update:</span>
+                      <span>{activeSingleDiff.changedFields.join(', ')}</span>
+                    </div>
                   )}
-                  {activeSingleShow.customTicketTiers.length > 0 && (
-                    <>
-                      <span className="text-zinc-700" aria-hidden="true">·</span>
-                      <span>
-                        {activeSingleShow.customTicketTiers.length} ticket{' '}
-                        {activeSingleShow.customTicketTiers.length === 1 ? 'tier' : 'tiers'}
-                      </span>
-                    </>
+
+                  {/* Bidirectional address notice */}
+                  {(activeSingleDiff.filledAddressFromVenue || activeSingleDiff.willUpdateVenueAddress) && (
+                    <div className="text-[10px] font-mono text-zinc-300 flex items-center gap-1.5 flex-wrap">
+                      <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
+                      {activeSingleDiff.filledAddressFromVenue && (
+                        <span>
+                          Filled street_address from venue stub: {activeSingleDiff.effectiveStreetAddress}
+                        </span>
+                      )}
+                      {activeSingleDiff.willUpdateVenueAddress && (
+                        <span>
+                          Will backfill venue stub address: {activeSingleDiff.effectiveStreetAddress}
+                        </span>
+                      )}
+                    </div>
                   )}
-                  {activeSingleShow.sourceUrl && (
-                    <>
-                      <span className="text-zinc-700" aria-hidden="true">·</span>
-                      <span>Source URL linked</span>
-                    </>
-                  )}
-                  {activeSingleShow.notes && (
-                    <>
-                      <span className="text-zinc-700" aria-hidden="true">·</span>
-                      <span>Notes included</span>
-                    </>
+
+                  {activeSingleDiff.status === 'unchanged' && (
+                    <div className="text-[10px] font-mono text-zinc-500">
+                      Matches existing record ({activeSingleDiff.matchedBy}) — no populated fields will change.
+                    </div>
                   )}
                 </div>
               )}
 
-              {/* Compact picker / preview list when multiple shows are detected */}
+              {/* Multi-entry Diff Preview List */}
               {isMultipleShows && (
-                <div className="pt-1 border-t border-white/[0.06] space-y-1 max-h-24 overflow-y-auto pr-1">
-                  {parsedResult.shows.slice(0, 6).map((item, idx) => {
-                    const isPicked = activeTab === 'single' && idx === safeSingleIndex;
+                <div className="pt-1.5 border-t border-white/[0.06] space-y-1 max-h-40 overflow-y-auto pr-1">
+                  {diffPreview.items.map((entry) => {
+                    const item = entry.mergedImport;
+                    const isPicked = activeTab === 'single' && entry.index === safeSingleIndex;
                     return (
                       <button
-                        key={`json-preview-${idx}`}
+                        key={`json-preview-${entry.index}`}
                         type="button"
-                        onClick={() => setSelectedSingleIdx(idx)}
-                        className={`w-full text-left px-2 py-1 rounded text-[10px] font-mono flex items-center justify-between gap-2 transition cursor-pointer tabular-nums ${
+                        onClick={() => {
+                          setSelectedSingleIdx(entry.index);
+                          resetPendingConfirm();
+                        }}
+                        className={`w-full text-left px-2 py-1.5 rounded-md text-[10px] font-mono transition cursor-pointer tabular-nums border ${
                           isPicked
-                            ? 'bg-white/[0.08] text-white'
-                            : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                            ? 'bg-white/[0.07] border-white/[0.12] text-white'
+                            : 'bg-[#0d0d11] border-transparent text-zinc-300 hover:bg-white/[0.04] hover:text-white'
                         }`}
                       >
-                        <span className="truncate">
-                          <span className="text-zinc-500 mr-1.5">#{idx + 1}</span>
-                          <span className={theme.accentSoftText}>{item.date || 'No date'}</span>
-                          <span className="text-zinc-600 mx-1.5">·</span>
-                          <span>{item.title || 'Untitled'}</span>
-                        </span>
-                        <span className="text-zinc-400 truncate shrink-0 max-w-[45%]">
-                          {[item.venueName, [item.city, item.state].filter(Boolean).join(', ')]
-                            .filter(Boolean)
-                            .join(' — ') || 'Location TBD'}
-                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {renderStatusBadge(entry)}
+                            <span className="text-zinc-500 shrink-0">#{entry.index + 1}</span>
+                            <span className={`${theme.accentSoftText} shrink-0`}>
+                              {item.date || 'No date'}
+                            </span>
+                            <span className="text-zinc-700 shrink-0">·</span>
+                            <span className="truncate font-semibold">
+                              {item.title || 'Untitled'}
+                            </span>
+                          </div>
+                          <span className="text-zinc-400 truncate shrink-0 max-w-[38%]">
+                            {[item.venueName, [item.city, item.state].filter(Boolean).join(', ')]
+                              .filter(Boolean)
+                              .join(' — ') || 'Location TBD'}
+                          </span>
+                        </div>
+                        {(entry.changedFields.length > 0 ||
+                          entry.filledAddressFromVenue ||
+                          entry.willUpdateVenueAddress) && (
+                          <div className="mt-1 pl-0.5 text-[9px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
+                            {entry.changedFields.length > 0 && (
+                              <span className="text-amber-200/85">
+                                Changes: {entry.changedFields.join(', ')}
+                              </span>
+                            )}
+                            {entry.filledAddressFromVenue && (
+                              <span className="text-zinc-300">· addr from venue</span>
+                            )}
+                            {entry.willUpdateVenueAddress && (
+                              <span className="text-zinc-300">· updates venue stub</span>
+                            )}
+                          </div>
+                        )}
                       </button>
                     );
                   })}
-                  {parsedResult.shows.length > 6 && (
-                    <div className="px-2 text-[10px] font-mono text-zinc-500 tabular-nums">
-                      + {parsedResult.shows.length - 6} more stops in batch
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -405,74 +548,124 @@ export const ShowJsonImportPanel: React.FC<ShowJsonImportPanelProps> = ({
         )}
       </div>
 
-      {/* Pinned Apply Action Footer — always visible regardless of payload size or viewport height */}
-      {parsedResult?.ok && activeSingleShow && (
-        <div className="px-4 sm:px-5 py-2.5 border-t border-white/[0.08] bg-[#0d0d11] shrink-0 flex items-center justify-end gap-2 flex-wrap">
-          {activeTab === 'single' ? (
+      {/* Pinned Apply Action / Confirm Footer */}
+      {parsedResult?.ok && activeSingleShow && diffPreview && (
+        <div className="px-4 sm:px-5 py-2.5 border-t border-white/[0.08] bg-[#0d0d11] shrink-0 flex items-center justify-between gap-2 flex-wrap">
+          {pendingConfirm ? (
             <>
-              {isMultipleShows && canSwitchToTour ? (
+              <div className="text-[11px] font-mono text-zinc-200 flex items-center gap-1.5 flex-wrap tabular-nums">
+                <span className="text-amber-300 font-bold">Confirm merge:</span>
+                {pendingConfirm === 'single' && activeSingleDiff ? (
+                  <span>
+                    {activeSingleDiff.changedFields.length > 0
+                      ? `Update ${activeSingleDiff.changedFields.length} ${
+                          activeSingleDiff.changedFields.length === 1 ? 'field' : 'fields'
+                        } (${activeSingleDiff.changedFields.join(', ')})`
+                      : 'Keep existing fields'}
+                    {activeSingleDiff.willUpdateVenueAddress ? ' & backfill venue stub address' : ''}
+                  </span>
+                ) : (
+                  <span>
+                    {diffPreview.newCount} new, {diffPreview.updateCount} update,{' '}
+                    {diffPreview.unchangedCount} unchanged
+                    {diffPreview.venueStubUpdateCount > 0
+                      ? `, ${diffPreview.venueStubUpdateCount} venue stub${
+                          diffPreview.venueStubUpdateCount === 1 ? '' : 's'
+                        }`
+                      : ''}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setPendingConfirm(null)}
+                  className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.10] text-zinc-300 font-mono text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  onClick={pendingConfirm === 'single' ? executeApplySingle : executeApplyTour}
+                  className={`px-3.5 py-1.5 rounded-lg font-mono text-[11px] font-black inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${theme.primaryBtn}`}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Confirm & Apply</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center justify-end gap-2 flex-wrap w-full">
+              {activeTab === 'single' ? (
                 <>
+                  {isMultipleShows && canSwitchToTour ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={requestApplySingle}
+                        className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.10] text-zinc-200 font-mono text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Fill Single Show (#{safeSingleIndex + 1})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={requestApplyTour}
+                        className={`px-3.5 py-1.5 rounded-lg font-mono text-[11px] font-black inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${theme.primaryBtn}`}
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>
+                          {existingTourStopsCount > 0 && batchMergeMode === 'append'
+                            ? `Merge ${parsedResult.shows.length} into Tour Batch`
+                            : `Import ${parsedResult.shows.length} to Tour Batch`}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={requestApplySingle}
+                      className={`px-3.5 py-1.5 rounded-lg font-mono text-[11px] font-black inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${theme.primaryBtn}`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        {activeSingleDiff?.status === 'update'
+                          ? `Review & Merge (${activeSingleDiff.changedFields.length || 1})`
+                          : isMultipleShows
+                          ? `Auto-Fill Single Show (#${safeSingleIndex + 1})`
+                          : 'Auto-Fill Single Show'}
+                      </span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  {!isMultipleShows && (
+                    <button
+                      type="button"
+                      onClick={requestApplySingle}
+                      className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.10] text-zinc-200 font-mono text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Switch & Fill Single Show
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => onApplySingle(activeSingleShow)}
-                    className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.10] text-zinc-200 font-mono text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    Fill Single Show (#{safeSingleIndex + 1})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onApplyTourBatch(parsedResult.shows, batchMergeMode)}
+                    onClick={requestApplyTour}
                     className={`px-3.5 py-1.5 rounded-lg font-mono text-[11px] font-black inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${theme.primaryBtn}`}
                   >
                     <Layers className="w-3.5 h-3.5" />
                     <span>
-                      {existingTourStopsCount > 0 && batchMergeMode === 'append'
-                        ? `Append ${parsedResult.shows.length} to Tour Batch`
-                        : `Import ${parsedResult.shows.length} to Tour Batch`}
+                      {parsedResult.shows.length === 1
+                        ? 'Add / Merge Stop'
+                        : existingTourStopsCount > 0 && batchMergeMode === 'append'
+                        ? `Merge ${parsedResult.shows.length} into Tour Batch`
+                        : `Review & Import (${parsedResult.shows.length})`}
                     </span>
                   </button>
                 </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onApplySingle(activeSingleShow)}
-                  className={`px-3.5 py-1.5 rounded-lg font-mono text-[11px] font-black inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${theme.primaryBtn}`}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>
-                    {isMultipleShows
-                      ? `Auto-Fill Single Show (#${safeSingleIndex + 1})`
-                      : 'Auto-Fill Single Show'}
-                  </span>
-                </button>
               )}
-            </>
-          ) : (
-            <>
-              {!isMultipleShows && (
-                <button
-                  type="button"
-                  onClick={() => onApplySingle(activeSingleShow)}
-                  className="px-3 py-1.5 rounded-lg bg-[#111116] hover:bg-white/[0.06] border border-white/[0.10] text-zinc-200 font-mono text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  Switch & Fill Single Show
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onApplyTourBatch(parsedResult.shows, batchMergeMode)}
-                className={`px-3.5 py-1.5 rounded-lg font-mono text-[11px] font-black inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${theme.primaryBtn}`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>
-                  {parsedResult.shows.length === 1
-                    ? 'Add Stop to Tour Batch'
-                    : existingTourStopsCount > 0 && batchMergeMode === 'append'
-                    ? `Append ${parsedResult.shows.length} to Tour Batch`
-                    : `Auto-Fill Tour Batch (${parsedResult.shows.length})`}
-                </span>
-              </button>
-            </>
+            </div>
           )}
         </div>
       )}
