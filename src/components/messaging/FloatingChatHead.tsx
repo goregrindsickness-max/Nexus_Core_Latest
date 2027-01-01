@@ -34,6 +34,7 @@ import {
   encodeRichMessagePayload,
   extractDirectUserId,
   extractPersistedReactions,
+  ThreadReactionsMap,
   formatWorkspaceRoleBadge,
   getDisplayPreviewForMessage,
   getScopeEntityId,
@@ -398,7 +399,7 @@ export const FloatingChatHead: React.FC = () => {
   );
   const [targetUser, setTargetUser] = useState<FloatingTargetThread | null>(null);
   const [messages, setMessages] = useState<HydratedThreadMessage[]>([]);
-  const [reactionsMap, setReactionsMap] = useState<Record<string, string[]>>({});
+  const [reactionsMap, setReactionsMap] = useState<ThreadReactionsMap>({});
   const [conversations, setConversations] = useState<InboxConversation[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'chat' | 'list'>('chat');
@@ -2521,10 +2522,11 @@ export const FloatingChatHead: React.FC = () => {
                   effectiveThreadScope
                 );
                 const safeMediaUrl = sanitizeSafeExternalUrl(msg.mediaUrl);
-                const msgReactions =
+                const msgReactionsMap =
                   reactionsMap[msg.id] ||
                   (msg.group?.msgId ? reactionsMap[msg.group.msgId] : undefined) ||
-                  [];
+                  {};
+                const msgReactionEntries = Object.entries(msgReactionsMap);
 
                 if (msg.isSystemEvent && msg.group?.systemAction) {
                   return (
@@ -2657,14 +2659,19 @@ export const FloatingChatHead: React.FC = () => {
                       )}
                     </div>
 
-                    {msgReactions.length > 0 && (
+                    {msgReactionEntries.length > 0 && (
                       <div className="flex items-center gap-1 px-1 mt-0.5 flex-wrap">
-                        {msgReactions.map((emoji) => (
+                        {msgReactionEntries.map(([emoji, info]) => (
                           <span
                             key={emoji}
-                            className="px-1.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700/80 text-[10px] leading-none shadow-sm"
+                            className="px-1.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700/80 text-[10px] leading-none shadow-sm inline-flex items-center gap-1"
                           >
-                            {emoji}
+                            <span>{emoji}</span>
+                            {info.count > 1 && (
+                              <span className="text-[9px] font-mono font-bold text-zinc-300 tabular-nums">
+                                {info.count}
+                              </span>
+                            )}
                           </span>
                         ))}
                       </div>

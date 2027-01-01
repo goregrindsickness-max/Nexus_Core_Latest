@@ -217,6 +217,28 @@ function isValidHttpOrDataImage(url: unknown): url is string {
   );
 }
 
+/**
+ * Wraps a Creative record lookup inside cachedSupabaseQuery using a sentinel object
+ * so null misses are cached for 30s and do not trigger repeated 6-query waterfalls.
+ */
+export async function fetchCreativeRecordWithMissCache(
+  lookupKey: string,
+  fetcher: () => Promise<any>,
+  ttlMs = 30_000
+): Promise<any> {
+  if (!lookupKey) return null;
+  const wrapped = await cachedSupabaseQuery(
+    `creatives:detail:${lookupKey}`,
+    async () => {
+      const record = await fetcher();
+      return { __miss: !record, record: record || null };
+    },
+    ttlMs,
+    (val) => Boolean(val && typeof val === 'object' && '__miss' in val)
+  );
+  return wrapped?.record ?? null;
+}
+
 const SKILL_BADGE_MAP: Record<string, { label: string; classes: string }> = {
   LOGO_ART: {
     label: 'Logo Designer',
@@ -346,6 +368,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   >(null);
   const [fetchedProfileData, setFetchedProfileData] = React.useState<any>(null);
   const [fetchedCreativeData, setFetchedCreativeData] = React.useState<any>(null);
+  const [isCreativeDataLoading, setIsCreativeDataLoading] = React.useState(false);
+  const [creativeLoadError, setCreativeLoadError] = React.useState<string | null>(null);
+  const [creativeRetryNonce, setCreativeRetryNonce] = React.useState(0);
   const [creativeFollowStats, setCreativeFollowStats] = React.useState<{
     followers: number;
     following: number;
@@ -545,6 +570,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [commissionBudget, setCommissionBudget] = React.useState(commissionBudgetOptions[2].value);
   const [commissionBrief, setCommissionBrief] = React.useState('');
   const [activePackages, setActivePackages] = React.useState<any[]>([]);
+  const [isPackagesLoading, setIsPackagesLoading] = React.useState(false);
+  const [packagesLoadError, setPackagesLoadError] = React.useState<string | null>(null);
+  const [packagesRetryNonce, setPackagesRetryNonce] = React.useState(0);
   const [selectedBookingPackage, setSelectedBookingPackage] = React.useState<any | null>(null);
 
   React.useEffect(() => {
@@ -788,13 +816,21 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     let isMounted = true;
     setFetchedProfileData(null);
     setFetchedCreativeData(null);
+    setIsCreativeDataLoading(true);
+    setCreativeLoadError(null);
 
     async function loadCreativeProfileFromSupabase() {
       const base = selectedUserProfile || targetProfile;
-      if (!base) return;
+      if (!base) {
+        if (isMounted) setIsCreativeDataLoading(false);
+        return;
+      }
 
       const sb = supabase || getSupabase();
-      if (!sb) return;
+      if (!sb) {
+        if (isMounted) setIsCreativeDataLoading(false);
+        return;
+      }
 
       const selfHint = Boolean(
         base?.isYou ||
@@ -923,8 +959,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           validCreativeUUID || ownerLookupUuid || targetName?.trim()?.toLowerCase() || '';
 
         const creativeRecord: any = creativeLookupKey
-          ? await cachedSupabaseQuery(
-              `creatives:detail:${creativeLookupKey}`,
+          ? await fetchCreativeRecordWithMissCache(
+              creativeLookupKey,
               async () => {
                 let found: any = null;
                 if (validCreativeUUID) {
@@ -989,16 +1025,22 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 }
                 return found;
               },
-              60_000,
-              (val) => Boolean(val)
+              30_000
             )
           : null;
 
-        if (isMounted && creativeRecord) {
-          setFetchedCreativeData(creativeRecord);
+        if (isMounted) {
+          if (creativeRecord) {
+            setFetchedCreativeData(creativeRecord);
+          }
+          setIsCreativeDataLoading(false);
         }
       } catch (cErr) {
         console.warn('Could not fetch creative data from creatives table:', cErr);
+        if (isMounted) {
+          setIsCreativeDataLoading(false);
+          setCreativeLoadError('Could not load creative studio details.');
+        }
       }
     }
 
@@ -1018,6 +1060,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     targetProfile?.name,
     userProfile?.id,
     supabase,
+    creativeRetryNonce,
   ]);
 
   // Isolated Creative Follow Stats (strictly queried by creativeFollowTargetUuid, NEVER personal Industry Pro counts)
@@ -1118,6 +1161,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         return out.slice(0, 6);
       };
 
+      setIsPackagesLoading(true);
+      setPackagesLoadError(null);
       try {
         let loaded: any[] = [];
 
@@ -1151,15 +1196,25 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               }
             }
             if (orParts.length > 0) {
-              const { data } = await sb
-                .from('creative_service_packages')
-                .select(
-                  'id, creative_id, owner_user_id, title, category, description, price_cents, currency, turnaround_days, revisions_included, is_active'
-                )
-                .eq('is_active', true)
-                .or(orParts.join(','))
-                .order('created_at', { ascending: false })
-                .limit(6);
+              const orExpr = orParts.join(',');
+              const data = await cachedSupabaseQuery(
+                `creatives:packages:${orExpr}`,
+                async () => {
+                  const res = await sb
+                    .from('creative_service_packages')
+                    .select(
+                      'id, creative_id, owner_user_id, title, category, description, price_cents, currency, turnaround_days, revisions_included, is_active'
+                    )
+                    .eq('is_active', true)
+                    .or(orExpr)
+                    .order('created_at', { ascending: false })
+                    .limit(6);
+                  if (res.error) throw res.error;
+                  return Array.isArray(res.data) ? res.data : [];
+                },
+                30_000,
+                (val) => Array.isArray(val)
+              );
               if (Array.isArray(data)) {
                 loaded = normalizeRows(data);
               }
@@ -1169,10 +1224,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
         if (!cancelled) {
           setActivePackages(loaded);
+          setIsPackagesLoading(false);
         }
       } catch (_) {
         if (!cancelled) {
           setActivePackages([]);
+          setIsPackagesLoading(false);
+          setPackagesLoadError('Could not load service packages.');
         }
       }
     };
@@ -1191,6 +1249,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
     fetchedCreativeData?.user_id,
     fetchedProfileData?.id,
     supabase,
+    packagesRetryNonce,
   ]);
 
   // Sync follow state globally across all components (scoped strictly to Creative entity UUID)
@@ -3163,6 +3222,40 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 </div>
 
                 {/* Compact Active Service Packages Preview */}
+                {isCreativeDataLoading && !fetchedCreativeData && (
+                  <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#0d0d11] px-3 py-2 text-[10px] font-mono text-zinc-400">
+                    Syncing studio profile...
+                  </div>
+                )}
+                {creativeLoadError && (
+                  <div className="mt-3 rounded-xl border border-rose-500/35 bg-[#0d0d11] px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono text-rose-300">{creativeLoadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCreativeRetryNonce((n) => n + 1)}
+                      className="px-2 py-1 rounded-md border border-white/[0.12] bg-[#111116] text-[9px] font-mono font-bold uppercase text-zinc-200 cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {isPackagesLoading && activePackages.length === 0 && (
+                  <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#0d0d11] px-3 py-2 text-[10px] font-mono text-zinc-400">
+                    Loading service packages...
+                  </div>
+                )}
+                {packagesLoadError && !isPackagesLoading && (
+                  <div className="mt-3 rounded-xl border border-rose-500/35 bg-[#0d0d11] px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono text-rose-300">{packagesLoadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPackagesRetryNonce((n) => n + 1)}
+                      className="px-2 py-1 rounded-md border border-white/[0.12] bg-[#111116] text-[9px] font-mono font-bold uppercase text-zinc-200 cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
                 {activePackages.length > 0 && (
                   <div className="mt-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">

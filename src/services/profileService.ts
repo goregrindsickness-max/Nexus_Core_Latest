@@ -17,6 +17,10 @@ import {
   loadProfilePrivacyPrefsOffline,
   saveProfilePrivacyPrefsOffline,
 } from '../utils/profilePrivacyUtils';
+import {
+  loadSceneCategoryOffline,
+  normalizeSceneCategory,
+} from '../utils/sceneCategories';
 
 export const PROFILES_COLUMNS = [
   'id',
@@ -32,6 +36,7 @@ export const PROFILES_COLUMNS = [
   'zip_code',
   'pin',
   'genre_tags',
+  'scene_category',
   'sub_tier',
   'city',
   'state_province',
@@ -125,6 +130,19 @@ export function normalizeLoadedProfile(data: any): any {
   // 1b. Handle dedicated personal columns explicitly as primary source of truth
   if (data.bio !== undefined && data.bio !== null) {
     normalized.bio = data.bio;
+  }
+
+  // 1c. Hydrate primary scene_category (explicit DB value wins; offline fallback when unset)
+  const explicitScene = normalizeSceneCategory(data.scene_category);
+  if (explicitScene) {
+    normalized.scene_category = explicitScene;
+  } else if (data.scene_category === null) {
+    normalized.scene_category = loadSceneCategoryOffline(data.id ? `profile:${data.id}` : null);
+  } else if (data.scene_category === undefined && data.id) {
+    const offlineScene = loadSceneCategoryOffline(`profile:${data.id}`);
+    if (offlineScene) {
+      normalized.scene_category = offlineScene;
+    }
   }
 
   // Synthesize display location from structured city/state_province/country if location is absent

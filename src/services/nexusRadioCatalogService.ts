@@ -20,6 +20,11 @@ import type {
   NexusRadioPurchasableFormat,
   NexusRadioTrack,
 } from '../components/social/player/nexusRadioTypes';
+import {
+  inferSceneCategoryFromGenres,
+  normalizeSceneCategory,
+  resolveEntitySceneCategory,
+} from '../utils/sceneCategories';
 
 const VAULT_SCAN_CACHE_KEY = 'nexus_radio_vault_scan_v2';
 const VAULT_SCAN_TTL_MS = 10 * 60 * 1000;
@@ -28,6 +33,8 @@ export interface BandCommerceMeta {
   id: string;
   name: string;
   genre?: string;
+  sceneCategory?: string | null;
+  genreTags?: string[];
   avatarUrl?: string;
   coverUrl?: string;
   bandcampUrl?: string;
@@ -464,10 +471,23 @@ export function buildNexusRadioCatalog({
       (Array.isArray(b.micro_genres) && b.micro_genres.length > 0
         ? String(b.micro_genres[0] || '').trim()
         : '');
+    const bandGenreTags = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(b.micro_genres) ? b.micro_genres : []),
+          ...(Array.isArray(b.genre_tags) ? b.genre_tags : []),
+          ...(rawGenre ? [rawGenre] : []),
+        ]
+          .map((g: any) => String(g || '').trim())
+          .filter(Boolean)
+      )
+    );
     const meta: BandCommerceMeta = {
       id: id || ensureUUID(name),
       name: name || 'Independent Band',
       genre: rawGenre || undefined,
+      sceneCategory: resolveEntitySceneCategory(b),
+      genreTags: bandGenreTags.length > 0 ? bandGenreTags : undefined,
       avatarUrl: String(b.logo_url || b.avatar_url || b.image || '').trim() || undefined,
       coverUrl: String(b.cover_url || b.banner_url || '').trim() || undefined,
       bandcampUrl: String(b.bandcamp || b.bandcamp_url || '').trim() || undefined,
@@ -537,6 +557,22 @@ export function buildNexusRadioCatalog({
       : rawCover || bestCover || bandMeta?.avatarUrl || '';
 
     const genreKey = String(rel.genre || bandMeta?.genre || 'Underground Metal').trim();
+    const releaseGenreTags = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(bandMeta?.genreTags) ? bandMeta!.genreTags : []),
+          ...(Array.isArray(rel.genre_tags) ? rel.genre_tags : []),
+          ...(Array.isArray(rel.micro_genres) ? rel.micro_genres : []),
+          ...(genreKey ? [genreKey] : []),
+        ]
+          .map((g: any) => String(g || '').trim())
+          .filter(Boolean)
+      )
+    );
+    const releaseSceneCategory =
+      normalizeSceneCategory(rel.scene_category) ||
+      normalizeSceneCategory(bandMeta?.sceneCategory) ||
+      inferSceneCategoryFromGenres(releaseGenreTags, genreKey);
     const releaseYear = String(rel.releaseDate || rel.release_date || rel.year || '').trim().slice(0, 4) || undefined;
     const labelName = String(rel.label || '').trim() || undefined;
     const rawTracks = Array.isArray(rel.tracks) ? rel.tracks : [];
@@ -645,6 +681,8 @@ export function buildNexusRadioCatalog({
         releaseTitle: albumTitle,
         releaseId: String(rel.id || ''),
         genreKey,
+        sceneCategory: releaseSceneCategory,
+        genreTags: releaseGenreTags,
         artworkUrl: String(t.coverArt || t.cover_art || artworkUrl || '').trim(),
         audioUrl,
         durationSec: parseDurationToSeconds(t.duration || matchingDigital?.duration, 210),
@@ -679,6 +717,8 @@ export function buildNexusRadioCatalog({
         releaseTitle: albumTitle,
         releaseId: String(rel.id || ''),
         genreKey,
+        sceneCategory: releaseSceneCategory,
+        genreTags: releaseGenreTags,
         artworkUrl: String(d.coverArt || artworkUrl || '').trim(),
         audioUrl,
         durationSec: parseDurationToSeconds(d.duration, 210),
@@ -705,6 +745,8 @@ export function buildNexusRadioCatalog({
         releaseTitle: albumTitle,
         releaseId: String(rel.id || ''),
         genreKey,
+        sceneCategory: releaseSceneCategory,
+        genreTags: releaseGenreTags,
         artworkUrl,
         audioUrl: vf.publicUrl,
         durationSec: 210,
@@ -758,6 +800,24 @@ export function buildNexusRadioCatalog({
         ? releaseCommerce.purchasableFormats
         : [];
 
+    const mtGenreKey = String(mt.genre || linkedRelease?.genre || bandMeta?.genre || 'Underground Metal').trim();
+    const mtGenreTags = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(bandMeta?.genreTags) ? bandMeta!.genreTags : []),
+          ...(Array.isArray(mt.genre_tags) ? mt.genre_tags : []),
+          ...(mtGenreKey ? [mtGenreKey] : []),
+        ]
+          .map((g: any) => String(g || '').trim())
+          .filter(Boolean)
+      )
+    );
+    const mtSceneCategory =
+      normalizeSceneCategory(mt.scene_category) ||
+      normalizeSceneCategory(linkedRelease?.scene_category) ||
+      normalizeSceneCategory(bandMeta?.sceneCategory) ||
+      inferSceneCategoryFromGenres(mtGenreTags, mtGenreKey);
+
     candidateTracks.push({
       id: `music_track::${mt.id}`,
       title: String(mt.title || 'Untitled Master').trim(),
@@ -765,7 +825,9 @@ export function buildNexusRadioCatalog({
       bandName,
       releaseTitle,
       releaseId,
-      genreKey: String(mt.genre || linkedRelease?.genre || bandMeta?.genre || 'Underground Metal').trim(),
+      genreKey: mtGenreKey,
+      sceneCategory: mtSceneCategory,
+      genreTags: mtGenreTags,
       artworkUrl,
       audioUrl,
       durationSec: parseDurationToSeconds(mt.duration, 210),

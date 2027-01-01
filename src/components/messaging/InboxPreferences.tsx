@@ -53,6 +53,14 @@ import {
   triggerNativeTestBubble,
   NativeBubbleStatus
 } from '../../lib/nativeChatBubbles';
+import {
+  INBOX_PROFILE_SELECT_COLUMNS,
+  deriveProfileRoleLabel,
+  fetchHiddenConversationIds,
+  unhideConversationRecord,
+  isValidUuidString
+} from '../../utils/inboxModerationHelpers';
+import { useSessionStore } from '../../store/useSessionStore';
 
 interface MessageType { 
   id: string; 
@@ -312,18 +320,17 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
           if (error) throw error;
           
           if (blockRecords && blockRecords.length > 0) {
-            const isValidUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
-            const ids = blockRecords.map(b => b.blocked_id).filter(isValidUUID);
+            const ids = blockRecords.map(b => b.blocked_id).filter(isValidUuidString);
             if (ids.length > 0) {
               const { data: profiles } = await supabase
                 .from('profiles')
-                .select('id, full_name, console_handle, avatar_url, role_badge')
+                .select(INBOX_PROFILE_SELECT_COLUMNS)
                 .in('id', ids);
               const mapped = (profiles || []).map(p => ({
                 id: p.id,
-                name: p.full_name || p.console_handle || 'Unknown',
+                name: p.display_name || p.full_name || p.console_handle || 'Unknown',
                 avatar: p.avatar_url || '',
-                role_badge: p.role_badge || ''
+                role_badge: deriveProfileRoleLabel(p)
               }));
               setBlockedProfiles(mapped);
             } else {
@@ -341,18 +348,17 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
           if (error) throw error;
           
           if (restrictRecords && restrictRecords.length > 0) {
-            const isValidUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
-            const ids = restrictRecords.map(r => r.restricted_id).filter(isValidUUID);
+            const ids = restrictRecords.map(r => r.restricted_id).filter(isValidUuidString);
             if (ids.length > 0) {
               const { data: profiles } = await supabase
                 .from('profiles')
-                .select('id, full_name, console_handle, avatar_url, role_badge')
+                .select(INBOX_PROFILE_SELECT_COLUMNS)
                 .in('id', ids);
               const mapped = (profiles || []).map(p => ({
                 id: p.id,
-                name: p.full_name || p.console_handle || 'Unknown',
+                name: p.display_name || p.full_name || p.console_handle || 'Unknown',
                 avatar: p.avatar_url || '',
-                role_badge: p.role_badge || ''
+                role_badge: deriveProfileRoleLabel(p)
               }));
               setRestrictedProfiles(mapped);
             } else {
@@ -362,40 +368,54 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
             setRestrictedProfiles([]);
           }
         } else if (activeDrawer === 'hidden') {
-          const { data: hiddenRecords, error } = await supabase
-            .from('conversation_participants')
-            .select('conversation_id')
-            .eq('user_id', userProfile.id)
-            .eq('is_hidden', true);
+          const { ids: hiddenIds, error } = await fetchHiddenConversationIds(
+            supabase,
+            userProfile.id
+          );
 
           if (error) {
             // Fallback: search locally hidden chats
             const localHidden = chats.filter(c => c.settings?.hidden);
             setHiddenConversations(localHidden);
-          } else if (hiddenRecords && hiddenRecords.length > 0) {
-            const isValidUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
-            const ids = hiddenRecords.map(h => h.conversation_id).filter(isValidUUID);
-            if (ids.length > 0) {
-              const { data: profiles } = await supabase
+          } else if (hiddenIds.length > 0) {
+            const uuidIds = hiddenIds.filter(isValidUuidString);
+            const nonUuidIds = hiddenIds.filter(id => !isValidUuidString(id));
+            let profiles: any[] = [];
+            if (uuidIds.length > 0) {
+              const { data: fetchedProfiles } = await supabase
                 .from('profiles')
-                .select('id, full_name, console_handle, avatar_url, role_badge')
-                .in('id', ids);
-              
-              // Map or fallback to existing chats
-              const mapped = profiles?.map((p: any) => {
-                const matchedChat = chats.find(c => c.id === p.id);
-                return {
-                  id: p.id,
-                  name: p.full_name || p.console_handle || matchedChat?.name || 'Unknown User',
-                  avatar: p.avatar_url || matchedChat?.avatar || '',
-                  role: matchedChat?.role || 'Operator',
-                  roleBadge: p.role_badge || matchedChat?.roleBadge || ''
-                };
-              }) || [];
-              setHiddenConversations(mapped);
-            } else {
-              setHiddenConversations([]);
+                .select(INBOX_PROFILE_SELECT_COLUMNS)
+                .in('id', uuidIds);
+              profiles = fetchedProfiles || [];
             }
+
+            const profileById = new Map<string, any>();
+            profiles.forEach((p: any) => profileById.set(String(p.id), p));
+
+            const mappedUuid = uuidIds.map((id) => {
+              const p = profileById.get(id);
+              const matchedChat = chats.find(c => c.id === id);
+              return {
+                id,
+                name: p?.display_name || p?.full_name || p?.console_handle || matchedChat?.name || 'Unknown User',
+                avatar: p?.avatar_url || matchedChat?.avatar || '',
+                role: matchedChat?.role || deriveProfileRoleLabel(p) || 'Operator',
+                roleBadge: deriveProfileRoleLabel(p) || matchedChat?.roleBadge || ''
+              };
+            });
+
+            const mappedNonUuid = nonUuidIds.map((id) => {
+              const matchedChat = chats.find(c => c.id === id);
+              return {
+                id,
+                name: matchedChat?.name || (id.startsWith('grp_') ? 'Group Thread' : 'Archived Thread'),
+                avatar: matchedChat?.avatar || '',
+                role: matchedChat?.role || (id.startsWith('grp_') ? 'Group' : 'Thread'),
+                roleBadge: matchedChat?.roleBadge || ''
+              };
+            });
+
+            setHiddenConversations([...mappedUuid, ...mappedNonUuid]);
           } else {
             setHiddenConversations([]);
           }
@@ -439,7 +459,7 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
         setSearching(true);
         const { data, error } = await supabase
           .from('profiles')
-          .select('id, full_name, console_handle, avatar_url, role_badge')
+          .select(INBOX_PROFILE_SELECT_COLUMNS)
           .or(`full_name.ilike.%${sanitizedSearch}%,console_handle.ilike.%${sanitizedSearch}%`)
           .neq('id', userProfile?.id || '')
           .limit(6);
@@ -447,9 +467,9 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
         if (!error && data) {
           const mapped = data.map((p: any) => ({
             id: p.id,
-            name: p.full_name || p.console_handle || 'Unknown',
+            name: p.display_name || p.full_name || p.console_handle || 'Unknown',
             avatar: p.avatar_url || '',
-            role_badge: p.role_badge || ''
+            role_badge: deriveProfileRoleLabel(p)
           }));
           setSearchResults(mapped);
         }
@@ -468,9 +488,19 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
     const s4Cache = { soundEffectsEnabled, autoDownloadMedia, autoplayAudio, [columnName]: value };
     localStorage.setItem(`nexus_inbox_pref_s4_${userProfile?.id || 'default'}`, JSON.stringify(s4Cache));
 
+    if (
+      columnName === 'read_receipts_enabled' ||
+      columnName === 'show_active_status' ||
+      columnName === 'gatekeeper_setting'
+    ) {
+      const sessionStore = useSessionStore.getState();
+      if (typeof sessionStore.patchUserProfile === 'function') {
+        sessionStore.patchUserProfile({ [columnName]: value });
+      }
+    }
+
     const supabase = getSupabase();
-    const isValidUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
-    if (!supabase || !userProfile?.id || !isValidUUID(userProfile.id)) return;
+    if (!supabase || !userProfile?.id || !isValidUuidString(userProfile.id)) return;
 
     try {
       setSyncing(true);
@@ -602,22 +632,12 @@ export const InboxPreferences: React.FC<InboxPreferencesProps> = ({
     setHiddenConversations(prev => prev.filter(c => c.id !== targetId));
     triggerNotification?.(`Conversation with "${targetName}" unhidden.`);
 
-    if (supabase && userProfile?.id) {
+    if (supabase && userProfile?.id && targetId) {
       try {
         setSyncing(true);
-        const { error } = await supabase
-          .from('conversation_participants')
-          .update({ is_hidden: false })
-          .eq('user_id', userProfile.id)
-          .eq('conversation_id', targetId);
-
-        if (error && targetId) {
-          // Scope fallback delete strictly to both the active user and target conversation ID
-          await supabase
-            .from('hidden_conversations')
-            .delete()
-            .eq('user_id', userProfile.id)
-            .eq('conversation_id', targetId);
+        const { error } = await unhideConversationRecord(supabase, userProfile.id, targetId);
+        if (error) {
+          console.warn("Hidden conversation delete warning:", error.message);
         }
       } catch (err: any) {
         console.warn("Hidden conversation update fallback:", err.message);

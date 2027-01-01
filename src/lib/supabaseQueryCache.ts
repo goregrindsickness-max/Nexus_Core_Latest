@@ -59,8 +59,11 @@ export async function selectProfilesSafe<T = any>(
   return result as { data: T | null; error: any };
 }
 
-export const POST_AUTHOR_PROFILE_COLUMNS =
+export const POST_AUTHOR_PROFILE_CORE_COLUMNS =
   'id, full_name, console_handle, email, avatar_url, account_type, band_id, band_name, creative_id, creative_name, promoter_id, label_id';
+
+export const POST_AUTHOR_PROFILE_COLUMNS =
+  `${POST_AUTHOR_PROFILE_CORE_COLUMNS}, label_metadata, band_metadata, creative_metadata, promoter_metadata`;
 
 export const NEXUS_POST_LIST_COLUMNS =
   'id, profile_id, content, media_url, reactions, data, created_at';
@@ -604,23 +607,35 @@ export async function fetchCachedCreativesDirectory(
   );
 }
 
+const LABEL_CARD_MEDIA_COLUMNS =
+  'id, name, logo_url, avatar_url, cover_url, banner_url, contact_email, created_at';
+
 export async function fetchCachedLabelsDirectory(
   client: any,
   options: { limit?: number } = {}
 ): Promise<any[]> {
   if (!client) return [];
   const limit = Math.min(100, Math.max(1, options.limit ?? 50));
-  const cacheKey = `labels:dir:${limit}`;
+  const cacheKey = `labels:dir:v2:${limit}`;
   let querySucceeded = false;
 
   return cachedSupabaseQuery(
     cacheKey,
     async () => {
-      const { data, error } = await client
+      let { data, error } = await client
         .from('labels')
-        .select(LABEL_CARD_COLUMNS)
+        .select(LABEL_CARD_MEDIA_COLUMNS)
         .order('created_at', { ascending: false })
         .limit(limit);
+      if (error && isMissingColumnQueryError(error)) {
+        const fallback = await client
+          .from('labels')
+          .select(LABEL_CARD_COLUMNS)
+          .order('created_at', { ascending: false })
+          .limit(limit);
+        data = fallback.data;
+        error = fallback.error;
+      }
       if (error || !Array.isArray(data)) {
         querySucceeded = false;
         return [];
@@ -899,6 +914,84 @@ export async function fetchCachedFollowCounts(
       };
     },
     DEFAULT_QUERY_TTL_MS
+  );
+}
+
+export interface TargetFollowersSummary {
+  count: number;
+  followerIds: string[];
+}
+
+export async function fetchCachedFollowersForTargets(
+  client: any,
+  targetUuids: string[]
+): Promise<Record<string, TargetFollowersSummary>> {
+  const emptyResult: Record<string, TargetFollowersSummary> = {};
+  if (!client || !Array.isArray(targetUuids) || targetUuids.length === 0) {
+    return emptyResult;
+  }
+
+  const cleanIds = Array.from(
+    new Set(
+      targetUuids
+        .map((id) => String(id || '').trim().toLowerCase())
+        .filter((id) => UUID_PATTERN.test(id))
+    )
+  ).sort();
+
+  if (cleanIds.length === 0) {
+    return emptyResult;
+  }
+
+  const cacheKey = `follows:targets:${cleanIds.join('|')}`;
+  let querySucceeded = false;
+
+  return cachedSupabaseQuery(
+    cacheKey,
+    async () => {
+      const summaryMap: Record<string, TargetFollowersSummary> = {};
+      const seenPairsByTarget = new Map<string, Set<string>>();
+
+      cleanIds.forEach((id) => {
+        summaryMap[id] = { count: 0, followerIds: [] };
+        seenPairsByTarget.set(id, new Set<string>());
+      });
+
+      const CHUNK_SIZE = 100;
+      let anyError = false;
+
+      for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+        const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+        const { data, error } = await client
+          .from('follows')
+          .select('followed_id, follower_id')
+          .in('followed_id', chunk)
+          .limit(2000);
+
+        if (error) {
+          anyError = true;
+          continue;
+        }
+
+        if (Array.isArray(data)) {
+          data.forEach((row: any) => {
+            const targetKey = String(row?.followed_id || '').trim().toLowerCase();
+            const followerKey = String(row?.follower_id || '').trim().toLowerCase();
+            if (!targetKey || !followerKey || !summaryMap[targetKey]) return;
+            const seen = seenPairsByTarget.get(targetKey)!;
+            if (seen.has(followerKey)) return;
+            seen.add(followerKey);
+            summaryMap[targetKey].followerIds.push(followerKey);
+            summaryMap[targetKey].count = summaryMap[targetKey].followerIds.length;
+          });
+        }
+      }
+
+      querySucceeded = !anyError;
+      return summaryMap;
+    },
+    DEFAULT_QUERY_TTL_MS,
+    () => querySucceeded
   );
 }
 

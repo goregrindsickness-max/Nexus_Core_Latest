@@ -596,9 +596,11 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
   useEffect(() => {
     if (!selectedChatId || !userProfile?.id) return;
 
-    markChatAsRead(selectedChatId, userProfile.id);
-
-    const supabaseClient = getSupabase();
+    const readReceiptsEnabled = userProfile?.read_receipts_enabled !== false;
+    void markChatAsRead(selectedChatId, userProfile.id, {
+      userEmail: userProfile?.email || null,
+      readReceiptsEnabled,
+    });
 
     setChats(prev => {
       const updated = prev.map(c => {
@@ -630,65 +632,7 @@ export function useNexusMessaging({ userProfile, setAllProfiles, setAllFollows }
     });
 
     useChatStore.getState().markThreadReadLocal(selectedChatId);
-
-    if (!supabaseClient) return;
-
-    const myProfileUuid = extractUUID(userProfile.id) || userProfile.id;
-
-    // Only mark the actively opened thread as read (never globally wipe all threads/notifications)
-    if (String(selectedChatId).startsWith('grp_')) {
-      return;
-    }
-
-    const isUuid = extractUUID(selectedChatId);
-    if (isUuid) {
-      supabaseClient.rpc('mark_thread_as_read', {
-        p_chat_id: selectedChatId,
-        p_profile_id: myProfileUuid
-      }).then(({ error }) => {
-        if (error) {
-          console.warn('[useNexusMessaging] RPC mark_thread_as_read error:', error.message);
-        }
-      }, () => {});
-
-      // Direct update matching false OR null
-      supabaseClient
-        .from('nexus_chats')
-        .update({ is_read: true })
-        .eq('sender_id', selectedChatId)
-        .or(`receiver_id.eq.${myProfileUuid},recipient_id.eq.${myProfileUuid}`)
-        .or('is_read.eq.false,is_read.is.null')
-        .then(({ error }) => {
-          if (error) {
-            console.warn("[useNexusMessaging] Direct update warning:", error);
-          }
-        });
-    } else {
-      // It's an email or username, resolve from profiles
-      supabaseClient
-        .from('profiles')
-        .select('id')
-        .eq('email', selectedChatId)
-        .maybeSingle()
-        .then(({ data: profData }) => {
-          if (profData?.id) {
-            const senderUuid = extractUUID(profData.id) || profData.id;
-            supabaseClient.rpc('mark_thread_as_read', {
-              p_chat_id: senderUuid,
-              p_profile_id: myProfileUuid
-            }).then(() => {}, () => {});
-
-            supabaseClient
-              .from('nexus_chats')
-              .update({ is_read: true })
-              .eq('sender_id', senderUuid)
-              .or(`receiver_id.eq.${myProfileUuid},recipient_id.eq.${myProfileUuid}`)
-              .or('is_read.eq.false,is_read.is.null')
-              .then(() => {});
-          }
-        });
-    }
-  }, [selectedChatId, userProfile?.id, userProfile?.email]);
+  }, [selectedChatId, userProfile?.id, userProfile?.email, userProfile?.read_receipts_enabled]);
 
   // Save only active conversation threads (with messages) to localStorage
   useEffect(() => {

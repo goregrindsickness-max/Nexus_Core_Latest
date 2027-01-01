@@ -22,7 +22,11 @@ export const InlineAudioWaveformCard: React.FC<InlineAudioWaveformCardProps> = (
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
-  const [totalSec, setTotalSec] = useState(Math.max(1, card.durationSec || 120));
+  const [totalSec, setTotalSec] = useState<number | null>(
+    typeof card.durationSec === 'number' && Number.isFinite(card.durationSec) && card.durationSec > 0
+      ? Math.round(card.durationSec)
+      : null
+  );
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fallbackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -109,10 +113,11 @@ export const InlineAudioWaveformCard: React.FC<InlineAudioWaveformCardProps> = (
 
   const startTimerPreview = () => {
     if (fallbackTimerRef.current) clearInterval(fallbackTimerRef.current);
+    const previewLimit = totalSec && totalSec > 0 ? totalSec : 30;
     setIsPlaying(true);
     fallbackTimerRef.current = setInterval(() => {
       setCurrentSec((prev) => {
-        if (prev + 0.25 >= totalSec) {
+        if (prev + 0.25 >= previewLimit) {
           if (fallbackTimerRef.current) clearInterval(fallbackTimerRef.current);
           fallbackTimerRef.current = null;
           setIsPlaying(false);
@@ -154,14 +159,19 @@ export const InlineAudioWaveformCard: React.FC<InlineAudioWaveformCardProps> = (
 
   const handleSeek = (ratio: number) => {
     const clamped = Math.max(0, Math.min(1, ratio));
-    const targetSec = clamped * totalSec;
+    const effectiveDur =
+      audioRef.current && isFinite(audioRef.current.duration) && audioRef.current.duration > 0
+        ? audioRef.current.duration
+        : totalSec || 0;
+    if (effectiveDur <= 0) return;
+    const targetSec = clamped * effectiveDur;
     setCurrentSec(targetSec);
     if (audioRef.current && isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
       audioRef.current.currentTime = clamped * audioRef.current.duration;
     }
   };
 
-  const progressPct = totalSec > 0 ? Math.min(100, (currentSec / totalSec) * 100) : 0;
+  const progressPct = totalSec && totalSec > 0 ? Math.min(100, (currentSec / totalSec) * 100) : 0;
   const isVoice = card.kind === 'voice';
 
   return (
@@ -229,10 +239,11 @@ export const InlineAudioWaveformCard: React.FC<InlineAudioWaveformCardProps> = (
         role="slider"
         aria-label="Audio waveform seek"
         aria-valuemin={0}
-        aria-valuemax={totalSec}
+        aria-valuemax={totalSec || 0}
         aria-valuenow={Math.round(currentSec)}
         tabIndex={0}
         onKeyDown={(e) => {
+          if (!totalSec || totalSec <= 0) return;
           if (e.key === 'ArrowRight') handleSeek(Math.min(1, (currentSec + 5) / totalSec));
           if (e.key === 'ArrowLeft') handleSeek(Math.max(0, (currentSec - 5) / totalSec));
         }}
@@ -258,7 +269,7 @@ export const InlineAudioWaveformCard: React.FC<InlineAudioWaveformCardProps> = (
       <div className="flex items-center justify-between text-[10px] text-zinc-400 mt-1.5 tabular-nums">
         <span>{isVoice ? 'Audio clip' : card.audioUrl ? 'Master stream' : 'Track preview'}</span>
         <span>
-          {formatSec(currentSec)} / {formatSec(totalSec)}
+          {formatSec(currentSec)} / {totalSec ? formatSec(totalSec) : '--:--'}
         </span>
       </div>
     </div>

@@ -78,6 +78,7 @@ import { BirthdayShoutoutBadge } from '../BirthdayShoutoutBadge';
 import { buildBirthdayHornsMessage, isMutualConnection } from '../../../utils/birthdayUtils';
 import { isProfileFollowedGlobally } from '../../../utils/followSyncService';
 import { sendDirectMessage } from '../../../store/useChatStore';
+import { resolvePostAuthorHeaderDisplay } from '../../../utils/postAuthorHeader';
 
 // Global cache of failed avatar URLs across all PostCard instances to prevent remount flashing loops
 const GLOBAL_FAILED_AVATAR_URLS = new Set<string>();
@@ -613,10 +614,6 @@ export const PostCard: React.FC<PostCardProps> = ({
   const postAuthorName = (post.authorName || (post as any).author?.name || '').trim();
   const authorNameLower = postAuthorName.toLowerCase();
 
-  // Separate Handle and Real Legal/Full Name
-  const nameMatch = postAuthorName ? postAuthorName.match(/^(.*?)\s*\((.*?)\)$/) : null;
-  const handleDisplay = nameMatch ? nameMatch[1].trim() : (postAuthorName || 'Member');
-
   const isAdminUser = Boolean(
     userProfile?.is_admin === true ||
     String(userProfile?.role || '').toLowerCase() === 'admin' ||
@@ -710,73 +707,73 @@ export const PostCard: React.FC<PostCardProps> = ({
   // Canonical Role Colors:
   // Band = Neon Green (#39ff14)
   // Label = Neon Orange (#ff6b00)
-  // Creative = Magenta (#ff00aa)
-  // Promoter = Neon Yellow (#ffff00)
-  // Fan = Cyan Blue (#00f0ff)
-  // Industry Pro = Deep Purple (#8b5cf6)
+  // Creative = Pink (#ec4899)
+  // Promoter = Amber (#f59e0b)
+  // Fan = Cyan (#06b6d4)
+  // Industry Pro = Purple (#a855f7)
   const roleTheme = isArtistOrBand
     ? {
         name: 'Band / Artist',
         colorHex: '#39ff14',
-        ringClasses: 'border-[#39ff14] text-[#39ff14] shadow-[0_0_14px_rgba(57,255,20,0.65)] ring-2 ring-[#39ff14]/35 ring-offset-1 ring-offset-zinc-950',
+        ringClasses: 'border-[#39ff14]/80 text-[#39ff14] ring-1 ring-[#39ff14]/25 ring-offset-1 ring-offset-[#070709]',
         shieldClasses: 'text-[#39ff14] fill-[#39ff14]/20',
         fullNameClass: 'text-[#39ff14]',
-        badgeDotClass: 'bg-[#39ff14] shadow-[0_0_8px_rgba(57,255,20,0.85)]',
+        badgeDotClass: 'bg-[#39ff14]',
         badgeTextClass: 'text-[#39ff14]',
         tagLabel: postRoleUpper === 'BAND' || postRoleUpper === 'BAND / ARTIST' ? 'Band / Artist' : (post.authorRole || (post as any).author?.role || 'Band / Artist')
       }
     : isLabel
     ? {
         name: 'Record Label',
-        colorHex: '#ff6b00',
-        ringClasses: 'border-[#ff6b00] text-[#ff6b00] shadow-[0_0_14px_rgba(255,107,0,0.65)] ring-2 ring-[#ff6b00]/35 ring-offset-1 ring-offset-zinc-950',
-        shieldClasses: 'text-[#ff6b00] fill-[#ff6b00]/20',
-        fullNameClass: 'text-[#ff6b00]',
-        badgeDotClass: 'bg-[#ff6b00] shadow-[0_0_8px_rgba(255,107,0,0.85)]',
-        badgeTextClass: 'text-[#ff6b00]',
+        colorHex: '#f97316',
+        ringClasses: 'border-[#f97316]/80 text-[#f97316] ring-1 ring-[#f97316]/25 ring-offset-1 ring-offset-[#070709]',
+        shieldClasses: 'text-[#f97316] fill-[#f97316]/20',
+        fullNameClass: 'text-[#f97316]',
+        badgeDotClass: 'bg-[#f97316]',
+        badgeTextClass: 'text-[#f97316]',
         tagLabel: 'Record Label'
       }
     : isCreative
     ? {
         name: 'Creative Pro',
-        colorHex: '#ff00aa',
-        ringClasses: 'border-[#ff00aa] text-[#ff00aa] shadow-[0_0_14px_rgba(255,0,170,0.65)] ring-2 ring-[#ff00aa]/35 ring-offset-1 ring-offset-zinc-950',
-        shieldClasses: 'text-[#ff00aa] fill-[#ff00aa]/20',
-        fullNameClass: 'text-[#ff00aa]',
-        badgeDotClass: 'bg-[#ff00aa] shadow-[0_0_8px_rgba(255,0,170,0.85)]',
-        badgeTextClass: 'text-[#ff00aa]',
+        colorHex: '#ec4899',
+        ringClasses: 'border-[#ec4899]/80 text-[#ec4899] ring-1 ring-[#ec4899]/25 ring-offset-1 ring-offset-[#070709]',
+        shieldClasses: 'text-[#ec4899] fill-[#ec4899]/20',
+        fullNameClass: 'text-[#ec4899]',
+        badgeDotClass: 'bg-[#ec4899]',
+        badgeTextClass: 'text-[#ec4899]',
         tagLabel: 'Creative Pro'
       }
     : isPromoter
     ? {
         name: 'Promoter',
-        colorHex: '#eab308',
-        ringClasses: 'border-amber-400 text-amber-400 shadow-[0_0_14px_rgba(245,158,11,0.55)] ring-2 ring-amber-400/35 ring-offset-1 ring-offset-zinc-950',
-        shieldClasses: 'text-amber-400 fill-amber-400/20',
-        fullNameClass: 'text-amber-400',
-        badgeDotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.85)]',
-        badgeTextClass: 'text-amber-400',
+        colorHex: '#f59e0b',
+        ringClasses: 'border-[#f59e0b]/80 text-[#f59e0b] ring-1 ring-[#f59e0b]/25 ring-offset-1 ring-offset-[#070709]',
+        shieldClasses: 'text-[#f59e0b] fill-[#f59e0b]/20',
+        fullNameClass: 'text-[#f59e0b]',
+        badgeDotClass: 'bg-[#f59e0b]',
+        badgeTextClass: 'text-[#f59e0b]',
         tagLabel: 'Promoter'
       }
     : isIndustryPro
     ? {
         name: 'Industry Pro',
-        colorHex: '#8b5cf6',
-        ringClasses: 'border-[#8b5cf6] text-[#a78bfa] shadow-[0_0_14px_rgba(139,92,246,0.65)] ring-2 ring-[#8b5cf6]/35 ring-offset-1 ring-offset-zinc-950',
-        shieldClasses: 'text-[#a78bfa] fill-[#8b5cf6]/20',
-        fullNameClass: 'text-[#a78bfa]',
-        badgeDotClass: 'bg-[#8b5cf6] shadow-[0_0_8px_rgba(139,92,246,0.85)]',
-        badgeTextClass: 'text-[#a78bfa]',
+        colorHex: '#a855f7',
+        ringClasses: 'border-[#a855f7]/80 text-[#a855f7] ring-1 ring-[#a855f7]/25 ring-offset-1 ring-offset-[#070709]',
+        shieldClasses: 'text-[#a855f7] fill-[#a855f7]/20',
+        fullNameClass: 'text-[#a855f7]',
+        badgeDotClass: 'bg-[#a855f7]',
+        badgeTextClass: 'text-[#a855f7]',
         tagLabel: 'Industry Pro'
       }
     : {
         name: 'Fan Supporter',
-        colorHex: '#00f0ff',
-        ringClasses: 'border-[#00f0ff] text-[#00f0ff] shadow-[0_0_14px_rgba(0,240,255,0.65)] ring-2 ring-[#00f0ff]/35 ring-offset-1 ring-offset-zinc-950',
-        shieldClasses: 'text-[#00f0ff] fill-[#00f0ff]/20',
-        fullNameClass: 'text-[#00f0ff]',
-        badgeDotClass: 'bg-[#00f0ff] shadow-[0_0_8px_rgba(0,240,255,0.85)]',
-        badgeTextClass: 'text-[#00f0ff]',
+        colorHex: '#06b6d4',
+        ringClasses: 'border-[#06b6d4]/80 text-[#06b6d4] ring-1 ring-[#06b6d4]/25 ring-offset-1 ring-offset-[#070709]',
+        shieldClasses: 'text-[#06b6d4] fill-[#06b6d4]/20',
+        fullNameClass: 'text-[#06b6d4]',
+        badgeDotClass: 'bg-[#06b6d4]',
+        badgeTextClass: 'text-[#06b6d4]',
         tagLabel: 'Fan Supporter'
       };
 
@@ -948,7 +945,51 @@ export const PostCard: React.FC<PostCardProps> = ({
     return clean.substring(0, 2).toUpperCase();
   };
 
-  const displayInitials = getInitials(isCurrentUser ? (userProfile?.console_handle || userProfile?.name || handleDisplay) : handleDisplay);
+  // Resolve two-line post header: @handle / custom_slug primary line + ALL CAPS display name secondary line
+  const localSavedFullName = typeof window !== 'undefined'
+    ? (localStorage.getItem('nexus_full_legal_name') || localStorage.getItem('nexus_user_full_name'))
+    : null;
+
+  const authorHeaderDisplay = useMemo(
+    () =>
+      resolvePostAuthorHeaderDisplay({
+        post,
+        matchedAuthorProfile,
+        matchedAuthorBand,
+        userProfile,
+        activeBand,
+        isCurrentUser,
+        isOwnedBandPost,
+        isArtistOrBand,
+        isLabel,
+        isCreative,
+        isPromoter,
+        localSavedFullName,
+      }),
+    [
+      post,
+      matchedAuthorProfile,
+      matchedAuthorBand,
+      userProfile,
+      activeBand,
+      isCurrentUser,
+      isOwnedBandPost,
+      isArtistOrBand,
+      isLabel,
+      isCreative,
+      isPromoter,
+      localSavedFullName,
+    ]
+  );
+
+  const handleDisplay = authorHeaderDisplay.primaryLine;
+  const fullNameDisplay = authorHeaderDisplay.secondaryLine;
+
+  const displayInitials = getInitials(
+    isCurrentUser
+      ? (authorHeaderDisplay.resolvedHandle || userProfile?.console_handle || userProfile?.name || handleDisplay)
+      : (authorHeaderDisplay.resolvedDisplayName || handleDisplay)
+  );
 
   const isPostBoosted = Boolean(post.isBoosted || boostData?.isBoosted);
   const auraColor = boostData?.boostGlowColor || post.boostGlowColor || (
@@ -958,31 +999,6 @@ export const PostCard: React.FC<PostCardProps> = ({
     isPromoter ? 'yellow' :
     isIndustryPro ? 'purple' : 'blue'
   );
-
-  // Resolve full_name from Supabase profiles table
-  const localSavedFullName = typeof window !== 'undefined'
-    ? (localStorage.getItem('nexus_full_legal_name') || localStorage.getItem('nexus_user_full_name'))
-    : null;
-
-  const currentProfileFullName =
-    userProfile?.full_name ||
-    userProfile?.legal_name ||
-    (userProfile as any)?.legal_full_name ||
-    localSavedFullName ||
-    (userProfile?.name && userProfile.name !== 'User' && userProfile.name !== 'New User' ? userProfile.name : undefined);
-
-  const rawPostFullName =
-    (post as any).author?.full_name ||
-    (post as any).author?.legal_name ||
-    (post as any).author?.legalName ||
-    (post as any).author?.realName ||
-    post.legalName ||
-    post.realName ||
-    (nameMatch ? nameMatch[2].trim() : undefined);
-
-  const fullNameDisplay = isCurrentUser
-    ? ((isCreative || isArtistOrBand || isLabel || isPromoter) ? rawPostFullName : (currentProfileFullName || rawPostFullName))
-    : (rawPostFullName || matchedAuthorProfile?.full_name || undefined);
 
   const authorBirthdayProfile = React.useMemo(() => {
     if (isCurrentUser && userProfile) {
@@ -1257,8 +1273,9 @@ export const PostCard: React.FC<PostCardProps> = ({
             const authorPayload = {
               ...((post as any).author || {}),
               id: targetPostAuthorId,
-              name: post.authorName || (post as any).author?.name || (post as any).author?.full_name || handleDisplay,
-              full_name: (post as any).author?.full_name || post.authorName,
+              name: authorHeaderDisplay.resolvedDisplayName || post.authorName || (post as any).author?.name || (post as any).author?.full_name || handleDisplay,
+              full_name: authorHeaderDisplay.resolvedDisplayName || (post as any).author?.full_name || post.authorName,
+              ...(authorHeaderDisplay.resolvedHandle ? { console_handle: authorHeaderDisplay.resolvedHandle, handle: authorHeaderDisplay.resolvedHandle } : {}),
               avatar: displayAvatar || rawPostAvatar,
               avatar_url: displayAvatar || rawPostAvatar,
               role: post.authorRole || (post as any).author?.role || roleTheme.tagLabel,
@@ -1331,10 +1348,10 @@ export const PostCard: React.FC<PostCardProps> = ({
               />
             </div>
 
-            {/* Line 2: Person's Full Name under the handle */}
+            {/* Line 2: Real / Display Name in uppercase underneath the @handle (hidden when no separate handle exists) */}
             {fullNameDisplay && (
               <p className={`text-[11px] sm:text-xs font-mono font-bold tracking-wider mt-0.5 truncate uppercase ${roleTheme.fullNameClass}`}>
-                {fullNameDisplay.toUpperCase()}
+                {fullNameDisplay}
               </p>
             )}
 
@@ -1369,8 +1386,8 @@ export const PostCard: React.FC<PostCardProps> = ({
             onClick={handleBookmarkClick}
             className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border transition-all cursor-pointer ${
               isPostBookmarked
-                ? 'bg-amber-950/60 border-amber-500/60 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.25)]'
-                : 'bg-zinc-900/90 border-zinc-800/80 text-zinc-400 hover:text-amber-300 hover:border-zinc-700'
+                ? 'bg-amber-950/45 border-amber-500/45 text-amber-300'
+                : 'bg-[#0d0d11] border-white/[0.08] text-zinc-400 hover:text-amber-300 hover:border-white/[0.16]'
             }`}
             title={isPostBookmarked ? 'Remove from Saved' : 'Save Post'}
             aria-label={isPostBookmarked ? 'Remove from Saved' : 'Save Post'}
@@ -2063,8 +2080,8 @@ export const PostCard: React.FC<PostCardProps> = ({
         {/* Hype Fire Animation Effect */}
         {isHypeAnimated && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-50 overflow-visible">
-            <div className="animate-ping absolute -top-8 text-5xl text-orange-500 drop-shadow-[0_0_15px_rgba(249,115,22,1)]">🔥</div>
-            <div className="animate-bounce absolute -top-12 text-6xl text-rose-500 drop-shadow-[0_0_20px_rgba(244,63,94,1)]" style={{ animationDuration: '0.4s' }}>🔥</div>
+            <div className="animate-ping absolute -top-8 text-5xl text-orange-500">🔥</div>
+            <div className="animate-bounce absolute -top-12 text-6xl text-orange-400" style={{ animationDuration: '0.4s' }}>🔥</div>
           </div>
         )}
 
@@ -2099,8 +2116,8 @@ export const PostCard: React.FC<PostCardProps> = ({
           onClick={() => handleReactionButtonClick(activePaletteItem?.id || defaultReactionId)}
           className={`w-full min-h-[40px] py-2 px-3 rounded-xl border text-xs font-mono font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer group select-none ${
             hasUserReacted
-              ? 'bg-rose-950/60 border-rose-600 text-rose-300 shadow-[0_0_10px_rgba(244,63,94,0.2)]'
-              : 'bg-zinc-900/90 border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700'
+              ? 'bg-white/[0.08] border-white/[0.2] text-white'
+              : 'bg-[#0d0d11] border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/[0.16]'
           }`}
           title="Tap to react • Hold for all reactions"
         >

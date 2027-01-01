@@ -2251,6 +2251,228 @@ function canonicalizeServerScopeKey(
   return `${normType}:${resolvedEntity}`;
 }
 
+const SOCIAL_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isSocialUuid(value: unknown): value is string {
+  return typeof value === 'string' && SOCIAL_UUID_RE.test(value.trim());
+}
+
+/**
+ * Returns lowercase user IDs from candidateIds that have a block relationship
+ * with any of senderIds in either direction in public.blocks.
+ */
+async function getBlockedUserIdsForSender(
+  sb: any,
+  senderIds: string[],
+  candidateIds: string[]
+): Promise<Set<string>> {
+  const blocked = new Set<string>();
+  if (!sb) return blocked;
+
+  const validSenders = Array.from(
+    new Set(senderIds.map((id) => String(id || '').trim()).filter(isSocialUuid))
+  );
+  const validCandidates = Array.from(
+    new Set(candidateIds.map((id) => String(id || '').trim()).filter(isSocialUuid))
+  );
+  if (validSenders.length === 0 || validCandidates.length === 0) {
+    return blocked;
+  }
+
+  try {
+    const [outgoingRes, incomingRes] = await Promise.all([
+      sb
+        .from('blocks')
+        .select('blocked_id')
+        .in('blocker_id', validSenders)
+        .in('blocked_id', validCandidates),
+      sb
+        .from('blocks')
+        .select('blocker_id')
+        .in('blocker_id', validCandidates)
+        .in('blocked_id', validSenders),
+    ]);
+
+    if (!outgoingRes?.error && Array.isArray(outgoingRes?.data)) {
+      outgoingRes.data.forEach((row: any) => {
+        if (row?.blocked_id) blocked.add(String(row.blocked_id).trim().toLowerCase());
+      });
+    }
+    if (!incomingRes?.error && Array.isArray(incomingRes?.data)) {
+      incomingRes.data.forEach((row: any) => {
+        if (row?.blocker_id) blocked.add(String(row.blocker_id).trim().toLowerCase());
+      });
+    }
+  } catch (err: any) {
+    console.warn('[SOCIAL BLOCK CHECK] Failed to query public.blocks:', err?.message || err);
+  }
+
+  return blocked;
+}
+
+/**
+ * Returns lowercase recipient user IDs that currently have an active mute
+ * for any of the provided thread keys in public.muted_conversations.
+ */
+async function getMutedRecipientIdsForThread(
+  sb: any,
+  recipientIds: string[],
+  threadKeys: string[]
+): Promise<Set<string>> {
+  const muted = new Set<string>();
+  if (!sb) return muted;
+
+  const validRecipients = Array.from(
+    new Set(recipientIds.map((id) => String(id || '').trim()).filter(isSocialUuid))
+  );
+  const cleanKeys = Array.from(
+    new Set(threadKeys.map((k) => String(k || '').trim()).filter(Boolean))
+  );
+  if (validRecipients.length === 0 || cleanKeys.length === 0) {
+    return muted;
+  }
+
+  try {
+    const { data, error } = await sb
+      .from('muted_conversations')
+      .select('user_id, muted_until')
+      .in('user_id', validRecipients)
+      .in('thread_key', cleanKeys);
+
+    if (!error && Array.isArray(data)) {
+      const nowMs = Date.now();
+      data.forEach((row: any) => {
+        const uid = String(row?.user_id || '').trim().toLowerCase();
+        if (!uid) return;
+        if (!row.muted_until) {
+          muted.add(uid);
+          return;
+        }
+        const untilMs = Date.parse(row.muted_until);
+        if (Number.isNaN(untilMs) || untilMs > nowMs) {
+          muted.add(uid);
+        }
+      });
+    }
+  } catch (err: any) {
+    console.warn('[SOCIAL MUTE CHECK] Failed to query public.muted_conversations:', err?.message || err);
+  }
+
+  return muted;
+}
+
+/**
+ * Evaluates whether an inbound 1:1 DM should be treated as restricted or a cold Message Request
+ * for the recipient so notifications and push alerts are deferred cleanly.
+ */
+async function evaluateRecipientRequestOrRestricted(
+  sb: any,
+  senderIds: string[],
+  recipientId: string,
+  senderHints: {
+    workspaceType?: string;
+    verifiedBandId?: string | null;
+  }
+): Promise<{ isRestricted: boolean; isColdRequest: boolean }> {
+  if (!sb || !isSocialUuid(recipientId)) {
+    return { isRestricted: false, isColdRequest: false };
+  }
+  const validSenders = Array.from(
+    new Set(senderIds.map((id) => String(id || '').trim()).filter(isSocialUuid))
+  );
+  if (validSenders.length === 0) {
+    return { isRestricted: false, isColdRequest: false };
+  }
+
+  try {
+    const [restrictedRes, recipientProfRes] = await Promise.all([
+      sb
+        .from('restricted_profiles')
+        .select('restricted_id')
+        .eq('restricting_id', recipientId)
+        .in('restricted_id', validSenders)
+        .limit(1),
+      sb
+        .from('profiles')
+        .select('gatekeeper_setting')
+        .eq('id', recipientId)
+        .maybeSingle(),
+    ]);
+
+    const isRestricted =
+      !restrictedRes?.error &&
+      Array.isArray(restrictedRes?.data) &&
+      restrictedRes.data.length > 0;
+    if (isRestricted) {
+      return { isRestricted: true, isColdRequest: false };
+    }
+
+    const gatekeeper = String(recipientProfRes?.data?.gatekeeper_setting || 'everyone')
+      .trim()
+      .toLowerCase();
+    if (gatekeeper !== 'mutuals' && gatekeeper !== 'artists_bands') {
+      return { isRestricted: false, isColdRequest: false };
+    }
+
+    // Check if recipient already follows sender or has replied to sender before
+    const [followRes, priorReplyRes] = await Promise.all([
+      sb
+        .from('follows')
+        .select('followed_id')
+        .eq('follower_id', recipientId)
+        .in('followed_id', validSenders)
+        .limit(1),
+      sb
+        .from('nexus_chats')
+        .select('id')
+        .eq('sender_id', recipientId)
+        .in('receiver_id', validSenders)
+        .limit(1),
+    ]);
+
+    const recipientFollowsSender =
+      !followRes?.error && Array.isArray(followRes?.data) && followRes.data.length > 0;
+    const recipientRepliedBefore =
+      !priorReplyRes?.error &&
+      Array.isArray(priorReplyRes?.data) &&
+      priorReplyRes.data.length > 0;
+
+    if (recipientFollowsSender || recipientRepliedBefore) {
+      return { isRestricted: false, isColdRequest: false };
+    }
+
+    if (gatekeeper === 'mutuals') {
+      return { isRestricted: false, isColdRequest: true };
+    }
+
+    // gatekeeper === 'artists_bands': allow verified band workspace or artist/band accounts
+    if (senderHints.workspaceType === 'band' || Boolean(senderHints.verifiedBandId)) {
+      return { isRestricted: false, isColdRequest: false };
+    }
+
+    const { data: senderProf } = await sb
+      .from('profiles')
+      .select('active_workspace, account_type, band_id')
+      .eq('id', validSenders[0])
+      .maybeSingle();
+
+    const ws = String(senderProf?.active_workspace || '').trim().toLowerCase();
+    const acct = String(senderProf?.account_type || '').trim().toLowerCase();
+    const isArtistOrBand =
+      ws === 'band' ||
+      ws === 'artist' ||
+      Boolean(senderProf?.band_id) ||
+      acct.includes('band') ||
+      acct.includes('artist');
+
+    return { isRestricted: false, isColdRequest: !isArtistOrBand };
+  } catch (err: any) {
+    console.warn('[SOCIAL GATEKEEPER CHECK] Non-fatal lookup warning:', err?.message || err);
+    return { isRestricted: false, isColdRequest: false };
+  }
+}
+
 async function handleCreateDirectMessage(req: express.Request, res: express.Response) {
   try {
     const authUser = req.authUser!;
@@ -2477,6 +2699,34 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       }
     }
 
+    // Enforce bidirectional block checks in public.blocks before inserting DM
+    if (sb && !isSameUserTarget && resolvedRecipientId) {
+      const blockedSet = await getBlockedUserIdsForSender(
+        sb,
+        [verifiedSenderId, authUser.id],
+        [resolvedRecipientId]
+      );
+      if (blockedSet.has(resolvedRecipientId.trim().toLowerCase())) {
+        return res.status(403).json({
+          error: 'Message blocked: you cannot message this user.',
+        });
+      }
+    }
+
+    // Evaluate recipient's restricted list & gatekeeper setting so alerts are deferred for restricted/request DMs
+    let recipientDeliveryGate = { isRestricted: false, isColdRequest: false };
+    if (sb && !isSameUserTarget && resolvedRecipientId) {
+      recipientDeliveryGate = await evaluateRecipientRequestOrRestricted(
+        sb,
+        [verifiedSenderId, authUser.id],
+        resolvedRecipientId,
+        {
+          workspaceType: normalizedWorkspaceType,
+          verifiedBandId,
+        }
+      );
+    }
+
     const displaySender =
       senderProfileName ||
       authUser.userMetadata?.full_name ||
@@ -2623,6 +2873,8 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
       if (
         !isReactionOnly &&
         !isSameUserTarget &&
+        !recipientDeliveryGate.isRestricted &&
+        !recipientDeliveryGate.isColdRequest &&
         recipientTarget &&
         recipientTarget !== verifiedSenderId &&
         recipientTarget !== authUser.id
@@ -2669,41 +2921,63 @@ async function handleCreateDirectMessage(req: express.Request, res: express.Resp
     if (
       !isReactionOnlyPush &&
       !isSameUserTarget &&
+      !recipientDeliveryGate.isRestricted &&
+      !recipientDeliveryGate.isColdRequest &&
       recipientTarget &&
       recipientTarget !== verifiedSenderId &&
       recipientTarget !== authUser.id
     ) {
-      const dmPreview = cleanMessageBody.slice(0, 120);
-      const dmThreadId = verifiedSenderId;
-      pushResult = await dispatchPushToUsers({
-        userIds: resolvedRecipientId ? [resolvedRecipientId] : [],
-        userEmails: resolvedRecipientEmail ? [resolvedRecipientEmail] : [],
-        excludeUserId: verifiedSenderId,
-        excludeUserEmail: authUser.email,
-        title: `💬 Direct Message from ${displaySender}`,
-        body: dmPreview,
-        tag: `nexus-dm-${dmThreadId}`,
-        data: {
-          type: 'dm',
-          targetId: String(insertedChat?.id || verifiedSenderId),
-          route: '/messages',
-          targetTab: 'messages',
-          category: 'direct_messages',
-          priority: 'P1',
-          senderId: verifiedSenderId,
-          senderName: displaySender,
-          senderAvatar: safeSenderAvatar || '',
-          threadId: dmThreadId,
-          groupId: '',
-          workspaceType: normalizedWorkspaceType,
-          bandId: verifiedBandId || '',
-          promoterId: verifiedPromoterId || '',
-          recipientWorkspaceType: verifiedRecipientWorkspaceType || 'personal',
-          recipientEntityId: verifiedRecipientEntityId || resolvedRecipientId || '',
-          previewText: dmPreview,
-          messageId: String(insertedChat?.id || ''),
-        },
-      });
+      const dmThreadKeys = [
+        verifiedSenderId,
+        authUser.id,
+        normalizedWorkspaceType === 'band' && verifiedBandId
+          ? `ws::band::${verifiedBandId}::${verifiedSenderId}`
+          : '',
+        normalizedWorkspaceType === 'promoter' && verifiedPromoterId
+          ? `ws::promoter::${verifiedPromoterId}::${verifiedSenderId}`
+          : '',
+      ].filter(Boolean);
+
+      const mutedRecipients = resolvedRecipientId
+        ? await getMutedRecipientIdsForThread(sb, [resolvedRecipientId], dmThreadKeys)
+        : new Set<string>();
+      const isRecipientMuted =
+        Boolean(resolvedRecipientId) &&
+        mutedRecipients.has(resolvedRecipientId.trim().toLowerCase());
+
+      if (!isRecipientMuted) {
+        const dmPreview = cleanMessageBody.slice(0, 120);
+        const dmThreadId = verifiedSenderId;
+        pushResult = await dispatchPushToUsers({
+          userIds: resolvedRecipientId ? [resolvedRecipientId] : [],
+          userEmails: resolvedRecipientEmail ? [resolvedRecipientEmail] : [],
+          excludeUserId: verifiedSenderId,
+          excludeUserEmail: authUser.email,
+          title: `💬 Direct Message from ${displaySender}`,
+          body: dmPreview,
+          tag: `nexus-dm-${dmThreadId}`,
+          data: {
+            type: 'dm',
+            targetId: String(insertedChat?.id || verifiedSenderId),
+            route: '/messages',
+            targetTab: 'messages',
+            category: 'direct_messages',
+            priority: 'P1',
+            senderId: verifiedSenderId,
+            senderName: displaySender,
+            senderAvatar: safeSenderAvatar || '',
+            threadId: dmThreadId,
+            groupId: '',
+            workspaceType: normalizedWorkspaceType,
+            bandId: verifiedBandId || '',
+            promoterId: verifiedPromoterId || '',
+            recipientWorkspaceType: verifiedRecipientWorkspaceType || 'personal',
+            recipientEntityId: verifiedRecipientEntityId || resolvedRecipientId || '',
+            previewText: dmPreview,
+            messageId: String(insertedChat?.id || ''),
+          },
+        });
+      }
     }
 
     return res.json({
@@ -2834,6 +3108,19 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       }
     }
 
+    // Filter out blocked recipients (bidirectional) before fan-out insert & push
+    const blockedGroupRecipients = sb
+      ? await getBlockedUserIdsForSender(sb, [verifiedSenderId, authUser.id], cleanTargets)
+      : new Set<string>();
+    const deliverableTargets = cleanTargets.filter(
+      (id) => !blockedGroupRecipients.has(id.trim().toLowerCase())
+    );
+    if (deliverableTargets.length === 0) {
+      return res.status(403).json({
+        error: 'Message blocked: cannot deliver to blocked recipient(s).',
+      });
+    }
+
     let safeEncodedPayload = payloadStr;
     if (payloadStr.startsWith('[[NX_GROUP_V1]]')) {
       try {
@@ -2852,8 +3139,8 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
     const nowIso = new Date().toISOString();
     let insertedRows: any[] = [];
 
-    if (sb && cleanTargets.length > 0) {
-      const chatRows = cleanTargets.map((targetId) => ({
+    if (sb && deliverableTargets.length > 0) {
+      const chatRows = deliverableTargets.map((targetId) => ({
         sender_id: verifiedSenderId,
         receiver_id: targetId,
         recipient_id: targetId,
@@ -2885,7 +3172,7 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
       if (!isReactionOnlyGroup) {
         try {
           await sb.from('nexus_notifications').insert(
-            cleanTargets.map((targetId) => ({
+            deliverableTargets.map((targetId) => ({
               id:
                 typeof crypto !== 'undefined' && crypto.randomUUID
                   ? crypto.randomUUID()
@@ -2912,10 +3199,20 @@ async function handleCreateGroupMessage(req: express.Request, res: express.Respo
     const normalizedGroupRecWorkspace = requestedRecipientWorkspaceType
       ? normalizeServerWorkspaceType(requestedRecipientWorkspaceType, null, null)
       : normalizedWorkspaceType;
+
+    // Exclude recipients who muted this group thread from push dispatch
+    const mutedGroupRecipients =
+      !isReactionOnlyGroupPush && deliverableTargets.length > 0
+        ? await getMutedRecipientIdsForThread(sb, deliverableTargets, [cleanGroupId])
+        : new Set<string>();
+    const pushTargets = deliverableTargets.filter(
+      (id) => !mutedGroupRecipients.has(id.trim().toLowerCase())
+    );
+
     const pushResult =
-      !isReactionOnlyGroupPush && cleanTargets.length > 0
+      !isReactionOnlyGroupPush && pushTargets.length > 0
         ? await dispatchPushToUsers({
-            userIds: cleanTargets,
+            userIds: pushTargets,
             excludeUserId: verifiedSenderId,
             excludeUserEmail: authUser.email,
             title: `💬 ${safeGroupTitle}`,

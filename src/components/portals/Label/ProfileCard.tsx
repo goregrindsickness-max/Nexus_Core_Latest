@@ -153,6 +153,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [fetchedLabelRoster, setFetchedLabelRoster] = React.useState<any[]>([]);
   const [fetchedLabelCatalog, setFetchedLabelCatalog] = React.useState<any[]>([]);
   const [fetchedLabelTours, setFetchedLabelTours] = React.useState<any[]>([]);
+  const [isLabelDataLoading, setIsLabelDataLoading] = React.useState(false);
+  const [labelLoadError, setLabelLoadError] = React.useState<string | null>(null);
+  const [labelRetryNonce, setLabelRetryNonce] = React.useState(0);
   const [isEditingBio, setIsEditingBio] = React.useState(false);
   const [isEditingTopSong, setIsEditingTopSong] = React.useState(false);
   const [isEditingTicker, setIsEditingTicker] = React.useState(false);
@@ -281,6 +284,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         if (isMounted) {
           setFetchedProfileData(null);
           setLinkedBandData(null);
+          setIsLabelDataLoading(true);
+          setLabelLoadError(null);
         }
 
         const candidateLabelId = base?.label_id || (base?.type === 'label' ? base?.id : null) || null;
@@ -289,45 +294,70 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         const candidateSlug = String(base?.label_url_slug || base?.slug || base?.handle || '').replace(/^@+/, '').trim();
         const validLabelUUID = candidateLabelId ? extractUUID(candidateLabelId) : null;
         const validOwnerUUID = candidateOwnerId ? extractUUID(candidateOwnerId) : null;
+        let hadFetchError = false;
 
         let labelRow: any = null;
         if (supabase) {
+          const LABEL_SELECT_WITH_SCENE = `${LABEL_DETAIL_COLUMNS}, scene_category`;
+          const LABEL_SAFE_FALLBACK_COLUMNS =
+            'id, owner_id, name, company_name, label_name, slug, custom_slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, cover_url, bio, verification_status, is_verified, scene_category, metadata';
           const selectLabelWithFallback = async (applyFilter: (q: any) => any) => {
-            let res = await applyFilter(supabase.from('labels').select(LABEL_DETAIL_COLUMNS));
+            let res = await applyFilter(supabase.from('labels').select(LABEL_SELECT_WITH_SCENE));
             if (res?.error && isMissingColumnQueryError(res.error)) {
-              res = await applyFilter(
-                supabase
-                  .from('labels')
-                  .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
-              );
+              res = await applyFilter(supabase.from('labels').select(LABEL_SAFE_FALLBACK_COLUMNS));
+              if (res?.error && isMissingColumnQueryError(res.error)) {
+                res = await applyFilter(
+                  supabase
+                    .from('labels')
+                    .select('id, owner_id, name, company_name, slug, handle, headquarters, founded_year, genres, logo_url, avatar_url, banner_url, bio, metadata')
+                );
+              }
             }
+            if (res?.error) throw res.error;
             return res?.data || null;
           };
+
+          const labelCacheKey =
+            validLabelUUID || validOwnerUUID || candidateSlug.toLowerCase() || candidateLabelName.trim().toLowerCase() || '';
           try {
-            if (validLabelUUID) {
-              const data = await selectLabelWithFallback((q) => q.eq('id', validLabelUUID).maybeSingle());
-              if (data) labelRow = data;
-            }
-            if (!labelRow && validOwnerUUID) {
-              const data = await selectLabelWithFallback((q) =>
-                q.eq('owner_id', validOwnerUUID).order('updated_at', { ascending: false }).limit(1).maybeSingle()
+            if (labelCacheKey) {
+              const wrapped = await cachedSupabaseQuery(
+                `labels:profile:${labelCacheKey}`,
+                async () => {
+                  let found: any = null;
+                  if (validLabelUUID) {
+                    const data = await selectLabelWithFallback((q) => q.eq('id', validLabelUUID).maybeSingle());
+                    if (data) found = data;
+                  }
+                  if (!found && validOwnerUUID) {
+                    const data = await selectLabelWithFallback((q) =>
+                      q.eq('owner_id', validOwnerUUID).order('updated_at', { ascending: false }).limit(1).maybeSingle()
+                    );
+                    if (data) found = data;
+                  }
+                  if (!found && candidateSlug) {
+                    const data = await selectLabelWithFallback((q) =>
+                      q.or(`slug.eq.${candidateSlug},handle.eq.${candidateSlug}`).limit(1).maybeSingle()
+                    );
+                    if (data) found = data;
+                  }
+                  if (!found && candidateLabelName) {
+                    const safeName = candidateLabelName.trim();
+                    const data = await selectLabelWithFallback((q) =>
+                      q.or(`company_name.ilike.%${safeName}%,name.ilike.%${safeName}%`).limit(1).maybeSingle()
+                    );
+                    if (data) found = data;
+                  }
+                  return { __cached: true, row: found };
+                },
+                30_000,
+                (val) => Boolean(val && val.__cached)
               );
-              if (data) labelRow = data;
+              labelRow = wrapped?.row || null;
             }
-            if (!labelRow && candidateSlug) {
-              const data = await selectLabelWithFallback((q) =>
-                q.or(`slug.eq.${candidateSlug},handle.eq.${candidateSlug}`).limit(1).maybeSingle()
-              );
-              if (data) labelRow = data;
-            }
-            if (!labelRow && candidateLabelName) {
-              const safeName = candidateLabelName.trim();
-              const data = await selectLabelWithFallback((q) =>
-                q.or(`company_name.ilike.%${safeName}%,name.ilike.%${safeName}%`).limit(1).maybeSingle()
-              );
-              if (data) labelRow = data;
-            }
-          } catch (_) {}
+          } catch (_) {
+            hadFetchError = true;
+          }
         }
 
         const effectiveLabelId = labelRow?.id || validLabelUUID || candidateLabelId || '';
@@ -364,12 +394,27 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
         if (supabase && (effectiveLabelId || effectiveOwnerId)) {
           try {
-            const rosterQuery = effectiveLabelId && extractUUID(effectiveLabelId)
-              ? supabase.from('label_roster').select('id, label_id, owner_id, band_id, band_name, handle, imprint, deal_scope, cycle_status, status, active_lp').eq('label_id', extractUUID(effectiveLabelId)).limit(50)
-              : supabase.from('label_roster').select('id, label_id, owner_id, band_id, band_name, handle, imprint, deal_scope, cycle_status, status, active_lp').eq('owner_id', extractUUID(effectiveOwnerId)).limit(50);
-            const { data: rosterRows } = await rosterQuery;
-            if (Array.isArray(rosterRows)) rosterRows.forEach(pushRosterBand);
-          } catch (_) {}
+            const rosterUuid = effectiveLabelId ? extractUUID(effectiveLabelId) : null;
+            const ownerUuid = effectiveOwnerId ? extractUUID(effectiveOwnerId) : null;
+            if (rosterUuid || ownerUuid) {
+              const rosterRows = await cachedSupabaseQuery(
+                `labels:roster:${rosterUuid || ownerUuid}`,
+                async () => {
+                  const rosterQuery = rosterUuid
+                    ? supabase.from('label_roster').select('id, label_id, owner_id, band_id, band_name, handle, imprint, deal_scope, cycle_status, status, active_lp').eq('label_id', rosterUuid).limit(50)
+                    : supabase.from('label_roster').select('id, label_id, owner_id, band_id, band_name, handle, imprint, deal_scope, cycle_status, status, active_lp').eq('owner_id', ownerUuid).limit(50);
+                  const { data, error } = await rosterQuery;
+                  if (error) throw error;
+                  return Array.isArray(data) ? data : [];
+                },
+                30_000,
+                (val) => Array.isArray(val)
+              );
+              if (Array.isArray(rosterRows)) rosterRows.forEach(pushRosterBand);
+            }
+          } catch (_) {
+            hadFetchError = true;
+          }
         }
 
         const localSnap = effectiveLabelId ? getLocalLabelSnapshot(effectiveLabelId) : null;
@@ -391,27 +436,45 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         // Also include Community Label Hub bands linked via public.bands.label_id or matching record_label text
         if (supabase && (effectiveLabelId || effectiveLabelName)) {
           try {
-            if (effectiveLabelId && extractUUID(effectiveLabelId)) {
-              const byLabelIdRes = await supabase
-                .from('bands')
-                .select('id, band_name, custom_slug, logo_url, cover_url, city, state_province, country, micro_genres, bio, record_label, label_id')
-                .eq('label_id', extractUUID(effectiveLabelId))
-                .limit(60);
-              if (!byLabelIdRes.error && Array.isArray(byLabelIdRes.data)) {
-                byLabelIdRes.data.forEach(pushRosterBand);
-              }
+            const effLabelUuid = effectiveLabelId ? extractUUID(effectiveLabelId) : null;
+            if (effLabelUuid) {
+              const byLabelRows = await cachedSupabaseQuery(
+                `bands:by_label_id:${effLabelUuid}`,
+                async () => {
+                  const res = await supabase
+                    .from('bands')
+                    .select('id, band_name, custom_slug, logo_url, cover_url, city, state_province, country, micro_genres, bio, record_label, label_id')
+                    .eq('label_id', effLabelUuid)
+                    .limit(60);
+                  if (res.error) throw res.error;
+                  return Array.isArray(res.data) ? res.data : [];
+                },
+                60_000,
+                (val) => Array.isArray(val)
+              );
+              if (Array.isArray(byLabelRows)) byLabelRows.forEach(pushRosterBand);
             }
             if (effectiveLabelName) {
-              const byRecordLabelRes = await supabase
-                .from('bands')
-                .select('id, band_name, custom_slug, logo_url, cover_url, city, state_province, country, micro_genres, bio, record_label')
-                .ilike('record_label', effectiveLabelName.trim())
-                .limit(60);
-              if (!byRecordLabelRes.error && Array.isArray(byRecordLabelRes.data)) {
-                byRecordLabelRes.data.forEach(pushRosterBand);
-              }
+              const cleanLabelName = effectiveLabelName.trim();
+              const byRecordLabelRows = await cachedSupabaseQuery(
+                `bands:by_record_label:${cleanLabelName.toLowerCase()}`,
+                async () => {
+                  const res = await supabase
+                    .from('bands')
+                    .select('id, band_name, custom_slug, logo_url, cover_url, city, state_province, country, micro_genres, bio, record_label')
+                    .ilike('record_label', cleanLabelName)
+                    .limit(60);
+                  if (res.error) throw res.error;
+                  return Array.isArray(res.data) ? res.data : [];
+                },
+                60_000,
+                (val) => Array.isArray(val)
+              );
+              if (Array.isArray(byRecordLabelRows)) byRecordLabelRows.forEach(pushRosterBand);
             }
-          } catch (_) {}
+          } catch (_) {
+            hadFetchError = true;
+          }
         }
 
         // Local community bands fallback (instantaneous offline/seeded display)
@@ -461,23 +524,47 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         if (Array.isArray(base?.musicCatalog)) base.musicCatalog.forEach(pushRelease);
         if (supabase && effectiveLabelName) {
           try {
-            const { data: relRows } = await supabase
-              .from('releases')
-              .select('id, title, band, band_id, type, release_date, cover_url, cover_image, tracks, label, label_id')
-              .or(effectiveLabelId && extractUUID(effectiveLabelId) ? `label_id.eq.${extractUUID(effectiveLabelId)},label.ilike.%${effectiveLabelName}%` : `label.ilike.%${effectiveLabelName}%`)
-              .limit(60);
+            const effLabelUuid = effectiveLabelId ? extractUUID(effectiveLabelId) : null;
+            const relRows = await cachedSupabaseQuery(
+              `releases:by_label:${effLabelUuid || effectiveLabelName.trim().toLowerCase()}`,
+              async () => {
+                const { data, error } = await supabase
+                  .from('releases')
+                  .select('id, title, band, band_id, type, release_date, cover_url, cover_image, tracks, label, label_id')
+                  .or(effLabelUuid ? `label_id.eq.${effLabelUuid},label.ilike.%${effectiveLabelName}%` : `label.ilike.%${effectiveLabelName}%`)
+                  .limit(60);
+                if (error) throw error;
+                return Array.isArray(data) ? data : [];
+              },
+              60_000,
+              (val) => Array.isArray(val)
+            );
             if (Array.isArray(relRows)) relRows.forEach(pushRelease);
-          } catch (_) {}
+          } catch (_) {
+            hadFetchError = true;
+          }
         }
         if (supabase && rosterBandUuids.length > 0) {
           try {
-            const { data: bandRelRows } = await supabase
-              .from('releases')
-              .select('id, title, band, band_id, type, release_date, cover_url, cover_image, tracks, label, label_id')
-              .in('band_id', rosterBandUuids)
-              .limit(100);
+            const sortedBandKey = [...rosterBandUuids].sort().join(',');
+            const bandRelRows = await cachedSupabaseQuery(
+              `releases:by_roster:${sortedBandKey}`,
+              async () => {
+                const { data, error } = await supabase
+                  .from('releases')
+                  .select('id, title, band, band_id, type, release_date, cover_url, cover_image, tracks, label, label_id')
+                  .in('band_id', rosterBandUuids)
+                  .limit(100);
+                if (error) throw error;
+                return Array.isArray(data) ? data : [];
+              },
+              60_000,
+              (val) => Array.isArray(val)
+            );
             if (Array.isArray(bandRelRows)) bandRelRows.forEach(pushRelease);
-          } catch (_) {}
+          } catch (_) {
+            hadFetchError = true;
+          }
         }
 
         // Load real upcoming shows for signed roster artists
@@ -501,6 +588,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           setFetchedLabelCatalog(Array.from(catalogMap.values()));
           setFetchedLabelTours(matchingRosterShows);
           setLiveRoutingStats({ toursCount: resolvedRoster.length, showsCount: matchingRosterShows.length });
+          setIsLabelDataLoading(false);
+          setLabelLoadError(
+            hadFetchError && !labelRow && resolvedRoster.length === 0 && catalogMap.size === 0
+              ? 'Could not load record label data right now.'
+              : null
+          );
         }
         return;
       }
@@ -510,6 +603,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
         setFetchedLabelRoster([]);
         setFetchedLabelCatalog([]);
         setFetchedLabelTours([]);
+        setIsLabelDataLoading(false);
+        setLabelLoadError(null);
       }
 
       const targetRoleStr = (base?.role || base?.portalRole || '').toLowerCase();
@@ -767,7 +862,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
     loadProfileBandDataAndShows();
     return () => { isMounted = false; };
-  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase]);
+  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, supabase, labelRetryNonce]);
 
   const baseTarget = selectedUserProfile || targetProfile || {};
 
@@ -1388,12 +1483,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         {isOnline && (
                           <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                         )}
-                        <span className={`relative inline-flex rounded-full h-4 w-4 sm:h-4.5 sm:w-4.5 border-2 border-zinc-950 ${
+                        <span className={`relative inline-flex rounded-full h-4 w-4 sm:h-4.5 sm:w-4.5 border-2 border-[#070709] ${
                           isOnline
-                            ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.95)] ring-1 ring-emerald-400/60'
+                            ? 'bg-emerald-500 ring-1 ring-emerald-400/60'
                             : isRecentlyActive
-                            ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.8)] ring-1 ring-amber-400/50'
-                            : 'bg-zinc-600 shadow-[0_0_6px_rgba(0,0,0,0.6)]'
+                            ? 'bg-amber-500 ring-1 ring-amber-400/50'
+                            : 'bg-zinc-600'
                         }`} />
                       </span>
                     </div>
@@ -1762,12 +1857,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     if (isProAccount) {
                       badgesToRender.push({
                         label: '⚡ INDUSTRY PRO',
-                        classes: 'bg-purple-950/85 border border-purple-500/60 text-purple-300 shadow-[0_0_8px_rgba(168,85,247,0.3)]'
+                        classes: 'bg-purple-950/80 border border-purple-500/50 text-purple-300'
                       });
                     } else {
                       badgesToRender.push({
                         label: '🤘 FAN SUPPORTER',
-                        classes: 'bg-emerald-950/85 border border-emerald-500/60 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
+                        classes: 'bg-cyan-950/80 border border-cyan-500/50 text-cyan-300'
                       });
                     }
                   }
@@ -1777,11 +1872,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   if (isMiguelProfile) {
                     badgesToRender.push({
                       label: '👑 Founder',
-                      classes: 'bg-rose-950/85 border border-rose-500 text-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.4)]'
+                      classes: 'bg-rose-950/80 border border-rose-500/50 text-rose-300'
                     });
                     badgesToRender.push({
                       label: '🌀 Nexus Overlord',
-                      classes: 'bg-amber-950/85 border border-amber-500 text-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
+                      classes: 'bg-amber-950/80 border border-amber-500/50 text-amber-300'
                     });
                   }
 
@@ -1813,7 +1908,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   if (isTiedToBand) {
                     badgesToRender.push({
                       label: '🎸 Musician',
-                      classes: 'bg-emerald-950/80 border border-emerald-500 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.25)]'
+                      classes: 'bg-[#39ff14]/10 border border-[#39ff14]/40 text-[#39ff14]'
                     });
                   }
 
@@ -1844,7 +1939,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   if (hasPromoterBadge) {
                     badgesToRender.push({
                       label: '🏟️ Promoter',
-                      classes: 'bg-yellow-950/80 border border-yellow-500 text-yellow-400 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
+                      classes: 'bg-amber-950/80 border border-amber-500/50 text-amber-300'
                     });
                   }
 
@@ -1861,7 +1956,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   if (hasLabelBadge) {
                     badgesToRender.push({
                       label: '💿 Record Label',
-                      classes: 'bg-orange-950/80 border border-orange-500 text-orange-400 shadow-[0_0_8px_rgba(249,115,22,0.2)]'
+                      classes: 'bg-orange-950/80 border border-orange-500/50 text-orange-300'
                     });
                   }
 
@@ -1882,7 +1977,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   if (hasCreativeBadge) {
                     badgesToRender.push({
                       label: '🎨 Creative',
-                      classes: 'bg-fuchsia-950/80 border border-fuchsia-500 text-fuchsia-400 shadow-[0_0_8px_rgba(217,70,239,0.2)]'
+                      classes: 'bg-pink-950/80 border border-pink-500/50 text-pink-300'
                     });
                   }
 
@@ -1908,7 +2003,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   <div className="mt-4 text-left">
                     <div className="flex items-center justify-between mb-2 pb-1 border-b border-orange-500/20">
                       <span className="text-[10px] font-mono font-black text-orange-300 uppercase tracking-widest flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-orange-400 animate-pulse shadow-[0_0_8px_rgba(249,115,22,0.8)]" />
+                        <span className="w-2 h-2 rounded-full bg-orange-400 animate-pulse" />
                         Signed Roster Artists
                       </span>
                       <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-semibold">
@@ -2230,9 +2325,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     const logo = isVirulentExcision
                       ? (candidateBandLogo || veLogo)
                       : (candidateBandLogo || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300');
-                    const subtitle = isVirulentExcision
-                      ? 'Brutal Death Metal • Slamming BDM • Death Metal'
-                      : (matchingBandProfile?.genre || (matchingBandProfile?.micro_genres && Array.isArray(matchingBandProfile.micro_genres) && matchingBandProfile.micro_genres.length > 0 ? matchingBandProfile.micro_genres.join(' • ') : (lbd?.genre || 'Metal / Hardcore')));
+                    const subtitle = (matchingBandProfile?.micro_genres && Array.isArray(matchingBandProfile.micro_genres) && matchingBandProfile.micro_genres.length > 0)
+                      ? matchingBandProfile.micro_genres.filter((g: any) => typeof g === 'string' && !g.includes('•')).join(' • ') || matchingBandProfile.micro_genres.join(' • ')
+                      : (matchingBandProfile?.genre || (Array.isArray(lbd?.micro_genres) && lbd.micro_genres.length > 0 ? lbd.micro_genres.join(' • ') : (lbd?.genre || 'Metal / Hardcore')));
 
                     entities.push({
                       key: 'band',
@@ -2264,21 +2359,35 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           banner_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || matchingBandProfile?.banner_url || lbd?.cover_url || lbd?.banner_url || targetBandProfile?.banner_url || effTarget.banner_url),
                           cover_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || lbd?.cover_url || targetBandProfile?.cover_url),
                           logo_url: logo,
-                          genre: isVirulentExcision ? 'Brutal Death Metal' : subtitle,
-                          micro_genres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : (matchingBandProfile?.micro_genres || lbd?.micro_genres || targetBandProfile?.micro_genres || []),
-                          subgenres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          genre_tags: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          homebase: isVirulentExcision ? 'Denison, TX, USA' : (lbd?.homebase || targetBandProfile?.homebase || effTarget.homebase || 'Global Scene'),
-                          city: isVirulentExcision ? 'Denison' : undefined,
-                          state_province: isVirulentExcision ? 'TX' : undefined,
-                          country: isVirulentExcision ? 'USA' : undefined,
-                          custom_slug: isVirulentExcision ? 'virulent-excision' : (lbd?.custom_slug || targetBandProfile?.custom_slug),
-                          handle: isVirulentExcision ? '@virulent-excision' : (lbd?.custom_slug ? `@${lbd.custom_slug}` : undefined),
-                          console_handle: isVirulentExcision ? '@virulent-excision' : undefined,
-                          record_label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          metal_archives_url: isVirulentExcision ? 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437' : undefined,
-                          bio: isVirulentExcision ? 'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam. Driven by themes of biological reconfiguration and systemic depopulation, the project stands as an uncompromising, heavy-hitting soundtrack to humanity’s extinction..' : (lbd?.bio || lbd?.description || targetBandProfile?.bio || `Official Nexus Artist Profile for ${name}.`)
+                          genre: matchingBandProfile?.genre || lbd?.genre || (isVirulentExcision ? 'Brutal Death Metal' : subtitle),
+                          micro_genres: (Array.isArray(matchingBandProfile?.micro_genres) && matchingBandProfile.micro_genres.length > 0)
+                            ? matchingBandProfile.micro_genres
+                            : (Array.isArray(lbd?.micro_genres) && lbd.micro_genres.length > 0)
+                              ? lbd.micro_genres
+                              : (Array.isArray(targetBandProfile?.micro_genres) && targetBandProfile.micro_genres.length > 0)
+                                ? targetBandProfile.micro_genres
+                                : (isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : []),
+                          subgenres: undefined,
+                          genre_tags: undefined,
+                          homebase: lbd?.homebase || targetBandProfile?.homebase || effTarget.homebase || (isVirulentExcision ? 'Denison, TX, USA' : 'Global Scene'),
+                          city: lbd?.city || targetBandProfile?.city || (isVirulentExcision ? 'Denison' : undefined),
+                          state_province: lbd?.state_province || targetBandProfile?.state_province || (isVirulentExcision ? 'TX' : undefined),
+                          country: lbd?.country || targetBandProfile?.country || (isVirulentExcision ? 'USA' : undefined),
+                          custom_slug: lbd?.custom_slug || targetBandProfile?.custom_slug || (isVirulentExcision ? 'virulent-excision' : undefined),
+                          handle: (lbd?.custom_slug || targetBandProfile?.custom_slug)
+                            ? `@${lbd?.custom_slug || targetBandProfile?.custom_slug}`
+                            : (isVirulentExcision ? '@virulent-excision' : undefined),
+                          console_handle: (lbd?.custom_slug || targetBandProfile?.custom_slug)
+                            ? `@${lbd?.custom_slug || targetBandProfile?.custom_slug}`
+                            : (isVirulentExcision ? '@virulent-excision' : undefined),
+                          record_label: lbd?.record_label || targetBandProfile?.record_label || (isVirulentExcision ? 'Comatose Music' : undefined),
+                          label: lbd?.record_label || targetBandProfile?.record_label || (isVirulentExcision ? 'Comatose Music' : undefined),
+                          metal_archives_url: lbd?.metal_archives_url || targetBandProfile?.metal_archives_url || (isVirulentExcision ? 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437' : undefined),
+                          bio: (lbd && Object.prototype.hasOwnProperty.call(lbd, 'bio') && lbd.bio !== undefined && lbd.bio !== null)
+                            ? lbd.bio
+                            : (targetBandProfile && Object.prototype.hasOwnProperty.call(targetBandProfile, 'bio') && targetBandProfile.bio !== undefined && targetBandProfile.bio !== null)
+                              ? targetBandProfile.bio
+                              : (lbd?.description || (isVirulentExcision ? 'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam. Driven by themes of biological reconfiguration and systemic depopulation, the project stands as an uncompromising, heavy-hitting soundtrack to humanity’s extinction..' : `Official Nexus Artist Profile for ${name}.`))
                         };
                         setSelectedUserProfile(bandProfileObj);
                       }
@@ -2533,7 +2642,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                   if (hasLabel) {
                     const name = String(rawLabelName).trim();
-                    const logo = matchingLabelProfile?.label_avatar || effTarget?.label_avatar || (isTargetSelf ? userProfile?.label_avatar : null) || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300';
+                    const logo = matchingLabelProfile?.label_avatar || effTarget?.label_avatar || (isTargetSelf ? userProfile?.label_avatar : null) || null;
                     const subtitle = effTarget.label_region || effTarget.location || 'Independent Label Group';
 
                     entities.push({
@@ -2600,7 +2709,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     <div className="mt-4 text-left">
                       <div className="flex items-center justify-between mb-2 pb-1 border-b border-zinc-800/80">
                         <span className="text-[10px] font-mono font-black text-purple-300 uppercase tracking-widest flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse shadow-[0_0_8px_rgba(168,85,247,0.8)]" />
+                          <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
                           Associated Entities
                         </span>
                         <span className="text-[9px] font-mono text-zinc-500 uppercase tracking-wider font-semibold">
@@ -2617,11 +2726,17 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           >
                             {/* Logo */}
                             <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-md sm:rounded-lg bg-zinc-950 border border-zinc-700/60 overflow-hidden shrink-0 group-hover:border-purple-400/80 transition-colors shadow-inner flex items-center justify-center">
-                              <img
-                                src={item.logo}
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
+                              {item.logo ? (
+                                <img
+                                  src={item.logo}
+                                  alt={item.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span className="text-[10px] font-black font-mono text-zinc-400">
+                                  {String(item.name || 'L').charAt(0).toUpperCase()}
+                                </span>
+                              )}
                             </div>
 
                             {/* Info */}
@@ -2716,7 +2831,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     </div>
 
                     {isEditingTicker ? (
-                      <div className={`bg-zinc-950/90 border rounded-xl p-3 space-y-2 relative ${isLabelProfileTarget ? 'border-orange-500/50 shadow-[0_0_15px_rgba(249,115,22,0.15)]' : 'border-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,0.15)]'}`}>
+                      <div className={`bg-[#0d0d11] border rounded-xl p-3 space-y-2 relative ${isLabelProfileTarget ? 'border-orange-500/40' : 'border-cyan-500/40'}`}>
                         <div className="flex items-center justify-between">
                           <span className={`text-[9.5px] font-mono font-bold uppercase tracking-wider flex items-center gap-1 ${isLabelProfileTarget ? 'text-orange-400' : 'text-cyan-400'}`}>
                             ✍️ EDIT TICKER
@@ -2755,31 +2870,31 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               ? 'focus:border-orange-400 text-orange-200 focus:ring-orange-400/30'
                               : 'focus:border-cyan-400 text-cyan-200 focus:ring-cyan-400/30'
                           }`}
-                          rows={2.5}
+                          rows={3}
                           autoFocus
                         />
                       </div>
                     ) : (
                       <div className={`flex items-center border rounded-xl overflow-hidden py-2.5 px-1 relative group/marquee cursor-default ${
                         isLabelProfileTarget
-                          ? 'bg-orange-950/20 border-orange-500/40 shadow-[0_0_15px_rgba(249,115,22,0.15)]'
-                          : 'bg-cyan-950/20 border-cyan-500/40 shadow-[0_0_15px_rgba(6,182,212,0.15)]'
+                          ? 'bg-[#0d0d11] border-orange-500/30'
+                          : 'bg-[#0d0d11] border-cyan-500/30'
                       }`}>
-                        <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
-                        <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#0b0c0e] to-transparent z-[5] pointer-events-none" />
+                        <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-[#0d0d11] to-transparent z-[5] pointer-events-none" />
+                        <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#0d0d11] to-transparent z-[5] pointer-events-none" />
                         <div className="w-full relative flex items-center overflow-hidden">
                           <div className="flex whitespace-nowrap animate-[marquee_28s_linear_infinite] group-hover/marquee:[animation-play-state:paused] items-center">
                             <span className={`text-[10.5px] font-mono font-bold tracking-widest uppercase px-6 flex items-center gap-2 ${
                               isLabelProfileTarget
-                                ? 'text-orange-300 drop-shadow-[0_0_6px_rgba(249,115,22,0.5)]'
-                                : 'text-cyan-300 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)]'
+                                ? 'text-orange-300'
+                                : 'text-cyan-300'
                             }`}>
                               ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
                             </span>
                             <span className={`text-[10.5px] font-mono font-bold tracking-widest uppercase px-6 flex items-center gap-2 ${
                               isLabelProfileTarget
-                                ? 'text-orange-300 drop-shadow-[0_0_6px_rgba(249,115,22,0.5)]'
-                                : 'text-cyan-300 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)]'
+                                ? 'text-orange-300'
+                                : 'text-cyan-300'
                             }`}>
                               ⚡ {tickerUpdateText || "NAVIGATING THE NEXUS MATRIX • STAY TUNED FOR LIVE SHOWS & RELEASES"}
                             </span>
@@ -2825,7 +2940,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         setStorefrontLabelData(targetData);
                         setIsIsolatedStorefrontOpen(true);
                       }}
-                      className="col-span-2 mt-2 w-full flex items-center justify-center gap-2 py-2 px-3 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white text-[10px] font-black rounded-xl uppercase tracking-widest font-mono transition-all cursor-pointer shadow-[0_0_15px_rgba(249,115,22,0.3)] border border-orange-400/40 hover:scale-[1.01]"
+                      className="col-span-2 mt-2 w-full flex items-center justify-center gap-2 py-2 px-3 bg-orange-500 hover:bg-orange-400 text-[#070709] text-[10px] font-black rounded-xl uppercase tracking-widest font-mono transition-colors cursor-pointer border border-orange-400/50"
                     >
                       <ShoppingBag className="w-3.5 h-3.5" /> Enter Official Storefront
                     </button>
@@ -3019,7 +3134,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                               isLabelProfileTarget
                                 ? 'bg-amber-950/35 border-amber-500/30 text-amber-300'
                                 : isPromoter
-                                  ? 'bg-yellow-950/35 border-yellow-500/30 text-yellow-300'
+                                  ? 'bg-amber-950/35 border-amber-500/30 text-amber-300'
                                   : isFanOnly
                                     ? 'bg-cyan-950/35 border-cyan-500/30 text-cyan-300'
                                     : 'bg-violet-950/35 border-violet-500/30 text-violet-300'
@@ -3045,29 +3160,29 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 let playerTitle = 'CURRENT TOP SONG / ANTHEM';
                 let badgeTheme = 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20';
-                let cardBorder = 'border-cyan-500/30 hover:border-cyan-500/60';
-                let glowEffect = 'shadow-[0_0_15px_rgba(6,182,212,0.12)]';
+                let cardBorder = 'border-cyan-500/30 hover:border-cyan-500/50';
+                let glowEffect = '';
 
                 if (isArtist) {
                   playerTitle = 'NEWEST VIDEO / HIGHLIGHTED TRACK';
-                  badgeTheme = 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-                  cardBorder = 'border-emerald-500/30 hover:border-emerald-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(16,185,129,0.12)]';
+                  badgeTheme = 'bg-[#39ff14]/10 text-[#39ff14] border-[#39ff14]/25';
+                  cardBorder = 'border-[#39ff14]/30 hover:border-[#39ff14]/50';
+                  glowEffect = '';
                 } else if (isLabel) {
                   playerTitle = 'FEATURED RELEASE / HIGHLIGHTED VIDEO';
                   badgeTheme = 'bg-orange-500/10 text-orange-400 border-orange-500/20';
-                  cardBorder = 'border-orange-500/30 hover:border-orange-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(249,115,22,0.12)]';
+                  cardBorder = 'border-orange-500/30 hover:border-orange-500/50';
+                  glowEffect = '';
                 } else if (isCreative) {
                   playerTitle = 'CURRENT HIGHLIGHT TRACK';
-                  badgeTheme = 'bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20';
-                  cardBorder = 'border-fuchsia-500/30 hover:border-fuchsia-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(217,70,239,0.12)]';
+                  badgeTheme = 'bg-pink-500/10 text-pink-400 border-pink-500/20';
+                  cardBorder = 'border-pink-500/30 hover:border-pink-500/50';
+                  glowEffect = '';
                 } else if (isPromoter) {
                   playerTitle = 'FEATURED PROMO TRACK / TEASER';
-                  badgeTheme = 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20';
-                  cardBorder = 'border-yellow-500/30 hover:border-yellow-500/60';
-                  glowEffect = 'shadow-[0_0_15px_rgba(234,179,8,0.12)]';
+                  badgeTheme = 'bg-amber-500/10 text-amber-400 border-amber-500/20';
+                  cardBorder = 'border-amber-500/30 hover:border-amber-500/50';
+                  glowEffect = '';
                 }
 
                 const songUrl = isLabelProfileTarget
@@ -3411,6 +3526,23 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 {/* Profile Tabs Content */}
                 <div className="mt-3 px-1.5 sm:px-2 min-h-[200px]">
+                {isLabelProfileTarget && isLabelDataLoading && (
+                  <div className="mb-3 rounded-xl border border-white/[0.08] bg-[#0d0d11] px-3 py-2 text-[10px] font-mono text-zinc-400">
+                    Loading label roster &amp; catalog...
+                  </div>
+                )}
+                {isLabelProfileTarget && !isLabelDataLoading && labelLoadError && (
+                  <div className="mb-3 rounded-xl border border-rose-500/35 bg-[#0d0d11] px-3 py-2 flex items-center justify-between gap-3">
+                    <span className="text-[10px] font-mono text-rose-300">{labelLoadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setLabelRetryNonce((n) => n + 1)}
+                      className="px-2.5 py-1 rounded-md border border-white/[0.12] bg-[#111116] hover:bg-white/[0.08] text-[9px] font-mono font-bold uppercase text-zinc-200 cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
                 {profileActiveTab === 'portfolio' && (
                   <div className="space-y-4 text-left">
                     <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
@@ -3478,8 +3610,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                   <div className="space-y-4 text-left">
                     <div className="flex items-center justify-between border-b border-zinc-900 pb-2">
                       <div>
-                        <h3 className="text-xs font-mono font-black uppercase text-yellow-400 tracking-wider flex items-center gap-2">
-                          <Ticket className="w-4 h-4 text-yellow-500" /> Confirmed Shows & Event Passes
+                        <h3 className="text-xs font-mono font-black uppercase text-amber-400 tracking-wider flex items-center gap-2">
+                          <Ticket className="w-4 h-4 text-amber-500" /> Confirmed Shows & Event Passes
                         </h3>
                         <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
                           Get official presale tickets, general admission, and VIP pass packages.
@@ -3488,7 +3620,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       {selectedUserProfile.isYou && (
                         <button
                           onClick={() => {}}
-                          className="px-2.5 py-1 bg-yellow-600/20 hover:bg-yellow-600/30 text-yellow-400 border border-yellow-500/30 rounded text-[10px] font-mono font-bold transition-colors flex items-center gap-1"
+                          className="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded text-[10px] font-mono font-bold transition-colors flex items-center gap-1"
                         >
                           <Plus className="w-3 h-3" /> List Event Tickets
                         </button>
@@ -3507,27 +3639,27 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           thumbnail: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&q=80&w=200"
                         }
                       ].map((event, idx) => (
-                        <div key={`ticket-event-${event.title}-${idx}`} className="bg-zinc-950 border border-zinc-900 hover:border-yellow-500/40 rounded-xl p-3.5 flex flex-col sm:flex-row items-center gap-4 transition-all">
-                          <img src={event.thumbnail} alt={event.title} className="w-20 h-20 rounded-lg object-cover border border-zinc-800 shrink-0" />
+                        <div key={`ticket-event-${event.title}-${idx}`} className="bg-[#0d0d11] border border-white/[0.08] hover:border-amber-500/40 rounded-xl p-3.5 flex flex-col sm:flex-row items-center gap-4 transition-colors">
+                          <img src={event.thumbnail} alt={event.title} className="w-20 h-20 rounded-lg object-cover border border-white/[0.08] shrink-0" />
                           <div className="flex-1 min-w-0 text-left">
                             <div className="flex items-center gap-2">
-                              <span className="px-1.5 py-0.5 bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 rounded text-[8px] font-mono font-bold uppercase">{event.status}</span>
+                              <span className="px-1.5 py-0.5 bg-amber-500/10 text-amber-300 border border-amber-500/25 rounded text-[8px] font-mono font-bold uppercase">{event.status}</span>
                               <span className="text-[10px] font-mono text-zinc-500">{event.date}</span>
                             </div>
                             <h4 className="text-sm font-bold text-white uppercase tracking-wider mt-1 truncate">{event.title}</h4>
                             <div className="text-[11px] text-zinc-300 font-mono mt-0.5 truncate">{event.lineup}</div>
                             <div className="text-[10px] text-zinc-500 font-mono mt-0.5 flex items-center gap-1">
-                              <MapPin className="w-3 h-3 text-yellow-500" /> {event.venue}
+                              <MapPin className="w-3 h-3 text-amber-500" /> {event.venue}
                             </div>
                           </div>
-                          <div className="flex flex-col items-center sm:items-end justify-between w-full sm:w-auto border-t sm:border-t-0 border-zinc-900 pt-2 sm:pt-0">
-                            <span className="text-sm font-mono font-black text-yellow-400">{event.price}</span>
+                          <div className="flex flex-col items-center sm:items-end justify-between w-full sm:w-auto border-t sm:border-t-0 border-white/[0.08] pt-2 sm:pt-0">
+                            <span className="text-sm font-mono font-black text-amber-400">{event.price}</span>
                             <button
                               onClick={() => {
                                 const eventId = (event as any).id;
                                 openCheckout?.('ticket', { id: eventId, showId: eventId, name: event.title, price: parseFloat(event.price.replace('$','')), venue: event.venue, date: event.date });
                               }}
-                              className="mt-1.5 px-3 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-black rounded text-[10px] uppercase font-mono transition-colors shadow-lg"
+                              className="mt-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-[#070709] font-black rounded text-[10px] uppercase font-mono transition-colors"
                             >
                               Buy Tickets
                             </button>
@@ -4032,11 +4164,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 exit={{ scale: 0.95, y: 15, opacity: 0 }}
                 transition={{ type: "spring", damping: 25, stiffness: 350, delay: 0.1 }}
                 onClick={(e) => e.stopPropagation()}
-                className="relative w-full max-w-lg lg:max-w-xl xl:max-w-2xl shrink-0 bg-[#070709] rounded-[24px] border border-red-500/20 shadow-[0_0_50px_rgba(255,51,0,0.1)] p-5 md:p-6 font-mono overflow-hidden"
+                className="relative w-full max-w-lg lg:max-w-xl xl:max-w-2xl shrink-0 bg-[#070709] rounded-[24px] border border-white/[0.08] p-5 md:p-6 font-mono overflow-hidden"
               >
-                <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,153,0,0.02)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,153,0,0.02)_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none" />
-                <div className="absolute inset-2 rounded-[16px] border border-red-500/10 pointer-events-none" />
-
                 <div className="flex flex-col items-center gap-4 mb-5 relative z-10">
                   <h2 className="text-white text-[13px] sm:text-sm font-bold tracking-[0.2em] flex items-center gap-2 whitespace-nowrap">
                     <Volume2 className="w-3.5 h-3.5 text-orange-500 animate-pulse shrink-0" />
@@ -4056,7 +4185,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             setProfileIsPlaying(true);
                             setProfilePlaybackProgress(0);
                           }}
-                          className="bg-black border border-orange-500/30 text-orange-400 text-[10px] uppercase font-bold tracking-widest pl-3 pr-7 py-1.5 rounded-full outline-none cursor-pointer appearance-none min-w-[120px] text-center shadow-[0_0_10px_rgba(255,153,0,0.1)]"
+                          className="bg-[#0d0d11] border border-orange-500/30 text-orange-400 text-[10px] uppercase font-bold tracking-widest pl-3 pr-7 py-1.5 rounded-full outline-none cursor-pointer appearance-none min-w-[120px] text-center"
                         >
                           <option value="Devourment">Devourment</option>
                           <option value="Gorgasm">Gorgasm</option>
@@ -4073,12 +4202,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 <div className="flex justify-center mb-5 relative z-10">
                   <div className="relative w-40 h-40 sm:w-48 sm:h-48">
-                    <div className="absolute inset-0 bg-black rounded-3xl border border-zinc-800 shadow-[0_20px_40px_rgba(0,0,0,0.8)] overflow-hidden flex items-center justify-center group">
-                      {/* Glow Behind */}
-                      <div 
-                        className="absolute inset-0 bg-orange-500/10 rounded-3xl blur-xl transition-opacity duration-500" 
-                        style={{ opacity: profileIsPlaying && isPlayingRelease ? 0.7 : 0.2 }} 
-                      />
+                    <div className="absolute inset-0 bg-[#0d0d11] rounded-3xl border border-white/[0.08] overflow-hidden flex items-center justify-center group">
 
                       {currentAlbum?.coverUrl ? (
                         <img 

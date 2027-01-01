@@ -62,6 +62,7 @@ interface MasterAudioUploaderModalProps {
   bandId?: string;
   bandName?: string;
   ownerId?: string;
+  initialReleaseId?: string | null;
   onTrackUploaded?: (track: any) => void;
   triggerNotification?: (msg: string) => void;
 }
@@ -74,6 +75,7 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
   bandId = '',
   bandName = 'Active Band',
   ownerId,
+  initialReleaseId = null,
   onTrackUploaded,
   triggerNotification,
 }) => {
@@ -87,7 +89,7 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
 
   // Release linkage + bulk apply controls
   const [bandReleases, setBandReleases] = useState<CatalogRelease[]>([]);
-  const [targetReleaseChoice, setTargetReleaseChoice] = useState<string>('__new__');
+  const [targetReleaseChoice, setTargetReleaseChoice] = useState<string>(initialReleaseId || '__new__');
   const [bulkAlbumTitle, setBulkAlbumTitle] = useState<string>(`${bandName} Master Discography`);
   const [bulkPrice, setBulkPrice] = useState<string>('1.00');
   const [bulkPreviewMode, setBulkPreviewMode] = useState<'FULL_STREAM' | '30_SEC_CLIP' | 'DOWNLOAD_ONLY'>('FULL_STREAM');
@@ -95,6 +97,11 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
   useEffect(() => {
     setBulkAlbumTitle(`${bandName} Master Discography`);
   }, [bandName]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setTargetReleaseChoice(initialReleaseId || '__new__');
+  }, [isOpen, initialReleaseId]);
 
   useEffect(() => {
     if (!isOpen || !bandId) return;
@@ -115,6 +122,13 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
           );
         });
         setBandReleases(clean);
+        if (initialReleaseId) {
+          const matched = clean.find((r) => String(r.id) === String(initialReleaseId));
+          if (matched) {
+            setTargetReleaseChoice(matched.id);
+            if (matched.title) setBulkAlbumTitle(matched.title);
+          }
+        }
       })
       .catch(() => {
         if (!cancelled) setBandReleases([]);
@@ -122,7 +136,7 @@ export const MasterAudioUploaderModal: React.FC<MasterAudioUploaderModalProps> =
     return () => {
       cancelled = true;
     };
-  }, [isOpen, bandId, bandName]);
+  }, [isOpen, bandId, bandName, initialReleaseId]);
 
   const formatTrackTitleFromFilename = (fileName: string): string => {
     const nameWithoutExt = fileName.substring(0, fileName.lastIndexOf('.')) || fileName;

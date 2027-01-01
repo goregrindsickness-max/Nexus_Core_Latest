@@ -151,6 +151,96 @@ export function useBandManagement({
     }
   }, [activeBand]);
 
+  // Keep band state and Settings form fields synced when inline edits happen on Band/ProfileCard
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleBandUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent)?.detail;
+      if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return;
+      const updatedId = String(detail.id || detail.band_id || detail.bandId || '').trim();
+      const updatedName = String(detail.band_name || detail.name || '').trim().toLowerCase();
+      if (!updatedId && !updatedName) return;
+
+      const patch: Record<string, any> = {};
+      const syncKeys = [
+        'bio',
+        'featured_youtube_url',
+        'youtube_url',
+        'featured_video_band_name',
+        'featured_video_track_name',
+        'streaming_url',
+        'spotify',
+        'spotify_url',
+        'bandcamp',
+        'bandcamp_url',
+        'metal_archives_url',
+        'micro_genres',
+        'genre_tags',
+        'genre',
+        'record_label',
+        'logo_url',
+        'avatar_url',
+        'cover_url',
+        'banner_url',
+        'custom_slug',
+        'updated_at',
+      ];
+      for (const key of syncKeys) {
+        if (Object.prototype.hasOwnProperty.call(detail, key) && detail[key] !== undefined) {
+          patch[key] = detail[key];
+        }
+      }
+      if (Object.keys(patch).length === 0) return;
+
+      const stripIdPrefix = (raw: string) =>
+        raw.replace(/^(real-b-|db-band-|real-p-band-|db-p-band-|p-band-|band-|band:)/i, '').trim().toLowerCase();
+      const normUpdatedId = stripIdPrefix(updatedId);
+
+      const matchesBand = (b: any) => {
+        if (!b) return false;
+        const bId = stripIdPrefix(String(b.id || b.band_id || ''));
+        if (normUpdatedId && bId && normUpdatedId === bId) return true;
+        const bName = String(b.band_name || b.name || '').trim().toLowerCase();
+        if (!normUpdatedId && updatedName && bName && updatedName === bName) return true;
+        return false;
+      };
+
+      setBands((prev) => {
+        if (!Array.isArray(prev) || prev.length === 0) return prev;
+        let changed = false;
+        const next = prev.map((b) => {
+          if (!matchesBand(b)) return b;
+          changed = true;
+          return { ...b, ...patch };
+        });
+        return changed ? next : prev;
+      });
+
+      const currentActiveId = stripIdPrefix(activeBandIdRef.current);
+      const isActiveMatch = Boolean(
+        (normUpdatedId && currentActiveId && normUpdatedId === currentActiveId) ||
+        (!normUpdatedId && updatedName && activeBand && updatedName === String(activeBand.band_name || activeBand.name || '').trim().toLowerCase())
+      );
+      if (isActiveMatch) {
+        if (Object.prototype.hasOwnProperty.call(patch, 'bio')) {
+          setBandInfoBio(String(patch.bio ?? ''));
+        }
+        if (Object.prototype.hasOwnProperty.call(patch, 'featured_youtube_url')) {
+          setBandInfoYoutubeVideo(String(patch.featured_youtube_url ?? ''));
+        }
+        if (Object.prototype.hasOwnProperty.call(patch, 'streaming_url')) {
+          setBandInfoStreamingUrl(String(patch.streaming_url ?? ''));
+        }
+        if (Object.prototype.hasOwnProperty.call(patch, 'metal_archives_url')) {
+          setBandInfoMetalArchivesUrl(String(patch.metal_archives_url ?? ''));
+        }
+      }
+    };
+
+    window.addEventListener('nexus_band_updated', handleBandUpdated);
+    return () => window.removeEventListener('nexus_band_updated', handleBandUpdated);
+  }, [setBands, activeBand]);
+
   const compressLogoImage = (dataUrl: string, maxDimension: number, callback: (compressed: string) => void) => {
     const img = document.createElement('img');
     img.onload = () => {

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   FeedFilterBar,
+  buildFeedCategoryOptions,
   getFeedFilterSelectedChipClass,
 } from '../components/social/feed/FeedFilterBar';
 import { FeedLoadingSkeleton } from '../components/social/feed/FeedLoadingSkeleton';
@@ -53,16 +54,29 @@ describe('FeedFilterBar & FeedLoadingSkeleton stateless extractions', () => {
     });
 
     expect(getFeedFilterSelectedChipClass('band')).toContain('#39ff14');
-    expect(getFeedFilterSelectedChipClass('fan_only', 'band')).toContain('cyan-');
+    expect(getFeedFilterSelectedChipClass('fan_only', 'band')).toContain('#39ff14');
     expect(getFeedFilterSelectedChipClass('industry_pro', 'band')).toContain('#39ff14');
-    expect(getFeedFilterSelectedChipClass('promoter')).toContain('yellow-');
+    expect(getFeedFilterSelectedChipClass('promoter')).toContain('amber-');
     expect(getFeedFilterSelectedChipClass('label')).toContain('orange-');
     expect(getFeedFilterSelectedChipClass('creative')).toContain('pink-');
     expect(getFeedFilterSelectedChipClass('fan_only')).toContain('cyan-');
-    expect(getFeedFilterSelectedChipClass('industry_pro')).toContain('#a855f7');
+    expect(getFeedFilterSelectedChipClass('industry_pro')).toContain('purple-');
   });
 
-  it('renders FeedFilterBar cleanly with all 8 chips, saved count badge, and active search reset', () => {
+  it('removes All Stream and Followed pills and exposes the 6 remaining categories for the dropdown', () => {
+    const options = buildFeedCategoryOptions(4);
+    expect(options.map((opt) => opt.id)).toEqual([
+      'saved',
+      'bulletin',
+      'tour',
+      'merch',
+      'audio',
+      'photos',
+    ]);
+    expect(options.find((opt) => opt.id === 'saved')?.count).toBe(4);
+  });
+
+  it('renders FeedFilterBar cleanly as a single bar with scope toggle, active category dropdown trigger, saved count badge, and active search reset', () => {
     const html = renderToStaticMarkup(
       React.createElement(FeedFilterBar, {
         portalRole: 'band',
@@ -79,15 +93,14 @@ describe('FeedFilterBar & FeedLoadingSkeleton stateless extractions', () => {
       })
     );
 
-    expect(html).toContain('All Stream');
-    expect(html).toContain('Followed');
+    expect(html).toContain('data-feed-single-bar="true"');
+    expect(html).toContain('data-feed-scope-toggle="true"');
+    expect(html).toContain('data-feed-category-dropdown="true"');
+    expect(html).toContain('data-feed-category-trigger="true"');
+    expect(html).not.toContain('>All Stream<');
+    expect(html).not.toContain('>Followed<');
     expect(html).toContain('Saved');
     expect(html).toContain('>4<');
-    expect(html).toContain('Bulletin &amp; Gear');
-    expect(html).toContain('Tour Dates');
-    expect(html).toContain('Merch Drops');
-    expect(html).toContain('Demos &amp; Tapes');
-    expect(html).toContain('Photo Pit');
     expect(html).toContain('Reset');
     expect(html).toContain('No Results for &quot;cryptopsy&quot;');
     expect(html).toContain('Show All Stream');
@@ -115,14 +128,12 @@ describe('FeedFilterBar & FeedLoadingSkeleton stateless extractions', () => {
     expect(html).toContain('pink-');
   });
 
-  it('removes the inline feed search input while keeping All Stream, Followed, Saved pills and compact sort dropdown intact', () => {
+  it('removes the inline search input, native select, and second pill row in favor of a single bar', () => {
     const html = renderToStaticMarkup(
       React.createElement(FeedFilterBar, {
         portalRole: 'band',
         feedSearchQuery: '',
         onSearchChange: () => {},
-        feedSortBy: 'latest',
-        onSortChange: () => {},
         activeCategoryFilter: 'all',
         onCategoryChange: () => {},
         savedCount: 3,
@@ -132,22 +143,23 @@ describe('FeedFilterBar & FeedLoadingSkeleton stateless extractions', () => {
       })
     );
 
-    // Inline feed search bar is removed
+    // Inline feed search bar, native select, and duplicate horizontal pill strip are removed
     expect(html).not.toContain('<input');
-    expect(html).not.toContain('Search posts, bands, venues, gear');
+    expect(html).not.toContain('<select');
+    expect(html).not.toContain('aria-label="Sort feed"');
+    expect(html).not.toContain('Most Hyped');
+    expect(html).not.toContain('Most Discussed');
+    expect(html).not.toContain('overflow-x-auto no-scrollbar');
+    expect(html).not.toContain('All Stream');
+    expect(html).not.toContain('>Followed<');
 
-    // Filter pills remain present and properly styled
-    expect(html).toContain('All Stream');
-    expect(html).toContain('Followed');
-    expect(html).toContain('Saved');
-    expect(html).toContain('>3<');
-
-    // Compact sort dropdown remains alongside pills with all options intact
-    expect(html).toContain('aria-label="Sort feed"');
-    expect(html).toContain('Latest');
-    expect(html).toContain('Most Hyped');
-    expect(html).toContain('Most Discussed');
-    expect(html).toContain('whitespace-nowrap shrink-0');
+    // Single bar renders scope toggle + custom Filter dropdown trigger
+    expect(html).toContain('data-feed-single-bar="true"');
+    expect(html).toContain('Following');
+    expect(html).toContain('My Scene');
+    expect(html).toContain('All Nexus');
+    expect(html).toContain('Filter');
+    expect(html).toContain('aria-haspopup="listbox"');
   });
 
   it('renders FeedLoadingSkeleton cleanly', () => {

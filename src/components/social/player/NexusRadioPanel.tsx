@@ -33,6 +33,11 @@ import {
   type NexusRadioPurchasableFormat,
   type NexusRadioTrack,
 } from './nexusRadioTypes';
+import {
+  NEXUS_RADIO_SCENE_GENRE_ALL,
+  buildNexusRadioSceneGenreOptions,
+  filterNexusRadioTracksBySceneOrGenre,
+} from '../../../utils/sceneCategories';
 
 export interface NexusRadioBandOption {
   bandName: string;
@@ -51,6 +56,7 @@ export interface NexusRadioPanelProps {
   searchQuery: string;
   availableBands?: NexusRadioBandOption[];
   selectedBandFilter?: string;
+  selectedSceneGenreFilter?: string;
   currentTime: number;
   duration: number;
   radioVolume: number;
@@ -61,6 +67,7 @@ export interface NexusRadioPanelProps {
   usingOfflineFallback?: boolean;
   onSearchChange: (val: string) => void;
   onSelectBandFilter?: (bandName: string) => void;
+  onSelectSceneGenreFilter?: (sceneOrGenre: string) => void;
   onPlayBand?: (bandName: string) => void;
   onSelectTrack: (track: NexusRadioTrack) => void;
   onTogglePlayPause: () => void;
@@ -157,6 +164,7 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
   searchQuery,
   availableBands,
   selectedBandFilter,
+  selectedSceneGenreFilter,
   currentTime,
   duration,
   radioVolume,
@@ -166,6 +174,7 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
   playbackError = null,
   onSearchChange,
   onSelectBandFilter,
+  onSelectSceneGenreFilter,
   onPlayBand,
   onSelectTrack,
   onTogglePlayPause,
@@ -186,17 +195,32 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
 }) => {
   const [heroArtFailed, setHeroArtFailed] = useState(false);
   const [localBandFilter, setLocalBandFilter] = useState<string>('all');
+  const [localSceneGenreFilter, setLocalSceneGenreFilter] = useState<string>(
+    NEXUS_RADIO_SCENE_GENRE_ALL
+  );
   const [isFormatPickerOpen, setIsFormatPickerOpen] = useState<boolean>(false);
   const [selectedFormatKey, setSelectedFormatKey] = useState<string>('');
 
   const effectiveBandFilter =
     selectedBandFilter !== undefined ? selectedBandFilter : localBandFilter;
+  const effectiveSceneGenreFilter =
+    selectedSceneGenreFilter !== undefined
+      ? selectedSceneGenreFilter
+      : localSceneGenreFilter;
 
   const handleBandFilterChange = (nextBand: string) => {
     if (onSelectBandFilter) {
       onSelectBandFilter(nextBand);
     } else {
       setLocalBandFilter(nextBand);
+    }
+  };
+
+  const handleSceneGenreFilterChange = (nextFilter: string) => {
+    if (onSelectSceneGenreFilter) {
+      onSelectSceneGenreFilter(nextFilter);
+    } else {
+      setLocalSceneGenreFilter(nextFilter);
     }
   };
 
@@ -240,15 +264,32 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
     );
   }, [availableBands, tracks]);
 
+  const sceneGenreOptions = useMemo(
+    () => buildNexusRadioSceneGenreOptions(tracks),
+    [tracks]
+  );
+
   const filteredTracks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const bandTarget =
       effectiveBandFilter && effectiveBandFilter !== 'all'
         ? effectiveBandFilter.trim().toLowerCase()
         : '';
+    const allowedBySceneGenre =
+      effectiveSceneGenreFilter && effectiveSceneGenreFilter !== NEXUS_RADIO_SCENE_GENRE_ALL
+        ? new Set(
+            filterNexusRadioTracksBySceneOrGenre(tracks, effectiveSceneGenreFilter).map(
+              (t) => t.id
+            )
+          )
+        : null;
+
     return tracks
       .map((track, idx) => ({ track, originalIndex: idx }))
       .filter(({ track }) => {
+        if (allowedBySceneGenre && !allowedBySceneGenre.has(track.id)) {
+          return false;
+        }
         if (bandTarget) {
           const matchesPrimary = String(track.bandName || '').trim().toLowerCase() === bandTarget;
           const matchesSplit = Array.isArray(track.splitShares)
@@ -262,10 +303,10 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
           track.bandName.toLowerCase().includes(q) ||
           (track.displayArtist || '').toLowerCase().includes(q) ||
           track.releaseTitle.toLowerCase().includes(q) ||
-          track.genreKey.toLowerCase().includes(q)
+          (track.genreKey || '').toLowerCase().includes(q)
         );
       });
-  }, [tracks, searchQuery, effectiveBandFilter]);
+  }, [tracks, searchQuery, effectiveBandFilter, effectiveSceneGenreFilter]);
 
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec || 0;
   const progressPct =
@@ -789,7 +830,9 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
             )}
           </div>
           <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
-            {effectiveBandFilter !== 'all' || searchQuery.trim()
+            {effectiveBandFilter !== 'all' ||
+            effectiveSceneGenreFilter !== NEXUS_RADIO_SCENE_GENRE_ALL ||
+            searchQuery.trim()
               ? `${filteredTracks.length} / ${tracks.length}`
               : tracks.length > 0
                 ? `${Math.min(currentIndex + 1, tracks.length)} / ${tracks.length}`
@@ -797,8 +840,8 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0 flex items-center">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+          <div className="relative flex-1 min-w-[140px] flex items-center">
             <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 pointer-events-none" />
             <input
               type="text"
@@ -820,28 +863,75 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
             )}
           </div>
 
-          <div className="relative shrink-0 w-[142px] sm:w-[168px]">
-            <select
-              value={effectiveBandFilter}
-              onChange={(e) => handleBandFilterChange(e.target.value)}
-              aria-label="Filter by band"
-              data-nexus-band-filter="true"
-              className="w-full h-9 bg-[#111116] border border-white/[0.08] focus:border-purple-400/50 rounded-lg pl-2.5 pr-7 text-xs text-zinc-100 outline-none transition-colors appearance-none cursor-pointer truncate"
-            >
-              <option value="all" className="bg-[#111116] text-zinc-100">
-                All Bands ({tracks.length})
-              </option>
-              {effectiveAvailableBands.map((band) => (
-                <option
-                  key={band.bandName}
-                  value={band.bandName}
-                  className="bg-[#111116] text-zinc-100"
-                >
-                  {band.bandName} ({band.count})
+          <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-none sm:w-[138px]">
+              <select
+                value={effectiveBandFilter}
+                onChange={(e) => handleBandFilterChange(e.target.value)}
+                aria-label="Filter by band"
+                data-nexus-band-filter="true"
+                className="w-full h-9 bg-[#111116] border border-white/[0.08] focus:border-purple-400/50 rounded-lg pl-2.5 pr-7 text-xs text-zinc-100 outline-none transition-colors appearance-none cursor-pointer truncate"
+              >
+                <option value="all" className="bg-[#111116] text-zinc-100">
+                  All Bands ({tracks.length})
                 </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                {effectiveAvailableBands.map((band) => (
+                  <option
+                    key={band.bandName}
+                    value={band.bandName}
+                    className="bg-[#111116] text-zinc-100"
+                  >
+                    {band.bandName} ({band.count})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+            </div>
+
+            <div className="relative flex-1 sm:flex-none sm:w-[138px]">
+              <select
+                value={effectiveSceneGenreFilter}
+                onChange={(e) => handleSceneGenreFilterChange(e.target.value)}
+                aria-label="Filter by scene or genre"
+                data-nexus-scene-genre-filter="true"
+                className={`w-full h-9 bg-[#111116] border rounded-lg pl-2.5 pr-7 text-xs outline-none transition-colors appearance-none cursor-pointer truncate ${
+                  effectiveSceneGenreFilter !== NEXUS_RADIO_SCENE_GENRE_ALL
+                    ? `${theme.border} text-white`
+                    : 'border-white/[0.08] focus:border-purple-400/50 text-zinc-100'
+                }`}
+              >
+                <option value={NEXUS_RADIO_SCENE_GENRE_ALL} className="bg-[#111116] text-zinc-100">
+                  Scene / Genre
+                </option>
+                {sceneGenreOptions.scenes.length > 0 && (
+                  <optgroup label="Scenes" className="bg-[#111116] text-zinc-300">
+                    {sceneGenreOptions.scenes.map((opt) => (
+                      <option
+                        key={opt.value}
+                        value={opt.value}
+                        className="bg-[#111116] text-zinc-100"
+                      >
+                        {opt.label} ({opt.count})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {sceneGenreOptions.genres.length > 0 && (
+                  <optgroup label="Genres" className="bg-[#111116] text-zinc-300">
+                    {sceneGenreOptions.genres.map((opt) => (
+                      <option
+                        key={opt.value}
+                        value={opt.value}
+                        className="bg-[#111116] text-zinc-100"
+                      >
+                        {opt.label} ({opt.count})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+            </div>
           </div>
         </div>
       </div>
@@ -857,7 +947,9 @@ export const NexusRadioPanel: React.FC<NexusRadioPanelProps> = ({
           <div className="py-8 flex flex-col items-center justify-center gap-2 text-zinc-500">
             <Music2 className="w-5 h-5" />
             <span className="text-xs">
-              {searchQuery || effectiveBandFilter !== 'all'
+              {searchQuery ||
+              effectiveBandFilter !== 'all' ||
+              effectiveSceneGenreFilter !== NEXUS_RADIO_SCENE_GENRE_ALL
                 ? 'No matching verified tracks'
                 : 'No full band-uploaded masters available yet'}
             </span>

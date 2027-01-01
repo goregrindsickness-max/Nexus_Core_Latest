@@ -16,6 +16,8 @@ interface UseThreadPresenceOptions {
   myUserId: string | null;
   myName: string;
   myAvatar?: string;
+  emitReadReceipts?: boolean;
+  emitTyping?: boolean;
 }
 
 const MAX_PRESENCE_RETRIES = 5;
@@ -37,6 +39,8 @@ export function useThreadPresence({
   myUserId,
   myName,
   myAvatar,
+  emitReadReceipts = true,
+  emitTyping = true,
 }: UseThreadPresenceOptions) {
   const [typingUsers, setTypingUsers] = useState<ThreadMemberPresence[]>([]);
   const [memberReadMap, setMemberReadMap] = useState<Record<string, ThreadMemberPresence>>({});
@@ -54,6 +58,10 @@ export function useThreadPresence({
   myNameRef.current = myName;
   const myAvatarRef = useRef(myAvatar);
   myAvatarRef.current = myAvatar;
+  const emitReadReceiptsRef = useRef(emitReadReceipts);
+  emitReadReceiptsRef.current = emitReadReceipts;
+  const emitTypingRef = useRef(emitTyping);
+  emitTypingRef.current = emitTyping;
 
   const trackCurrentState = useCallback(async () => {
     const ch = channelRef.current;
@@ -64,14 +72,23 @@ export function useThreadPresence({
         userId: uid,
         name: myNameRef.current || 'Member',
         avatarUrl: myAvatarRef.current || undefined,
-        isTyping: myStateRef.current.isTyping,
-        lastReadMsgId: myStateRef.current.lastReadMsgId,
+        isTyping: emitTypingRef.current ? myStateRef.current.isTyping : false,
+        lastReadMsgId: emitReadReceiptsRef.current ? myStateRef.current.lastReadMsgId : undefined,
         updatedAt: Date.now(),
       });
     } catch {
       // non-fatal presence failure
     }
   }, []);
+
+  useEffect(() => {
+    if (!emitReadReceipts) {
+      myStateRef.current.lastReadMsgId = undefined;
+    }
+    if (statusRef.current === 'SUBSCRIBED') {
+      void trackCurrentState();
+    }
+  }, [emitReadReceipts, trackCurrentState]);
 
   useEffect(() => {
     if (!threadKey || !myUserId) {
@@ -291,6 +308,13 @@ export function useThreadPresence({
         clearTimeout(typingTimerRef.current);
         typingTimerRef.current = null;
       }
+      if (!emitTypingRef.current) {
+        if (myStateRef.current.isTyping) {
+          myStateRef.current.isTyping = false;
+          void trackCurrentState();
+        }
+        return;
+      }
       if (myStateRef.current.isTyping !== active) {
         myStateRef.current.isTyping = active;
         trackCurrentState();
@@ -307,6 +331,7 @@ export function useThreadPresence({
 
   const notifyReadMessage = useCallback(
     (msgId: string | undefined) => {
+      if (!emitReadReceiptsRef.current) return;
       if (!msgId || myStateRef.current.lastReadMsgId === msgId) return;
       myStateRef.current.lastReadMsgId = msgId;
       trackCurrentState();

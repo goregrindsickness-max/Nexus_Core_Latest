@@ -18,7 +18,7 @@ import {
 import { isMiguelNameOrProfile } from '../../social/utils/profileUtils';
 import { useLocalePreferences, formatCurrency, normalizeCurrencyCode } from '../../../utils/localePreferences';
 import { invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
-import { normalizeScopeId, readScopedStorageItem, scopedKey, writeScopedStorageItem } from '../../../utils/scopedStorage';
+import { normalizeScopeId, readScopedStorageItem, removeScopedStorageItem, scopedKey, writeScopedStorageItem } from '../../../utils/scopedStorage';
 
 import PromoterSettingsTab from './PromoterSettingsTab';
 import PromoterOperationsEngine from './PromoterOperationsEngine';
@@ -136,9 +136,9 @@ export default function PromoterDashboardViewV2({
 
   const [activeTab, setActiveTab] = useState<PromoterTabId>(() => {
     try {
-      const stored = localStorage.getItem('promoter_active_tab');
+      const stored = readScopedStorageItem('promoter_active_tab', activeScopeId);
       if (stored && (VALID_PROMOTER_TABS as readonly string[]).includes(stored)) {
-        localStorage.removeItem('promoter_active_tab');
+        removeScopedStorageItem('promoter_active_tab', activeScopeId);
         return stored as PromoterTabId;
       }
     } catch (_) {}
@@ -172,7 +172,7 @@ export default function PromoterDashboardViewV2({
         setActiveTab(detail as PromoterTabId);
         setSubTab('');
         try {
-          localStorage.removeItem('promoter_active_tab');
+          removeScopedStorageItem('promoter_active_tab', activeScopeId);
         } catch (_) {}
       }
     };

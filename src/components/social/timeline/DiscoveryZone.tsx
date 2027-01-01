@@ -46,7 +46,13 @@ import {
   fetchCachedProfilesDirectory,
   fetchCachedLabelsDirectory,
   fetchCachedPromotersDirectory,
+  fetchCachedFollowersForTargets,
+  TargetFollowersSummary,
 } from '../../../lib/supabaseQueryCache';
+import {
+  resolveFollowTargetUuid,
+  normalizeUuid,
+} from '../../../utils/profileTimelineAndFollows';
 import {
   filterAndSortNewToScene,
   isNewToSceneEntity,
@@ -221,40 +227,186 @@ const isBadImageUrl = (url?: string | null): boolean => {
   );
 };
 
-// Priority: Album artwork poster or promotional cover first, then banner, then avatar/logo
+const OFFICIAL_NEXUS_LOGO =
+  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601';
+const OFFICIAL_NEXUS_BANNER =
+  'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635';
+
+const pickFirstValidImageUrl = (
+  candidates: Array<string | null | undefined>,
+  disallowPattern?: RegExp
+): string => {
+  for (const cand of candidates) {
+    if (isBadImageUrl(cand)) continue;
+    const clean = String(cand).trim();
+    if (disallowPattern && disallowPattern.test(clean)) continue;
+    return clean;
+  }
+  return '';
+};
+
+export const isDiscoveryBandProfile = (item: any): boolean => {
+  if (!item) return false;
+  const cat = String(item.category || '').toLowerCase().trim();
+  const typeStr = String(item.type || '').toLowerCase().trim();
+  const portalStr = String(item.portalRole || '').toLowerCase().trim();
+  const roleStr = String(item.role || '').toLowerCase().trim();
+  const accStr = String(item.account_type || '').toLowerCase().trim();
+
+  if (
+    cat === 'fans' ||
+    cat === 'friends' ||
+    cat === 'venues' ||
+    cat === 'creatives' ||
+    cat === 'labels' ||
+    [
+      'fan',
+      'fan_only',
+      'fan only',
+      'listener',
+      'industry_pro',
+      'industry pro',
+      'label',
+      'record label',
+      'creative',
+      'creative pro',
+      'promoter',
+      'venue',
+    ].includes(accStr) ||
+    [
+      'fan',
+      'fan / listener',
+      'industry pro',
+      'record label',
+      'label',
+      'creative',
+      'creative pro',
+      'promoter',
+      'promoter / venue',
+      'venue',
+    ].includes(roleStr)
+  ) {
+    return false;
+  }
+
+  return Boolean(
+    item.isBandProfile === true ||
+      item.isRealBand === true ||
+      cat === 'bands' ||
+      typeStr === 'band' ||
+      portalStr === 'band' ||
+      roleStr === 'band' ||
+      roleStr === 'archive band' ||
+      roleStr.includes('band')
+  );
+};
+
+// Band profiles: default to band cover image / band photo (never album art from discography).
+// All other profile types (Industry Pro, Fan, Label, Creative, Promoter): default to main profile avatar.
 export const resolveHeroImage = (item: any): string => {
   if (!item) return '';
 
   const nameLower = (item.name || '').toLowerCase();
 
-  // Authoritative Nexus Live Productions cover banner (never contaminated with Cranial Impalement or other bands)
+  // Authoritative Nexus Live Productions promoter profile (non-band -> main profile avatar first)
   if (nameLower.includes('nexus live')) {
-    const OFFICIAL_NEXUS_BANNER = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635';
-    const OFFICIAL_NEXUS_LOGO = 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601';
-    if (!isBadImageUrl(item.banner_url) && !item.banner_url.includes('cranial')) return item.banner_url.trim();
-    if (!isBadImageUrl(item.cover_url) && !item.cover_url.includes('cranial')) return item.cover_url.trim();
-    if (!isBadImageUrl(item.image) && !item.image.includes('cranial')) return item.image.trim();
-    return OFFICIAL_NEXUS_BANNER || OFFICIAL_NEXUS_LOGO;
+    const nexusAvatar = pickFirstValidImageUrl(
+      [item.avatar_url, item.logo_url, item.promoter_logo, item.avatar],
+      /cranial/i
+    );
+    if (nexusAvatar) return nexusAvatar;
+    return OFFICIAL_NEXUS_LOGO || OFFICIAL_NEXUS_BANNER;
   }
 
-  const d = item.discography;
-  if (Array.isArray(d) && d.length > 0) {
-    for (const album of d) {
-      const cover = album?.cover_url || album?.cover_image || album?.image_url;
-      if (!isBadImageUrl(cover)) return cover.trim();
+  const isBand = isDiscoveryBandProfile(item);
+
+  if (isBand) {
+    const discographyUrls = new Set<string>();
+    if (Array.isArray(item.discography)) {
+      for (const album of item.discography) {
+        [album?.cover_url, album?.cover_image, album?.image_url].forEach((u) => {
+          if (typeof u === 'string' && u.trim()) {
+            discographyUrls.add(u.trim());
+          }
+        });
+      }
+    }
+
+    // 1. Prefer band cover image / band photo first
+    const bandCover = pickFirstValidImageUrl([
+      item.cover_url,
+      item.cover_image,
+      item.banner_url,
+      item.banner,
+      item.cover,
+    ]);
+    if (bandCover && !discographyUrls.has(bandCover)) {
+      return bandCover;
+    }
+
+    // 2. Fallback to band logo / avatar (still avoiding discography album covers)
+    const bandLogoOrAvatar = pickFirstValidImageUrl([
+      item.logo_url,
+      item.avatar_url,
+      item.avatar,
+      item.image,
+    ]);
+    if (bandLogoOrAvatar && !discographyUrls.has(bandLogoOrAvatar)) {
+      return bandLogoOrAvatar;
+    }
+
+    return bandCover || bandLogoOrAvatar || '';
+  }
+
+  // Non-band profiles (Industry Pro, Fan, Label, Creative, Promoter): default to main profile avatar
+  const bannerSet = new Set<string>(
+    [
+      item.banner_url,
+      item.banner,
+      item.cover_url,
+      item.cover_image,
+      item.promoter_cover_image,
+      item.creative_banner,
+    ]
+      .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+      .map((u) => u.trim())
+  );
+
+  const primaryAvatarCandidates = [
+    item.avatar_url,
+    item.personal_avatar_url,
+    item.profile_avatar,
+    item.logo_url,
+    item.promoter_logo,
+    item.label_avatar,
+    item.creative_avatar,
+    item.avatar,
+  ];
+
+  // Prefer a valid main avatar that isn't identical to the banner/cover
+  for (const cand of primaryAvatarCandidates) {
+    if (isBadImageUrl(cand)) continue;
+    const clean = String(cand).trim();
+    if (!bannerSet.has(clean)) {
+      return clean;
     }
   }
 
-  if (!isBadImageUrl(item.banner_url)) return item.banner_url.trim();
-  if (!isBadImageUrl(item.banner)) return item.banner.trim();
-  if (!isBadImageUrl(item.cover_url)) return item.cover_url.trim();
-  if (!isBadImageUrl(item.cover_image)) return item.cover_image.trim();
-  if (!isBadImageUrl(item.image)) return item.image.trim();
-  if (!isBadImageUrl(item.avatar_url)) return item.avatar_url.trim();
-  if (!isBadImageUrl(item.logo_url)) return item.logo_url.trim();
-  if (!isBadImageUrl(item.avatar)) return item.avatar.trim();
+  if (!isBadImageUrl(item.image) && !bannerSet.has(String(item.image).trim())) {
+    return String(item.image).trim();
+  }
 
-  return '';
+  const anyAvatar = pickFirstValidImageUrl(primaryAvatarCandidates);
+  if (anyAvatar) return anyAvatar;
+
+  // Last-resort fallback only when the profile has no avatar at all
+  return pickFirstValidImageUrl([
+    item.cover_url,
+    item.banner_url,
+    item.banner,
+    item.cover_image,
+    item.image,
+  ]);
 };
 
 // Secondary circle avatar
@@ -262,18 +414,20 @@ export const resolveCardAvatar = (item: any): string => {
   if (!item) return '';
   const nameLower = (item.name || '').toLowerCase();
   if (nameLower.includes('nexus live')) {
-    return 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601';
+    return OFFICIAL_NEXUS_LOGO;
   }
-  if (!isBadImageUrl(item.logo_url)) return item.logo_url.trim();
-  if (!isBadImageUrl(item.avatar_url)) return item.avatar_url.trim();
-  if (!isBadImageUrl(item.avatar)) return item.avatar.trim();
-  if (!isBadImageUrl(item.image)) return item.image.trim();
-  return '';
+  return pickFirstValidImageUrl([
+    item.logo_url,
+    item.avatar_url,
+    item.promoter_logo,
+    item.avatar,
+    item.image,
+  ]);
 };
 
 // Subtitle format matching Facebook's "Musician/band" with metal twist
 export const formatCategorySubtitle = (profile: DiscoveryProfile): string => {
-  const isBand = profile.isBandProfile || profile.category === 'bands' || (profile.role || '').toLowerCase().includes('band');
+  const isBand = isDiscoveryBandProfile(profile);
   if (isBand) {
     const genre = profile.genre ? profile.genre.split('/')[0].trim() : 'Death Metal';
     return `Musician/band · ${genre}`;
@@ -296,60 +450,160 @@ export interface RealPersonFollower {
   avatar?: string;
 }
 
-// Fallback real people from the scene community (no stock models or fake names)
-export const DEFAULT_REAL_COMMUNITY_USERS: RealPersonFollower[] = [
-  { id: 'usr-garrett', name: 'Garrett Workman' },
-  { id: 'usr-christopher', name: 'Christopher Wirstrom' },
-  { id: 'usr-alexander', name: 'Alexander Rausa' },
-  { id: 'usr-emmanuel', name: 'Emmanuel Flores' },
-];
+export interface RealFollowerProofSummary {
+  count: number;
+  followerIds?: string[];
+}
+
+// Deprecated: never fabricate mock follower names
+export const DEFAULT_REAL_COMMUNITY_USERS: RealPersonFollower[] = [];
+
+const formatRealFollowerCount = (count: number): string => {
+  const safe = Math.max(0, Math.floor(count));
+  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (safe >= 1_000) return `${(safe / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return `${safe}`;
+};
 
 export const getRealFollowerProof = (
   profile: DiscoveryProfile,
   realUsers: RealPersonFollower[],
-  currentUserId?: string
-): { users: RealPersonFollower[]; text: string } => {
-  const profileNameLower = (profile.name || '').toLowerCase().trim();
-  const profileIdStr = String(profile.id || profile.raw_id || profile.band_id || '');
+  currentUserId?: string,
+  followerSummary?: RealFollowerProofSummary | null
+): { users: RealPersonFollower[]; text: string; count: number } => {
+  const hasAuthoritativeSummary =
+    followerSummary !== null &&
+    followerSummary !== undefined &&
+    typeof followerSummary.count === 'number' &&
+    Number.isFinite(followerSummary.count);
 
-  // Filter only real human people, excluding the target profile itself and the current user
-  const pool = (realUsers.length > 0 ? realUsers : DEFAULT_REAL_COMMUNITY_USERS).filter(u => {
-    const uNameLower = (u.name || '').toLowerCase().trim();
-    if (uNameLower === profileNameLower) return false;
-    if (u.id === profileIdStr || u.id === profile.raw_id) return false;
-    if (currentUserId && u.id === currentUserId) return false;
-    return true;
+  const rawCount = hasAuthoritativeSummary
+    ? followerSummary.count
+    : typeof profile.followers_count === 'number' && Number.isFinite(profile.followers_count)
+      ? profile.followers_count
+      : 0;
+
+  const count = Math.max(0, Math.floor(rawCount));
+
+  if (count === 0) {
+    return {
+      users: [],
+      text: '0 followers',
+      count: 0,
+    };
+  }
+
+  const normalizedCurrentUserId = currentUserId
+    ? (normalizeUuid(currentUserId) || String(currentUserId).trim()).toLowerCase()
+    : '';
+  const targetIdSet = new Set(
+    [profile.id, profile.raw_id, profile.band_id]
+      .filter(Boolean)
+      .map((v) => String(v).trim().toLowerCase())
+  );
+
+  const actualFollowerIds = Array.isArray(followerSummary?.followerIds)
+    ? Array.from(
+        new Set(
+          followerSummary.followerIds
+            .map((id) => (normalizeUuid(id) || String(id || '').trim()).toLowerCase())
+            .filter(Boolean)
+        )
+      )
+    : [];
+
+  // Only attribute follower names to real users whose IDs exist in this page's actual followerIds
+  const usersById = new Map<string, RealPersonFollower>();
+  (realUsers || []).forEach((u) => {
+    if (!u?.id || !u?.name?.trim()) return;
+    const normId = (normalizeUuid(u.id) || String(u.id).trim()).toLowerCase();
+    if (!usersById.has(normId)) {
+      usersById.set(normId, u);
+    }
   });
 
-  const count = profile.followers_count || 2900;
-  const kCount = count >= 1000 ? `${(count / 1000).toFixed(1).replace(/\.0$/, '')}K` : `${count}`;
+  const matchedFollowers: RealPersonFollower[] = [];
+  for (const fid of actualFollowerIds) {
+    if (targetIdSet.has(fid)) continue;
+    if (normalizedCurrentUserId && fid === normalizedCurrentUserId) continue;
+    const person = usersById.get(fid);
+    if (person) {
+      matchedFollowers.push(person);
+    }
+    if (matchedFollowers.length >= 2) break;
+  }
 
-  if (pool.length >= 2) {
-    // Deterministic selection based on string hash so followers stay stable for each page
-    const seed = (profile.name || 'band').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    const idx1 = seed % pool.length;
-    const idx2 = (seed + 1) % pool.length;
-    const person1 = pool[idx1];
-    const person2 = pool[idx2 === idx1 ? (idx2 + 1) % pool.length : idx2];
-
-    const firstName1 = person1.name.split(' ')[0];
-    const firstName2 = person2.name.split(' ')[0];
-
+  if (count === 1) {
+    if (matchedFollowers.length >= 1) {
+      const p1 = matchedFollowers[0];
+      const f1 = p1.name.trim().split(/\s+/)[0] || p1.name.trim();
+      return {
+        users: [p1],
+        text: `${f1} follows this`,
+        count,
+      };
+    }
     return {
-      users: [person1, person2],
-      text: `${firstName1}, ${firstName2} and ${kCount} others follow this`
+      users: [],
+      text: '1 follower',
+      count,
     };
-  } else if (pool.length === 1) {
-    const person1 = pool[0];
+  }
+
+  if (count === 2) {
+    if (matchedFollowers.length >= 2) {
+      const [p1, p2] = matchedFollowers;
+      const f1 = p1.name.trim().split(/\s+/)[0] || p1.name.trim();
+      const f2 = p2.name.trim().split(/\s+/)[0] || p2.name.trim();
+      return {
+        users: [p1, p2],
+        text: `${f1} and ${f2} follow this`,
+        count,
+      };
+    }
+    if (matchedFollowers.length === 1) {
+      const p1 = matchedFollowers[0];
+      const f1 = p1.name.trim().split(/\s+/)[0] || p1.name.trim();
+      return {
+        users: [p1],
+        text: `${f1} and 1 other follow this`,
+        count,
+      };
+    }
     return {
-      users: [person1],
-      text: `${person1.name} and ${kCount} others follow this`
+      users: [],
+      text: '2 followers',
+      count,
+    };
+  }
+
+  if (matchedFollowers.length >= 2) {
+    const [p1, p2] = matchedFollowers;
+    const f1 = p1.name.trim().split(/\s+/)[0] || p1.name.trim();
+    const f2 = p2.name.trim().split(/\s+/)[0] || p2.name.trim();
+    const othersCount = count - 2;
+    return {
+      users: [p1, p2],
+      text: `${f1}, ${f2} and ${formatRealFollowerCount(othersCount)} ${othersCount === 1 ? 'other' : 'others'} follow this`,
+      count,
+    };
+  }
+
+  if (matchedFollowers.length === 1) {
+    const p1 = matchedFollowers[0];
+    const f1 = p1.name.trim().split(/\s+/)[0] || p1.name.trim();
+    const othersCount = count - 1;
+    return {
+      users: [p1],
+      text: `${f1} and ${formatRealFollowerCount(othersCount)} ${othersCount === 1 ? 'other' : 'others'} follow this`,
+      count,
     };
   }
 
   return {
     users: [],
-    text: `${kCount} scene followers`
+    text: `${formatRealFollowerCount(count)} followers`,
+    count,
   };
 };
 
@@ -431,6 +685,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
   const [supabaseBands, setSupabaseBands] = useState<DiscoveryProfile[]>([]);
   const [supabaseOthers, setSupabaseOthers] = useState<DiscoveryProfile[]>([]);
   const [realSceneUsers, setRealSceneUsers] = useState<RealPersonFollower[]>([]);
+  const [followersByTargetId, setFollowersByTargetId] = useState<Record<string, TargetFollowersSummary>>({});
   const [claimSummaryMap, setClaimSummaryMap] = useState<Record<string, any>>({});
   const [claimingBandRecord, setClaimingBandRecord] = useState<CommunityBandRecord | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -580,11 +835,12 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             created_at: b.created_at || localMatch?.created_at || null,
             desc: b.bio || `${genreStr}${locationStr ? ` • ${locationStr}` : ''}`,
             avatar: avatarUrl,
-            image: avatarUrl,
-            logo_url: b.logo_url || avatarUrl,
-            avatar_url: b.avatar_url || avatarUrl,
+            image: b.cover_url || b.banner_url || avatarUrl,
+            logo_url: b.logo_url || '',
+            avatar_url: b.avatar_url || '',
+            cover_url: b.cover_url || b.banner_url || '',
             banner: b.cover_url || b.banner_url || '',
-            banner_url: b.cover_url || b.banner_url || '',
+            banner_url: b.banner_url || b.cover_url || '',
             isBandProfile: true,
             isRealBand: true,
             is_community_archive: isSeededArchive,
@@ -597,7 +853,6 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             status: b.status,
             is_split_up: b.is_split_up || b.status === 'split-up',
             founded_year: b.founded_year,
-            followers_count: localMatch?.followers_count || 150,
             followed: false
           };
 
@@ -620,7 +875,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
           const cName = c.business_name || c.creative_handle;
           if (!cName || !cName.trim()) return;
 
-          const cAvatar = c.avatar_url || c.banner_url || '';
+          const cAvatar = c.avatar_url || '';
           const locParts = [c.city, c.state_province, c.country].filter(Boolean);
           const locStr = locParts.length > 0 ? locParts.join(', ') : undefined;
           const genreStr = Array.isArray(c.genres) ? c.genres.slice(0, 3).join(' • ') : (c.genres || '');
@@ -648,6 +903,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             created_at: c.created_at || null,
             desc: c.bio || c.pricing_notes || `${cRole} on Nexus Network`,
             avatar: cAvatar,
+            avatar_url: cAvatar,
             image: cAvatar,
             banner: c.banner_url || '',
             banner_url: c.banner_url || '',
@@ -665,21 +921,17 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
         });
       }
 
-      // 3. Process users & workspace accounts from cached 'profiles' directory
-      if (Array.isArray(pData)) {
+      // 3. Build real user lookup directory from all fetched profiles (for real follower name/avatar matching)
+      if (Array.isArray(allProfiles)) {
         const extractedRealUsers: RealPersonFollower[] = [];
-        pData.forEach((p: any) => {
+        allProfiles.forEach((p: any) => {
           const rawName = p.full_name || p.console_handle || '';
-          if (!rawName.trim()) return;
+          if (!rawName.trim() || !p.id) return;
           const cleanName = rawName.trim();
-          if (p.account_type === 'band') return;
-          const lower = cleanName.toLowerCase();
-          if (lower.includes('productions') || lower.includes('records') || lower.includes('booking')) return;
-
           const av = p.avatar_url || '';
           const cleanAv = !isBadImageUrl(av) ? av.trim() : '';
 
-          if (!extractedRealUsers.some(u => u.name.toLowerCase() === lower)) {
+          if (!extractedRealUsers.some(u => u.id === p.id)) {
             extractedRealUsers.push({
               id: p.id,
               name: cleanName,
@@ -690,6 +942,10 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
         if (extractedRealUsers.length > 0) {
           setRealSceneUsers(extractedRealUsers);
         }
+      }
+
+      // Process users & workspace accounts from cached 'profiles' directory
+      if (Array.isArray(pData)) {
 
         pData.forEach((p: any) => {
           const pName = p.full_name || p.console_handle || p.email?.split('@')[0];
@@ -762,6 +1018,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                 created_at: p.created_at || null,
                 desc: displayBio || 'Artist Profile on Nexus',
                 avatar: displayAvatar,
+                avatar_url: displayAvatar,
                 image: displayAvatar,
                 banner: p.banner_url || '',
                 banner_url: p.banner_url || '',
@@ -792,6 +1049,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
                 created_at: p.created_at || null,
                 desc: displayBio || 'Creative Specialist on Nexus',
                 avatar: displayAvatar,
+                avatar_url: displayAvatar,
                 image: displayAvatar,
                 banner: p.banner_url || '',
                 banner_url: p.banner_url || '',
@@ -818,6 +1076,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
               created_at: p.created_at || null,
               desc: displayBio || `${role} on Nexus Network`,
               avatar: displayAvatar,
+              avatar_url: displayAvatar,
               image: displayAvatar,
               banner: p.banner_url || '',
               banner_url: p.banner_url || '',
@@ -836,6 +1095,9 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
           if (!lName || !lName.trim()) return;
           if (fetchedOthers.some(o => o.name.toLowerCase() === lName.toLowerCase())) return;
 
+          const lAvatar = l.logo_url || l.avatar_url || '';
+          const lBanner = l.banner_url || l.cover_url || '';
+
           fetchedOthers.push({
             id: `db-l-${l.id}`,
             raw_id: l.id,
@@ -844,22 +1106,32 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             category: 'labels',
             created_at: l.created_at || null,
             desc: 'Independent Extreme Record Label',
-            avatar: '',
-            image: '',
+            avatar: lAvatar,
+            avatar_url: l.avatar_url || lAvatar,
+            logo_url: l.logo_url || '',
+            image: lAvatar,
+            banner: lBanner,
+            banner_url: lBanner,
+            cover_url: l.cover_url || '',
             followed: false
           });
         });
       }
 
       // 5. Process cached 'promoters' directory (auth-guarded)
+      let matchedNexusLivePromoterId: string | null = null;
       if (Array.isArray(prData)) {
         prData.forEach((pr: any) => {
           const prName = pr.entity_name || pr.name;
           if (!prName || !prName.trim()) return;
+          if (prName.toLowerCase().includes('nexus live') && pr.id) {
+            matchedNexusLivePromoterId = String(pr.id);
+          }
           if (isDisallowedPersonalVenue(prName, 'venues')) return;
           if (fetchedOthers.some(o => o.name.toLowerCase() === prName.toLowerCase())) return;
 
           const prAvatar = pr.promoter_logo || '';
+          const prBanner = pr.promoter_cover_image || '';
           fetchedOthers.push({
             id: `db-pr-${pr.id}`,
             raw_id: pr.id,
@@ -871,7 +1143,12 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             created_at: pr.created_at || null,
             desc: pr.bio || pr.location || 'Live Venue & Tour Booking',
             avatar: prAvatar,
+            avatar_url: prAvatar,
+            logo_url: prAvatar,
             image: prAvatar,
+            banner: prBanner,
+            banner_url: prBanner,
+            cover_url: prBanner,
             followed: false
           });
         });
@@ -880,7 +1157,7 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
       // Ensure authoritative Nexus Live Productions promoter/venue profile exists with official logo & banner
       const officialNexusLive: DiscoveryProfile = {
         id: 'promoter-nexus-live-official',
-        raw_id: 'promoter-nexus-live-official',
+        raw_id: matchedNexusLivePromoterId || 'promoter-nexus-live-official',
         user_id: '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
         creator_id: '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
         owner_id: '5403162d-1947-43aa-b5f6-38a1bd2a1b80',
@@ -891,13 +1168,13 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
         category: 'venues',
         location: 'Chicago, IL / Texas / National Tour Booking',
         desc: 'While Nexus Live Productions itself is new the history behind it is anything but. Having gone through several iterations since 2002. Lengthy history in the underground extreme metal scene with several festivals under our name most notably the Chicago/Texas Domination Fest that ran from 2014-2024.',
-        avatar: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601',
-        logo_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/avatars/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-avatar_1790307456601.webp?t=1790307456601',
-        image: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635',
-        banner: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635',
-        cover_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635',
-        banner_url: 'https://cyjnpuneruonskfzpmqo.supabase.co/storage/v1/object/public/bannersv2/5403162d-1947-43aa-b5f6-38a1bd2a1b80/promoter-banner_1790307913635.webp?t=1790307913635',
-        followers_count: 2900,
+        avatar: OFFICIAL_NEXUS_LOGO,
+        avatar_url: OFFICIAL_NEXUS_LOGO,
+        logo_url: OFFICIAL_NEXUS_LOGO,
+        image: OFFICIAL_NEXUS_LOGO,
+        banner: OFFICIAL_NEXUS_BANNER,
+        cover_url: OFFICIAL_NEXUS_BANNER,
+        banner_url: OFFICIAL_NEXUS_BANNER,
         followed: false
       };
 
@@ -1040,6 +1317,39 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
 
     return interleaved;
   }, [supabaseBands, supabaseOthers, discoverProfiles, currentUserId, currentUserName, dismissedIds, shuffleSeed]);
+
+  // Batch-fetch real follower counts & real follower IDs from Supabase public.follows
+  const targetFollowerUuids = useMemo(() => {
+    const ids = new Set<string>();
+    allRealProfiles.forEach((profile) => {
+      const uuid = resolveFollowTargetUuid(profile);
+      if (uuid) ids.add(uuid.toLowerCase());
+    });
+    return Array.from(ids).sort();
+  }, [allRealProfiles]);
+
+  const targetFollowerUuidsKey = useMemo(
+    () => targetFollowerUuids.join('|'),
+    [targetFollowerUuids]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const client = getSupabase();
+    if (!client || targetFollowerUuids.length === 0) return;
+
+    fetchCachedFollowersForTargets(client, targetFollowerUuids)
+      .then((summaryMap) => {
+        if (!cancelled && summaryMap && Object.keys(summaryMap).length > 0) {
+          setFollowersByTargetId((prev) => ({ ...prev, ...summaryMap }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetFollowerUuidsKey]);
 
   // Filter profiles based on selected category tab
   const categoryFilteredProfiles = useMemo(() => {
@@ -1468,13 +1778,41 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
     const catKey = profile.category in CATEGORY_THEMES ? profile.category : 'fans';
     const theme = CATEGORY_THEMES[catKey] || CATEGORY_THEMES.fans;
     const RoleIcon = theme.icon;
-    const isBand = profile.isBandProfile || profile.category === 'bands';
+    const isBand = isDiscoveryBandProfile(profile);
 
     const fallbackSvg = createMonogramPlaceholderSvg(profile.name, isBand ? 'band' : profile.category === 'venues' ? 'venue' : 'user');
-    const heroImage = resolveHeroImage(profile) || profile.image || profile.avatar || fallbackSvg;
-    const cardAvatar = resolveCardAvatar(profile) || heroImage;
+    const heroImage = resolveHeroImage(profile) || fallbackSvg;
     const subtitle = formatCategorySubtitle(profile);
-    const realProof = getRealFollowerProof(profile, realSceneUsers, currentUserId);
+
+    const targetFollowUuid = resolveFollowTargetUuid(profile)?.toLowerCase() || '';
+    const serverFollowerSummary = targetFollowUuid ? followersByTargetId[targetFollowUuid] : undefined;
+    const normalizedMe = currentUserId ? (normalizeUuid(currentUserId) || '').toLowerCase() : '';
+    let liveFollowerSummary: RealFollowerProofSummary | null = null;
+    if (serverFollowerSummary) {
+      const dbIds = serverFollowerSummary.followerIds || [];
+      const dbHasMe = Boolean(normalizedMe && dbIds.includes(normalizedMe));
+      let effectiveCount = serverFollowerSummary.count;
+      let effectiveIds = dbIds;
+      if (normalizedMe) {
+        if (isFollowed && !dbHasMe) {
+          effectiveCount = serverFollowerSummary.count + 1;
+          effectiveIds = [...dbIds, normalizedMe];
+        } else if (!isFollowed && dbHasMe) {
+          effectiveCount = Math.max(0, serverFollowerSummary.count - 1);
+          effectiveIds = dbIds.filter((id) => id !== normalizedMe);
+        }
+      } else if (localOverride !== undefined) {
+        effectiveCount = Math.max(0, serverFollowerSummary.count + (localOverride ? 1 : -1));
+      }
+      liveFollowerSummary = { count: effectiveCount, followerIds: effectiveIds };
+    } else if (targetFollowUuid) {
+      liveFollowerSummary = {
+        count: isFollowed ? 1 : 0,
+        followerIds: isFollowed && normalizedMe ? [normalizedMe] : [],
+      };
+    }
+
+    const realProof = getRealFollowerProof(profile, realSceneUsers, currentUserId, liveFollowerSummary);
     const isPlaying = playingProfileId === profile.id;
 
     const claimTargetId = String(profile.raw_id || profile.band_id || profile.id || '');
@@ -1511,13 +1849,13 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
             bio: profile.desc || '',
             avatar_url: profile.avatar_url || profile.avatar || '',
             logo_url: profile.logo_url || profile.avatar || '',
-            cover_url: profile.banner_url || profile.banner || '',
-            banner_url: profile.banner_url || profile.banner || '',
+            cover_url: profile.cover_url || profile.banner_url || profile.banner || '',
+            banner_url: profile.banner_url || profile.cover_url || profile.banner || '',
             verification_status: 'unclaimed',
             is_verified: false,
             is_seeded: true,
             is_community_archive: true,
-            followers_count: profile.followers_count || 150,
+            followers_count: realProof.count,
             discography: [],
             lineup: [],
           },
@@ -1675,33 +2013,37 @@ export const DiscoveryZone: React.FC<DiscoveryZoneProps> = ({
               {subtitle}
             </p>
 
-            {/* Social Proof Line with Overlapping Real Member Avatars */}
+            {/* Real Follower Count & Verified Follower Avatars */}
             <div className="flex items-center gap-2 mt-2">
-              <div className="flex -space-x-1.5 shrink-0">
-                {realProof.users.map((u, uIdx) => (
-                  u.avatar ? (
-                    <img 
-                      key={`rf-${profile.id}-${u.id}-${uIdx}`}
-                      src={u.avatar} 
-                      alt={u.name}
-                      loading="lazy"
-                      decoding="async"
-                      className="w-5 h-5 rounded-full object-cover ring-1 ring-[#18191a]" 
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                  ) : (
-                    <div 
-                      key={`rf-init-${profile.id}-${u.id}-${uIdx}`}
-                      className="w-5 h-5 rounded-full bg-zinc-800 border border-zinc-700/80 flex items-center justify-center text-[8.5px] font-bold text-zinc-200 ring-1 ring-[#18191a]"
-                      title={u.name}
-                    >
-                      {u.name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )
-                ))}
-              </div>
+              {realProof.users.length > 0 ? (
+                <div className="flex -space-x-1.5 shrink-0">
+                  {realProof.users.map((u, uIdx) => (
+                    u.avatar ? (
+                      <img 
+                        key={`rf-${profile.id}-${u.id}-${uIdx}`}
+                        src={u.avatar} 
+                        alt={u.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-5 h-5 rounded-full object-cover ring-1 ring-[#18191a]" 
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <div 
+                        key={`rf-init-${profile.id}-${u.id}-${uIdx}`}
+                        className="w-5 h-5 rounded-full bg-zinc-800 border border-zinc-700/80 flex items-center justify-center text-[8.5px] font-bold text-zinc-200 ring-1 ring-[#18191a]"
+                        title={u.name}
+                      >
+                        {u.name.slice(0, 1).toUpperCase()}
+                      </div>
+                    )
+                  ))}
+                </div>
+              ) : (
+                <Users className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
+              )}
               <span className="text-[12px] text-zinc-300 font-normal truncate" title={realProof.text}>
                 {realProof.text}
               </span>

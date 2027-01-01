@@ -3,6 +3,8 @@ import {
   Copy,
   Download,
   Flag,
+  Pin,
+  PinOff,
   Reply,
   RotateCcw,
   X,
@@ -25,10 +27,12 @@ const REPORT_REASONS = [
 interface InboxMessageActionSheetProps {
   message: HydratedThreadMessage | null;
   isOwnMessage: boolean;
+  isPinned?: boolean;
   workspaceAccent: SettingsWorkspaceAccent;
   onClose: () => void;
   onToggleReaction: (msgId: string, emoji: string) => void;
   onReply: (msg: HydratedThreadMessage) => void;
+  onTogglePin?: (msg: HydratedThreadMessage) => void;
   onCopyText: (text: string) => void;
   onReport: (msg: HydratedThreadMessage) => void;
 }
@@ -36,10 +40,12 @@ interface InboxMessageActionSheetProps {
 export const InboxMessageActionSheet: React.FC<InboxMessageActionSheetProps> = ({
   message,
   isOwnMessage,
+  isPinned = false,
   workspaceAccent,
   onClose,
   onToggleReaction,
   onReply,
+  onTogglePin,
   onCopyText,
   onReport,
 }) => {
@@ -103,6 +109,24 @@ export const InboxMessageActionSheet: React.FC<InboxMessageActionSheetProps> = (
               <Reply className="w-4 h-4" style={{ color: workspaceAccent.hex }} />
               <span>Reply to message</span>
             </button>
+
+            {onTogglePin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onTogglePin(message);
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#12151e] hover:bg-white/[0.08] border border-white/[0.07] text-xs font-semibold text-zinc-100 flex items-center gap-2.5 cursor-pointer"
+              >
+                {isPinned ? (
+                  <PinOff className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Pin className="w-4 h-4" style={{ color: workspaceAccent.hex }} />
+                )}
+                <span>{isPinned ? 'Unpin message' : 'Pin message'}</span>
+              </button>
+            )}
 
             {message.textContent && (
               <button

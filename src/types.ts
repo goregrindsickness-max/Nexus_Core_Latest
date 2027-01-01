@@ -643,6 +643,7 @@ export interface UserProfile {
   bandName?: string;
   band_name?: string;
   band_id?: string;
+  scene_category?: string | null;
   creative_id?: string;
   promoter_id?: string;
   promoter_agency?: string;
@@ -736,6 +737,9 @@ export interface UserProfile {
   blurb?: string;
   profileBlurb?: string;
   update_ticker?: string | null;
+  show_active_status?: boolean;
+  read_receipts_enabled?: boolean;
+  gatekeeper_setting?: 'everyone' | 'artists_bands' | 'mutuals' | string;
   genres?: string[];
   top_song_title?: string;
   favoriteSong?: string;
@@ -900,6 +904,7 @@ export interface Band {
   band_name?: string;
   logo_url: string;
   micro_genres?: string[];
+  scene_category?: string | null;
   city?: string;
   state_province?: string;
   country?: string;
@@ -1028,6 +1033,7 @@ export interface Label {
   name: string;
   contact_email?: string;
   payout_routing_key?: string;
+  scene_category?: string | null;
 }
 
 export interface AssetRevenueSplit {

@@ -199,21 +199,62 @@ export interface PublicProfileModalProps {
 
 
 
-export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => {
-  const baseTarget = props.selectedUserProfile || props.targetProfile;
-  if (!baseTarget) return null;
-  
-  const targetRole = (baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || baseTarget?.type || '').toLowerCase();
-  const currentPortal = (props.portalRole || '').toLowerCase();
+export type PublicProfileCardKind = 'promoter' | 'creative' | 'label' | 'band';
+
+/**
+ * Determines which public profile card to render based on explicit target type/role signals,
+ * without hardcoded brand name substring matching or multi-role creative_metadata hijacking.
+ */
+export function resolvePublicProfileCardKind(baseTarget: any): PublicProfileCardKind {
+  if (!baseTarget || typeof baseTarget !== 'object') return 'band';
+
+  const targetRole = String(
+    baseTarget?.role || baseTarget?.portalRole || baseTarget?.account_type || baseTarget?.type || ''
+  )
+    .trim()
+    .toLowerCase();
 
   const isExplicitPersonalTarget = Boolean(
     baseTarget?.isPersonal === true ||
     baseTarget?.type === 'user' ||
-    baseTarget?.type === 'personal'
+    baseTarget?.type === 'personal' ||
+    baseTarget?.workspace_type === 'personal' ||
+    baseTarget?.workspace_type === 'industry_pro' ||
+    baseTarget?.workspace_type === 'fan_only' ||
+    baseTarget?.account_type === 'fan' ||
+    baseTarget?.account_type === 'fan_only' ||
+    baseTarget?.account_type === 'industry_pro' ||
+    targetRole === 'fan' ||
+    targetRole === 'fan_only' ||
+    targetRole === 'fan listener' ||
+    targetRole === 'industry_pro' ||
+    targetRole === 'industry pro'
   );
 
-  // Explicit Record Label check evaluated first so inherited creative_metadata/promoter fields never hijack a Label card
-  const isExplicitLabelTarget = !isExplicitPersonalTarget && Boolean(
+  if (isExplicitPersonalTarget) {
+    return 'band';
+  }
+
+  // Explicit Band / Artist check evaluated before metadata fallbacks so band cards are never hijacked
+  const isExplicitBandTarget = Boolean(
+    baseTarget?.isBandProfile === true ||
+    baseTarget?.isBand === true ||
+    baseTarget?.type === 'band' ||
+    baseTarget?.account_type === 'band' ||
+    baseTarget?.workspace_type === 'band' ||
+    baseTarget?.portalRole === 'band' ||
+    targetRole === 'band' ||
+    targetRole === 'artist' ||
+    (targetRole.includes('band') && !targetRole.includes('fan') && !targetRole.includes('user')) ||
+    (targetRole.includes('artist') && !targetRole.includes('fan') && !targetRole.includes('user'))
+  );
+
+  if (isExplicitBandTarget) {
+    return 'band';
+  }
+
+  // Explicit Record Label check
+  const isExplicitLabelTarget = Boolean(
     baseTarget?.type === 'label' ||
     baseTarget?.account_type === 'label' ||
     baseTarget?.isLabelProfile === true ||
@@ -223,8 +264,12 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     targetRole.includes('record label')
   );
 
-  // Explicit Promoter check evaluated BEFORE Creative metadata fallback so multi-role users with creative_metadata never get hijacked into CreativeProfileCard
-  const isExplicitPromoterTarget = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
+  if (isExplicitLabelTarget) {
+    return 'label';
+  }
+
+  // Explicit Promoter check (no hardcoded brand substring routing)
+  const isExplicitPromoterTarget = Boolean(
     baseTarget?.type === 'promoter' ||
     baseTarget?.account_type === 'promoter' ||
     baseTarget?.isPromoterProfile === true ||
@@ -234,13 +279,76 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     targetRole === 'promoter' ||
     targetRole === 'event promoter' ||
     targetRole === 'venue promoter' ||
-    targetRole.includes('promoter') ||
-    (typeof baseTarget?.name === 'string' && (baseTarget.name.toLowerCase().includes('nexus live') || baseTarget.name.toLowerCase().includes('pure domination') || baseTarget.name.toLowerCase().includes('domination fest'))) ||
-    (typeof baseTarget?.entity_name === 'string' && (baseTarget.entity_name.toLowerCase().includes('nexus live') || baseTarget.entity_name.toLowerCase().includes('pure domination') || baseTarget.entity_name.toLowerCase().includes('domination fest'))) ||
-    (typeof baseTarget?.agency_name === 'string' && baseTarget.agency_name.toLowerCase().includes('nexus live'))
+    targetRole.includes('promoter')
   );
 
   if (isExplicitPromoterTarget) {
+    return 'promoter';
+  }
+
+  // Explicit Creative check (no hardcoded brand substring routing)
+  const isExplicitCreativeTarget = Boolean(
+    baseTarget?.type === 'creative' ||
+    baseTarget?.account_type === 'creative' ||
+    baseTarget?.isCreativeProfile === true ||
+    baseTarget?.workspace_type === 'creative' ||
+    baseTarget?.portalRole === 'creative' ||
+    targetRole === 'creative' ||
+    targetRole === 'creative pro' ||
+    targetRole.includes('designer') ||
+    targetRole.includes('photographer') ||
+    targetRole.includes('videographer')
+  );
+
+  if (isExplicitCreativeTarget) {
+    return 'creative';
+  }
+
+  // Conservative metadata fallback: only route by metadata when target is an un-typed workspace
+  // payload without conflicting primary personal/band/promoter/label identity fields.
+  const hasPersonalIdentityFields = Boolean(
+    baseTarget?.full_name ||
+    baseTarget?.username ||
+    baseTarget?.band_id ||
+    baseTarget?.label_id ||
+    targetRole
+  );
+
+  const activeWs = String(baseTarget?.active_workspace || '').trim().toLowerCase();
+
+  if (
+    activeWs === 'creative' ||
+    (!hasPersonalIdentityFields &&
+      !baseTarget?.promoter_metadata &&
+      !baseTarget?.label_metadata &&
+      (Boolean(baseTarget?.creative_metadata) ||
+        Boolean(baseTarget?.creative_avatar && !isPromoterAvatarUrl(baseTarget.creative_avatar))))
+  ) {
+    return 'creative';
+  }
+
+  if (
+    activeWs === 'promoter' ||
+    targetRole.includes('venue') ||
+    targetRole.includes('booking') ||
+    (!hasPersonalIdentityFields &&
+      (Boolean(baseTarget?.promoter_metadata) ||
+        Boolean(baseTarget?.promoter_agency) ||
+        Boolean(baseTarget?.promoter_logo)))
+  ) {
+    return 'promoter';
+  }
+
+  return 'band';
+}
+
+export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => {
+  const baseTarget = props.selectedUserProfile || props.targetProfile;
+  if (!baseTarget) return null;
+
+  const cardKind = resolvePublicProfileCardKind(baseTarget);
+
+  if (cardKind === 'promoter') {
     return (
       <Suspense fallback={null}>
         <PromoterProfileCard {...props} />
@@ -248,26 +356,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     );
   }
 
-  // 1. Explicit Creative Profile / Workspace check
-  const isCreative = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
-    baseTarget?.type === 'creative' || 
-    baseTarget?.account_type === 'creative' || 
-    baseTarget?.isCreativeProfile === true || 
-    baseTarget?.workspace_type === 'creative' ||
-    baseTarget?.portalRole === 'creative' ||
-    targetRole === 'creative' ||
-    targetRole === 'creative pro' ||
-    (typeof baseTarget?.name === 'string' && baseTarget.name.toLowerCase().includes('vortex')) ||
-    (typeof baseTarget?.creative_name === 'string' && baseTarget.creative_name.toLowerCase().includes('vortex')) ||
-    (typeof baseTarget?.business_name === 'string' && baseTarget.business_name.toLowerCase().includes('vortex')) ||
-    Boolean(baseTarget?.creative_metadata) ||
-    Boolean(baseTarget?.creative_avatar && !isPromoterAvatarUrl(baseTarget.creative_avatar)) ||
-    targetRole.includes('designer') ||
-    targetRole.includes('photographer') ||
-    targetRole.includes('videographer')
-  );
-
-  if (isCreative) {
+  if (cardKind === 'creative') {
     return (
       <Suspense fallback={null}>
         <CreativeProfileCard {...props} />
@@ -275,27 +364,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     );
   }
 
-  // 2. Fallback Promoter Profile / Workspace check (metadata / venue / booking signals)
-  const isPromoter = !isExplicitPersonalTarget && !isExplicitLabelTarget && Boolean(
-    Boolean(baseTarget?.promoter_metadata) ||
-    Boolean(baseTarget?.promoter_agency) ||
-    Boolean(baseTarget?.promoter_logo) ||
-    targetRole.includes('venue') ||
-    targetRole.includes('booking')
-  );
-
-  if (isPromoter) {
-    return (
-      <Suspense fallback={null}>
-        <PromoterProfileCard {...props} />
-      </Suspense>
-    );
-  }
-
-  // 3. Explicit Record Label Profile / Workspace check
-  const isLabel = isExplicitLabelTarget;
-
-  if (isLabel) {
+  if (cardKind === 'label') {
     return (
       <Suspense fallback={null}>
         <LabelProfileCard {...props} />
@@ -303,30 +372,6 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = (props) => 
     );
   }
 
-  // 4. Explicit Band / Artist Profile check
-  const isArtistOrBand = Boolean(
-    baseTarget?.isBandProfile === true ||
-    baseTarget?.isBand === true ||
-    baseTarget?.type === 'band' ||
-    baseTarget?.account_type === 'band' ||
-    baseTarget?.workspace_type === 'band' ||
-    (baseTarget?.isPersonal !== true && (
-      targetRole === 'band' ||
-      targetRole === 'artist' ||
-      (targetRole.includes('band') && !targetRole.includes('fan') && !targetRole.includes('user')) ||
-      (targetRole.includes('artist') && !targetRole.includes('fan') && !targetRole.includes('user'))
-    ))
-  );
-
-  if (isArtistOrBand) {
-    return (
-      <Suspense fallback={null}>
-        <BandProfileCard {...props} />
-      </Suspense>
-    );
-  }
-  
-  // Default (Fan Only and Industry Pro Personal profile cards)
   return (
     <Suspense fallback={null}>
       <BandProfileCard {...props} />

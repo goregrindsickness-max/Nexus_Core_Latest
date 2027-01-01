@@ -12,6 +12,7 @@ import {
   applyAntiRepeatOpeningSeed,
   buildSceneRadioQueue,
   clampPillPosition,
+  drawNextDeckIndex,
   findLocalBandMatch,
   fisherYatesShuffle,
   formatYoutubeEmbedError,
@@ -20,6 +21,7 @@ import {
   isPillOverDismissZone,
   pickNextRotatedTrackIndex,
   readLastPlayedTrackId,
+  readRecentPlayedTrackIds,
   readSavedPillPosition,
   readTrackLikesMap,
   recordTrackPlay,
@@ -27,6 +29,7 @@ import {
   shouldCollapseSheetOnDrag,
   toggleTrackLike,
   writeLastPlayedTrackId,
+  writeRecentPlayedTrackId,
   writeSavedPillPosition,
   type BaseRadioTrack,
 } from '../components/social/player/sceneRadioHelpers';
@@ -296,6 +299,58 @@ describe('Scene Radio upgrade (offline helpers & SSR UI)', () => {
         expect(nextIndex).not.toBe(currentIndex);
         expect(rotated[nextIndex].genreKey).not.toBe(rotated[currentIndex].genreKey);
       }
+    });
+
+    it('does not let a single larger bucket dominate the opening run in All Mix', () => {
+      const openingGenres = new Set<string>();
+      let blackdeathInFirst18 = 0;
+      const trials = 60;
+
+      for (let seed = 1; seed <= trials; seed++) {
+        const queue = buildSceneRadioQueue(
+          ALL_MIX_GENRE_KEY,
+          RADIO_PLAYLISTS,
+          FRONTEND_FALLBACK_PLAYLISTS,
+          { rng: createDeterministicRng(seed * 97) }
+        );
+        if (queue[0]?.genreKey) openingGenres.add(queue[0].genreKey);
+        blackdeathInFirst18 += queue
+          .slice(0, 18)
+          .filter((t) => t.genreKey === 'blackdeath').length;
+      }
+
+      // Opening track must vary across many genres instead of always blackdeath
+      expect(openingGenres.size).toBeGreaterThanOrEqual(6);
+      // Average blackdeath tracks in first 18 should stay near fair (~2), nowhere near 9 (50%)
+      const avgBlackdeath = blackdeathInFirst18 / trials;
+      expect(avgBlackdeath).toBeLessThan(4.5);
+    });
+
+    it('tracks rolling recent-played history and visits every track once via drawNextDeckIndex', () => {
+      const userId = '55555555-5555-4555-8555-555555555555';
+      writeRecentPlayedTrackId('vid-a', userId);
+      writeRecentPlayedTrackId('vid-b', userId);
+      writeRecentPlayedTrackId('vid-a', userId);
+      expect(readRecentPlayedTrackIds(userId)).toEqual(['vid-a', 'vid-b']);
+
+      const three: BaseRadioTrack[] = [
+        { videoId: 'vid-a', title: 'A', genreKey: 'brutal' },
+        { videoId: 'vid-b', title: 'B', genreKey: 'black' },
+        { videoId: 'vid-c', title: 'C', genreKey: 'death' },
+      ];
+      expect(applyAntiRepeatOpeningSeed(three, null, ['vid-a', 'vid-b'])[0].videoId).toBe('vid-c');
+
+      const deck: number[] = [];
+      const rng = createDeterministicRng(321);
+      const length = 12;
+      let current = 0;
+      const visited = new Set<number>([current]);
+      for (let i = 0; i < length - 1; i++) {
+        current = drawNextDeckIndex(length, current, deck, rng);
+        expect(visited.has(current)).toBe(false);
+        visited.add(current);
+      }
+      expect(visited.size).toBe(length);
     });
 
     it('locks the queue strictly to the selected subgenre and renders the All Mix chip in SceneRadioSheet', () => {

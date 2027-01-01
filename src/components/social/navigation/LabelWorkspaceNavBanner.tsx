@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Users,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '../../../types';
 import { formatCaseSensitiveEntityName } from './SwipableWorkspaceEntityCard';
+import { readScopedStorageItem, writeScopedStorageItem } from '../../../utils/scopedStorage';
 
 export interface LabelWorkspaceNavBannerProps {
   userProfile?: UserProfile | null;
@@ -27,7 +28,25 @@ export function LabelWorkspaceNavBanner({
   portalRole,
 }: LabelWorkspaceNavBannerProps) {
   const isLabelRole = portalRole === 'label' || userProfile?.active_workspace === 'label';
-  const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const scopeId = userProfile?.id || null;
+  const [isExpanded, setIsExpanded] = useState<boolean>(() => {
+    try {
+      return readScopedStorageItem('nexus_social_label_nav_expanded', scopeId) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const saved = readScopedStorageItem('nexus_social_label_nav_expanded', scopeId);
+      if (saved === 'true' || saved === 'false') {
+        setIsExpanded(saved === 'true');
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, [scopeId]);
 
   if (!isLabelRole) {
     return null;
@@ -37,7 +56,7 @@ export function LabelWorkspaceNavBanner({
     setIsExpanded((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem('nexus_social_label_nav_expanded', String(next));
+        writeScopedStorageItem('nexus_social_label_nav_expanded', scopeId, String(next));
       } catch {}
       return next;
     });
@@ -68,7 +87,7 @@ export function LabelWorkspaceNavBanner({
 
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem('label_active_tab', itemId);
+        writeScopedStorageItem('label_active_tab', scopeId, itemId);
       } catch {}
     }
 
@@ -90,21 +109,21 @@ export function LabelWorkspaceNavBanner({
   };
 
   return (
-    <div className="w-full bg-[#08090c] border-b border-zinc-900/90 shadow-[0_4px_20px_rgba(0,0,0,0.6)] relative z-25">
+    <div className="w-full bg-[#070709] border-b border-white/[0.08] relative z-25">
       {/* Collapsible Bar Header / Quick Drawer Trigger */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#0c0e12]/90 border-b border-zinc-900/60 select-none">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-[#0d0d11] border-b border-white/[0.06] select-none">
         <button
           type="button"
           onClick={toggleExpanded}
           className="flex items-center gap-2 text-left group cursor-pointer focus:outline-none"
         >
-          <div className="w-2 h-2 rounded-full bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.85)] animate-pulse" />
+          <div className="w-1.5 h-1.5 rounded-full bg-[#f97316]" />
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono font-black text-white group-hover:text-orange-400 tracking-wide transition-colors">
+            <span className="text-[11px] font-mono font-bold text-white group-hover:text-orange-400 tracking-wide transition-colors">
               {labelDisplayName}
             </span>
-            <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-orange-500/10 border border-orange-500/30 text-orange-400 font-bold tracking-wider uppercase hidden xs:inline-block">
-              RECORD LABEL
+            <span className="text-[9px] font-mono text-orange-400/90 font-semibold tracking-wider uppercase hidden xs:inline-block">
+              · Record Label
             </span>
           </div>
         </button>
@@ -116,7 +135,7 @@ export function LabelWorkspaceNavBanner({
           <button
             type="button"
             onClick={toggleExpanded}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800/80 hover:border-zinc-700 text-zinc-400 hover:text-white transition-all text-[9px] font-mono font-bold tracking-wider uppercase cursor-pointer"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/[0.16] text-zinc-400 hover:text-white transition-colors text-[9px] font-mono font-bold tracking-wider uppercase cursor-pointer"
             title={isExpanded ? 'Collapse Workspace Nav' : 'Expand Workspace Nav'}
           >
             <span className="text-[8px] text-zinc-400">{isExpanded ? 'COLLAPSE' : 'EXPAND'}</span>
@@ -139,7 +158,7 @@ export function LabelWorkspaceNavBanner({
             transition={{ duration: 0.2, ease: 'easeInOut' }}
             className="overflow-hidden"
           >
-            <div className="flex items-center justify-around px-1 py-[7px] relative w-full bg-[#0c0e12] overflow-x-auto no-scrollbar">
+            <div className="flex items-center justify-around px-1 py-[7px] relative w-full bg-[#0d0d11] overflow-x-auto no-scrollbar">
               {workspaceNavItems.map((item, idx) => {
                 const IconComponent = item.icon;
                 const isActive = item.id === 'SOCIAL';
@@ -152,27 +171,24 @@ export function LabelWorkspaceNavBanner({
                     title={item.description}
                     className="flex flex-col items-center justify-center w-full min-w-[44px] pt-0.5 pb-1 group relative transition-colors cursor-pointer"
                   >
-                    {isActive && (
-                      <div className="absolute inset-0 bg-orange-500/15 blur-xl rounded-full w-10 h-10 mx-auto -z-10 animate-pulse" />
-                    )}
                     <IconComponent
-                      className={`w-5 h-5 mb-0.5 transition-all ${
+                      className={`w-5 h-5 mb-0.5 transition-colors ${
                         isActive
-                          ? 'text-orange-400 drop-shadow-[0_0_8px_rgba(249,115,22,0.85)] scale-110'
-                          : 'text-zinc-500 group-hover:text-zinc-300 group-hover:scale-105'
+                          ? 'text-orange-400'
+                          : 'text-zinc-500 group-hover:text-zinc-200'
                       }`}
                     />
                     <span
                       className={`text-[8.5px] font-bold tracking-wider uppercase transition-colors ${
                         isActive
-                          ? 'text-orange-400 font-black drop-shadow-[0_0_5px_rgba(249,115,22,0.5)]'
-                          : 'text-zinc-500 group-hover:text-zinc-300'
+                          ? 'text-orange-400'
+                          : 'text-zinc-500 group-hover:text-zinc-200'
                       }`}
                     >
                       {item.label}
                     </span>
                     {isActive && (
-                      <div className="w-8 h-[3px] bg-orange-400 shadow-[0_0_12px_rgba(249,115,22,0.85)] rounded-t-full absolute bottom-0" />
+                      <div className="w-8 h-[2px] bg-[#f97316] rounded-t-full absolute bottom-0" />
                     )}
                   </button>
                 );

@@ -505,11 +505,11 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
       if (catLower === 'festival' || roleLower.includes('festival')) {
         filterBucket = 'festivals';
         badgeLabel = 'FESTIVAL';
-        badgeClass = 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+        badgeClass = 'bg-amber-500/15 text-amber-300 border-amber-500/35';
       } else if (catLower === 'venue' || roleLower.includes('venue')) {
         filterBucket = 'venues';
         badgeLabel = 'VENUE';
-        badgeClass = 'bg-orange-500/20 text-orange-300 border-orange-500/40';
+        badgeClass = 'bg-amber-500/15 text-amber-300 border-amber-500/35';
       } else if (
         catLower === 'label' ||
         catLower === 'label_distro' ||
@@ -518,7 +518,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
       ) {
         filterBucket = 'pros';
         badgeLabel = 'LABEL';
-        badgeClass = 'bg-purple-500/20 text-purple-300 border-purple-500/40';
+        badgeClass = 'bg-orange-500/15 text-orange-300 border-orange-500/35';
       } else if (
         catLower === 'promoter' ||
         catLower === 'booking_agency' ||
@@ -527,15 +527,15 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
       ) {
         filterBucket = 'pros';
         badgeLabel = 'PROMOTER';
-        badgeClass = 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40';
+        badgeClass = 'bg-amber-500/15 text-amber-300 border-amber-500/35';
       } else if (catLower === 'creative' || roleLower.includes('creative') || Boolean(candidate.business_name)) {
         filterBucket = 'pros';
         badgeLabel = 'CREATIVE';
-        badgeClass = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+        badgeClass = 'bg-pink-500/15 text-pink-300 border-pink-500/35';
       } else if (catLower === 'media_press' || roleLower.includes('press') || roleLower.includes('media')) {
         filterBucket = 'pros';
         badgeLabel = 'PRESS';
-        badgeClass = 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+        badgeClass = 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35';
       } else if (
         !isExplicitIndustryPro &&
         !isPersonalHumanProfile &&
@@ -553,14 +553,14 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
       ) {
         filterBucket = 'bands';
         badgeLabel = 'BAND';
-        badgeClass = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+        badgeClass = 'bg-[#39ff14]/15 text-[#39ff14] border-[#39ff14]/35';
       } else {
         filterBucket = 'pros';
         badgeLabel = accLower === 'fan_only' || accLower === 'fan' ? 'SCENE' : 'INDUSTRY PRO';
         badgeClass =
           accLower === 'fan_only' || accLower === 'fan'
-            ? 'bg-zinc-800 text-zinc-300 border-zinc-700'
-            : 'bg-violet-500/20 text-violet-300 border-violet-500/40';
+            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+            : 'bg-purple-500/15 text-purple-300 border-purple-500/35';
       }
 
       const avatar =
@@ -745,20 +745,18 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
               title="Switch Workspace / Profile"
               aria-expanded={roleMenuOpen}
               aria-haspopup="menu"
-              className={`group inline-flex flex-col items-center justify-center w-fit min-w-0 max-w-[168px] sm:max-w-[230px] px-2.5 sm:px-3 py-1 rounded-full hover:bg-zinc-900 border transition-all duration-200 cursor-pointer text-center active:scale-[0.98] focus:outline-none shrink-0 ${
-                portalRole === 'creative' ? 'bg-[#090a0f]/90' : 'bg-zinc-900/75'
-              } ${
+              className={`group inline-flex flex-col items-center justify-center w-fit min-w-0 max-w-[168px] sm:max-w-[230px] px-2.5 sm:px-3 py-1 rounded-full bg-[#0d0d11] hover:bg-[#111116] border transition-colors duration-200 cursor-pointer text-center active:scale-[0.98] focus:outline-none shrink-0 ${
                 portalRole === 'fan_only'
-                  ? 'border-cyan-400/35 hover:border-cyan-400/75 shadow-[0_0_12px_rgba(34,211,238,0.12)]'
+                  ? 'border-cyan-500/35 hover:border-cyan-400/65'
                   : portalRole === 'promoter'
-                  ? 'border-yellow-400/35 hover:border-yellow-400/75 shadow-[0_0_12px_rgba(234,179,8,0.14)]'
+                  ? 'border-amber-500/35 hover:border-amber-400/65'
                   : (portalRole === 'band' || userProfile?.active_workspace === 'band')
-                  ? 'border-[#39ff14]/40 hover:border-[#39ff14]/80 shadow-[0_0_12px_rgba(57,255,20,0.16)]'
+                  ? 'border-[#39ff14]/35 hover:border-[#39ff14]/65'
                   : portalRole === 'label'
-                  ? 'border-orange-500/40 hover:border-orange-400/80 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
+                  ? 'border-orange-500/35 hover:border-orange-400/65'
                   : portalRole === 'creative'
-                  ? 'border-pink-500/55 hover:border-pink-400/85 shadow-[0_0_14px_rgba(236,72,153,0.24)]'
-                  : 'border-[#9d4edf]/40 hover:border-[#9d4edf]/80 shadow-[0_0_12px_rgba(157,78,223,0.18)]'
+                  ? 'border-pink-500/35 hover:border-pink-400/65'
+                  : 'border-purple-500/35 hover:border-purple-400/65'
               }`}
             >
               <div className="flex items-center justify-center gap-1 max-w-full min-w-0 mb-0.5">
@@ -766,14 +764,14 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   portalRole === 'fan_only'
                     ? 'text-cyan-400'
                     : portalRole === 'promoter'
-                    ? 'text-yellow-400'
+                    ? 'text-amber-400'
                     : (portalRole === 'band' || userProfile?.active_workspace === 'band')
                     ? 'text-[#39ff14]'
                     : portalRole === 'label'
                     ? 'text-orange-400'
                     : portalRole === 'creative'
                     ? 'text-pink-400'
-                    : 'text-[#b57cff]'
+                    : 'text-[#a855f7]'
                 }`}>
                   {portalRole === 'fan_only'
                     ? 'Fan Zone'
@@ -795,14 +793,14 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                     portalRole === 'fan_only'
                       ? 'text-cyan-400/80'
                       : portalRole === 'promoter'
-                      ? 'text-yellow-400/80'
+                      ? 'text-amber-400/80'
                       : (portalRole === 'band' || userProfile?.active_workspace === 'band')
                       ? 'text-[#39ff14]/80'
                       : portalRole === 'label'
                       ? 'text-orange-400/80'
                       : portalRole === 'creative'
                       ? 'text-pink-400/85'
-                      : 'text-[#b57cff]/85'
+                      : 'text-[#a855f7]/85'
                   }`}
                 >
                   ▼
@@ -873,12 +871,18 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       return (
                         <div className="flex items-center justify-between mb-2 pb-2 border-b border-zinc-900/80">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className={`w-8 h-8 rounded-full p-0.5 shrink-0 flex items-center justify-center overflow-hidden bg-zinc-900 ${
+                            <div className={`w-8 h-8 rounded-full p-0.5 shrink-0 flex items-center justify-center overflow-hidden bg-[#111116] ${
                               activeKey === 'label'
-                                ? 'border-2 border-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.55)]'
+                                ? 'border-2 border-orange-500'
                                 : activeKey === 'creative'
-                                ? 'border-2 border-pink-500 shadow-[0_0_10px_rgba(236,72,153,0.6)]'
-                                : 'border-2 border-[#6601BB] shadow-[0_0_10px_rgba(102,1,187,0.5)]'
+                                ? 'border-2 border-pink-500'
+                                : activeKey === 'promoter'
+                                ? 'border-2 border-amber-500'
+                                : activeKey === 'band'
+                                ? 'border-2 border-[#39ff14]'
+                                : activeKey === 'fan_only'
+                                ? 'border-2 border-cyan-500'
+                                : 'border-2 border-[#a855f7]'
                             }`}>
                               <HeaderAvatarImage 
                                 src={activeAvatar} 
@@ -1154,7 +1158,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   {/* Icon */}
                   <div className={`relative flex items-center justify-center transition-colors ${
                     isActive 
-                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-yellow-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#00ffcc]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-pink-400' : 'text-[#9d4edf]' 
+                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-amber-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#39ff14]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-pink-400' : 'text-[#a855f7]' 
                       : 'text-zinc-500 group-hover:text-zinc-300'
                   }`}>
                     <item.icon className="w-[22px] h-[22px]" strokeWidth={1.5} />
@@ -1162,7 +1166,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   {/* Label */}
                   <span className={`text-[9px] font-black uppercase tracking-[0.1em] transition-colors whitespace-nowrap ${
                     isActive 
-                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-yellow-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#00ffcc]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-pink-400' : 'text-[#9d4edf]'
+                      ? portalRole === 'fan_only' ? 'text-cyan-400' : portalRole === 'promoter' ? 'text-amber-400' : (portalRole === 'band' || userProfile?.active_workspace === 'band') ? 'text-[#39ff14]' : portalRole === 'label' ? 'text-orange-400' : portalRole === 'creative' ? 'text-pink-400' : 'text-[#a855f7]'
                       : 'text-zinc-500 group-hover:text-zinc-300'
                   }`}>
                     {item.label}
@@ -1173,16 +1177,16 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                       layoutId="socialNavIndicator"
                       className={`absolute -bottom-[3px] left-1 right-1 h-[2px] rounded-t-full ${
                         portalRole === 'fan_only' 
-                          ? 'bg-cyan-400 shadow-[0_-2px_8px_rgba(34,211,238,0.5)]' 
+                          ? 'bg-cyan-400' 
                           : portalRole === 'promoter'
-                          ? 'bg-yellow-400 shadow-[0_-2px_8px_rgba(234,179,8,0.8)]'
+                          ? 'bg-amber-400'
                           : (portalRole === 'band' || userProfile?.active_workspace === 'band')
-                          ? 'bg-[#00ffcc] shadow-[0_-2px_8px_rgba(0,255,204,0.8)]'
+                          ? 'bg-[#39ff14]'
                           : portalRole === 'label'
-                          ? 'bg-orange-500 shadow-[0_-2px_8px_rgba(249,115,22,0.8)]'
+                          ? 'bg-orange-500'
                           : portalRole === 'creative'
-                          ? 'bg-gradient-to-r from-pink-500 via-fuchsia-500 to-pink-500 shadow-[0_-2px_10px_rgba(236,72,153,0.85)]'
-                          : 'bg-[#6601BB] shadow-[0_-2px_8px_rgba(102,1,187,0.8)]'
+                          ? 'bg-pink-500'
+                          : 'bg-[#a855f7]'
                       }`}
                     />
                   )}
@@ -1193,11 +1197,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
 
           {/* Universal Live Search Bar (Hidden in Photo Pit and Shop to keep UI focused) */}
           {activeTab !== 'photopit' && activeTab !== 'gallery' && activeTab !== 'shop' && (
-            <div ref={searchContainerRef} className={`w-full p-2 pb-2.5 border-t relative ${
-              portalRole === 'creative'
-                ? 'border-pink-500/15 bg-[#090a0f]'
-                : 'border-zinc-900 bg-[#060607]'
-            }`}>
+            <div ref={searchContainerRef} className="w-full p-2 pb-2.5 border-t relative border-white/[0.08] bg-[#070709]">
               <div className="relative flex items-center">
                 <Search className="w-4 h-4 text-zinc-500 absolute left-3 pointer-events-none" />
                 <input
@@ -1215,12 +1215,18 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                     }
                   }}
                   placeholder="Bands, Venues, Creatives, Labels and People"
-                  className={`w-full bg-zinc-900/60 border border-transparent rounded-full pl-9 pr-8 py-2 text-[12px] text-white placeholder-zinc-500 focus:outline-none focus:bg-zinc-900 transition-all font-sans truncate ${
+                  className={`w-full bg-[#0d0d11] border border-white/[0.08] rounded-full pl-9 pr-8 py-2 text-[12px] text-white placeholder-zinc-500 focus:outline-none focus:bg-[#111116] transition-colors font-sans truncate ${
                     portalRole === 'label'
-                      ? 'focus:border-orange-500/60'
+                      ? 'focus:border-orange-500/50'
                       : portalRole === 'creative'
-                      ? 'focus:border-pink-500/65'
-                      : 'focus:border-zinc-700'
+                      ? 'focus:border-pink-500/50'
+                      : portalRole === 'promoter'
+                      ? 'focus:border-amber-500/50'
+                      : portalRole === 'band'
+                      ? 'focus:border-[#39ff14]/50'
+                      : portalRole === 'fan_only'
+                      ? 'focus:border-cyan-500/50'
+                      : 'focus:border-purple-500/50'
                   }`}
                 />
                 {globalSearchQuery && (
@@ -1236,16 +1242,22 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
 
               {/* Discover the Scene Panel (Shown on search focus when query is empty) */}
               {isSearchFocused && globalSearchQuery.trim().length === 0 && (
-                <div className="absolute right-0 left-0 top-full mt-2 mx-2 bg-[#0e0e11] border border-zinc-800 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.95)] z-[9999] overflow-hidden flex flex-col max-h-[420px]">
+                <div className="absolute right-0 left-0 top-full mt-2 mx-2 bg-[#0d0d11] border border-white/[0.08] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.9)] z-[9999] overflow-hidden flex flex-col max-h-[420px]">
                   {/* Panel Header */}
-                  <div className="px-3.5 py-2.5 border-b border-zinc-900 flex items-center justify-between gap-2 shrink-0">
+                  <div className="px-3.5 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Sparkles className={`w-3.5 h-3.5 animate-pulse shrink-0 ${
+                      <Sparkles className={`w-3.5 h-3.5 shrink-0 ${
                         portalRole === 'label'
                           ? 'text-orange-400'
                           : portalRole === 'creative'
                           ? 'text-pink-400'
-                          : 'text-teal-400'
+                          : portalRole === 'promoter'
+                          ? 'text-amber-400'
+                          : portalRole === 'band'
+                          ? 'text-[#39ff14]'
+                          : portalRole === 'fan_only'
+                          ? 'text-cyan-400'
+                          : 'text-[#a855f7]'
                       }`} />
                       <span className="text-[11px] font-black uppercase tracking-wider text-white truncate">
                         Discover the Scene
@@ -1257,7 +1269,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsSearchFocused(false)}
-                      className="p-1 rounded-full text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
+                      className="p-1 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
                       aria-label="Close Discover the Scene"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -1265,7 +1277,7 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                   </div>
 
                   {/* Quick Category Filter Pills */}
-                  <div className="px-3 py-2 border-b border-zinc-900/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 bg-[#0d0d10]">
+                  <div className="px-3 py-2 border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 bg-[#0a0a0d]">
                     {[
                       { id: 'all', label: 'All' },
                       { id: 'bands', label: 'Bands' },
@@ -1279,14 +1291,20 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                           key={pill.id}
                           type="button"
                           onClick={() => setDiscoverCategoryFilter(pill.id as any)}
-                          className={`px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border transition-all cursor-pointer shrink-0 ${
+                          className={`px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border transition-colors cursor-pointer shrink-0 ${
                             active
                               ? portalRole === 'label'
-                                ? 'bg-orange-500/20 text-amber-300 border-orange-400/65 shadow-[0_0_10px_rgba(249,115,22,0.25)]'
+                                ? 'bg-orange-500/15 text-orange-300 border-orange-400/50'
                                 : portalRole === 'creative'
-                                ? 'bg-pink-500/20 text-pink-300 border-pink-400/65 shadow-[0_0_10px_rgba(236,72,153,0.28)]'
-                                : 'bg-teal-500/20 text-teal-300 border-teal-400/60 shadow-[0_0_10px_rgba(20,184,166,0.2)]'
-                              : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'
+                                ? 'bg-pink-500/15 text-pink-300 border-pink-400/50'
+                                : portalRole === 'promoter'
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-400/50'
+                                : portalRole === 'band'
+                                ? 'bg-[#39ff14]/15 text-[#39ff14] border-[#39ff14]/50'
+                                : portalRole === 'fan_only'
+                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/50'
+                                : 'bg-purple-500/15 text-purple-300 border-purple-400/50'
+                              : 'bg-[#111116] text-zinc-400 border-white/[0.08] hover:text-zinc-200 hover:border-white/[0.16]'
                           }`}
                         >
                           {pill.label}
@@ -1355,10 +1373,10 @@ export const FeedTopHeader: React.FC<FeedTopHeaderProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => handleDiscoveryFollowToggle(e, item)}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] font-mono font-black uppercase tracking-wider border transition-all shrink-0 cursor-pointer whitespace-nowrap ${
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] font-mono font-black uppercase tracking-wider border transition-colors shrink-0 cursor-pointer whitespace-nowrap ${
                                     isFollowed
-                                      ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/60 shadow-[0_0_8px_rgba(16,185,129,0.25)]'
-                                      : 'bg-zinc-900 text-zinc-200 border-zinc-700 hover:bg-violet-950/70 hover:border-teal-400/60 hover:text-white'
+                                      ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40'
+                                      : 'bg-[#111116] text-zinc-200 border-white/[0.12] hover:border-white/[0.25] hover:text-white'
                                   }`}
                                 >
                                   {isFollowed ? (

@@ -156,16 +156,6 @@ export function isCommunityBandRecord(_idOrName?: string): boolean {
 }
 
 export const UNOFFICIAL_MOCK_BAND_IDS = new Set<string>([
-  'exhumed',
-  'testament',
-  'abominable-putridity',
-  'abominable putridity',
-  'jungle-rot',
-  'jungle rot',
-  'disgorge',
-  'epicardiectomy',
-  'morbid-angel',
-  'morbid angel',
   'tyler-hansard',
   'tyler hansard',
   'tyler-slamson',
@@ -186,13 +176,6 @@ export const UNOFFICIAL_MOCK_BAND_IDS = new Set<string>([
 ]);
 
 export const UNOFFICIAL_MOCK_BAND_NAMES = new Set<string>([
-  'exhumed',
-  'testament',
-  'abominable putridity',
-  'jungle rot',
-  'disgorge',
-  'epicardiectomy',
-  'morbid angel',
   'tyler hansard',
   'tyler-hansard',
   'tyler slamson',
@@ -244,10 +227,12 @@ export function markReleaseDeletedInStorage(releaseId?: string, releaseTitle?: s
     if (releaseId && releaseId.trim()) current.add(releaseId.trim());
     if (releaseTitle && releaseTitle.trim()) {
       const cleanT = releaseTitle.toLowerCase().trim();
-      current.add(cleanT);
       if (bandIdOrName && bandIdOrName.trim()) {
         const cleanB = bandIdOrName.toLowerCase().trim();
+        // Scope title-based deletion strictly to this band so other bands sharing a title (e.g. splits) are never hidden.
         current.add(`${cleanB}:::${cleanT}`);
+      } else if (!releaseId || !releaseId.trim()) {
+        current.add(cleanT);
       }
     }
     safeLocalStorage.setItem(DELETED_RELEASES_STORAGE_KEY, JSON.stringify(Array.from(current)));
@@ -259,10 +244,11 @@ export function isDeletedRelease(releaseId?: string, releaseTitle?: string, band
   if (releaseId && deletedKeys.has(releaseId.trim())) return true;
   if (releaseTitle) {
     const cleanT = releaseTitle.toLowerCase().trim();
-    if (deletedKeys.has(cleanT)) return true;
-    if (bandIdOrName) {
+    if (bandIdOrName && bandIdOrName.trim()) {
       const cleanB = bandIdOrName.toLowerCase().trim();
       if (deletedKeys.has(`${cleanB}:::${cleanT}`)) return true;
+    } else if (deletedKeys.has(cleanT)) {
+      return true;
     }
   }
   return false;
@@ -1137,6 +1123,12 @@ export function purgeDeletedAndZombieBands(): void {
         if (k.includes('re-issue') || k.includes('reissue') || k === '2b6d0a99-67bc-4d96-9c86-b27204130a48') {
           continue;
         }
+        // Self-heal any legacy unscoped 'acts of sadistic cruelty' entries written before band-scoping
+        if (!k.includes(':::') && k.includes('acts of sadistic cruelty')) {
+          deletedReleases.delete(key);
+          releaseBlacklistChanged = true;
+          continue;
+        }
         if (
           k.includes('birdflesh') ||
           k.includes('cannibal') ||
@@ -1165,6 +1157,8 @@ export function purgeDeletedAndZombieBands(): void {
           k.includes('of what\'s to come') ||
           k.includes('portals to canaan') ||
           k.includes('nucleus') ||
+          k.includes('kill everything') ||
+          k === 'a44f57e0-1a10-4039-b440-d727b47d9522' ||
           (k.includes('gradually melted') && !k.includes('re-issue'))
         ) {
           deletedReleases.delete(key);
@@ -1221,6 +1215,14 @@ export function purgeDeletedAndZombieBands(): void {
             if (!r) return false;
             const title = (r.title || '').toLowerCase().trim();
             const isPutridKey = dk.includes('putrid');
+            const isVirulentKey = dk.includes('virulent') || dk.includes('cbddb810-259b-4230-9968-3d402dfdb872');
+            const rBand = String(r.band_name || r.band || r.artist || '').toLowerCase().trim();
+            const rBandId = String(r.band_id || '').toLowerCase().trim();
+            const isVirulentRelease =
+              isVirulentKey ||
+              rBand.includes('virulent excision') ||
+              rBandId === 'cbddb810-259b-4230-9968-3d402dfdb872' ||
+              String(r.id || '').startsWith('rel-ve-');
             if (isPutridKey && (title.includes('the g code') || title.includes('slamaholics'))) {
               return false;
             }
@@ -1234,7 +1236,8 @@ export function purgeDeletedAndZombieBands(): void {
               r.id === '2b6d0a99-67bc-4d96-9c86-b27204130a48' ||
               title.includes('degradation of humanity') || 
               title.includes('excision of reality') || 
-              title.includes('acts of sadistic cruelty') ||
+              (isVirulentRelease && title.includes('acts of sadistic cruelty')) ||
+              r.id === 'rel-ve-split-2022' ||
               title.includes('drug-induced psychosis') ||
               title.includes('the abyss ep') ||
               title.includes('extirpated mortal remains') ||
@@ -1349,7 +1352,13 @@ export const PROTECTED_COMMUNITY_BANDS = new Set<string>([
   'incinerate',
   'kill everything', 'kill-everything',
   'molested divinity', 'molested-divinity',
-  'mortal torment', 'mortal-torment'
+  'mortal torment', 'mortal-torment',
+  'jungle rot', 'jungle-rot',
+  'testament',
+  'abominable putridity', 'abominable-putridity',
+  'disgorge',
+  'epicardiectomy',
+  'morbid angel', 'morbid-angel'
 ]);
 
 function getDeletedBandIds(): Set<string> {
@@ -2147,7 +2156,9 @@ export class CommunityBandManager {
         label: band.label !== undefined ? band.label : (band.record_label !== undefined ? band.record_label : (existing.label || existing.record_label)),
         label_name: band.label_name !== undefined ? band.label_name : (existing.label_name || existing.record_label),
         bio: band.bio !== undefined ? band.bio : (existing.bio || (existing as any).description || ''),
+        spotify: band.spotify || band.spotify_url || existing.spotify || existing.spotify_url || '',
         spotify_url: band.spotify_url || band.spotify || existing.spotify_url || existing.spotify || '',
+        bandcamp: band.bandcamp || band.bandcamp_url || existing.bandcamp || existing.bandcamp_url || '',
         bandcamp_url: band.bandcamp_url || band.bandcamp || existing.bandcamp_url || existing.bandcamp || '',
         metal_archives_url: band.metal_archives_url || existing.metal_archives_url || '',
         youtube_url: band.youtube_url || band.featured_youtube_url || existing.youtube_url || existing.featured_youtube_url || '',

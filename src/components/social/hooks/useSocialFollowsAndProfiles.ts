@@ -397,8 +397,10 @@ export function useSocialFollowsAndProfiles({
                 category: category,
                 desc: p.bio || creativeMeta.bio || `${profileRole} profile on the Nexus network`,
                 avatar: profileAvatar,
+                avatar_url: profileAvatar,
                 image: profileAvatar,
                 banner: profileBanner,
+                banner_url: profileBanner,
                 followed: authoritativeFollowsForCheck !== undefined
                   ? (followedArtistIds.includes(String(p.id || '').toLowerCase().trim()) || followedArtistIds.includes(profileName.toLowerCase()))
                   : (followedArtistIds.includes(String(p.id || '').toLowerCase().trim()) || followedArtistIds.includes(profileName.toLowerCase()) || !!localFollows[p.id] || !!localFollows[profileName.toLowerCase()]),
@@ -492,7 +494,7 @@ export function useSocialFollowsAndProfiles({
               cover_url: cbCover,
               banner_url: cbCover,
               banner: cbCover || '',
-              followers_count: cb.followers_count || 120,
+              followers_count: typeof cb.followers_count === 'number' ? cb.followers_count : undefined,
               discography: cb.discography || [],
               curated_by: cb.curated_by,
               followed: authoritativeFollowsForCheck !== undefined
@@ -556,7 +558,8 @@ export function useSocialFollowsAndProfiles({
               if (!lName) return;
               if ((list || []).some(x => x.name.toLowerCase() === lName.toLowerCase())) return;
 
-              const lAvatar = 'https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?w=150';
+              const lAvatar = l.logo_url || l.avatar_url || '';
+              const lBanner = l.banner_url || l.cover_url || '';
 
               list.push({
                 ...l,
@@ -572,9 +575,13 @@ export function useSocialFollowsAndProfiles({
                 category: 'labels',
                 desc: 'Independent Record Label',
                 avatar: lAvatar,
+                avatar_url: l.avatar_url || lAvatar,
+                logo_url: l.logo_url || '',
                 image: lAvatar,
                 label_avatar: lAvatar,
-                banner: '',
+                banner: lBanner,
+                banner_url: lBanner,
+                cover_url: l.cover_url || '',
                 followed: authoritativeFollowsForCheck !== undefined
                   ? (followedArtistIds.includes(String(l.id || '').toLowerCase().trim()) || followedArtistIds.includes(lName.toLowerCase()))
                   : (followedArtistIds.includes(String(l.id || '').toLowerCase().trim()) || followedArtistIds.includes(lName.toLowerCase()) || !!localFollows[l.id] || !!localFollows[lName.toLowerCase()]),

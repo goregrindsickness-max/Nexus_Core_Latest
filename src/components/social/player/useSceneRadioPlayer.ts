@@ -11,6 +11,7 @@ import { batchResolveBandsAndProfilesByName } from '../../../lib/supabaseQueryCa
 import { RADIO_PLAYLISTS, FRONTEND_FALLBACK_PLAYLISTS } from '../../../data/socialFeedMockData';
 import { authFetch, getSupabaseAccessToken } from '../../../utils/apiConfig';
 import {
+  getCachedPlaylistTracksSync,
   getPlaylistTracksResilient,
   enrichTrackBatchDirect,
   fetchDirectVideoOEmbed,
@@ -41,18 +42,21 @@ import {
   SCENE_RADIO_RESTORE_EVENT,
   SCENE_RADIO_VISIBILITY_EVENT,
   buildSceneRadioQueue,
+  drawNextDeckIndex,
   findLocalBandMatch,
   fisherYatesShuffle,
   formatYoutubeEmbedError,
   getTrackMetrics,
   pickNextRotatedTrackIndex,
   readLastPlayedTrackId,
+  readRecentPlayedTrackIds,
   readTrackLikesMap,
   readTrackMetricsMap,
   recordTrackPlay,
   shouldHideSceneRadioForClips,
   toggleTrackLike,
   writeLastPlayedTrackId,
+  writeRecentPlayedTrackId,
   type TrackLikesMap,
   type TrackMetricsMap,
 } from './sceneRadioHelpers';
@@ -657,6 +661,8 @@ export function useSceneRadioPlayer({
   const userSelectedTrackRef = useRef<boolean>(false);
   const currentVideoIndexRef = useRef<number>(0);
   const trackHistoryRef = useRef<number[]>([]);
+  const singleGenreShuffleDeckRef = useRef<number[]>([]);
+  const extraTracksByPlaylistIdRef = useRef<Record<string, RadioTrack[]>>({});
   const isShuffleRef = useRef<boolean>(true);
   const [isShuffle, setIsShuffle] = useState<boolean>(true);
   const wasPlayingWhenHiddenRef = useRef<boolean>(false);
@@ -848,6 +854,7 @@ export function useSceneRadioPlayer({
     if (!sceneRadioPlaying || !currentTrack?.videoId) return;
     if (lastCountedPlayVideoIdRef.current === currentTrack.videoId) return;
     lastCountedPlayVideoIdRef.current = currentTrack.videoId;
+    writeRecentPlayedTrackId(currentTrack.videoId, effectiveUserIdRef.current);
     const updated = recordTrackPlay(currentTrack);
     setTrackMetrics(updated);
   }, [sceneRadioPlaying, currentTrack?.videoId, currentTrack?.title, currentTrack?.author, currentTrack?.genreKey]);
@@ -1757,8 +1764,27 @@ export function useSceneRadioPlayer({
                   const curIdx = currentVideoIndexRef.current;
                   trackHistoryRef.current.push(curIdx);
                   if (trackHistoryRef.current.length > 25) trackHistoryRef.current.shift();
-                  const nextIdx = (curIdx + 1) % list.length;
-                  const nextTrack = list[nextIdx];
+                  let nextIdx = (curIdx + 1) % list.length;
+                  if (isShuffleRef.current && nextIdx === 0) {
+                    const lastVideoId = list[curIdx]?.videoId;
+                    const recentPlayedVideoIds = readRecentPlayedTrackIds(effectiveUserIdRef.current);
+                    const reshuffled = buildSceneRadioQueue<RadioTrack>(
+                      ALL_MIX_GENRE_KEY,
+                      RADIO_PLAYLISTS,
+                      FRONTEND_FALLBACK_PLAYLISTS as Record<string, RadioTrack[]>,
+                      {
+                        lastPlayedVideoId: lastVideoId,
+                        recentPlayedVideoIds,
+                        extraTracksByPlaylistId: extraTracksByPlaylistIdRef.current,
+                      }
+                    );
+                    if (reshuffled.length > 0) {
+                      setPlaylistVideos(reshuffled);
+                      playlistVideosRef.current = reshuffled;
+                      nextIdx = 0;
+                    }
+                  }
+                  const nextTrack = playlistVideosRef.current[nextIdx];
                   setCurrentVideoIndex(nextIdx);
                   currentVideoIndexRef.current = nextIdx;
                   if (nextTrack?.videoId) {
@@ -1777,7 +1803,11 @@ export function useSceneRadioPlayer({
                       ytPlayerRef.current.getPlaylistIndex() ?? currentVideoIndexRef.current;
                     trackHistoryRef.current.push(currentIdx);
                     if (trackHistoryRef.current.length > 25) trackHistoryRef.current.shift();
-                    const nextRandIdx = getRandomTrackIndex(ids.length, currentIdx);
+                    const nextRandIdx = drawNextDeckIndex(
+                      ids.length,
+                      currentIdx,
+                      singleGenreShuffleDeckRef.current
+                    );
                     setTimeout(() => {
                       ytPlayerRef.current?.playVideoAt?.(nextRandIdx);
                     }, 300);
@@ -1837,7 +1867,11 @@ export function useSceneRadioPlayer({
                 if (ids.length > 1 && typeof ytPlayerRef.current.playVideoAt === 'function') {
                   const curIdx =
                     ytPlayerRef.current.getPlaylistIndex() ?? currentVideoIndexRef.current;
-                  const nextRandIdx = getRandomTrackIndex(ids.length, curIdx);
+                  const nextRandIdx = drawNextDeckIndex(
+                    ids.length,
+                    curIdx,
+                    singleGenreShuffleDeckRef.current
+                  );
                   ytPlayerRef.current.playVideoAt(nextRandIdx);
                 } else if (typeof ytPlayerRef.current.nextVideo === 'function') {
                   ytPlayerRef.current.nextVideo();
@@ -1981,11 +2015,16 @@ export function useSceneRadioPlayer({
       let nextIdx = (curIdx + 1) % list.length;
       if (isShuffleRef.current && nextIdx === 0 && list.length > 1) {
         const lastVideoId = list[curIdx]?.videoId;
+        const recentPlayedVideoIds = readRecentPlayedTrackIds(effectiveUserIdRef.current);
         const reshuffled = buildSceneRadioQueue<RadioTrack>(
           ALL_MIX_GENRE_KEY,
           RADIO_PLAYLISTS,
           FRONTEND_FALLBACK_PLAYLISTS as Record<string, RadioTrack[]>,
-          { lastPlayedVideoId: lastVideoId }
+          {
+            lastPlayedVideoId: lastVideoId,
+            recentPlayedVideoIds,
+            extraTracksByPlaylistId: extraTracksByPlaylistIdRef.current,
+          }
         );
         if (reshuffled.length > 0) {
           setPlaylistVideos(reshuffled);
@@ -2007,7 +2046,11 @@ export function useSceneRadioPlayer({
       trackHistoryRef.current.push(currentVideoIndexRef.current);
       if (trackHistoryRef.current.length > 25) trackHistoryRef.current.shift();
 
-      const nextIdx = getRandomTrackIndex(list.length, currentVideoIndexRef.current);
+      const nextIdx = drawNextDeckIndex(
+        list.length,
+        currentVideoIndexRef.current,
+        singleGenreShuffleDeckRef.current
+      );
       setCurrentVideoIndex(nextIdx);
       currentVideoIndexRef.current = nextIdx;
       if (ytPlayerRef.current) {
@@ -2440,6 +2483,7 @@ export function useSceneRadioPlayer({
         hasUserInteractedWithRadio.current = true;
         markSceneRadioUserActive(3000);
         trackHistoryRef.current = [];
+        singleGenreShuffleDeckRef.current = [];
         setUserSelectedTrack(false);
         userSelectedTrackRef.current = false;
         setIsShuffle(true);
@@ -2493,6 +2537,22 @@ export function useSceneRadioPlayer({
   useEffect(() => {
     let active = true;
     const lastPlayedVideoId = readLastPlayedTrackId(effectiveUserIdRef.current);
+    const recentPlayedVideoIds = readRecentPlayedTrackIds(effectiveUserIdRef.current);
+    singleGenreShuffleDeckRef.current = [];
+
+    // Seed extraTracksByPlaylistIdRef synchronously from any locally cached full playlists
+    const syncExtra: Record<string, RadioTrack[]> = { ...extraTracksByPlaylistIdRef.current };
+    for (const [genreKey, station] of Object.entries(RADIO_PLAYLISTS)) {
+      const cached = getCachedPlaylistTracksSync(station.playlistId);
+      if (cached.length > (syncExtra[station.playlistId]?.length || 0)) {
+        syncExtra[station.playlistId] = cached.map((t) => ({
+          ...t,
+          genreKey: genreKey as RadioGenreKey,
+          playlistId: station.playlistId,
+        }));
+      }
+    }
+    extraTracksByPlaylistIdRef.current = syncExtra;
 
     setPlaylistVideos([]);
 
@@ -2500,7 +2560,11 @@ export function useSceneRadioPlayer({
       selectedRadioGenre,
       RADIO_PLAYLISTS,
       FRONTEND_FALLBACK_PLAYLISTS as Record<string, RadioTrack[]>,
-      { lastPlayedVideoId }
+      {
+        lastPlayedVideoId,
+        recentPlayedVideoIds,
+        extraTracksByPlaylistId: extraTracksByPlaylistIdRef.current,
+      }
     );
     const safeSeed: RadioTrack[] =
       seedVideos.length > 0
@@ -2529,9 +2593,80 @@ export function useSceneRadioPlayer({
     initYoutubePlayer(playlistId, 0, openingTrack?.videoId);
 
     if (selectedRadioGenre === ALL_MIX_GENRE_KEY) {
-      // Cross-playlist Mix starts immediately from the shuffled local multi-playlist pool
+      // Cross-playlist Mix starts immediately from cached/fallback pool,
+      // then hydrates all 9 full playlists (700+ songs) without interrupting playback.
       setIsLoadingPlaylist(false);
       setRadioPlayerError(null);
+
+      const hydrateAllPlaylists = async () => {
+        const entries = Object.entries(RADIO_PLAYLISTS) as Array<
+          [RadioGenreKey, (typeof RADIO_PLAYLISTS)[RadioGenreKey]]
+        >;
+        const results = await Promise.allSettled(
+          entries.map(async ([genreKey, station]) => {
+            const tracks = await getPlaylistTracksResilient(station.playlistId);
+            return { genreKey, playlistId: station.playlistId, tracks };
+          })
+        );
+        if (!active) return;
+
+        let grewPool = false;
+        const nextExtra: Record<string, RadioTrack[]> = { ...extraTracksByPlaylistIdRef.current };
+        for (const result of results) {
+          if (result.status !== 'fulfilled') continue;
+          const { genreKey, playlistId: pid, tracks } = result.value;
+          if (!Array.isArray(tracks) || tracks.length === 0) continue;
+          const prevLen = nextExtra[pid]?.length || 0;
+          if (tracks.length > prevLen) {
+            nextExtra[pid] = tracks.map((t) => ({
+              ...t,
+              genreKey,
+              playlistId: pid,
+            }));
+            grewPool = true;
+          }
+        }
+        extraTracksByPlaylistIdRef.current = nextExtra;
+
+        const currentQueue = playlistVideosRef.current;
+        const rebuilt = buildSceneRadioQueue<RadioTrack>(
+          ALL_MIX_GENRE_KEY,
+          RADIO_PLAYLISTS,
+          FRONTEND_FALLBACK_PLAYLISTS as Record<string, RadioTrack[]>,
+          {
+            lastPlayedVideoId: readLastPlayedTrackId(effectiveUserIdRef.current),
+            recentPlayedVideoIds: readRecentPlayedTrackIds(effectiveUserIdRef.current),
+            extraTracksByPlaylistId: nextExtra,
+          }
+        );
+
+        if (!grewPool && rebuilt.length <= currentQueue.length) return;
+        if (rebuilt.length === 0) return;
+
+        const isActiveSession =
+          sceneRadioPlayingRef.current ||
+          hasUserInteractedWithRadio.current ||
+          userSelectedTrackRef.current;
+        const activeTrack = currentQueue[currentVideoIndexRef.current];
+
+        if (isActiveSession && activeTrack?.videoId) {
+          // Keep the currently playing track locked at index 0 so audio never skips
+          const withoutActive = rebuilt.filter((t) => t.videoId !== activeTrack.videoId);
+          const mergedQueue = [activeTrack, ...withoutActive];
+          setPlaylistVideos(mergedQueue);
+          playlistVideosRef.current = mergedQueue;
+          setCurrentVideoIndex(0);
+          currentVideoIndexRef.current = 0;
+        } else {
+          setPlaylistVideos(rebuilt);
+          playlistVideosRef.current = rebuilt;
+          setCurrentVideoIndex(0);
+          currentVideoIndexRef.current = 0;
+        }
+      };
+
+      void hydrateAllPlaylists();
+
       return () => {
         active = false;
         if (ytInitRetryTimerRef.current) {

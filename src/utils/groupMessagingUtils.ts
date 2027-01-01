@@ -20,7 +20,7 @@ export interface AudioCardPayload {
   kind: 'demo' | 'voice';
   title: string;
   artist?: string;
-  durationSec: number;
+  durationSec: number | null;
   audioUrl?: string;
   peaks?: number[];
 }
@@ -100,6 +100,14 @@ export interface ReactionUpdatePayload {
   action: 'add' | 'remove';
   userId: string;
 }
+
+export interface EmojiReactionSummary {
+  count: number;
+  userIds: string[];
+}
+
+export type MessageReactionMap = Record<string, EmojiReactionSummary>;
+export type ThreadReactionsMap = Record<string, MessageReactionMap>;
 
 export interface GroupEnvelope {
   v: 1;
@@ -235,6 +243,7 @@ export interface InboxConversation {
   targetBandId?: string | null;
   targetPromoterId?: string | null;
   isInternalWorkspace?: boolean;
+  hasOutboundFromMe?: boolean;
 }
 
 export interface WorkspaceEndpoint {
@@ -1116,12 +1125,13 @@ function doesRowMatchThreadContact(
 }
 
 /**
- * Extracts persisted per-message emoji reactions from chronological reactionUpdate envelopes.
+ * Extracts persisted per-message emoji reactions with per-emoji counts and reacting userIds
+ * from chronological reactionUpdate envelopes.
  */
 export function extractPersistedReactions(
   rows: any[],
   options?: { groupId?: string; contactId?: string; myIds?: string[]; scope?: InboxWorkspaceScope | null }
-): Record<string, string[]> {
+): ThreadReactionsMap {
   const myIdSet = new Set((options?.myIds || []).map((id) => String(id).toLowerCase()));
   const byMsgAndEmoji = new Map<string, Set<string>>();
 
@@ -1146,7 +1156,8 @@ export function extractPersistedReactions(
     const { targetMsgId, emoji, action, userId } = parsed.reactionUpdate;
     if (!targetMsgId || !emoji) continue;
     const key = `${targetMsgId}:::${emoji}`;
-    const actor = String(userId || row.sender_id || 'anon').toLowerCase();
+    const actor = String(userId || row.sender_id || 'anon').trim().toLowerCase();
+    if (!actor) continue;
     if (!byMsgAndEmoji.has(key)) byMsgAndEmoji.set(key, new Set());
     const set = byMsgAndEmoji.get(key)!;
     if (action === 'remove') {
@@ -1156,16 +1167,83 @@ export function extractPersistedReactions(
     }
   }
 
-  const result: Record<string, string[]> = {};
+  const result: ThreadReactionsMap = {};
   for (const [key, users] of byMsgAndEmoji.entries()) {
     if (users.size === 0) continue;
-    const [msgId, emoji] = key.split(':::');
-    if (!result[msgId]) result[msgId] = [];
-    if (!result[msgId].includes(emoji)) {
-      result[msgId].push(emoji);
-    }
+    const sepIdx = key.indexOf(':::');
+    if (sepIdx === -1) continue;
+    const msgId = key.slice(0, sepIdx);
+    const emoji = key.slice(sepIdx + 3);
+    if (!msgId || !emoji) continue;
+    if (!result[msgId]) result[msgId] = {};
+    const userIds = Array.from(users);
+    result[msgId][emoji] = {
+      count: userIds.length,
+      userIds,
+    };
   }
   return result;
+}
+
+/**
+ * Backwards-compatible helper returning flat emoji arrays per message ID.
+ */
+export function extractPersistedReactionEmojis(
+  rows: any[],
+  options?: { groupId?: string; contactId?: string; myIds?: string[]; scope?: InboxWorkspaceScope | null }
+): Record<string, string[]> {
+  const detailed = extractPersistedReactions(rows, options);
+  const flat: Record<string, string[]> = {};
+  for (const [msgId, emojiMap] of Object.entries(detailed)) {
+    const emojis = Object.keys(emojiMap);
+    if (emojis.length > 0) flat[msgId] = emojis;
+  }
+  return flat;
+}
+
+/**
+ * Applies a per-user optimistic reaction toggle.
+ * Only emits 'remove' when actorUserId already reacted with `emoji`;
+ * tapping an emoji added by someone else emits 'add' and increments count.
+ */
+export function applyOptimisticReactionToggle(
+  prevReactions: ThreadReactionsMap,
+  msgId: string,
+  emoji: string,
+  actorUserId: string
+): { nextReactions: ThreadReactionsMap; action: 'add' | 'remove' } {
+  const normalizedActor = String(actorUserId || 'me').trim().toLowerCase();
+  const currentMsgMap: MessageReactionMap = { ...(prevReactions[msgId] || {}) };
+  const existingEntry = currentMsgMap[emoji];
+  const existingUsers = existingEntry ? existingEntry.userIds.map((id) => id.toLowerCase()) : [];
+  const hasActorReacted = existingUsers.includes(normalizedActor);
+  const action: 'add' | 'remove' = hasActorReacted ? 'remove' : 'add';
+
+  if (action === 'remove') {
+    const remaining = existingUsers.filter((id) => id !== normalizedActor);
+    if (remaining.length === 0) {
+      delete currentMsgMap[emoji];
+    } else {
+      currentMsgMap[emoji] = {
+        count: remaining.length,
+        userIds: remaining,
+      };
+    }
+  } else {
+    const nextUsers = Array.from(new Set([...existingUsers, normalizedActor]));
+    currentMsgMap[emoji] = {
+      count: nextUsers.length,
+      userIds: nextUsers,
+    };
+  }
+
+  return {
+    action,
+    nextReactions: {
+      ...prevReactions,
+      [msgId]: currentMsgMap,
+    },
+  };
 }
 
 /**
@@ -1833,12 +1911,18 @@ export function aggregateInboxConversations(
           remoteCounterparty?.workspaceType === 'band' ? remoteCounterparty.entityId : null,
         targetPromoterId:
           remoteCounterparty?.workspaceType === 'promoter' ? remoteCounterparty.entityId : null,
+        hasOutboundFromMe: isMe,
       });
-    } else if (msgUnread) {
+    } else {
       const existing = dmMap.get(otherLower)!;
-      existing.unreadCount = (existing.unreadCount || 0) + 1;
-      existing.unread = existing.unreadCount;
-      existing.isRead = false;
+      if (isMe) {
+        existing.hasOutboundFromMe = true;
+      }
+      if (msgUnread) {
+        existing.unreadCount = (existing.unreadCount || 0) + 1;
+        existing.unread = existing.unreadCount;
+        existing.isRead = false;
+      }
     }
   }
 

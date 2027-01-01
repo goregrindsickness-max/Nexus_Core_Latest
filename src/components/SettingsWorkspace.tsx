@@ -58,8 +58,17 @@ import {
   sanitizeMicroGenres,
   parseLocationFields,
   upsertBandToDatabase,
+  executeWithSchemaResilience,
   ensureUUID,
 } from '../supabase';
+import { PrimarySceneSelector } from './shared/PrimarySceneSelector';
+import {
+  getSceneCategoryLabel,
+  loadSceneCategoryOffline,
+  normalizeSceneCategory,
+  saveSceneCategoryOffline,
+  type SceneCategoryId,
+} from '../utils/sceneCategories';
 import { TechRiderSpecs } from '../types';
 import { TechRiderEditor, normalizeTechRiderSpecs } from './portals/Band/TechRiderEditor';
 import { generateBandEpkPdf } from '../utils/epkPdfGenerator';
@@ -70,6 +79,37 @@ import {
   ReadinessStep,
 } from './portals/Band/BandSettingsPrimitives';
 import { resolveObsidianWorkspaceTheme } from '../utils/obsidianWorkspaceTheme';
+import {
+  classifyBandIdentityChanges,
+  fetchPendingBandIdentityChanges,
+  findConflictingPendingFields,
+  formatPendingFieldLabels,
+  submitPendingBandIdentityChange,
+  type PendingBandIdentityChange,
+} from '../services/bandIdentityApprovalService';
+
+export function getPendingBannerSummary(changes: PendingBandIdentityChange[]): {
+  visible: boolean;
+  count: number;
+  fieldsText: string;
+  headline: string;
+} {
+  const pending = (changes || []).filter((c) => c.status === 'pending');
+  if (pending.length === 0) {
+    return { visible: false, count: 0, fieldsText: '', headline: '' };
+  }
+  const fieldKeys = pending.flatMap((c) => Object.keys(c.proposed_changes || {}));
+  const fieldsText = formatPendingFieldLabels(fieldKeys).join(', ');
+  return {
+    visible: true,
+    count: pending.length,
+    fieldsText,
+    headline:
+      pending.length === 1
+        ? `Pending Approval: ${fieldsText || 'Identity update'}`
+        : `Pending Approval (${pending.length}): ${fieldsText || 'Identity updates'}`,
+  };
+}
 
 const GENRE_CLUSTERS = [
   {
@@ -278,6 +318,52 @@ export default function SettingsWorkspace(props: any) {
   const storeShows = useShowsStore((s) => s.workspaceShows);
   const userProfile = storeUserProfile || propUserProfile;
   const shows = propShows && propShows.length > 0 ? propShows : storeShows;
+
+  const [bandSceneCategory, setBandSceneCategory] = useState<SceneCategoryId | null>(() =>
+    normalizeSceneCategory(activeBand?.scene_category) ||
+    loadSceneCategoryOffline(activeBand?.id ? `band:${activeBand.id}` : null)
+  );
+  const [isSavingBandScene, setIsSavingBandScene] = useState(false);
+
+  useEffect(() => {
+    setBandSceneCategory(
+      normalizeSceneCategory(activeBand?.scene_category) ||
+        loadSceneCategoryOffline(activeBand?.id ? `band:${activeBand.id}` : null)
+    );
+  }, [activeBand?.id, activeBand?.scene_category]);
+
+  const handleSaveBandSceneCategory = async (nextScene: SceneCategoryId | null) => {
+    setBandSceneCategory(nextScene);
+    const bandId = activeBand?.id;
+    if (!bandId) return;
+    setIsSavingBandScene(true);
+    try {
+      saveSceneCategoryOffline(`band:${bandId}`, nextScene);
+      if (typeof props.setBands === 'function') {
+        props.setBands((prev: any[]) =>
+          Array.isArray(prev)
+            ? prev.map((b: any) => (b?.id === bandId ? { ...b, scene_category: nextScene } : b))
+            : prev
+        );
+      }
+      const supabase = getSupabase();
+      if (supabase) {
+        await executeWithSchemaResilience(
+          async (payload) => supabase.from('bands').update(payload).eq('id', bandId),
+          { scene_category: nextScene }
+        );
+      }
+      const label = getSceneCategoryLabel(nextScene);
+      propTriggerNotification?.(
+        label ? `Band primary scene set to ${label}.` : 'Band primary scene cleared.'
+      );
+    } catch (err: any) {
+      addLog?.(`Band primary scene saved locally: ${err?.message || 'offline'}`);
+      propTriggerNotification?.('Band primary scene saved locally.');
+    } finally {
+      setIsSavingBandScene(false);
+    }
+  };
   const setUserProfile = (updater: any) => {
     useSessionStore.getState().patchUserProfile(updater);
   };
@@ -362,6 +448,46 @@ export default function SettingsWorkspace(props: any) {
   );
   const [isExportingEpk, setIsExportingEpk] = useState(false);
   const [isSavingBand, setIsSavingBand] = useState(false);
+  const [pendingIdentityChanges, setPendingIdentityChanges] = useState<
+    PendingBandIdentityChange[]
+  >([]);
+
+  const loadPendingIdentityChanges = useCallback(async () => {
+    const bandId = props.activeBand?.id;
+    if (!bandId) {
+      setPendingIdentityChanges([]);
+      return;
+    }
+    const sb = getSupabase?.();
+    if (!sb) return;
+    const rows = await fetchPendingBandIdentityChanges(sb, String(bandId));
+    setPendingIdentityChanges(rows);
+  }, [props.activeBand?.id]);
+
+  useEffect(() => {
+    loadPendingIdentityChanges();
+  }, [loadPendingIdentityChanges]);
+
+  useEffect(() => {
+    const openIdentity = () => {
+      openAndScrollToModule('identity', 'band-settings-identity');
+    };
+    try {
+      if (sessionStorage.getItem('nexus_open_band_identity_once') === '1') {
+        sessionStorage.removeItem('nexus_open_band_identity_once');
+        openIdentity();
+      }
+    } catch {}
+    window.addEventListener('nexus_open_band_identity_editor', openIdentity);
+    return () => {
+      window.removeEventListener('nexus_open_band_identity_editor', openIdentity);
+    };
+  }, [openAndScrollToModule]);
+
+  const pendingBannerSummary = useMemo(
+    () => getPendingBannerSummary(pendingIdentityChanges),
+    [pendingIdentityChanges]
+  );
 
   // Release catalog state
   const [releasesList, setReleasesList] = useState<any[]>([]);
@@ -673,8 +799,7 @@ export default function SettingsWorkspace(props: any) {
           : props.activeBand.micro_genres || []
       );
 
-      const updated = {
-        ...props.activeBand,
+      const rawProposedPatch: Record<string, any> = {
         name: bandNameVal,
         band_name: bandNameVal,
         city: parsedLoc.city || props.activeBand.city || '',
@@ -705,6 +830,7 @@ export default function SettingsWorkspace(props: any) {
         bandcamp: bandBandcampInput.trim(),
         bandcamp_url: bandBandcampInput.trim(),
         micro_genres: cleanMicros,
+        scene_category: bandSceneCategory ?? props.activeBand.scene_category ?? null,
         cover_url: coverUrl,
         logo_url: logoUrl,
         is_verified: isVerifiedState,
@@ -718,6 +844,43 @@ export default function SettingsWorkspace(props: any) {
             : [],
       };
 
+      // Two-tier approval split: keep live name/slug untouched while queuing admin review
+      const { instantLivePatch, gatedPatch, hasGatedChanges } = classifyBandIdentityChanges(
+        props.activeBand,
+        rawProposedPatch
+      );
+
+      if (hasGatedChanges) {
+        const conflicts = findConflictingPendingFields(pendingIdentityChanges, gatedPatch);
+        if (conflicts.length > 0) {
+          props.triggerNotification?.(
+            `A review request is already pending for: ${formatPendingFieldLabels(conflicts).join(', ')}. Wait for admin review before resubmitting.`
+          );
+        } else {
+          const sb = getSupabase?.();
+          const submitterId = userProfile?.id || props.activeBand.creator_id || '';
+          if (sb && submitterId) {
+            const res = await submitPendingBandIdentityChange(sb, {
+              bandId: String(props.activeBand.id),
+              submittedBy: String(submitterId),
+              proposedChanges: gatedPatch,
+              reason: 'Submitted from Band Identity & EPK settings',
+              existingPending: pendingIdentityChanges,
+            });
+            if (res.ok && res.record) {
+              setPendingIdentityChanges((prev) => [res.record!, ...prev]);
+            } else if (res.error) {
+              props.triggerNotification?.(res.error);
+            }
+          }
+        }
+      }
+
+      const updated = {
+        ...props.activeBand,
+        ...instantLivePatch,
+      };
+
       if (props.setBands) {
         props.setBands((prev: any[]) =>
           prev.map((b) => (b.id === props.activeBand.id ? updated : b))
@@ -729,10 +892,28 @@ export default function SettingsWorkspace(props: any) {
       useBandState.getState().setSelectedMicroGenres(cleanMicros);
 
       try {
-        await upsertBandToDatabase(updated, {
+        const nextBio = typeof updated.bio === 'string' ? updated.bio.trim() : '';
+        if (nextBio) {
+          localStorage.setItem(`nexus_band_bio_${props.activeBand.id}`, nextBio);
+        } else {
+          localStorage.removeItem(`nexus_band_bio_${props.activeBand.id}`);
+        }
+      } catch {}
+
+      try {
+        const saveRes = await upsertBandToDatabase(updated, {
           triggerNotification: props.triggerNotification,
           allowEmptyLineup: false,
         });
+        const syncedBand = saveRes?.success && saveRes?.data ? { ...updated, ...saveRes.data } : updated;
+        if (props.setBands && saveRes?.success && saveRes?.data) {
+          props.setBands((prev: any[]) =>
+            prev.map((b) => (b.id === props.activeBand.id ? syncedBand : b))
+          );
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('nexus_band_updated', { detail: syncedBand }));
+        }
       } catch (err) {
         console.warn('Error syncing band info to Supabase:', err);
       }
@@ -742,7 +923,13 @@ export default function SettingsWorkspace(props: any) {
       baselineValuesRef.current = currentBandPayloadForDirty;
       setBaselineSig(currentSig);
 
-      if (props.triggerNotification) props.triggerNotification('✨ Band profile saved!');
+      if (props.triggerNotification) {
+        props.triggerNotification(
+          hasGatedChanges
+            ? 'Live profile fields saved. Name/slug edits submitted for admin approval.'
+            : 'Band profile saved.'
+        );
+      }
     } finally {
       setIsSavingBand(false);
     }
@@ -1161,6 +1348,23 @@ export default function SettingsWorkspace(props: any) {
               }
             }}
           >
+            {pendingBannerSummary.visible && (
+              <div
+                data-testid="band-identity-pending-banner"
+                className="flex items-start gap-2.5 p-3 rounded-xl bg-[#0d0d11] border border-amber-500/35 text-amber-300"
+              >
+                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                    {pendingBannerSummary.headline}
+                  </div>
+                  <p className="text-[10.5px] text-zinc-400 mt-0.5 leading-snug">
+                    Band name, handle/slug, and ownership changes require admin review before going live. All other profile fields publish immediately.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* LIVE VISUAL MEDIA STUDIO (Cover + Logo Interactive Preview) */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1321,7 +1525,12 @@ export default function SettingsWorkspace(props: any) {
             {/* Core Identity Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="space-y-1.5">
-                <label className={LABEL_CLASS}>Band / Artist Name</label>
+                <label className={`${LABEL_CLASS} flex items-center justify-between gap-1`}>
+                  <span>Band / Artist Name</span>
+                  <span className="text-[9px] font-mono text-amber-400/90 uppercase tracking-wide">
+                    Review
+                  </span>
+                </label>
                 <input
                   type="text"
                   value={bandInfoName}
@@ -1354,7 +1563,12 @@ export default function SettingsWorkspace(props: any) {
               </div>
 
               <div className="space-y-1.5">
-                <label className={LABEL_CLASS}>Custom URL Slug</label>
+                <label className={`${LABEL_CLASS} flex items-center justify-between gap-1`}>
+                  <span>Custom URL Slug</span>
+                  <span className="text-[9px] font-mono text-amber-400/90 uppercase tracking-wide">
+                    Review
+                  </span>
+                </label>
                 <input
                   type="text"
                   value={bandInfoCustomSlug}
@@ -1487,6 +1701,20 @@ export default function SettingsWorkspace(props: any) {
             {/* Structured Tech & Hospitality Rider Sheet */}
             <div className="pt-2 border-t border-white/[0.06]">
               <TechRiderEditor value={techRiderSpecs} onChange={setTechRiderSpecs} />
+            </div>
+
+            {/* Optional Band Primary Scene Selector */}
+            <div className="pt-2 border-t border-white/[0.06]">
+              <PrimarySceneSelector
+                value={bandSceneCategory}
+                onChange={handleSaveBandSceneCategory}
+                portalRole="band"
+                activeWorkspace="band"
+                title="What's your band's primary scene?"
+                subtitle="Optional — helps fans in matching scenes discover your posts and Nexus Radio tracks. Micro-genres below remain untouched."
+                saving={isSavingBandScene}
+                savedLabel={bandSceneCategory ? getSceneCategoryLabel(bandSceneCategory) : null}
+              />
             </div>
 
             {/* Micro-Genre Matrix (Strict Emerald Discipline) */}

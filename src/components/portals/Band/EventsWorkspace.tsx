@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Minus, Coffee, Square, User, RefreshCw, Edit2, Trash2, MapPin, Clock, Calendar, ChevronDown, ChevronUp, Check, X, FileText, Plane, CheckSquare, Settings, Flame, Compass, Truck, Table, ChevronRight, ChevronLeft, Map, ExternalLink, Shield, AlertTriangle, Play, CloudSun, Cloud, CloudSnow, CloudRain, CloudLightning, Wind, Sun, AlertCircle, Info, Navigation, Fuel, Gauge, DollarSign, Wifi, WifiOff, ShoppingCart, Tag, CheckCircle2, Circle, ArrowRight } from 'lucide-react';
+import { Plus, Minus, Coffee, Square, User, RefreshCw, Edit2, Trash2, MapPin, Clock, Calendar, ChevronDown, ChevronUp, Check, X, FileText, Plane, CheckSquare, Settings, Flame, Compass, Truck, Table, ChevronRight, ChevronLeft, Map, ExternalLink, Shield, AlertTriangle, Play, CloudSun, Cloud, CloudSnow, CloudRain, CloudLightning, Wind, Sun, AlertCircle, Info, Navigation, Fuel, Gauge, DollarSign, Wifi, WifiOff, ShoppingCart, Tag, CheckCircle2, Circle, ArrowRight, Disc, Upload, ArrowRightLeft, Package } from 'lucide-react';
 import { AnimatedText, AnimatedCount } from '../../AnimatedElements';
 import { V2ExpandableCard } from '../../V2ExpandableCard';
 import DrivingDirectionsPanel from './DrivingDirectionsPanel';
@@ -18,6 +18,9 @@ import OnRouteEssentialsView from './OnRouteEssentialsView';
 import TourManagerPackageModule from './TourManagerPackageModule';
 import CreativesHubView from './CreativesHubView';
 import ShowFormModal from './ShowFormModal';
+import MasterAudioUploaderModal from './MasterAudioUploaderModal';
+import { fetchReleasesFromDatabase } from '../../../services/releasesService';
+import { useModalStore } from '../../../store/useModalStore';
 import { filterOffersForBand } from '../../../utils/routingOffersHelpers';
 import { batchImportShowsFromStops, saveShowFromForm } from '../../../services/showFormPersistence';
 import {
@@ -135,6 +138,12 @@ export default function EventsWorkspace(props: any) {
     setEditingItem,
     filteredInventory,
     setSettingsExpandedSection,
+    hasSettleReminder,
+    firstShowToSettle,
+    setAutoOpenSettlementShowId,
+    onOpenTransferModal,
+    musicTrackCount,
+    hasReleasesWithoutAudio: hasReleasesWithoutAudioProp,
   } = props;
 
   const { preferences: localePrefs, updatePreferences } = useLocalePreferences();
@@ -169,6 +178,8 @@ export default function EventsWorkspace(props: any) {
   });
   const [isSimpleGuestlistOpen, setIsSimpleGuestlistOpen] = useState(false);
   const [isShowFormModalOpen, setIsShowFormModalOpen] = useState(false);
+  const [isMasterAudioUploaderOpen, setIsMasterAudioUploaderOpen] = useState(false);
+  const [bandReleasesNeedingAudio, setBandReleasesNeedingAudio] = useState<{ id: string; title: string }[]>([]);
   const [focusedVenueRequest, setFocusedVenueRequest] = useState<{
     venueName: string;
     venueId?: string;
@@ -177,6 +188,101 @@ export default function EventsWorkspace(props: any) {
   } | null>(null);
 
   const resolvedActiveBandId = activeBand?.id || props.activeBandId || '';
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !resolvedActiveBandId) {
+      setBandReleasesNeedingAudio([]);
+      return;
+    }
+    let cancelled = false;
+    const normBandId = String(resolvedActiveBandId).toLowerCase().trim();
+    fetchReleasesFromDatabase('band')
+      .then((list) => {
+        if (cancelled) return;
+        const matched = (Array.isArray(list) ? list : []).filter(
+          (rel: any) => String(rel?.band_id || '').toLowerCase().trim() === normBandId
+        );
+        const needingAudio = matched
+          .filter((rel: any) => {
+            const hasVaultPath = Boolean(String(rel?.audio_vault_path || '').trim());
+            const tracks = Array.isArray(rel?.tracks) ? rel.tracks : [];
+            const hasTrackAudio = tracks.some((t: any) =>
+              Boolean(String(t?.audioUrl || t?.previewUrl || t?.url || '').trim())
+            );
+            return !hasVaultPath && !hasTrackAudio;
+          })
+          .map((rel: any) => ({
+            id: String(rel.id),
+            title: String(rel.title || 'Untitled Release'),
+          }));
+        setBandReleasesNeedingAudio(needingAudio);
+      })
+      .catch(() => {
+        if (!cancelled) setBandReleasesNeedingAudio([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedActiveBandId, musicTrackCount]);
+
+  const preseededReleases = Array.isArray(activeBand?.releases)
+    ? activeBand.releases
+    : Array.isArray(activeBand?.discography)
+      ? activeBand.discography
+      : [];
+  const hasPreseededReleasesWithoutAudio =
+    preseededReleases.length > 0 &&
+    (Number(musicTrackCount || 0) === 0 ||
+      preseededReleases.some((rel: any) => {
+        const hasVault = Boolean(String(rel?.audio_vault_path || rel?.audio_url || '').trim());
+        const tracks = Array.isArray(rel?.tracks) ? rel.tracks : [];
+        const hasTrackUrl = tracks.some((t: any) =>
+          Boolean(String(t?.audioUrl || t?.previewUrl || t?.url || '').trim())
+        );
+        return !hasVault && !hasTrackUrl;
+      }));
+
+  const hasReleasesWithoutAudio =
+    typeof hasReleasesWithoutAudioProp === 'boolean'
+      ? hasReleasesWithoutAudioProp
+      : bandReleasesNeedingAudio.length > 0 || hasPreseededReleasesWithoutAudio;
+  const firstReleaseNeedingAudioId = bandReleasesNeedingAudio[0]?.id || null;
+
+  const safeTableStock = Math.max(0, Number(totalTableStock) || 0);
+  const safeVanStock = Math.max(0, Number(totalVanStock) || 0);
+  const totalInventory = safeTableStock + safeVanStock;
+  const skuCount = Array.isArray(filteredInventory) ? filteredInventory.length : 0;
+  const hasActiveShow = Boolean(currentOrNextShow);
+  const tableStockPercent = totalInventory > 0 ? Math.round((safeTableStock / totalInventory) * 100) : 0;
+  const showCriticalTableWarning = hasActiveShow && Boolean(isCritical);
+
+  const handleOpenAddMerch = () => {
+    setDashboardV2ActiveNav?.('MERCH');
+    setEditingItem?.(null);
+    setActiveTab?.('add-item');
+  };
+
+  const handleOpenTransferToTable = () => {
+    if (typeof onOpenTransferModal === 'function') {
+      onOpenTransferModal();
+    } else {
+      useModalStore.getState().openTransferModal();
+    }
+  };
+
+  const handleOpenMusicAction = () => {
+    if (hasReleasesWithoutAudio) {
+      setIsMasterAudioUploaderOpen(true);
+      return;
+    }
+    setIsMasterAudioUploaderOpen(true);
+  };
+
+  const handleOpenCountOut = () => {
+    if (!firstShowToSettle?.id) return;
+    setAutoOpenSettlementShowId?.(firstShowToSettle.id);
+    setActiveTab?.('shows');
+  };
 
   useEffect(() => {
     if (props.pendingOpenShowsForm) {
@@ -516,6 +622,29 @@ export default function EventsWorkspace(props: any) {
                             </span>
                           </div>
 
+                          {hasSettleReminder && firstShowToSettle && (
+                            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 flex items-center justify-between gap-2.5 text-left">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                <div className="min-w-0">
+                                  <span className="text-[8.5px] font-mono font-black uppercase tracking-widest text-amber-400 block leading-none">
+                                    UNCLOSED COUNT
+                                  </span>
+                                  <span className="text-[11px] font-sans font-semibold text-amber-100 block truncate mt-0.5">
+                                    {firstShowToSettle.festival_name || firstShowToSettle.venue || firstShowToSettle.name || 'Recent Show'}
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={handleOpenCountOut}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-mono font-black text-[9.5px] uppercase tracking-wider transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                              >
+                                Count Out
+                              </button>
+                            </div>
+                          )}
+
                           {currentOrNextShow ? (
                             <>
                               {/* Countdown Pill Box */}
@@ -603,54 +732,176 @@ export default function EventsWorkspace(props: any) {
                               </div>
                             </>
                           ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div className="space-y-2">
                               <button
                                 type="button"
                                 onClick={() => {
                                   openUnifiedShowModal();
                                 }}
-                                className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#10b981] hover:bg-emerald-400 border border-emerald-400/60 text-black font-mono font-black text-[10.5px] uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_16px_rgba(16,185,129,0.28)]"
+                                className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#10b981] hover:bg-emerald-400 border border-emerald-400/60 text-black font-mono font-black text-[10.5px] uppercase tracking-wider transition-all cursor-pointer shadow-[0_0_16px_rgba(16,185,129,0.28)]"
                               >
                                 <Plus className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-                                <span>+ ADD SHOW / FLYER</span>
+                                <span>ADD SHOW / FLYER</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setDashboardV2ActiveNav?.('SALES')}
-                                className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-black/85 hover:bg-zinc-900 border border-zinc-700 hover:border-[#10b981]/50 text-zinc-100 font-mono font-black text-[10.5px] uppercase tracking-wider transition-all cursor-pointer"
-                              >
-                                <ShoppingCart className="w-3.5 h-3.5 shrink-0 text-[#10b981]" />
-                                <span>OPEN QUICK POS</span>
-                              </button>
+                              <div className="grid grid-cols-3 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setDashboardV2ActiveNav?.('SALES')}
+                                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-black/85 hover:bg-zinc-900 border border-zinc-700 hover:border-[#10b981]/50 text-zinc-100 font-mono font-bold text-[10px] uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
+                                >
+                                  <ShoppingCart className="w-3.5 h-3.5 shrink-0 text-[#10b981]" />
+                                  <span className="truncate">Quick POS</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleOpenAddMerch}
+                                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-black/85 hover:bg-zinc-900 border border-zinc-700 hover:border-[#00ffcc]/50 text-zinc-100 font-mono font-bold text-[10px] uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
+                                >
+                                  <Tag className="w-3.5 h-3.5 shrink-0 text-[#00ffcc]" />
+                                  <span className="truncate">+ Merch</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleOpenMusicAction}
+                                  title={
+                                    hasReleasesWithoutAudio
+                                      ? 'Attach master audio tracks to your existing releases'
+                                      : 'Upload or create a new release'
+                                  }
+                                  className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-black/85 hover:bg-zinc-900 border border-zinc-700 hover:border-purple-400/60 text-zinc-100 font-mono font-bold text-[10px] uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
+                                >
+                                  {hasReleasesWithoutAudio ? (
+                                    <Upload className="w-3.5 h-3.5 shrink-0 text-purple-400" />
+                                  ) : (
+                                    <Disc className="w-3.5 h-3.5 shrink-0 text-purple-400" />
+                                  )}
+                                  <span className="truncate">
+                                    {hasReleasesWithoutAudio ? 'Upload Audio' : '+ Release'}
+                                  </span>
+                                </button>
+                              </div>
                             </div>
                           )}
 
-                          {/* Table Merchandise Stock Progress */}
-                          <div className="bg-[#1c2230]/75 border border-[#00ffcc]/30 rounded-xl p-3.5 mt-2 flex flex-col gap-2 cursor-pointer hover:border-[#00ffcc]/65 transition-all shadow-lg" onClick={() => {
-          setActiveTab('inventory');
-          triggerNotification('Opening full Merch Inventory...');
-        }}>
-                            <div className="flex justify-between text-xs items-start">
-                              <span className="text-zinc-300 font-sans flex items-center gap-2 font-semibold">
-                                <Table className="w-4 h-4 text-[#00ffcc]" />
-                                Table Stock (Active Merch Area)
-                              </span>
-                              <span className={`font-mono text-xs font-bold text-right flex flex-col items-end ${isCritical ? 'text-amber-400' : 'text-emerald-400'}`}>
-                                <span>{Math.round(totalTableStock / (totalTableStock + totalVanStock || 1) * 100)}%</span>
-                                <span className="text-[8.5px] text-zinc-500 font-normal mt-0.5 leading-none">({totalTableStock} pcs)</span>
-                              </span>
+                          {/* Table Merchandise Stock Progress (3-State Meter) */}
+                          {totalInventory === 0 ? (
+                            <div
+                              className="bg-zinc-900/75 border border-zinc-800 rounded-xl p-3.5 mt-2 flex flex-col gap-2 cursor-pointer hover:border-zinc-700 transition-all shadow-lg"
+                              onClick={() => {
+                                setActiveTab?.('inventory');
+                                triggerNotification?.('Opening full Merch Inventory...');
+                              }}
+                            >
+                              <div className="flex justify-between text-xs items-center gap-2">
+                                <span className="text-zinc-300 font-sans flex items-center gap-2 font-semibold">
+                                  <Package className="w-4 h-4 text-zinc-400 shrink-0" />
+                                  Table Stock (Active Merch Area)
+                                </span>
+                                <span className="font-mono text-xs font-bold text-zinc-400 shrink-0">
+                                  0%
+                                </span>
+                              </div>
+                              <div className="w-full bg-zinc-950 rounded-full h-2 overflow-hidden border border-zinc-800/80">
+                                <div className="h-full rounded-full bg-zinc-600 transition-all duration-500" style={{ width: '0%' }} />
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-0.5">
+                                <p className="text-[9.5px] text-zinc-400 font-mono">
+                                  No merch cataloged yet{skuCount > 0 ? ` · ${skuCount} SKU${skuCount === 1 ? '' : 's'} at 0 pcs` : ''}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenAddMerch();
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 font-mono font-bold text-[9.5px] uppercase tracking-wider transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                                >
+                                  + Add Merch
+                                </button>
+                              </div>
                             </div>
-                            {/* Progress Bar */}
-                            <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden">
-                              <div className={`h-full rounded-full transition-all duration-500 ${isCritical ? 'bg-amber-500 animate-pulse' : 'bg-[#00ffcc]'}`} style={{
-              width: `${Math.round(totalTableStock / (totalTableStock + totalVanStock || 1) * 100)}%`
-            }}></div>
+                          ) : safeVanStock > 0 && safeTableStock === 0 ? (
+                            <div
+                              className="bg-[#131d22]/85 border border-emerald-500/30 rounded-xl p-3.5 mt-2 flex flex-col gap-2 cursor-pointer hover:border-[#00ffcc]/55 transition-all shadow-lg"
+                              onClick={() => {
+                                setActiveTab?.('inventory');
+                                triggerNotification?.('Opening full Merch Inventory...');
+                              }}
+                            >
+                              <div className="flex justify-between text-xs items-center gap-2">
+                                <span className="text-zinc-200 font-sans flex items-center gap-2 font-semibold">
+                                  <Truck className="w-4 h-4 text-[#00ffcc] shrink-0" />
+                                  Table Stock (Active Merch Area)
+                                </span>
+                                <span className="font-mono text-[10px] font-bold text-emerald-400 shrink-0">
+                                  IN STORAGE
+                                </span>
+                              </div>
+                              <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden">
+                                <div className="h-full rounded-full bg-emerald-500/40 transition-all duration-500" style={{ width: '100%' }} />
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                                <p className="text-[9.5px] text-emerald-200/90 font-mono">
+                                  {safeVanStock} pcs in Van/Storage · 0 on table
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenTransferToTable();
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#00ffcc]/15 hover:bg-[#00ffcc]/25 border border-[#00ffcc]/45 text-[#00ffcc] font-mono font-bold text-[9.5px] uppercase tracking-wider transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                                >
+                                  <ArrowRightLeft className="w-3 h-3 shrink-0" />
+                                  Transfer to Table
+                                </button>
+                              </div>
                             </div>
-                            {isCritical ? <div className="text-[8.5px] font-mono text-amber-400 font-bold uppercase tracking-wider flex items-center gap-1.5 mt-0.5 bg-amber-500/10 p-1.5 rounded border border-amber-500/20">
-                                <AlertTriangle className="w-3 h-3" />
-                                WARNING: CRITICAL TABLE INVENTORY LEVELS
-                              </div> : <p className="text-[8.5px] text-zinc-500 font-mono mt-0.5">Stock currently displayed on tables and ready for purchase.</p>}
-                          </div>
+                          ) : (
+                            <div
+                              className="bg-[#1c2230]/75 border border-[#00ffcc]/30 rounded-xl p-3.5 mt-2 flex flex-col gap-2 cursor-pointer hover:border-[#00ffcc]/65 transition-all shadow-lg"
+                              onClick={() => {
+                                setActiveTab?.('inventory');
+                                triggerNotification?.('Opening full Merch Inventory...');
+                              }}
+                            >
+                              <div className="flex justify-between text-xs items-start gap-2">
+                                <span className="text-zinc-300 font-sans flex items-center gap-2 font-semibold">
+                                  <Table className="w-4 h-4 text-[#00ffcc] shrink-0" />
+                                  Table Stock (Active Merch Area)
+                                </span>
+                                <span
+                                  className={`font-mono text-xs font-bold text-right flex flex-col items-end shrink-0 ${
+                                    showCriticalTableWarning ? 'text-amber-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  <span>{tableStockPercent}%</span>
+                                  <span className="text-[8.5px] text-zinc-400 font-normal mt-0.5 leading-none">
+                                    {safeTableStock} on table · {safeVanStock} in van
+                                  </span>
+                                </span>
+                              </div>
+                              {/* Progress Bar */}
+                              <div className="w-full bg-zinc-900 rounded-full h-2 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-500 ${
+                                    showCriticalTableWarning ? 'bg-amber-500 animate-pulse' : 'bg-[#00ffcc]'
+                                  }`}
+                                  style={{ width: `${tableStockPercent}%` }}
+                                />
+                              </div>
+                              {showCriticalTableWarning ? (
+                                <div className="text-[8.5px] font-mono text-amber-400 font-bold uppercase tracking-wider flex items-center gap-1.5 mt-0.5 bg-amber-500/10 p-1.5 rounded border border-amber-500/20">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  WARNING: CRITICAL TABLE INVENTORY LEVELS
+                                </div>
+                              ) : (
+                                <p className="text-[8.5px] text-zinc-500 font-mono mt-0.5">
+                                  {safeTableStock} on table · {safeVanStock} in van — ready for purchase.
+                                </p>
+                              )}
+                            </div>
+                          )}
                           
                           {/* Show specific notes panel (if any) */}
                           {showSpecificNotes.length > 0 && <div className="bg-amber-500/5 border border-amber-500/15 rounded-xl p-3 space-y-1.5 text-left">
@@ -1286,6 +1537,17 @@ export default function EventsWorkspace(props: any) {
         onClose={() => setActiveBorderLeg(null)}
         triggerNotification={triggerNotification}
       />
+      {isMasterAudioUploaderOpen && (
+        <MasterAudioUploaderModal
+          isOpen={isMasterAudioUploaderOpen}
+          onClose={() => setIsMasterAudioUploaderOpen(false)}
+          bandId={resolvedActiveBandId}
+          bandName={activeBand?.name || activeBand?.band_name || props.bandName || 'Active Band'}
+          ownerId={userProfile?.id}
+          initialReleaseId={hasReleasesWithoutAudio ? firstReleaseNeedingAudioId : null}
+          triggerNotification={triggerNotification}
+        />
+      )}
                  </div>
   );
 }

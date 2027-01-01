@@ -15,7 +15,7 @@ import { useUserPresence } from '../../../lib/presence';
 import { ROSTER_CATALOGS } from '../../../data/socialFeedMockData';
 import { getSupabase, ensureValidSupabaseAuthSession, executeWithSchemaResilience } from '../../../supabase';
 import { normalizeLoadedProfile } from '../../../services/profileService';
-import { BAND_DETAIL_COLUMNS, selectProfilesSafe, selectPromotersSafe, cachedSupabaseQuery, fetchCachedShowsList, fetchCachedFollowCounts, invalidateSupabaseQueryCache, hasAuthenticatedSupabaseSession } from '../../../lib/supabaseQueryCache';
+import { BAND_DETAIL_COLUMNS, selectProfilesSafe, selectPromotersSafe, cachedSupabaseQuery, fetchCachedShowsList, fetchCachedFollowCounts, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import { isEgressCircuitBreakerActive } from '../../../lib/egressCircuitBreaker';
 import { resolvePromoterHandle, resolvePromoterLogo, formatCleanLocation } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, extractUUID } from '../../../utils/socialFeedUtils';
@@ -75,6 +75,23 @@ export const getReleaseCoverUrl = (release: any): string | null => {
   }
   return null;
 };
+
+/**
+ * Resolves the localStorage scope ID for promoter custom events so viewing another
+ * promoter never falls back to the signed-in viewer's userProfile.id.
+ */
+export function resolvePromoterCustomEventsScopeId(
+  base: any,
+  userProfile: any,
+  isTargetExplicitSelf: boolean
+): string | null {
+  const scopeId =
+    base?.user_id ||
+    base?.id ||
+    (isTargetExplicitSelf ? userProfile?.id : null) ||
+    null;
+  return scopeId ? String(scopeId).trim() : null;
+}
 
 import type { PublicProfileModalProps } from '../../social/modals/PublicProfileModal';
 export const ProfileCard: React.FC<PublicProfileModalProps> = ({
@@ -159,6 +176,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [linkedBandData, setLinkedBandData] = React.useState<any>(null);
   const [fetchedProfileData, setFetchedProfileData] = React.useState<any>(null);
   const [fetchedPromoterRecord, setFetchedPromoterRecord] = React.useState<any>(null);
+  const [isPromoterDataLoading, setIsPromoterDataLoading] = React.useState(false);
+  const [promoterLoadError, setPromoterLoadError] = React.useState<string | null>(null);
+  const [promoterRetryNonce, setPromoterRetryNonce] = React.useState(0);
   const [isEditingBio, setIsEditingBio] = React.useState(false);
   const [showStickyHeader, setShowStickyHeader] = React.useState(false);
   const [copiedShare, setCopiedShare] = React.useState(false);
@@ -1056,9 +1076,13 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           // Fallback silently
         }
 
-        // D) Fetch Promoter Record directly from Supabase 'promoters' table using schema-safe columns
+        // D) Fetch Promoter Record directly from Supabase 'promoters' table using schema-safe columns (public-readable)
+        if (isMounted) {
+          setIsPromoterDataLoading(true);
+          setPromoterLoadError(null);
+        }
+        let promoterFetchFailed = false;
         try {
-          const hasSession = await hasAuthenticatedSupabaseSession(supabase);
           const explicitPromId =
             base?.promoter_id ||
             base?.registered_promoter_id ||
@@ -1071,7 +1095,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           const validUUID = targetId && extractUUID(targetId);
           const promoterKey = validPromUUID || validUUID || targetEmail?.trim()?.toLowerCase() || '';
 
-          const promRecord: any = hasSession && promoterKey
+          const promRecord: any = promoterKey
             ? await cachedSupabaseQuery(`promoters:detail:${promoterKey}`, async () => {
                 let found: any = null;
                 if (validPromUUID) {
@@ -1102,7 +1126,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               setPromoterBioText(promRecord.bio);
             }
           }
-        } catch (_) {}
+        } catch (_) {
+          promoterFetchFailed = true;
+        }
 
         // E) Count & collect ONLY live shows managed by THIS promoter entity (strictly excluding Community Shows)
         try {
@@ -1127,12 +1153,16 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
           (Array.isArray(fullDbShows) ? fullDbShows : []).forEach(addCandidate);
           (Array.isArray(shows) ? shows : []).forEach(addCandidate);
 
-          // Also include promoter-scoped custom events stored locally for this promoter
+          // Also include promoter-scoped custom events stored locally strictly for this promoter
           try {
-            const customRaw = readScopedStorageItem(
-              'nexus_promoter_custom_events',
-              base?.user_id || base?.id || userProfile?.id
+            const customScopeId = resolvePromoterCustomEventsScopeId(
+              base,
+              userProfile,
+              isTargetExplicitSelf
             );
+            const customRaw = customScopeId
+              ? readScopedStorageItem('nexus_promoter_custom_events', customScopeId)
+              : null;
             if (customRaw) {
               const parsedCustom = JSON.parse(customRaw);
               if (Array.isArray(parsedCustom)) {
@@ -1275,11 +1305,19 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               toursCount: distinctTours.size,
               showsCount: managedShows.length,
             });
+            setIsPromoterDataLoading(false);
+            setPromoterLoadError(
+              promoterFetchFailed && managedShows.length === 0
+                ? 'Could not load promoter details right now.'
+                : null
+            );
           }
         } catch (_) {
           if (isMounted) {
             setPromoterManagedShows([]);
             setLiveRoutingStats({ toursCount: 0, showsCount: 0 });
+            setIsPromoterDataLoading(false);
+            setPromoterLoadError('Could not load promoter shows right now.');
           }
         }
       }
@@ -1287,7 +1325,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
     loadProfileBandDataAndShows();
     return () => { isMounted = false; };
-  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, promoterEntityUuid, promoterFollowTargetUuid, shows?.length, supabase]);
+  }, [selectedUserProfile?.id, selectedUserProfile?.email, selectedUserProfile?.console_handle, selectedUserProfile?.name, targetProfile?.id, targetProfile?.name, promoterEntityUuid, promoterFollowTargetUuid, shows?.length, supabase, promoterRetryNonce]);
 
   const baseTarget = selectedUserProfile || targetProfile;
 
@@ -2930,6 +2968,29 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             thumbnail: s.flyer_url || s.image_url || s.cover_url || null,
                           };
                         });
+
+                        if (isPromoterDataLoading && activeLiveShows.length === 0) {
+                          return (
+                            <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-6 text-center text-[10px] font-mono text-zinc-400">
+                              Loading promoter shows &amp; calendar...
+                            </div>
+                          );
+                        }
+
+                        if (promoterLoadError && activeLiveShows.length === 0) {
+                          return (
+                            <div className="bg-[#0d0d11] border border-rose-500/35 rounded-xl p-6 text-center space-y-2.5">
+                              <p className="text-[10px] font-mono text-rose-300">{promoterLoadError}</p>
+                              <button
+                                type="button"
+                                onClick={() => setPromoterRetryNonce((n) => n + 1)}
+                                className="px-3 py-1.5 rounded-lg border border-white/[0.12] bg-[#111116] hover:bg-white/[0.08] text-[10px] font-mono font-bold uppercase text-zinc-200 cursor-pointer"
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          );
+                        }
 
                         if (activeLiveShows.length === 0) {
                           return (

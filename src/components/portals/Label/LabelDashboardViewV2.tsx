@@ -18,6 +18,7 @@ import CashDrawerView from '../Band/CashDrawerView';
 import PublicStorefrontView from '../../sales/PublicStorefrontView';
 import { InboxTerminal } from '../../messaging/InboxTerminal';
 import { resolveObsidianWorkspaceTheme } from '../../../utils/obsidianWorkspaceTheme';
+import { readScopedStorageItem, writeScopedStorageItem } from '../../../utils/scopedStorage';
 import {
   LabelBundleModal,
   LabelOnboardBandModal,
@@ -166,7 +167,7 @@ export default function LabelDashboardViewV2({
 
   const [activeTab, setActiveTab] = useState<'ROSTER'|'CATALOG'|'SALES'|'FINANCE'|'SOCIAL'|'SETTINGS'>(() => {
     try {
-      const saved = (localStorage.getItem('label_active_tab') || '').toUpperCase();
+      const saved = (readScopedStorageItem('label_active_tab', userProfile?.id) || '').toUpperCase();
       if (['ROSTER', 'CATALOG', 'SALES', 'FINANCE', 'SOCIAL', 'SETTINGS'].includes(saved)) {
         return saved as any;
       }
@@ -209,9 +210,9 @@ export default function LabelDashboardViewV2({
 
   useEffect(() => {
     try {
-      localStorage.setItem('label_active_tab', activeTab);
+      writeScopedStorageItem('label_active_tab', activeTab, userProfile?.id);
     } catch {}
-  }, [activeTab]);
+  }, [activeTab, userProfile?.id]);
 
   useEffect(() => {
     const handleLabelNav = (e: Event) => {

@@ -346,13 +346,44 @@ export const resolveBandName = (activeBand: any, userProfile: any): string => {
   return 'Band / Artist';
 };
 
+const isAllCapsGenre = (val: string): boolean => val === val.toUpperCase() && val !== val.toLowerCase();
+
+export const dedupeGenresCaseInsensitive = (list: string[]): string[] => {
+  const indexByLower = new Map<string, number>();
+  const out: string[] = [];
+  for (const item of list || []) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    const existingIdx = indexByLower.get(key);
+    if (existingIdx !== undefined) {
+      if (isAllCapsGenre(out[existingIdx]) && !isAllCapsGenre(trimmed)) {
+        out[existingIdx] = trimmed;
+      }
+      continue;
+    }
+    indexByLower.set(key, out.length);
+    out.push(trimmed);
+  }
+  return out;
+};
+
 export const resolveBandBio = (activeBand: any, userProfile: any): string => {
   const matchesPrimaryBand = doesActiveBandMatchUserPrimaryBand(activeBand, userProfile);
-  if (activeBand?.bio) return activeBand.bio;
+  if (
+    activeBand &&
+    typeof activeBand === 'object' &&
+    Object.prototype.hasOwnProperty.call(activeBand, 'bio') &&
+    activeBand.bio !== undefined &&
+    activeBand.bio !== null
+  ) {
+    return String(activeBand.bio);
+  }
   if (activeBand?.description) return activeBand.description;
   if (activeBand?.id && typeof window !== 'undefined') {
     const saved = localStorage.getItem(`nexus_band_bio_${activeBand.id}`);
-    if (saved) return saved;
+    if (saved !== null) return saved;
   }
   if (matchesPrimaryBand) {
     if (userProfile?.band_bio) return userProfile.band_bio;

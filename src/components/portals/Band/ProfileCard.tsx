@@ -31,7 +31,7 @@ import { syncBandCachedMediaWithRemote, clearBandImageCache } from '../../../ser
 import { resolveLabelByIdOrName, openLabelPublicProfile } from '../../../services/labelService';
 import { normalizeLoadedProfile, executeSanitizedProfileUpsert } from '../../../services/profileService';
 import { BAND_DETAIL_COLUMNS, cachedSupabaseQuery, fetchCachedShowsList, selectProfilesSafe } from '../../../lib/supabaseQueryCache';
-import { formatCleanLocation, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, isFallbackPersonalCover, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
+import { formatCleanLocation, dedupeGenresCaseInsensitive, isPromoterAvatarUrl, isPromoterCoverUrl, isCreativeAvatarUrl, isCreativeCoverUrl, isLabelAvatarUrl, isLabelCoverUrl, DEFAULT_PERSONAL_AVATAR, isFallbackPersonalCover, resolvePromoterLogo, resolveCreativeLogo, resolveLabelLogo, resolveLabelCover, VORTEX_GRAPHICS_DEFAULT_COVER, isBandSplitUp, resolveBandStatus, getBandStatusLabel, getBandStatusBadgeClass } from '../../../utils/bandProfileUtils';
 import { getEmbedUrl, getCollectionsTrackDuration, extractUUID } from '../../../utils/socialFeedUtils';
 import { communityBandManager, CommunityBandRecord, isCommunityBandRecord, loadBandDiscographyFromCache, resolveAuthenticReleaseYear, deduplicateDiscography, extractReleaseCover, findMasterReleaseCover, isValidBandImageUrl, pickBestBandImage, isGorgasmBand, isStaleGorgasmLineup, parseBandLineup, GORGASM_OFFICIAL_LINEUP, GORGASM_OFFICIAL_LOGO } from '../../../lib/communityBands';
 import { isBandVerified, isBandClaimPending, isBandUnclaimedSeeded, canUserEditBand, isLineupMemberClaimed } from '../../../utils/bandClaimUtils';
@@ -44,7 +44,7 @@ function extractYoutubeVideoId(rawUrl?: string | null): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
   const match = trimmed.match(
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
+    /(?:(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com\/(?:watch\?v=|embed\/|shorts\/|live\/|v\/|\S*?[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
   );
   return match ? match[1] : null;
 }
@@ -227,7 +227,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const [fetchedBandData, setFetchedBandData] = React.useState<any>(null);
   const [fetchedProfileData, setFetchedProfileData] = React.useState<any>(null);
   const [isEditingBio, setIsEditingBio] = React.useState(false);
+  const [bandBioDraft, setBandBioDraft] = React.useState('');
   const [isEditingTopSong, setIsEditingTopSong] = React.useState(false);
+  const [bandAnthemUrlDraft, setBandAnthemUrlDraft] = React.useState('');
+  const [bandAnthemArtistDraft, setBandAnthemArtistDraft] = React.useState('');
+  const [bandAnthemTitleDraft, setBandAnthemTitleDraft] = React.useState('');
+  const [isSavingAnthem, setIsSavingAnthem] = React.useState(false);
   const [isEditingTicker, setIsEditingTicker] = React.useState(false);
 
   // Community Archive and Claim Modals State - Synchronously initialized to eliminate mount-time flicker
@@ -1075,6 +1080,11 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
             } catch (_) {}
 
             if (!record) {
+              let fallbackVeBio = VIRULENT_EXCISION_CANONICAL_BIO;
+              try {
+                const storedVeBio = localStorage.getItem(`nexus_band_bio_${VIRULENT_EXCISION_BAND_ID}`);
+                if (storedVeBio !== null) fallbackVeBio = storedVeBio;
+              } catch (_) {}
               record = {
                 id: VIRULENT_EXCISION_BAND_ID,
                 band_name: 'Virulent Excision',
@@ -1086,7 +1096,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                 state_province: 'TX',
                 country: 'USA',
                 homebase: 'Denison, TX, USA',
-                bio: VIRULENT_EXCISION_CANONICAL_BIO,
+                bio: fallbackVeBio,
                 metal_archives_url: 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437',
                 record_label: 'Comatose Music',
                 avatar_url: VIRULENT_EXCISION_CANONICAL_LOGO,
@@ -1131,16 +1141,36 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               bandcamp_url: record.bandcamp_url || record.bandcamp || '',
               metal_archives_url: record.metal_archives_url || record.metal_archives || ''
             };
-            setFetchedBandData((prev: any) =>
-              prev &&
-              prev.id === normalizedRecord.id &&
-              prev.updated_at === normalizedRecord.updated_at &&
-              prev.bio === normalizedRecord.bio &&
-              prev.logo_url === normalizedRecord.logo_url &&
-              prev.cover_url === normalizedRecord.cover_url
-                ? prev
-                : normalizedRecord
-            );
+            setFetchedBandData((prev: any) => {
+              if (!prev) return normalizedRecord;
+              const prevGenres = Array.isArray(prev.micro_genres) ? prev.micro_genres.join('|') : String(prev.micro_genres || '');
+              const nextGenres = Array.isArray(normalizedRecord.micro_genres) ? normalizedRecord.micro_genres.join('|') : String(normalizedRecord.micro_genres || '');
+              const unchanged =
+                prev.id === normalizedRecord.id &&
+                prev.updated_at === normalizedRecord.updated_at &&
+                prev.bio === normalizedRecord.bio &&
+                prev.logo_url === normalizedRecord.logo_url &&
+                prev.cover_url === normalizedRecord.cover_url &&
+                prev.featured_youtube_url === normalizedRecord.featured_youtube_url &&
+                prev.streaming_url === normalizedRecord.streaming_url &&
+                prev.top_song_url === normalizedRecord.top_song_url &&
+                prev.featured_video_track_name === normalizedRecord.featured_video_track_name &&
+                prev.featured_video_band_name === normalizedRecord.featured_video_band_name &&
+                prevGenres === nextGenres &&
+                prev.custom_slug === normalizedRecord.custom_slug &&
+                prev.record_label === normalizedRecord.record_label &&
+                prev.founded_year === normalizedRecord.founded_year &&
+                prev.city === normalizedRecord.city &&
+                prev.state_province === normalizedRecord.state_province &&
+                prev.country === normalizedRecord.country &&
+                prev.spotify === normalizedRecord.spotify &&
+                prev.spotify_url === normalizedRecord.spotify_url &&
+                prev.bandcamp === normalizedRecord.bandcamp &&
+                prev.bandcamp_url === normalizedRecord.bandcamp_url &&
+                prev.website === normalizedRecord.website &&
+                prev.metal_archives_url === normalizedRecord.metal_archives_url;
+              return unchanged ? prev : normalizedRecord;
+            });
             try {
               if (normalizedRecord.id) {
                 syncBandCachedMediaWithRemote(normalizedRecord).catch(() => {});
@@ -1150,17 +1180,24 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
               }
               const updatedMatch = communityBandManager.upsertBand(normalizedRecord, { isNew: false, skipRemoteSync: true });
               if (updatedMatch) {
-                setCommunityArchiveMatch((prev) =>
-                  prev && prev.id === updatedMatch.id && prev.name === updatedMatch.name ? prev : updatedMatch
-                );
+                setCommunityArchiveMatch((prev) => {
+                  if (!prev) return updatedMatch;
+                  const prevG = Array.isArray(prev.micro_genres) ? prev.micro_genres.join('|') : '';
+                  const nextG = Array.isArray(updatedMatch.micro_genres) ? updatedMatch.micro_genres.join('|') : '';
+                  const same =
+                    prev.id === updatedMatch.id &&
+                    prev.name === updatedMatch.name &&
+                    prev.bio === updatedMatch.bio &&
+                    prev.featured_youtube_url === updatedMatch.featured_youtube_url &&
+                    (prev as any).streaming_url === (updatedMatch as any).streaming_url &&
+                    prev.spotify_url === updatedMatch.spotify_url &&
+                    prev.bandcamp_url === updatedMatch.bandcamp_url &&
+                    prev.metal_archives_url === updatedMatch.metal_archives_url &&
+                    prevG === nextG;
+                  return same ? prev : updatedMatch;
+                });
               }
             } catch (_) {}
-            if ((normalizedRecord.bio || normalizedRecord.description) && setProfileBlurb) {
-              if (base?.isYou || selectedUserProfile?.isYou) {
-                const bioVal = normalizedRecord.bio || normalizedRecord.description;
-                if (bioVal !== profileBlurb) setProfileBlurb(bioVal);
-              }
-            }
           }
 
           // Fetch real band-specific follower count from Supabase 'follows' table ONLY for actual band cards
@@ -1644,6 +1681,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       directMatch?.spotify_url ||
       (directMatch as any)?.spotify ||
       (isOwnBand ? (matchingLocalSavedBand?.spotify || matchingLocalSavedBand?.spotify_url) : '') ||
+      baseTarget?.spotify ||
+      baseTarget?.spotify_url ||
       '';
     const resolvedBandcamp =
       fetchedBandData?.bandcamp ||
@@ -1651,11 +1690,14 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       directMatch?.bandcamp_url ||
       (directMatch as any)?.bandcamp ||
       (isOwnBand ? (matchingLocalSavedBand?.bandcamp || matchingLocalSavedBand?.bandcamp_url) : '') ||
+      baseTarget?.bandcamp ||
+      baseTarget?.bandcamp_url ||
       '';
     const resolvedMetalArchives =
       fetchedBandData?.metal_archives_url ||
       directMatch?.metal_archives_url ||
       (isOwnBand ? matchingLocalSavedBand?.metal_archives_url : '') ||
+      baseTarget?.metal_archives_url ||
       '';
 
     return {
@@ -1666,7 +1708,12 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       avatar_url: rawAvatar,
       cover_url: rawCover,
       banner_url: rawCover,
-      bio: fetchedBandData?.bio || (isOwnBand ? matchingLocalSavedBand?.bio : null) || directMatch?.bio || '',
+      bio:
+        fetchedBandData && Object.prototype.hasOwnProperty.call(fetchedBandData, 'bio') && fetchedBandData.bio !== undefined && fetchedBandData.bio !== null
+          ? String(fetchedBandData.bio)
+          : (isOwnBand && matchingLocalSavedBand && Object.prototype.hasOwnProperty.call(matchingLocalSavedBand, 'bio') && matchingLocalSavedBand.bio !== undefined && matchingLocalSavedBand.bio !== null
+              ? String(matchingLocalSavedBand.bio)
+              : (directMatch?.bio || '')),
       spotify: resolvedSpotify,
       spotify_url: resolvedSpotify,
       bandcamp: resolvedBandcamp,
@@ -1769,16 +1816,34 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
   const resolvedBandBio = (() => {
     const userBio = userProfile?.bio || userProfile?.profileBlurb;
 
-    // 1. Check if bData has a real custom bio (not default fallback and not viewing user's personal bio)
-    if (bData?.bio && !bData.bio.startsWith('Community-curated archive') && bData.bio !== userBio && bData.bio !== profileBlurb) return bData.bio;
-    // 2. Check if communityArchiveMatch has a real custom bio
-    if ((communityArchiveMatch as any)?.bio && !(communityArchiveMatch as any).bio.startsWith('Community-curated archive') && (communityArchiveMatch as any).bio !== userBio && (communityArchiveMatch as any).bio !== profileBlurb) return (communityArchiveMatch as any).bio;
-    // 3. Check if matchingLocalSavedBand has a real bio
-    if (matchingLocalSavedBand?.bio && !matchingLocalSavedBand.bio.startsWith('Community-curated archive') && matchingLocalSavedBand.bio !== userBio && matchingLocalSavedBand.bio !== profileBlurb) return matchingLocalSavedBand.bio;
+    // 1. Prefer explicit bio on fetchedBandData / bData (including intentional empty string '')
+    if (
+      bData &&
+      Object.prototype.hasOwnProperty.call(bData, 'bio') &&
+      bData.bio !== undefined &&
+      bData.bio !== null
+    ) {
+      const bBio = String(bData.bio);
+      if (bBio === '') return '';
+      if (!bBio.startsWith('Community-curated archive') && bBio !== userBio) return bBio;
+    }
+    // 2. Check if matchingLocalSavedBand has a real bio
+    if (
+      matchingLocalSavedBand &&
+      Object.prototype.hasOwnProperty.call(matchingLocalSavedBand, 'bio') &&
+      matchingLocalSavedBand.bio !== undefined &&
+      matchingLocalSavedBand.bio !== null
+    ) {
+      const localBio = String(matchingLocalSavedBand.bio);
+      if (localBio === '') return '';
+      if (!localBio.startsWith('Community-curated archive') && localBio !== userBio) return localBio;
+    }
+    // 3. Check if communityArchiveMatch has a real custom bio
+    if ((communityArchiveMatch as any)?.bio && !(communityArchiveMatch as any).bio.startsWith('Community-curated archive') && (communityArchiveMatch as any).bio !== userBio) return (communityArchiveMatch as any).bio;
     // 4. Check baseTarget.band_bio
-    if (baseTarget?.band_bio && baseTarget.band_bio !== userBio && baseTarget.band_bio !== profileBlurb) return baseTarget.band_bio;
+    if (baseTarget?.band_bio && baseTarget.band_bio !== userBio) return baseTarget.band_bio;
     // 5. Check baseTarget.bio IF baseTarget is explicitly a band profile and not personal
-    if (baseTarget?.isBandProfile && baseTarget?.bio && baseTarget.bio !== userBio && baseTarget.bio !== profileBlurb) return baseTarget.bio;
+    if (baseTarget?.isBandProfile && baseTarget?.bio && baseTarget.bio !== userBio) return baseTarget.bio;
 
     return 'Not written yet.';
   })();
@@ -1974,6 +2039,59 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       )
     : [];
 
+  // Never fall back to personal/Industry Pro cover art on band cards (including initial mount before fetch resolves).
+  const personalCoverSet = new Set(
+    [
+      liveUserBanner,
+      userProfile?.profile_cover,
+      userProfile?.user_banner,
+      userProfile?.banner_url,
+      userProfile?.banner,
+      userProfile?.cover_url,
+      fetchedProfileData?.banner_url,
+      fetchedProfileData?.cover_url,
+      localStoredBanner,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+  );
+  const explicitBandCover = isBandTarget
+    ? [
+        bData?.cover_url,
+        bData?.banner_url,
+        fetchedBandData?.cover_url,
+        fetchedBandData?.banner_url,
+        communityArchiveMatch?.cover_url,
+        communityArchiveMatch?.banner_url,
+        doesUserPrimaryBandMatchTarget ? userProfile?.band_cover : null,
+        baseTarget?.band_cover,
+      ].find(
+        (cand) =>
+          typeof cand === 'string' &&
+          cand.trim().length > 0 &&
+          !cand.includes('undefined') &&
+          !cand.includes('null') &&
+          !isFallbackPersonalCover(cand)
+      )
+    : null;
+  const fallbackBaseTargetCover = isBandTarget
+    ? [
+        baseTarget?.cover_url,
+        baseTarget?.banner_url,
+        baseTarget?.banner,
+      ].find((cand) => {
+        if (typeof cand !== 'string') return false;
+        const trimmed = cand.trim();
+        if (!trimmed || trimmed.includes('undefined') || trimmed.includes('null')) return false;
+        if (isFallbackPersonalCover(trimmed)) return false;
+        if (isSelfTarget && personalCoverSet.has(trimmed)) return false;
+        return true;
+      })
+    : null;
+  const resolvedBandBanner = isBandTarget
+    ? ((explicitBandCover && String(explicitBandCover).trim()) || (fallbackBaseTargetCover && String(fallbackBaseTargetCover).trim()) || null)
+    : null;
+
   const effTarget = {
     ...baseTarget,
     ...(isSelfTarget && !isBandTarget
@@ -2049,11 +2167,21 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       avatar: isBandTarget && rawResolvedBandLogo ? rawResolvedBandLogo : liveUserAvatar,
       avatar_url: isBandTarget && rawResolvedBandLogo ? rawResolvedBandLogo : liveUserAvatar,
       logo_url: isBandTarget ? (rawResolvedBandLogo || baseTarget?.logo_url) : (isExplicitPersonal ? null : baseTarget?.logo_url),
-      top_song_url: fetchedProfileData.top_song_url !== undefined && fetchedProfileData.top_song_url !== null && fetchedProfileData.top_song_url !== '' ? fetchedProfileData.top_song_url : (baseTarget?.top_song_url || (isSelfTarget ? userProfile?.top_song_url : undefined)),
-      top_song_title: fetchedProfileData.top_song_title || fetchedProfileData.favoriteSong || baseTarget?.top_song_title || baseTarget?.favoriteSong || (isSelfTarget ? (userProfile?.top_song_title || profileTopSongTitle) : undefined),
-      favoriteSong: fetchedProfileData.favoriteSong || fetchedProfileData.top_song_title || baseTarget?.favoriteSong || baseTarget?.top_song_title || (isSelfTarget ? (userProfile?.favoriteSong || userProfile?.top_song_title) : undefined),
-      top_song_artist: fetchedProfileData.top_song_artist || baseTarget?.top_song_artist || (isSelfTarget ? (userProfile?.top_song_artist || profileTopSongArtist) : undefined),
-      featured_youtube_url: fetchedProfileData.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.featured_youtube_url || (isSelfTarget ? (userProfile?.featured_youtube_url || userProfile?.top_song_url) : undefined),
+      top_song_url: isBandTarget
+        ? baseTarget?.top_song_url
+        : (fetchedProfileData.top_song_url !== undefined && fetchedProfileData.top_song_url !== null && fetchedProfileData.top_song_url !== '' ? fetchedProfileData.top_song_url : (baseTarget?.top_song_url || (isSelfTarget ? userProfile?.top_song_url : undefined))),
+      top_song_title: isBandTarget
+        ? baseTarget?.top_song_title
+        : (fetchedProfileData.top_song_title || fetchedProfileData.favoriteSong || baseTarget?.top_song_title || baseTarget?.favoriteSong || (isSelfTarget ? (userProfile?.top_song_title || profileTopSongTitle) : undefined)),
+      favoriteSong: isBandTarget
+        ? baseTarget?.favoriteSong
+        : (fetchedProfileData.favoriteSong || fetchedProfileData.top_song_title || baseTarget?.favoriteSong || baseTarget?.top_song_title || (isSelfTarget ? (userProfile?.favoriteSong || userProfile?.top_song_title) : undefined)),
+      top_song_artist: isBandTarget
+        ? baseTarget?.top_song_artist
+        : (fetchedProfileData.top_song_artist || baseTarget?.top_song_artist || (isSelfTarget ? (userProfile?.top_song_artist || profileTopSongArtist) : undefined)),
+      featured_youtube_url: isBandTarget
+        ? baseTarget?.featured_youtube_url
+        : (fetchedProfileData.featured_youtube_url || fetchedProfileData.top_song_url || baseTarget?.featured_youtube_url || (isSelfTarget ? (userProfile?.featured_youtube_url || userProfile?.top_song_url) : undefined)),
     } : {}),
     ...(bData ? {
       name: isBandTarget ? (bData.band_name || bData.name || baseTarget.name) : (fetchedProfileData?.full_name || fetchedProfileData?.name || baseTarget.name || (isSelfTarget ? (userProfile?.full_name || userProfile?.name) : undefined)),
@@ -2064,21 +2192,17 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       avatar_url: isBandTarget
         ? (rawResolvedBandLogo || bData?.logo_url || bData?.avatar_url || communityArchiveMatch?.logo_url || communityArchiveMatch?.avatar_url || fetchedBandData?.logo_url || fetchedBandData?.avatar_url || baseTarget?.logo_url || baseTarget?.avatar_url || baseTarget?.avatar || liveUserAvatar)
         : liveUserAvatar,
-      banner: isBandTarget
-        ? (bData?.cover_url || bData?.banner_url || communityArchiveMatch?.cover_url || communityArchiveMatch?.banner_url || fetchedBandData?.cover_url || fetchedBandData?.banner_url || baseTarget?.cover_url || baseTarget?.banner_url || baseTarget?.banner || liveUserBanner)
-        : liveUserBanner,
-      banner_url: isBandTarget
-        ? (bData?.cover_url || bData?.banner_url || communityArchiveMatch?.cover_url || communityArchiveMatch?.banner_url || fetchedBandData?.cover_url || fetchedBandData?.banner_url || baseTarget?.cover_url || baseTarget?.banner_url || baseTarget?.banner || liveUserBanner)
-        : liveUserBanner,
-      cover_url: isBandTarget
-        ? (bData?.cover_url || bData?.banner_url || communityArchiveMatch?.cover_url || communityArchiveMatch?.banner_url || fetchedBandData?.cover_url || fetchedBandData?.banner_url || baseTarget?.cover_url || baseTarget?.banner_url || baseTarget?.banner || liveUserBanner)
-        : liveUserBanner,
+      banner: isBandTarget ? resolvedBandBanner : liveUserBanner,
+      banner_url: isBandTarget ? resolvedBandBanner : liveUserBanner,
+      cover_url: isBandTarget ? resolvedBandBanner : liveUserBanner,
       logo_url: isBandTarget ? (bData.logo_url || baseTarget.logo_url) : (isExplicitPersonal ? null : baseTarget.logo_url),
       city: isBandTarget ? (bData.city || baseTarget.city) : resolvedPersonalCity,
       state_province: isBandTarget ? (bData.state_province || baseTarget.state_province) : resolvedPersonalState,
       country: isBandTarget ? (bData.country || baseTarget.country) : resolvedPersonalCountry,
       homebase: isBandTarget ? (bData.homebase || formatLocationDisplay(bData) || baseTarget.homebase) : (resolvedPersonalHomebase || resolvedPersonalLocation || 'Global Scene'),
-      bio: isBandTarget ? (resolvedBandBio || bData.bio || '') : (resolvedPersonalBio || fetchedProfileData?.bio || baseTarget.bio || ''),
+      bio: isBandTarget
+        ? (bData && Object.prototype.hasOwnProperty.call(bData, 'bio') && bData.bio !== undefined && bData.bio !== null ? String(bData.bio) : (resolvedBandBio || ''))
+        : (resolvedPersonalBio || fetchedProfileData?.bio || baseTarget.bio || ''),
       custom_slug: isBandTarget ? (bData.custom_slug || baseTarget.custom_slug) : (fetchedProfileData?.custom_slug || baseTarget.custom_slug),
       console_handle: isBandTarget && resolvedBandHandle 
         ? resolvedBandHandle 
@@ -2093,10 +2217,18 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       founded_year: bData.founded_year || bData.year_formed || baseTarget.founded_year || baseTarget.year_formed,
       lineup: bData.lineup || baseTarget.lineup,
       streaming_url: bData.streaming_url || baseTarget.streaming_url,
-      featured_youtube_url: bData.featured_youtube_url || fetchedProfileData?.featured_youtube_url || baseTarget.featured_youtube_url || (!isBandTarget && isSelfTarget ? userProfile?.featured_youtube_url : undefined),
-      top_song_url: bData.top_song_url || fetchedProfileData?.top_song_url || baseTarget?.top_song_url || (!isBandTarget && isSelfTarget ? userProfile?.top_song_url : undefined),
-      top_song_title: bData.top_song_title || fetchedProfileData?.top_song_title || baseTarget?.top_song_title || (!isBandTarget && isSelfTarget ? (userProfile?.top_song_title || profileTopSongTitle) : undefined),
-      favoriteSong: bData.favoriteSong || fetchedProfileData?.favoriteSong || baseTarget?.favoriteSong || (!isBandTarget && isSelfTarget ? userProfile?.favoriteSong : undefined),
+      featured_youtube_url: isBandTarget
+        ? (bData.featured_youtube_url || bData.youtube_url || baseTarget.featured_youtube_url || baseTarget.youtube_url || '')
+        : (bData.featured_youtube_url || fetchedProfileData?.featured_youtube_url || baseTarget.featured_youtube_url || (isSelfTarget ? userProfile?.featured_youtube_url : undefined)),
+      top_song_url: isBandTarget
+        ? (bData.top_song_url || baseTarget?.top_song_url || '')
+        : (bData.top_song_url || fetchedProfileData?.top_song_url || baseTarget?.top_song_url || (isSelfTarget ? userProfile?.top_song_url : undefined)),
+      top_song_title: isBandTarget
+        ? (bData.top_song_title || bData.featured_video_track_name || baseTarget?.top_song_title || '')
+        : (bData.top_song_title || fetchedProfileData?.top_song_title || baseTarget?.top_song_title || (isSelfTarget ? (userProfile?.top_song_title || profileTopSongTitle) : undefined)),
+      favoriteSong: isBandTarget
+        ? (bData.favoriteSong || baseTarget?.favoriteSong || '')
+        : (bData.favoriteSong || fetchedProfileData?.favoriteSong || baseTarget?.favoriteSong || (isSelfTarget ? userProfile?.favoriteSong : undefined)),
       metal_archives_url: bData.metal_archives_url || baseTarget.metal_archives_url,
       spotify: bData.spotify || bData.spotify_url || baseTarget.spotify || baseTarget.spotify_url,
       spotify_url: bData.spotify_url || bData.spotify || baseTarget.spotify_url || baseTarget.spotify,
@@ -2111,9 +2243,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
       name: isBandTarget && rawResolvedBandName ? rawResolvedBandName : (baseTarget?.name || baseTarget?.legalName || baseTarget?.full_name || (isSelfTarget ? (userProfile?.full_name || userProfile?.name) : null) || 'User'),
       avatar: (isBandTarget && !isSelfTarget && rawResolvedBandLogo) ? rawResolvedBandLogo : liveUserAvatar,
       avatar_url: (isBandTarget && !isSelfTarget && rawResolvedBandLogo) ? rawResolvedBandLogo : liveUserAvatar,
-      banner: (isBandTarget && !isSelfTarget) ? baseTarget.banner : liveUserBanner,
-      banner_url: (isBandTarget && !isSelfTarget) ? baseTarget.banner_url : liveUserBanner,
-      cover_url: (isBandTarget && !isSelfTarget) ? baseTarget.cover_url : liveUserBanner,
+      banner: isBandTarget ? resolvedBandBanner : liveUserBanner,
+      banner_url: isBandTarget ? resolvedBandBanner : liveUserBanner,
+      cover_url: isBandTarget ? resolvedBandBanner : liveUserBanner,
       console_handle: isBandTarget && resolvedBandHandle 
         ? resolvedBandHandle 
         : resolvedPersonalHandle,
@@ -3060,23 +3192,25 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                       if (Array.isArray(micro) && micro.length > 0) {
                         rawList.push(...micro);
                       } else if (typeof micro === 'string' && micro.trim()) {
-                        rawList.push(...micro.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean));
+                        rawList.push(...micro.split(/[\/,•]/).map((s: string) => s.trim()).filter(Boolean));
                       }
-                      const tags = prof?.genre_tags || prof?.genres;
-                      if (Array.isArray(tags) && tags.length > 0) {
-                        rawList.push(...tags);
-                      } else if (typeof tags === 'string' && tags.trim()) {
-                        rawList.push(...tags.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean));
+                      if (rawList.length === 0) {
+                        const tags = prof?.genre_tags || prof?.genres;
+                        if (Array.isArray(tags) && tags.length > 0) {
+                          rawList.push(...tags);
+                        } else if (typeof tags === 'string' && tags.trim()) {
+                          rawList.push(...tags.split(/[\/,•]/).map((s: string) => s.trim()).filter(Boolean));
+                        }
                       }
                       if (rawList.length === 0 && prof?.genre) {
                         if (typeof prof.genre === 'string') {
-                          rawList.push(...prof.genre.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean));
+                          rawList.push(...prof.genre.split(/[\/,•]/).map((s: string) => s.trim()).filter(Boolean));
                         } else if (Array.isArray(prof.genre)) {
                           rawList.push(...prof.genre);
                         }
                       }
                     }
-                    const genresList = Array.from(new Set(rawList.filter(Boolean))).slice(0, 4);
+                    const genresList = dedupeGenresCaseInsensitive(rawList).slice(0, 4);
 
                     return (
                       <>
@@ -4522,9 +4656,9 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                     const logo = isVirulentExcision
                       ? ((candidateBandLogo && isValidBandLogo(candidateBandLogo) && (candidateBandLogo.includes('band-logo') || candidateBandLogo.includes('cbddb810') || candidateBandLogo.includes('virulent'))) ? candidateBandLogo : veLogo)
                       : (candidateBandLogo || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&q=80&w=300');
-                    const subtitle = isVirulentExcision
-                      ? 'Brutal Death Metal • Slamming BDM • Death Metal'
-                      : (matchingBandProfile?.genre || (matchingBandProfile?.micro_genres && Array.isArray(matchingBandProfile.micro_genres) && matchingBandProfile.micro_genres.length > 0 ? matchingBandProfile.micro_genres.join(' • ') : (lbd?.genre || 'Metal / Hardcore')));
+                    const subtitle = (matchingBandProfile?.micro_genres && Array.isArray(matchingBandProfile.micro_genres) && matchingBandProfile.micro_genres.length > 0)
+                      ? matchingBandProfile.micro_genres.filter((g: any) => typeof g === 'string' && !g.includes('•')).join(' • ') || matchingBandProfile.micro_genres.join(' • ')
+                      : (matchingBandProfile?.genre || (Array.isArray(lbd?.micro_genres) && lbd.micro_genres.length > 0 ? lbd.micro_genres.join(' • ') : (lbd?.genre || 'Metal / Hardcore')));
 
                     entities.push({
                       key: 'band',
@@ -4556,21 +4690,35 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           banner_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || matchingBandProfile?.banner_url || lbd?.cover_url || lbd?.banner_url || targetBandProfile?.banner_url || effTarget.banner_url),
                           cover_url: isVirulentExcision ? veBanner : (matchingBandProfile?.cover_url || lbd?.cover_url || targetBandProfile?.cover_url),
                           logo_url: logo,
-                          genre: isVirulentExcision ? 'Brutal Death Metal' : subtitle,
-                          micro_genres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : (matchingBandProfile?.micro_genres || lbd?.micro_genres || targetBandProfile?.micro_genres || ['Brutal Death Metal']),
-                          subgenres: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          genre_tags: isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : undefined,
-                          homebase: isVirulentExcision ? 'Denison, TX, USA' : (lbd?.homebase || targetBandProfile?.homebase || effTarget.homebase || 'Global Scene'),
-                          city: isVirulentExcision ? 'Denison' : undefined,
-                          state_province: isVirulentExcision ? 'TX' : undefined,
-                          country: isVirulentExcision ? 'USA' : undefined,
-                          custom_slug: isVirulentExcision ? 'virulent-excision' : (lbd?.custom_slug || targetBandProfile?.custom_slug),
-                          handle: isVirulentExcision ? '@virulent-excision' : (lbd?.custom_slug ? `@${lbd.custom_slug}` : undefined),
-                          console_handle: isVirulentExcision ? '@virulent-excision' : undefined,
-                          record_label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          label: isVirulentExcision ? 'Comatose Music' : undefined,
-                          metal_archives_url: isVirulentExcision ? 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437' : undefined,
-                          bio: isVirulentExcision ? 'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam. Driven by themes of biological reconfiguration and systemic depopulation, the project stands as an uncompromising, heavy-hitting soundtrack to humanity’s extinction..' : (lbd?.bio || lbd?.description || targetBandProfile?.bio || `Official Nexus Artist Profile for ${name}.`)
+                          genre: matchingBandProfile?.genre || lbd?.genre || (isVirulentExcision ? 'Brutal Death Metal' : subtitle),
+                          micro_genres: (Array.isArray(matchingBandProfile?.micro_genres) && matchingBandProfile.micro_genres.length > 0)
+                            ? matchingBandProfile.micro_genres
+                            : (Array.isArray(lbd?.micro_genres) && lbd.micro_genres.length > 0)
+                              ? lbd.micro_genres
+                              : (Array.isArray(targetBandProfile?.micro_genres) && targetBandProfile.micro_genres.length > 0)
+                                ? targetBandProfile.micro_genres
+                                : (isVirulentExcision ? ['Brutal Death Metal', 'Death Metal', 'Slamming BDM'] : ['Brutal Death Metal']),
+                          subgenres: undefined,
+                          genre_tags: undefined,
+                          homebase: lbd?.homebase || targetBandProfile?.homebase || effTarget.homebase || (isVirulentExcision ? 'Denison, TX, USA' : 'Global Scene'),
+                          city: lbd?.city || targetBandProfile?.city || (isVirulentExcision ? 'Denison' : undefined),
+                          state_province: lbd?.state_province || targetBandProfile?.state_province || (isVirulentExcision ? 'TX' : undefined),
+                          country: lbd?.country || targetBandProfile?.country || (isVirulentExcision ? 'USA' : undefined),
+                          custom_slug: lbd?.custom_slug || targetBandProfile?.custom_slug || (isVirulentExcision ? 'virulent-excision' : undefined),
+                          handle: (lbd?.custom_slug || targetBandProfile?.custom_slug)
+                            ? `@${lbd?.custom_slug || targetBandProfile?.custom_slug}`
+                            : (isVirulentExcision ? '@virulent-excision' : undefined),
+                          console_handle: (lbd?.custom_slug || targetBandProfile?.custom_slug)
+                            ? `@${lbd?.custom_slug || targetBandProfile?.custom_slug}`
+                            : (isVirulentExcision ? '@virulent-excision' : undefined),
+                          record_label: lbd?.record_label || targetBandProfile?.record_label || (isVirulentExcision ? 'Comatose Music' : undefined),
+                          label: lbd?.record_label || targetBandProfile?.record_label || (isVirulentExcision ? 'Comatose Music' : undefined),
+                          metal_archives_url: lbd?.metal_archives_url || targetBandProfile?.metal_archives_url || (isVirulentExcision ? 'https://www.metal-archives.com/bands/Virulent_Excision/3540459437' : undefined),
+                          bio: (lbd && Object.prototype.hasOwnProperty.call(lbd, 'bio') && lbd.bio !== undefined && lbd.bio !== null)
+                            ? lbd.bio
+                            : (targetBandProfile && Object.prototype.hasOwnProperty.call(targetBandProfile, 'bio') && targetBandProfile.bio !== undefined && targetBandProfile.bio !== null)
+                              ? targetBandProfile.bio
+                              : (lbd?.description || (isVirulentExcision ? 'V.E. is brutal death metal, fusing old-school NYDM weight with modern technical slam. Driven by themes of biological reconfiguration and systemic depopulation, the project stands as an uncompromising, heavy-hitting soundtrack to humanity’s extinction..' : `Official Nexus Artist Profile for ${name}.`))
                         };
                         setSelectedUserProfile(bandProfileObj);
                       }
@@ -5204,18 +5352,29 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                  {/* ACTIVE PIT/RITUAL PORTAL STATE OR SCROLLING BANNER (Bands keep Bio below lineup/discography; Personal Bio renders above Associated Entities) */}
                  {(isBandProfile || isBandTarget) && (selectedUserProfile.isYou && isEditingBio ? (
-                   <div className="mt-3 bg-zinc-950/20 border border-zinc-900 rounded-xl p-3 relative">
-                     <div className="flex items-center justify-between mb-1.5">
+                   <div className="mt-3 bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 relative">
+                     <div className="flex items-center justify-between mb-1.5 gap-2">
                        <label className="text-[10px] uppercase font-bold text-[#39ff14] font-mono tracking-wider flex items-center gap-1">
                          ✍️ EDIT BAND BIO
                        </label>
                        <div className="flex items-center gap-2">
-                         <span className="text-[9px] font-mono text-zinc-500 font-bold">{(profileBlurb || resolvedBandBio || '').length}/500</span>
+                         <span className="text-[9px] font-mono text-zinc-500 font-bold">{bandBioDraft.length}/500</span>
                          <button
+                           type="button"
+                           onClick={() => {
+                             setIsEditingBio(false);
+                           }}
+                           className="px-2 py-0.5 bg-zinc-900 hover:bg-zinc-800 border border-white/[0.08] text-zinc-400 hover:text-zinc-200 text-[9.5px] font-mono font-bold rounded transition-colors cursor-pointer"
+                         >
+                           Cancel
+                         </button>
+                         <button
+                           type="button"
                            onClick={async () => {
-                             const val = (profileBlurb || resolvedBandBio || "").trim();
+                             const val = bandBioDraft.trim();
                              setFetchedBandData((prev: any) => prev ? { ...prev, bio: val } : { bio: val });
                              setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, band_bio: val } : null);
+                             setCommunityArchiveMatch((prev) => prev ? { ...prev, bio: val } : prev);
 
                              const candidateName = effTarget?.band_name || effTarget?.name || rawResolvedBandName;
                              if (candidateName) {
@@ -5225,14 +5384,28 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                }, { isNew: false, skipRemoteSync: true });
                              }
 
+                             if (doesUserPrimaryBandMatchTarget) {
+                               if (setProfileBlurb) setProfileBlurb(val);
+                               if (setUserProfile) {
+                                 setUserProfile((pPrev: any) => pPrev ? { ...pPrev, band_bio: val } : null);
+                               }
+                             }
+
                              const targetBandId =
                                bData?.id ||
+                               fetchedBandData?.id ||
                                selectedUserProfile?.band_id ||
                                baseTarget?.band_id ||
                                (baseTarget?.id && baseTarget.id !== userProfile?.id ? baseTarget.id : null);
 
                              try {
-                               if (targetBandId) localStorage.setItem(`nexus_band_bio_${targetBandId}`, val);
+                               if (targetBandId) {
+                                 if (val) {
+                                   localStorage.setItem(`nexus_band_bio_${targetBandId}`, val);
+                                 } else {
+                                   localStorage.removeItem(`nexus_band_bio_${targetBandId}`);
+                                 }
+                               }
                                const localStr = localStorage.getItem("nexus_my_band_profile");
                                if (localStr) {
                                  const parsed = JSON.parse(localStr);
@@ -5243,8 +5416,30 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                              } catch(err){}
 
                              const bandUUID = targetBandId || (isCurrentUserBand ? userProfile?.band_id : null);
+                             let resolvedBandId = bandUUID;
                              if (bandUUID) {
-                               await patchBandFields(bandUUID, { bio: val });
+                               const res = await patchBandFields(bandUUID, { bio: val }, {
+                                 customSlug: bData?.custom_slug || effTarget?.custom_slug || effTarget?.slug || undefined,
+                                 triggerNotification,
+                               });
+                               if (res?.data?.id) {
+                                 resolvedBandId = res.data.id;
+                                 setFetchedBandData((prev: any) => prev ? { ...prev, id: res.data.id, bio: val, updated_at: res.data.updated_at || prev.updated_at } : { ...res.data, bio: val });
+                               }
+                               if (res?.error) {
+                                 triggerNotification?.(res.error || 'Failed to save band bio.');
+                                 return;
+                               }
+                             }
+                             if (typeof window !== 'undefined') {
+                               window.dispatchEvent(new CustomEvent('nexus_band_updated', {
+                                 detail: {
+                                   id: resolvedBandId,
+                                   name: candidateName,
+                                   band_name: candidateName,
+                                   bio: val,
+                                 }
+                               }));
                              }
                              setIsEditingBio(false);
                            }}
@@ -5256,51 +5451,14 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                      </div>
                      <textarea
                        maxLength={500}
-                       value={profileBlurb && profileBlurb !== fetchedProfileData?.bio ? profileBlurb : (resolvedBandBio || "")}
+                       value={bandBioDraft}
+                       placeholder="Write your band bio (or leave empty to clear)..."
                        onChange={(e) => {
                          const val = e.target.value.slice(0, 500);
-                         setProfileBlurb(val);
-                         setFetchedBandData((prev: any) => prev ? { ...prev, bio: val } : { bio: val });
-                         setSelectedUserProfile((prev: any) => prev ? { ...prev, bio: val, band_bio: val } : null);
-                         try {
-                           const bId =
-                             bData?.id ||
-                             selectedUserProfile?.band_id ||
-                             baseTarget?.band_id ||
-                             (baseTarget?.id && baseTarget.id !== userProfile?.id ? baseTarget.id : null);
-                           if (bId) localStorage.setItem(`nexus_band_bio_${bId}`, val);
-                           const localStr = localStorage.getItem("nexus_my_band_profile");
-                           if (localStr) {
-                             const parsed = JSON.parse(localStr);
-                             if (!parsed?.id || (bId && String(parsed.id) === String(bId))) {
-                               localStorage.setItem("nexus_my_band_profile", JSON.stringify({ ...parsed, bio: val }));
-                             }
-                           }
-                         } catch(err){}
+                         setBandBioDraft(val);
                        }}
-                       onBlur={async () => {
-                         const val = (profileBlurb || "").trim();
-                         if (val) {
-                           const candidateName = effTarget?.band_name || effTarget?.name || rawResolvedBandName;
-                           if (candidateName) {
-                             communityBandManager.upsertCommunityBand({
-                               name: candidateName,
-                               bio: val
-                             }, { isNew: false, skipRemoteSync: true });
-                           }
-                           const targetBandId =
-                             bData?.id ||
-                             selectedUserProfile?.band_id ||
-                             baseTarget?.band_id ||
-                             (baseTarget?.id && baseTarget.id !== userProfile?.id ? baseTarget.id : null);
-                           const bandUUID = targetBandId || (isCurrentUserBand ? userProfile?.band_id : null);
-                           if (bandUUID) {
-                             await patchBandFields(bandUUID, { bio: val });
-                           }
-                         }
-                       }}
-                       className="w-full bg-black/60 border border-zinc-850 hover:border-[#39ff14]/30 focus:border-[#39ff14]/60 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#39ff14]/20 font-mono italic"
-                       rows={3}
+                       className="w-full bg-[#070709] border border-white/[0.08] hover:border-[#39ff14]/30 focus:border-[#39ff14]/60 rounded-lg p-2.5 text-xs text-zinc-200 leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#39ff14]/20 font-mono"
+                       rows={4}
                        autoFocus
                      />
                    </div>
@@ -5312,15 +5470,23 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                        </span>
                        {selectedUserProfile.isYou && (
                          <button
-                           onClick={() => setIsEditingBio(true)}
+                           type="button"
+                           onClick={() => {
+                             const seedBio =
+                               resolvedBandBio && resolvedBandBio !== 'Not written yet.'
+                                 ? resolvedBandBio
+                                 : '';
+                             setBandBioDraft(seedBio);
+                             setIsEditingBio(true);
+                           }}
                            title="Edit Bio"
-                           className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-300 hover:text-[#39ff14] rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
+                           className="px-2 py-0.5 bg-zinc-900/80 hover:bg-zinc-800 border border-white/[0.08] text-zinc-300 hover:text-[#39ff14] rounded-md transition-colors cursor-pointer flex items-center gap-1.5 text-[10px] font-mono font-semibold"
                          >
                            <Pencil className="w-3 h-3 text-zinc-400 group-hover:text-[#39ff14]" /> Edit Bio
                          </button>
                        )}
                      </div>
-                     <div className="bg-zinc-950/40 border border-zinc-900/60 rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed italic relative">
+                     <div className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed italic relative">
                        {(() => {
                          const isOwner = Boolean(
                            selectedUserProfile?.isYou ||
@@ -5328,8 +5494,8 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                            baseTarget?.isYou ||
                            (userProfile?.id && (selectedUserProfile?.id === userProfile.id || effTarget?.id === userProfile.id || baseTarget?.id === userProfile.id))
                          );
-                         const rawBio = (resolvedBandBio || effTarget?.bio || '').trim();
-                         const hasRealBio = Boolean(rawBio && rawBio !== fetchedProfileData?.bio && rawBio !== 'Not written yet.');
+                         const rawBio = String(resolvedBandBio ?? '').trim();
+                         const hasRealBio = Boolean(rawBio && rawBio !== 'Not written yet.');
                          const displayBio = hasRealBio
                            ? `"${rawBio}"`
                            : (isOwner ? '"Click edit to add your band bio."' : '"No bio written yet."');
@@ -5505,9 +5671,22 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
 
                 const isBandTypeCard = selectedUserProfile?.isBandProfile || effTarget?.isBandProfile || effTarget?.type === 'band' || isArtistOrBand;
 
-                const songUrl = isBandTypeCard
-                  ? (effTarget?.featured_youtube_url || effTarget?.streaming_url || effTarget?.top_song_url || '')
-                  : (effTarget?.top_song_url || (effTarget?.isYou ? ((selectedUserProfile as any)?.top_song_url || (userProfile as any)?.top_song_url || '') : ''));
+                const songUrl = String(
+                  isBandTypeCard
+                    ? (
+                        fetchedBandData?.featured_youtube_url ||
+                        bData?.featured_youtube_url ||
+                        effTarget?.featured_youtube_url ||
+                        (bData as any)?.youtube_url ||
+                        effTarget?.youtube_url ||
+                        (communityArchiveMatch as any)?.featured_youtube_url ||
+                        (communityArchiveMatch as any)?.youtube_url ||
+                        effTarget?.streaming_url ||
+                        effTarget?.top_song_url ||
+                        ''
+                      )
+                    : (effTarget?.top_song_url || (effTarget?.isYou ? ((selectedUserProfile as any)?.top_song_url || (userProfile as any)?.top_song_url || '') : ''))
+                ).trim();
                 const embedUrl = getEmbedUrl(songUrl);
                 const isBandcampSong = Boolean(
                   (songUrl && typeof songUrl === 'string' && songUrl.includes('bandcamp.com')) ||
@@ -5580,6 +5759,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             {embedUrl ? (
                               embedUrl.includes('spotify.com') ? (
                                 <iframe
+                                  key={embedUrl}
                                   src={embedUrl}
                                   width="100%"
                                   height="100%"
@@ -5590,6 +5770,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 />
                               ) : embedUrl.includes('soundcloud.com') ? (
                                 <iframe
+                                  key={embedUrl}
                                   width="100%"
                                   height="100%"
                                   scrolling="no"
@@ -5600,6 +5781,7 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                                 />
                               ) : (
                                 <iframe
+                                  key={embedUrl}
                                   src={embedUrl}
                                   width="100%"
                                   height="100%"
@@ -5637,7 +5819,22 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                         {!isEditingTopSong ? (
                           <div className="flex justify-end">
                             <button
-                              onClick={() => setIsEditingTopSong(true)}
+                              type="button"
+                              onClick={() => {
+                                if (isBandTypeCard) {
+                                  setBandAnthemUrlDraft(songUrl);
+                                  setBandAnthemArtistDraft(
+                                    explicitVideoBandName ||
+                                    String(effTarget?.band_name || effTarget?.name || '').trim()
+                                  );
+                                  setBandAnthemTitleDraft(
+                                    explicitVideoTrackName && !isGenericTrackPlaceholder(explicitVideoTrackName)
+                                      ? explicitVideoTrackName
+                                      : ''
+                                  );
+                                }
+                                setIsEditingTopSong(true);
+                              }}
                               className="px-2 py-1 bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/60 text-zinc-400 hover:text-[#39ff14] rounded-md transition-all shadow-sm cursor-pointer flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-widest"
                               title="Edit Top Song"
                             >
@@ -5646,17 +5843,129 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           </div>
                         ) : (
                           <div className="space-y-2">
-                            <div className="flex justify-between items-center mb-1">
+                            <div className="flex justify-between items-center mb-1 gap-2">
                               <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-widest">Update Anthem Matrix</span>
-                              <button
-                                onClick={() => {
-                                  saveProfileData(true);
-                                  setIsEditingTopSong(false);
-                                }}
-                                className="px-2 py-0.5 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 border border-[#39ff14]/40 text-[#39ff14] text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all"
-                              >
-                                <Check className="w-3 h-3" /> Save Anthem
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsEditingTopSong(false)}
+                                  className="px-2 py-0.5 bg-zinc-900 hover:bg-zinc-800 border border-white/[0.08] text-zinc-400 hover:text-zinc-200 text-[9.5px] font-mono font-bold rounded transition-colors cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingAnthem}
+                                  onClick={async () => {
+                                    if (!isBandTypeCard) {
+                                      saveProfileData(true);
+                                      setIsEditingTopSong(false);
+                                      return;
+                                    }
+                                    const cleanUrl = bandAnthemUrlDraft.trim();
+                                    const cleanArtist = bandAnthemArtistDraft.trim();
+                                    const cleanTitle = bandAnthemTitleDraft.trim();
+                                    const candidateName = effTarget?.band_name || effTarget?.name || rawResolvedBandName;
+                                    const targetBandId =
+                                      bData?.id ||
+                                      fetchedBandData?.id ||
+                                      selectedUserProfile?.band_id ||
+                                      baseTarget?.band_id ||
+                                      (baseTarget?.id && baseTarget.id !== userProfile?.id ? baseTarget.id : null);
+                                    const bandUUID = targetBandId || (isCurrentUserBand ? userProfile?.band_id : null);
+
+                                    setIsSavingAnthem(true);
+                                    try {
+                                      setFetchedBandData((prev: any) => ({
+                                        ...(prev || {}),
+                                        featured_youtube_url: cleanUrl,
+                                        youtube_url: cleanUrl,
+                                        top_song_url: cleanUrl,
+                                        featured_video_band_name: cleanArtist,
+                                        featured_video_track_name: cleanTitle,
+                                      }));
+                                      setSelectedUserProfile((prev: any) => prev ? {
+                                        ...prev,
+                                        featured_youtube_url: cleanUrl,
+                                        youtube_url: cleanUrl,
+                                        top_song_url: cleanUrl,
+                                        featured_video_band_name: cleanArtist,
+                                        featured_video_track_name: cleanTitle,
+                                      } : null);
+                                      setCommunityArchiveMatch((prev) => prev ? {
+                                        ...prev,
+                                        featured_youtube_url: cleanUrl,
+                                        youtube_url: cleanUrl,
+                                        featured_video_band_name: cleanArtist,
+                                        featured_video_track_name: cleanTitle,
+                                      } : prev);
+
+                                      if (candidateName) {
+                                        communityBandManager.upsertCommunityBand({
+                                          name: candidateName,
+                                          featured_youtube_url: cleanUrl,
+                                          youtube_url: cleanUrl,
+                                          featured_video_band_name: cleanArtist,
+                                          featured_video_track_name: cleanTitle,
+                                        } as any, { isNew: false, skipRemoteSync: true });
+                                      }
+
+                                      let resolvedBandId = bandUUID;
+                                      if (bandUUID) {
+                                        const res = await patchBandFields(
+                                          bandUUID,
+                                          {
+                                            featured_youtube_url: cleanUrl || null,
+                                            featured_video_band_name: cleanArtist || null,
+                                            featured_video_track_name: cleanTitle || null,
+                                          },
+                                          {
+                                            customSlug: bData?.custom_slug || effTarget?.custom_slug || effTarget?.slug || undefined,
+                                            triggerNotification,
+                                          }
+                                        );
+                                        if (res?.data?.id) {
+                                          resolvedBandId = res.data.id;
+                                          setFetchedBandData((prev: any) => ({
+                                            ...(prev || {}),
+                                            id: res.data.id,
+                                            updated_at: res.data.updated_at || prev?.updated_at,
+                                            featured_youtube_url: cleanUrl,
+                                            youtube_url: cleanUrl,
+                                            featured_video_band_name: cleanArtist,
+                                            featured_video_track_name: cleanTitle,
+                                          }));
+                                        }
+                                        if (res?.error) {
+                                          triggerNotification?.(res.error || 'Failed to save featured video.');
+                                          return;
+                                        }
+                                      }
+
+                                      if (typeof window !== 'undefined') {
+                                        window.dispatchEvent(new CustomEvent('nexus_band_updated', {
+                                          detail: {
+                                            id: resolvedBandId,
+                                            name: candidateName,
+                                            band_name: candidateName,
+                                            featured_youtube_url: cleanUrl,
+                                            youtube_url: cleanUrl,
+                                            featured_video_band_name: cleanArtist,
+                                            featured_video_track_name: cleanTitle,
+                                          }
+                                        }));
+                                      }
+                                      triggerNotification?.('Featured video saved.');
+                                      setIsEditingTopSong(false);
+                                    } finally {
+                                      setIsSavingAnthem(false);
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 bg-[#39ff14]/10 hover:bg-[#39ff14]/20 border border-[#39ff14]/40 text-[#39ff14] text-[9.5px] font-mono font-bold rounded flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+                                >
+                                  <Check className="w-3 h-3" /> {isSavingAnthem ? 'Saving...' : 'Save Anthem'}
+                                </button>
+                              </div>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <div>
@@ -5665,25 +5974,26 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             </div>
                             <input
                               type="text"
-                              value={profileTopSongArtist}
+                              value={isBandTypeCard ? bandAnthemArtistDraft : profileTopSongArtist}
                               onChange={(e) => {
                                 const artist = e.target.value;
+                                if (isBandTypeCard) {
+                                  setBandAnthemArtistDraft(artist);
+                                  return;
+                                }
                                 if (setProfileTopSongArtist) setProfileTopSongArtist(artist);
                                 const fullTitle = artist && profileTopSongTitle ? `${artist} - ${profileTopSongTitle}` : (artist || profileTopSongTitle || 'None Selected');
                                 setProfileFavoriteSong(fullTitle);
                                 setSelectedUserProfile((prev: any) => prev ? { ...prev, favoriteSong: fullTitle, top_song_artist: artist, top_song_title: profileTopSongTitle || fullTitle } : null);
-                                if (setFetchedBandData) {
-                                  setFetchedBandData((prev: any) => ({ ...prev, top_song_artist: artist, favoriteSong: fullTitle }));
-                                }
-                                if (!isBandTypeCard && setUserProfile) { 
+                                if (setUserProfile) { 
                                   queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, favoriteSong: fullTitle, top_song_artist: artist, top_song_title: profileTopSongTitle || fullTitle } : null); }); 
                                 }
                                 try {
-                                  if (!isBandTypeCard) localStorage.setItem('nexus_favorite_song', fullTitle);
+                                  localStorage.setItem('nexus_favorite_song', fullTitle);
                                 } catch(err){}
                               }}
                               onBlur={() => {
-                                saveProfileData(true);
+                                if (!isBandTypeCard) saveProfileData(true);
                               }}
                               placeholder="e.g. Dying Fetus"
                               className="w-full bg-black/80 border border-zinc-800 focus:border-emerald-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
@@ -5696,25 +6006,26 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                             </div>
                             <input
                               type="text"
-                              value={profileTopSongTitle}
+                              value={isBandTypeCard ? bandAnthemTitleDraft : profileTopSongTitle}
                               onChange={(e) => {
                                 const title = e.target.value;
+                                if (isBandTypeCard) {
+                                  setBandAnthemTitleDraft(title);
+                                  return;
+                                }
                                 if (setProfileTopSongTitle) setProfileTopSongTitle(title);
                                 const fullTitle = profileTopSongArtist && title ? `${profileTopSongArtist} - ${title}` : (profileTopSongArtist || title || 'None Selected');
                                 setProfileFavoriteSong(fullTitle);
                                 setSelectedUserProfile((prev: any) => prev ? { ...prev, favoriteSong: fullTitle, top_song_artist: profileTopSongArtist, top_song_title: title } : null);
-                                if (setFetchedBandData) {
-                                  setFetchedBandData((prev: any) => ({ ...prev, top_song_title: title, favoriteSong: fullTitle }));
-                                }
-                                if (!isBandTypeCard && setUserProfile) { 
+                                if (setUserProfile) { 
                                   queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, favoriteSong: fullTitle, top_song_artist: profileTopSongArtist, top_song_title: title } : null); }); 
                                 }
                                 try {
-                                  if (!isBandTypeCard) localStorage.setItem('nexus_favorite_song', fullTitle);
+                                  localStorage.setItem('nexus_favorite_song', fullTitle);
                                 } catch(err){}
                               }}
                               onBlur={() => {
-                                saveProfileData(true);
+                                if (!isBandTypeCard) saveProfileData(true);
                               }}
                               placeholder="e.g. Liege of Inveracity"
                               className="w-full bg-black/80 border border-zinc-800 focus:border-emerald-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
@@ -5728,26 +6039,24 @@ export const ProfileCard: React.FC<PublicProfileModalProps> = ({
                           </div>
                           <input
                             type="text"
-                            value={effTarget?.top_song_url || effTarget?.featured_youtube_url || (selectedUserProfile as any)?.top_song_url || ''}
+                            value={isBandTypeCard ? bandAnthemUrlDraft : (effTarget?.top_song_url || effTarget?.featured_youtube_url || (selectedUserProfile as any)?.top_song_url || '')}
                             onChange={(e) => {
                               const val = e.target.value;
+                              if (isBandTypeCard) {
+                                setBandAnthemUrlDraft(val);
+                                return;
+                              }
                               setSelectedUserProfile((prev: any) => prev ? { ...prev, top_song_url: val, featured_youtube_url: val } : null);
                               if (setFetchedProfileData) {
                                 setFetchedProfileData((prev: any) => prev ? { ...prev, top_song_url: val, featured_youtube_url: val } : null);
                               }
-                              if (isBandTypeCard) {
-                                if (setFetchedBandData) {
-                                  setFetchedBandData((prev: any) => ({ ...prev, top_song_url: val, featured_youtube_url: val }));
-                                }
-                              } else {
-                                if (setProfileTopSongUrl) setProfileTopSongUrl(val);
-                                if (setUserProfile) { 
-                                  queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, top_song_url: val, featured_youtube_url: val } : null); }); 
-                                }
+                              if (setProfileTopSongUrl) setProfileTopSongUrl(val);
+                              if (setUserProfile) { 
+                                queueMicrotask(() => { setUserProfile((pPrev: any) => pPrev ? { ...pPrev, top_song_url: val, featured_youtube_url: val } : null); }); 
                               }
                             }}
                             onBlur={() => {
-                              saveProfileData(true);
+                              if (!isBandTypeCard) saveProfileData(true);
                             }}
                             placeholder="https://www.youtube.com/watch?v=... or Spotify link"
                             className="w-full bg-black/80 border border-zinc-800 focus:border-emerald-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"

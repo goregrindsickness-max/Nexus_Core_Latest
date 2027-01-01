@@ -326,9 +326,21 @@ export const sendDirectMessage = async (
           serverDispatched: true,
         };
       }
+      const errJson = await apiRes.json().catch(() => null);
+      const serverErr = errJson?.error || `Message rejected by server (${apiRes.status})`;
+      if (apiRes.status >= 400 && apiRes.status < 500) {
+        return {
+          success: false,
+          data: null,
+          error: serverErr,
+          status: apiRes.status,
+          serverDispatched: false,
+        };
+      }
+      console.warn('[Direct Chat] Server DM route 5xx fallback to direct Supabase:', apiRes.status, serverErr);
     }
   } catch (apiErr) {
-    console.warn('[Direct Chat] Server DM route fallback to direct Supabase:', apiErr);
+    console.warn('[Direct Chat] Server DM route network fallback to direct Supabase:', apiErr);
   }
 
   // Raw, direct insert to Supabase fallback (offline/guest mode)

@@ -175,6 +175,25 @@ export async function fetchDirectVideoOEmbed(videoId: string): Promise<RadioTrac
   return null;
 }
 
+/**
+ * Synchronously reads already-cached playlist tracks from localStorage so
+ * All Mix can immediately shuffle from the full cached pool on app mount.
+ */
+export function getCachedPlaylistTracksSync(playlistId: string): RadioTrackMeta[] {
+  if (!playlistId || typeof window === 'undefined' || typeof localStorage === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY_PREFIX + playlistId);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((t): t is RadioTrackMeta => Boolean(t?.videoId));
+  } catch {
+    return [];
+  }
+}
+
 // Fetch entire playlist tracks using multi-tier fallback
 export async function getPlaylistTracksResilient(playlistId: string): Promise<RadioTrackMeta[]> {
   if (!playlistId) return [];

@@ -41,6 +41,8 @@ export interface NexusRadioTrack {
   releaseTitle: string;
   releaseId: string;
   genreKey: string;
+  sceneCategory?: string | null;
+  genreTags?: string[];
   artworkUrl: string;
   audioUrl: string;
   durationSec: number;

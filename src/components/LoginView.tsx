@@ -58,6 +58,11 @@ import { PromoterCheckoutModal } from './auth/PromoterCheckoutModal';
 import { UnlockTab } from './auth/UnlockTab';
 import { BandRegistrationSection } from './auth/BandRegistrationSection';
 import { CreativeRegistrationSection } from './auth/CreativeRegistrationSection';
+import {
+  normalizeSceneCategory,
+  saveSceneCategoryOffline,
+  type SceneCategoryId,
+} from '../utils/sceneCategories';
 import { PromoterRegistrationSection } from './auth/PromoterRegistrationSection';
 import { LabelRegistrationSection } from './auth/LabelRegistrationSection';
 import { FanRegistrationSection } from './auth/FanRegistrationSection';
@@ -301,6 +306,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     return params.get('band') || '';
   });
   const [bandGenre, setBandGenre] = useState('Extreme Metal');
+  const [primarySceneCategory, setPrimarySceneCategory] = useState<SceneCategoryId | null>(null);
   const [bandSubGenre, setBandSubGenre] = useState('ALL');
   const [bandCity, setBandCity] = useState('');
   const [bandStateProvince, setBandStateProvince] = useState('');
@@ -1271,6 +1277,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       zip_code: zipCode.trim() || undefined,
       phone: phone.replace(/(?!^\+)[^\d]/g, '') || undefined,
       genre_tags: customGenre ? customGenre.split(',').map(g => g.trim()).filter(Boolean) : (finalGenre ? [finalGenre] : ['General']),
+      scene_category: normalizeSceneCategory(primarySceneCategory) || existingBaseProfile?.scene_category || undefined,
       
       // JSONB Metadata Objects to guarantee zero data loss and clean column isolation
       label_metadata: labelMetadata,
@@ -1331,6 +1338,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       logo_url: finalLogo,
       cover_url: finalBanner,
       micro_genres: allGenreTags,
+      scene_category: normalizeSceneCategory(primarySceneCategory) || undefined,
       city: bandCity.trim() || undefined,
       state: bandStateProvince.trim() || undefined,
       state_province: bandStateProvince.trim() || undefined,
@@ -2965,6 +2973,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       setIsMicroGenresExpanded={setIsMicroGenresExpanded}
                       expandedSignupClusters={expandedSignupClusters}
                       setExpandedSignupClusters={setExpandedSignupClusters}
+                      primarySceneCategory={primarySceneCategory}
+                      setPrimarySceneCategory={(nextScene) => {
+                        setPrimarySceneCategory(nextScene);
+                        if (userProfile?.id) {
+                          saveSceneCategoryOffline(`profile:${userProfile.id}`, nextScene);
+                        }
+                      }}
+                      portalRole={accountTypeToggle === 'Industry Pro' ? 'industry_pro' : 'fan_only'}
                     />
                   )}
 

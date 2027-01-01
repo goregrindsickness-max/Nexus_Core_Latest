@@ -23,6 +23,7 @@ import {
   hasAuthenticatedSupabaseSession,
   NEXUS_POST_LIST_COLUMNS,
   POST_AUTHOR_PROFILE_COLUMNS,
+  POST_AUTHOR_PROFILE_CORE_COLUMNS,
   selectProfilesSafe,
 } from '../../../lib/supabaseQueryCache';
 
@@ -119,7 +120,7 @@ export function useFeedLocalCache({
         if (supabaseClient) {
           try {
             const postsQueryResult = await cachedSupabaseQuery(
-              `social_nexus_posts_v2_p1_${FEED_PAGE_SIZE}`,
+              `social_nexus_posts_v3_p1_${FEED_PAGE_SIZE}`,
               async () => {
                 const initialRes = await supabaseClient
                   .from('nexus_posts')
@@ -129,6 +130,16 @@ export function useFeedLocalCache({
 
                 if (!initialRes.error) {
                   return { data: initialRes.data, error: null };
+                }
+
+                const coreProfileRes = await supabaseClient
+                  .from('nexus_posts')
+                  .select(`${NEXUS_POST_LIST_COLUMNS}, profiles:profile_id(${POST_AUTHOR_PROFILE_CORE_COLUMNS})`)
+                  .order('created_at', { ascending: false })
+                  .limit(FEED_PAGE_SIZE);
+
+                if (!coreProfileRes.error) {
+                  return { data: coreProfileRes.data, error: null };
                 }
 
                 const fallbackRes = await supabaseClient
@@ -265,10 +276,58 @@ export function useFeedLocalCache({
                       : ((!isPlaceholderAvatarUrl(dedicatedAvatar) ? dedicatedAvatar : null) ||
                         (!isPlaceholderAvatarUrl(liveProfileAvatar) ? liveProfileAvatar : undefined));
 
+                    const cachedDirBands = getCachedSupabaseValue<any[]>('bands:dir:') || [];
+                    const matchedDirBand = resolvedBandId
+                      ? cachedDirBands.find((b: any) => b?.id && String(b.id) === String(resolvedBandId))
+                      : undefined;
+                    const profileHandle =
+                      item.profiles?.console_handle ||
+                      (item.profiles as any)?.username ||
+                      (item.profiles as any)?.handle ||
+                      postObj.author?.console_handle ||
+                      postObj.author?.username ||
+                      postObj.author?.handle ||
+                      postObj.authorHandle ||
+                      undefined;
+                    const entitySlug = isBandPost
+                      ? (matchedDirBand?.custom_slug ||
+                          postObj.author?.custom_slug ||
+                          postObj.custom_slug ||
+                          item.profiles?.band_metadata?.custom_slug ||
+                          undefined)
+                      : isLabelPost
+                      ? (postObj.author?.custom_slug ||
+                          postObj.author?.label_url_slug ||
+                          postObj.custom_slug ||
+                          (item.profiles as any)?.label_url_slug ||
+                          item.profiles?.label_metadata?.custom_slug ||
+                          item.profiles?.label_metadata?.label_url_slug ||
+                          item.profiles?.label_metadata?.slug ||
+                          undefined)
+                      : isCreativePost
+                      ? (postObj.author?.creative_handle ||
+                          item.profiles?.creative_metadata?.creative_handle ||
+                          undefined)
+                      : undefined;
+                    const resolvedAuthorHandle = entitySlug || profileHandle || undefined;
+                    const resolvedFullName =
+                      item.profiles?.full_name ||
+                      postObj.author?.full_name ||
+                      postObj.author?.legalName ||
+                      postObj.author?.realName ||
+                      postObj.legalName ||
+                      postObj.realName ||
+                      undefined;
+
                     const author = {
+                      ...(postObj.author || {}),
                       id: postObj.author?.id || item.profiles?.id || item.profile_id,
                       ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
                       name: resolvedName,
+                      ...(resolvedFullName ? { full_name: resolvedFullName } : {}),
+                      ...(profileHandle ? { console_handle: profileHandle, username: (item.profiles as any)?.username || postObj.author?.username || profileHandle } : {}),
+                      ...(resolvedAuthorHandle ? { handle: resolvedAuthorHandle } : {}),
+                      ...(entitySlug ? { custom_slug: entitySlug } : {}),
                       avatar: resolvedAvatar,
                       role: resolvedRole,
                       workspace_type: resolvedWorkspaceType,
@@ -331,6 +390,9 @@ export function useFeedLocalCache({
                       id: item.id || postObj.id,
                       profile_id: item.profile_id || postObj.profile_id || postObj.author?.id,
                       ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+                      ...(resolvedAuthorHandle ? { authorHandle: resolvedAuthorHandle } : {}),
+                      ...(entitySlug ? { custom_slug: entitySlug } : {}),
+                      ...(resolvedFullName ? { legalName: postObj.legalName || resolvedFullName } : {}),
                       workspace_type: resolvedWorkspaceType,
                       workspaceType: resolvedWorkspaceType,
                       timestamp: item.created_at || postObj.timestamp || postObj.created_at || new Date().toISOString(),
@@ -913,9 +975,44 @@ export function useFeedLocalCache({
                 ? (liveSelfAvatar || profile?.avatar_url || profile?.avatar || profile?.profile_avatar || profile?.profile_image || dedicatedAvatar || undefined)
                 : (profile?.avatar_url || profile?.avatar || profile?.profile_avatar || profile?.profile_image || dedicatedAvatar || undefined));
 
+            const rtProfileHandle =
+              profile?.console_handle ||
+              (profile as any)?.username ||
+              (profile as any)?.handle ||
+              parsedPost.author?.console_handle ||
+              parsedPost.author?.username ||
+              parsedPost.author?.handle ||
+              parsedPost.authorHandle ||
+              undefined;
+            const rtEntitySlug = isBandPost
+              ? (parsedPost.author?.custom_slug || parsedPost.custom_slug || profile?.band_metadata?.custom_slug || undefined)
+              : isLabelPost
+              ? (parsedPost.author?.custom_slug ||
+                  parsedPost.author?.label_url_slug ||
+                  parsedPost.custom_slug ||
+                  (profile as any)?.label_url_slug ||
+                  profile?.label_metadata?.custom_slug ||
+                  profile?.label_metadata?.label_url_slug ||
+                  undefined)
+              : isCreativePost
+              ? (parsedPost.author?.creative_handle || profile?.creative_metadata?.creative_handle || undefined)
+              : undefined;
+            const rtAuthorHandle = rtEntitySlug || rtProfileHandle || undefined;
+            const rtFullName =
+              profile?.full_name ||
+              parsedPost.author?.full_name ||
+              parsedPost.author?.legalName ||
+              parsedPost.legalName ||
+              undefined;
+
             const author = {
+              ...(parsedPost.author || {}),
               id: parsedPost.author?.id || profile?.id || newItem.profile_id,
               name: resolvedName,
+              ...(rtFullName ? { full_name: rtFullName } : {}),
+              ...(rtProfileHandle ? { console_handle: rtProfileHandle, username: (profile as any)?.username || parsedPost.author?.username || rtProfileHandle } : {}),
+              ...(rtAuthorHandle ? { handle: rtAuthorHandle } : {}),
+              ...(rtEntitySlug ? { custom_slug: rtEntitySlug } : {}),
               avatar: resolvedAvatar,
               role: resolvedRole,
               workspace_type: resolvedWorkspaceType,
@@ -1234,6 +1331,16 @@ export function useFeedLocalCache({
       let error = pageRes.error;
 
       if (error) {
+        const coreRes = await supabaseClient
+          .from('nexus_posts')
+          .select(`${NEXUS_POST_LIST_COLUMNS}, profiles:profile_id(${POST_AUTHOR_PROFILE_CORE_COLUMNS})`)
+          .order('created_at', { ascending: false })
+          .range(start, end);
+        data = coreRes.data;
+        error = coreRes.error;
+      }
+
+      if (error) {
         const fallbackRes = await supabaseClient
           .from('nexus_posts')
           .select(NEXUS_POST_LIST_COLUMNS)
@@ -1347,11 +1454,50 @@ export function useFeedLocalCache({
                 (isCleanPersonalPage(liveProfileAvatar) ? liveProfileAvatar : null) ||
                 (isCleanPersonalPage(dedicatedAvatar) ? dedicatedAvatar : undefined));
 
+            const pageCachedBands = getCachedSupabaseValue<any[]>('bands:dir:') || [];
+            const pageMatchedBand = resolvedBandId
+              ? pageCachedBands.find((b: any) => b?.id && String(b.id) === String(resolvedBandId))
+              : undefined;
+            const pageProfileHandle =
+              item.profiles?.console_handle ||
+              (item.profiles as any)?.username ||
+              (item.profiles as any)?.handle ||
+              postObj.author?.console_handle ||
+              postObj.author?.username ||
+              postObj.author?.handle ||
+              postObj.authorHandle ||
+              undefined;
+            const pageEntitySlug = isBandPost
+              ? (pageMatchedBand?.custom_slug ||
+                  postObj.author?.custom_slug ||
+                  postObj.custom_slug ||
+                  item.profiles?.band_metadata?.custom_slug ||
+                  undefined)
+              : resolvedWorkspaceType === 'label'
+              ? (postObj.author?.custom_slug ||
+                  postObj.author?.label_url_slug ||
+                  postObj.custom_slug ||
+                  (item.profiles as any)?.label_url_slug ||
+                  item.profiles?.label_metadata?.custom_slug ||
+                  item.profiles?.label_metadata?.label_url_slug ||
+                  undefined)
+              : undefined;
+            const pageAuthorHandle = pageEntitySlug || pageProfileHandle || undefined;
+            const pageFullName =
+              item.profiles?.full_name ||
+              postObj.author?.full_name ||
+              postObj.author?.legalName ||
+              postObj.legalName ||
+              undefined;
+
             const parsedPostItem: any = {
               ...postObj,
               id: item.id,
               profile_id: item.profile_id || postObj.profile_id || postObj.author?.id,
               ...(resolvedBandId ? { band_id: resolvedBandId } : {}),
+              ...(pageAuthorHandle ? { authorHandle: pageAuthorHandle } : {}),
+              ...(pageEntitySlug ? { custom_slug: pageEntitySlug } : {}),
+              ...(pageFullName ? { legalName: postObj.legalName || pageFullName } : {}),
               workspace_type: resolvedWorkspaceType,
               workspaceType: resolvedWorkspaceType,
               timestamp: item.created_at || postObj.timestamp || new Date().toISOString(),
@@ -1388,6 +1534,10 @@ export function useFeedLocalCache({
                 name: isBandPost
                   ? (postObj.author?.name || postObj.authorName || item.profiles?.full_name || 'Scene Band')
                   : (item.profiles?.full_name || item.profiles?.console_handle || postObj.author?.name || postObj.authorName || 'Scene Member'),
+                ...(pageFullName ? { full_name: pageFullName } : {}),
+                ...(pageProfileHandle ? { console_handle: pageProfileHandle, username: (item.profiles as any)?.username || postObj.author?.username || pageProfileHandle } : {}),
+                ...(pageAuthorHandle ? { handle: pageAuthorHandle } : {}),
+                ...(pageEntitySlug ? { custom_slug: pageEntitySlug } : {}),
                 avatar: resolvedAvatar,
                 role: postObj.author?.role || postObj.authorRole || (isBandPost ? 'Band / Artist' : (item.profiles?.account_type === 'fan' ? 'FAN' : 'Industry Pro')),
                 workspace_type: resolvedWorkspaceType,

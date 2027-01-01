@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   MapPin,
@@ -12,6 +12,7 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { UserProfile } from '../../../types';
+import { readScopedStorageItem, writeScopedStorageItem } from '../../../utils/scopedStorage';
 
 export interface PromoterWorkspaceNavBannerProps {
   userProfile?: UserProfile | null;
@@ -25,21 +26,38 @@ export function PromoterWorkspaceNavBanner({
   userProfile,
   onNavigateToTab,
   setActiveTab,
-  triggerNotification,
   portalRole
 }: PromoterWorkspaceNavBannerProps) {
   const isPromoterRole = portalRole === 'promoter';
+  const scopeId = userProfile?.id || null;
+  const [isExpanded, setIsExpanded] = useState<boolean>(() => {
+    try {
+      return readScopedStorageItem('nexus_social_promoter_nav_expanded', scopeId) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const saved = readScopedStorageItem('nexus_social_promoter_nav_expanded', scopeId);
+      if (saved === 'true' || saved === 'false') {
+        setIsExpanded(saved === 'true');
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, [scopeId]);
+
   if (!isPromoterRole) {
     return null;
   }
-
-  const [isExpanded, setIsExpanded] = useState<boolean>(false);
 
   const toggleExpanded = () => {
     setIsExpanded((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem('nexus_social_promoter_nav_expanded', String(next));
+        writeScopedStorageItem('nexus_social_promoter_nav_expanded', scopeId, String(next));
       } catch {}
       return next;
     });
@@ -64,6 +82,12 @@ export function PromoterWorkspaceNavBanner({
       return;
     }
 
+    if (typeof window !== 'undefined') {
+      try {
+        writeScopedStorageItem('promoter_active_tab', scopeId, itemId);
+      } catch {}
+    }
+
     if (onNavigateToTab) {
       onNavigateToTab('promoter', itemId);
     } else if (setActiveTab) {
@@ -76,27 +100,26 @@ export function PromoterWorkspaceNavBanner({
       );
     }
     if (typeof window !== 'undefined') {
-      localStorage.setItem('promoter_active_tab', itemId);
       window.dispatchEvent(new CustomEvent('nexus_promoter_nav', { detail: itemId }));
     }
   };
 
   return (
-    <div className="w-full bg-[#08090c] border-b border-zinc-900/90 shadow-[0_4px_20px_rgba(0,0,0,0.6)] relative z-25">
+    <div className="w-full bg-[#070709] border-b border-white/[0.08] relative z-25">
       {/* Collapsible Bar Header / Quick Drawer Trigger */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#0c0e12]/90 border-b border-zinc-900/60 select-none">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-[#0d0d11] border-b border-white/[0.06] select-none">
         <button
           type="button"
           onClick={toggleExpanded}
           className="flex items-center gap-2 text-left group cursor-pointer focus:outline-none"
         >
-          <div className="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_rgba(234,179,8,0.8)] animate-pulse" />
+          <div className="w-1.5 h-1.5 rounded-full bg-[#f59e0b]" />
           <div className="flex items-center gap-2">
-            <span className="text-[10px] font-mono font-black text-white group-hover:text-yellow-400 tracking-widest uppercase transition-colors">
+            <span className="text-[10px] font-mono font-bold text-white group-hover:text-amber-400 tracking-wider uppercase transition-colors">
               {promoterAgencyName}
             </span>
-            <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 font-bold tracking-wider uppercase hidden xs:inline-block">
-              PROMOTER PRO
+            <span className="text-[9px] font-mono text-amber-400/90 font-semibold tracking-wider uppercase hidden xs:inline-block">
+              · Promoter
             </span>
           </div>
         </button>
@@ -110,19 +133,19 @@ export function PromoterWorkspaceNavBanner({
             onClick={() => handleNavClick('SETTINGS')}
             aria-label="Open Promoter Settings"
             title="Promoter Settings"
-            className="p-1 rounded-md bg-zinc-900/80 hover:bg-zinc-800 border border-yellow-500/25 hover:border-amber-400/70 text-zinc-400 hover:text-amber-300 transition-all cursor-pointer flex items-center justify-center"
+            className="p-1 rounded-md bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] hover:border-amber-500/45 text-zinc-400 hover:text-amber-400 transition-colors cursor-pointer flex items-center justify-center"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={toggleExpanded}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800/80 hover:border-zinc-700 text-zinc-400 hover:text-white transition-all text-[9px] font-mono font-bold tracking-wider uppercase cursor-pointer"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#111116] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/[0.16] text-zinc-400 hover:text-white transition-colors text-[9px] font-mono font-bold tracking-wider uppercase cursor-pointer"
             title={isExpanded ? 'Collapse Workspace Nav' : 'Expand Workspace Nav'}
           >
             <span className="text-[8px] text-zinc-400">{isExpanded ? 'COLLAPSE' : 'EXPAND'}</span>
             {isExpanded ? (
-              <ChevronUp className="w-3.5 h-3.5 text-yellow-400" />
+              <ChevronUp className="w-3.5 h-3.5 text-amber-400" />
             ) : (
               <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
             )}
@@ -140,7 +163,7 @@ export function PromoterWorkspaceNavBanner({
             transition={{ duration: 0.2, ease: 'easeInOut' }}
             className="overflow-hidden"
           >
-            <div className="flex items-center justify-around px-1 py-[7px] relative w-full bg-[#0c0e12] overflow-x-auto no-scrollbar">
+            <div className="flex items-center justify-around px-1 py-[7px] relative w-full bg-[#0d0d11] overflow-x-auto no-scrollbar">
               {workspaceNavItems.map((item, idx) => {
                 const IconComponent = item.icon;
                 const isActive = item.id === 'SOCIAL';
@@ -153,25 +176,22 @@ export function PromoterWorkspaceNavBanner({
                     title={item.description}
                     className="flex flex-col items-center justify-center w-full min-w-[44px] pt-0.5 pb-1 group relative transition-colors cursor-pointer"
                   >
-                    {isActive && (
-                      <div className="absolute inset-0 bg-yellow-500/15 blur-xl rounded-full w-10 h-10 mx-auto -z-10 animate-pulse" />
-                    )}
                     <IconComponent
-                      className={`w-5 h-5 mb-0.5 transition-all ${
+                      className={`w-5 h-5 mb-0.5 transition-colors ${
                         isActive
-                          ? 'text-yellow-400 drop-shadow-[0_0_8px_rgba(234,179,8,0.8)] scale-110'
-                          : 'text-zinc-500 group-hover:text-zinc-300 group-hover:scale-105'
+                          ? 'text-amber-400'
+                          : 'text-zinc-500 group-hover:text-zinc-200'
                       }`}
                     />
                     <span
                       className={`text-[8.5px] font-bold tracking-wider uppercase transition-colors ${
-                        isActive ? 'text-yellow-400 font-black drop-shadow-[0_0_5px_rgba(234,179,8,0.5)]' : 'text-zinc-500 group-hover:text-zinc-300'
+                        isActive ? 'text-amber-400' : 'text-zinc-500 group-hover:text-zinc-200'
                       }`}
                     >
                       {item.label}
                     </span>
                     {isActive && (
-                      <div className="w-8 h-[3px] bg-yellow-400 shadow-[0_0_12px_rgba(234,179,8,0.8)] rounded-t-full absolute bottom-0" />
+                      <div className="w-8 h-[2px] bg-[#f59e0b] rounded-t-full absolute bottom-0" />
                     )}
                   </button>
                 );

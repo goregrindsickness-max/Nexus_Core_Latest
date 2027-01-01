@@ -4,7 +4,7 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Barcode from 'react-barcode';
 import { InteractiveCropperModal } from "../../InteractiveCropperModal";
-import { uploadBase64ToStorage, resolveZipCode, getSupabase, sanitizeBandPayload, executeWithSchemaResilience } from "../../../supabase";
+import { uploadBase64ToStorage, resolveZipCode, getSupabase as getSupabaseClient, sanitizeBandPayload, executeWithSchemaResilience } from "../../../supabase";
 import { autoArchiveProfileAssets, extractGlobalProfilePayload, executeSanitizedProfileUpsert } from "../../../services/profileService";
 import { getRoleBorderAndGlowClass } from "../utils/socialUtils";
 import {
@@ -20,7 +20,8 @@ import {
   resolveEffectiveCover,
   resolvePromoterName,
   resolvePromoterHandle,
-  formatCleanLocation
+  formatCleanLocation,
+  dedupeGenresCaseInsensitive
 } from "../../../utils/bandProfileUtils";
 import {
   getStoredWallets,
@@ -43,7 +44,12 @@ import { resolveObsidianWorkspaceTheme } from "../../../utils/obsidianWorkspaceT
 import { isProfileFollowedGlobally, saveFollowStateGlobally, FOLLOW_EVENT_NAME } from "../../../utils/followSyncService";
 import { bugMonitor } from "../../../services/bugMonitorService";
 import { useModalStore } from "../../../store/useModalStore";
-import { handleImageErrorWithCache, cacheBandImage } from "../../../services/profileImageCacheService";
+import {
+  handleImageErrorWithCache,
+  cacheBandImage,
+  getBandLogoCacheKey,
+  getBandCoverCacheKey,
+} from "../../../services/profileImageCacheService";
 import { AffiliatedEntitiesSection } from '../cards/AffiliatedEntitiesSection';
 import { hasRegisteredWorkspace } from '../../../types';
 import { NativeTicketsWallet } from '../../boxoffice/NativeTicketsWallet';
@@ -58,6 +64,14 @@ import {
   SCENE_PIONEER_BADGE_LABEL,
 } from '../../OnboardingChecklist';
 import { useSessionStore } from "../../../store/useSessionStore";
+import { PrimarySceneSelector } from "../../shared/PrimarySceneSelector";
+import {
+  getSceneCategoryLabel,
+  loadSceneCategoryOffline,
+  normalizeSceneCategory,
+  saveSceneCategoryOffline,
+  type SceneCategoryId,
+} from "../../../utils/sceneCategories";
 import { useChatStore } from "../../../store/useChatStore";
 import {
   BIRTHDAY_MONTHS,
@@ -195,6 +209,163 @@ interface LeftProfileDrawerProps {
   getCollectionsTrackDuration?: (trackId: string) => string;
   setShowAddItemModal?: (val: boolean) => void;
   [key: string]: any;
+}
+
+const VERIFIED_OWNER_EMAIL = 'goregrindsickness@gmail.com';
+
+/**
+ * Strictly checks whether the active user is a verified owner/admin account.
+ * Never defaults to true or trusts mutable localStorage flags.
+ */
+export function isVerifiedOwnerAccount(
+  userProfile: any,
+  isMiguelCheck?: (p?: any) => boolean
+): boolean {
+  if (!userProfile || typeof userProfile !== 'object') return false;
+  if (isClientAdmin(userProfile)) return true;
+  if (typeof isMiguelCheck === 'function' && isMiguelCheck(userProfile)) return true;
+  const email = typeof userProfile.email === 'string' ? userProfile.email.trim().toLowerCase() : '';
+  if (email && email === VERIFIED_OWNER_EMAIL) return true;
+  return false;
+}
+
+export interface DrawerVisibleSections {
+  showBugDiagnostics: boolean;
+  showBanControl: boolean;
+  showBandArchivist: boolean;
+  showSavedPayments: boolean;
+}
+
+/**
+ * Computes workspace-gated root drawer section visibility:
+ * - Bug Diagnostics & Ban Control: strictly industry_pro + verified owner/admin
+ * - Band Archivist & Saved Payment Methods: individual accounts only (fan_only / industry_pro)
+ */
+export function getDrawerVisibleSections(
+  portalRole: string | undefined,
+  userProfile: any,
+  hasAdminHandler: boolean,
+  isMiguelCheck?: (p?: any) => boolean
+): DrawerVisibleSections {
+  const role = String(portalRole || '').toLowerCase();
+  const isIndustryPro = role === 'industry_pro';
+  const isPersonalAccount = role === 'fan_only' || isIndustryPro;
+  return {
+    showBugDiagnostics: isIndustryPro && isVerifiedOwnerAccount(userProfile, isMiguelCheck),
+    showBanControl: isIndustryPro && isClientAdmin(userProfile) && Boolean(hasAdminHandler),
+    showBandArchivist: isPersonalAccount,
+    showSavedPayments: isPersonalAccount,
+  };
+}
+
+/**
+ * Resolves the workspace-scoped bio preview for the left drawer so Band,
+ * Promoter, Creative, and Label drawers never leak personal bios.
+ */
+export function resolveWorkspaceBioPreview(
+  portalRole: string | undefined,
+  activeBand: any,
+  userProfile: any,
+  profileBlurb?: string
+): string {
+  const role = String(portalRole || '').toLowerCase();
+  if (role === 'band') {
+    return resolveBandBio(activeBand, userProfile) || '';
+  }
+  if (role === 'promoter') {
+    return String(
+      userProfile?.promoter_bio ||
+      userProfile?.promoter_metadata?.bio ||
+      userProfile?.promoter_metadata?.description ||
+      ''
+    ).trim();
+  }
+  if (role === 'creative') {
+    return String(
+      userProfile?.creative_bio ||
+      userProfile?.creative_metadata?.bio ||
+      userProfile?.creative_metadata?.description ||
+      ''
+    ).trim();
+  }
+  if (role === 'label') {
+    return String(
+      userProfile?.label_bio ||
+      userProfile?.label_metadata?.bio ||
+      userProfile?.label_metadata?.description ||
+      ''
+    ).trim();
+  }
+  return String(profileBlurb || userProfile?.bio || '').trim();
+}
+
+/**
+ * Persists a cropped Label avatar or banner image to both public.profiles and public.labels.
+ */
+export async function persistLabelImageToSupabase(
+  sbClient: any,
+  userProfile: any,
+  cropperType: 'avatar' | 'cover',
+  publicUrl: string
+): Promise<void> {
+  if (!sbClient || !userProfile?.id || !publicUrl) return;
+  const profilePatch =
+    cropperType === 'avatar'
+      ? {
+          label_avatar: publicUrl,
+          label_metadata: {
+            ...(userProfile.label_metadata || {}),
+            logo_url: publicUrl,
+            avatar_url: publicUrl,
+          },
+        }
+      : {
+          label_banner: publicUrl,
+          label_metadata: {
+            ...(userProfile.label_metadata || {}),
+            banner_url: publicUrl,
+            cover_url: publicUrl,
+          },
+        };
+
+  await executeSanitizedProfileUpsert(sbClient, {
+    id: userProfile.id,
+    ...profilePatch,
+  });
+
+  const labelImagePayload =
+    cropperType === 'avatar'
+      ? { logo_url: publicUrl, avatar_url: publicUrl }
+      : { banner_url: publicUrl, cover_url: publicUrl };
+
+  const targetLabelId =
+    userProfile?.label_id && String(userProfile.label_id) !== String(userProfile.id)
+      ? String(userProfile.label_id)
+      : '';
+
+  if (targetLabelId) {
+    await executeWithSchemaResilience(
+      async (payload) => await sbClient.from('labels').update(payload).eq('id', targetLabelId),
+      labelImagePayload
+    );
+  } else {
+    await executeWithSchemaResilience(
+      async (payload) => await sbClient.from('labels').update(payload).eq('owner_id', userProfile.id),
+      labelImagePayload
+    );
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('nexus_label_updated', {
+        detail: {
+          id: targetLabelId || userProfile.id,
+          owner_id: userProfile.id,
+          ...labelImagePayload,
+        },
+      })
+    );
+  }
 }
 
 export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
@@ -763,22 +934,45 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
     </label>
   );
 
-  // Owner check for Autonomous Bug Diagnostics (Shake & Instabug Monitor)
-  const isOwner = React.useMemo(() => {
-    if (typeof isMiguelNameOrProfile === 'function' && isMiguelNameOrProfile(userProfile)) return true;
-    if (userProfile?.email && userProfile.email.toLowerCase() === 'goregrindsickness@gmail.com') return true;
-    if (userProfile?.name && userProfile.name.toLowerCase().includes('miguel')) return true;
-    if (userProfile?.handle && (userProfile.handle.toLowerCase().includes('bdmceo') || userProfile.handle.toLowerCase().includes('goregrinder'))) return true;
-    try {
-      const stored = localStorage.getItem('nexus_user_profile') || localStorage.getItem('userProfile');
-      if (stored && (stored.toLowerCase().includes('goregrindsickness@gmail.com') || stored.toLowerCase().includes('miguel'))) return true;
-    } catch {}
-    return true;
-  }, [userProfile, isMiguelNameOrProfile]);
+  // Owner & workspace role gating for drawer tools
+  const drawerSections = React.useMemo(
+    () =>
+      getDrawerVisibleSections(
+        portalRole,
+        userProfile,
+        Boolean(onOpenAdminConsole),
+        isMiguelNameOrProfile
+      ),
+    [portalRole, userProfile, onOpenAdminConsole, isMiguelNameOrProfile]
+  );
+  const isOwner = drawerSections.showBugDiagnostics;
 
   const [bugStats, setBugStats] = React.useState({ unresolved: 0, nonUiBreaking: 0 });
+  const [workspaceBioDraft, setWorkspaceBioDraft] = React.useState('');
+  const [workspaceTickerDraft, setWorkspaceTickerDraft] = React.useState('');
+  const [isSavingWorkspaceSettings, setIsSavingWorkspaceSettings] = React.useState(false);
 
   React.useEffect(() => {
+    const resolvedBio = resolveWorkspaceBioPreview(portalRole, activeBand, userProfile, profileBlurb);
+    setWorkspaceBioDraft(resolvedBio);
+    const role = String(portalRole || '').toLowerCase();
+    const resolvedTicker =
+      role === 'band'
+        ? String(activeBand?.ticker || activeBand?.update_ticker || labelRosterTicker || '')
+        : role === 'promoter'
+        ? String(userProfile?.promoter_metadata?.ticker || labelRosterTicker || '')
+        : role === 'creative'
+        ? String(userProfile?.creative_metadata?.ticker || labelRosterTicker || '')
+        : String(labelRosterTicker || userProfile?.label_metadata?.ticker || '');
+    setWorkspaceTickerDraft(resolvedTicker);
+  }, [portalRole, activeBand?.id, activeBand?.bio, activeBand?.ticker, userProfile?.id, drawerCurrentView]);
+
+  React.useEffect(() => {
+    if (!drawerSections.showBugDiagnostics) {
+      setBugStats({ unresolved: 0, nonUiBreaking: 0 });
+      return;
+    }
+
     const syncBugCounts = () => {
       try {
         const reports = bugMonitor.getCachedReports();
@@ -801,7 +995,7 @@ export const LeftProfileDrawer: React.FC<LeftProfileDrawerProps> = (props) => {
     return () => {
       window.removeEventListener('nexus:bug-reported', syncBugCounts);
     };
-  }, []);
+  }, [drawerSections.showBugDiagnostics]);
 
   React.useEffect(() => {
     const handleWalletsUpdate = (e: any) => {
@@ -862,7 +1056,7 @@ if (!leftDrawerOpen) return null;
           <div className="absolute inset-0 bg-black/80 backdrop-blur-md transition-opacity" onClick={() => setLeftDrawerOpen(false)} />
           <div className="relative w-[85%] sm:w-80 max-w-sm bg-[#070709] border-r border-white/[0.08] h-[100dvh] max-h-[100dvh] flex flex-col animate-in slide-in-from-left duration-300 shadow-2xl shadow-black/90 overflow-hidden">
             <div className="p-6 pt-[max(1.5rem,env(safe-area-inset-top))] border-b border-white/[0.08] flex flex-col gap-4 bg-[#0a0a0d] shrink-0 z-10 relative overflow-hidden">
-              <button onClick={() => setLeftDrawerOpen(false)} className="absolute top-4 right-4 w-7 h-7 flex items-center justify-center bg-[#111116]/90 hover:bg-white/[0.08] border border-white/[0.1] hover:border-white/[0.2] text-zinc-400 hover:text-white rounded-full transition-colors z-50 cursor-pointer" aria-label="Close drawer"><X className="w-4 h-4" /></button>
+              <button onClick={() => setLeftDrawerOpen(false)} className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 w-7 h-7 flex items-center justify-center bg-[#111116]/90 hover:bg-white/[0.08] border border-white/[0.1] hover:border-white/[0.2] text-zinc-400 hover:text-white rounded-full transition-colors z-50 cursor-pointer" aria-label="Close drawer"><X className="w-4 h-4" /></button>
               {/* Optional Cover Image backdrop */}
               <div className="absolute inset-0 w-full h-full pointer-events-none z-0">
                 {(() => {
@@ -874,7 +1068,8 @@ if (!leftDrawerOpen) return null;
                       alt="" 
                       referrerPolicy="no-referrer"
                       onError={(e) => {
-                        handleImageErrorWithCache(e, effectiveCover, undefined).catch(() => {});
+                        const cacheKey = portalRole === 'band' ? getBandCoverCacheKey(activeBand?.id || userProfile?.band_id) : undefined;
+                        handleImageErrorWithCache(e, effectiveCover, cacheKey).catch(() => {});
                         e.currentTarget.onerror = null;
                         e.currentTarget.style.display = 'none';
                       }}
@@ -904,7 +1099,8 @@ if (!leftDrawerOpen) return null;
                           alt="Profile" 
                           referrerPolicy="no-referrer"
                           onError={(e) => {
-                            handleImageErrorWithCache(e, effectiveAvatar, undefined).catch(() => {});
+                            const cacheKey = portalRole === 'band' ? getBandLogoCacheKey(activeBand?.id || userProfile?.band_id) : undefined;
+                            handleImageErrorWithCache(e, effectiveAvatar, cacheKey).catch(() => {});
                             e.currentTarget.onerror = null;
                             e.currentTarget.style.display = 'none';
                             if (e.currentTarget.nextElementSibling) {
@@ -963,13 +1159,15 @@ if (!leftDrawerOpen) return null;
                     animate={{ x: 0, opacity: 1 }}
                     exit={{ x: "-100%", opacity: 0 }}
                     transition={{ duration: 0.2, ease: "easeOut" }}
-                    className="absolute inset-0 overflow-y-auto py-4 flex flex-col"
+                    className="absolute inset-0 overflow-y-auto py-3 flex flex-col"
                   >
                     <div className="space-y-1 px-3 flex-1">
                       {/* Short Profile blurb preview inside root */}
-                      <div className="mx-1 mb-3 p-3 bg-[#0d0d11] rounded-xl border border-white/[0.08] text-center">
-                        <p className="text-[11px] text-zinc-300 italic">"{profileBlurb || 'No profile blurb written yet.'}"</p>
-                        <div className="mt-2 flex flex-wrap gap-1.5 justify-center">
+                      <div className="mx-1 mb-2 p-2.5 bg-[#0d0d11] rounded-xl border border-white/[0.08] text-center">
+                        <p className="text-[11px] text-zinc-300 italic">
+                          "{resolveWorkspaceBioPreview(portalRole, activeBand, userProfile, profileBlurb) || 'No bio written yet.'}"
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5 justify-center">
                           <span className={`text-[8px] font-black uppercase tracking-wider border px-2 py-0.5 rounded-md font-mono ${workspaceTheme.badge}`}>
                             {portalRole === 'fan_only' ? 'Fan Only' : workspaceTheme.label}
                           </span>
@@ -983,14 +1181,14 @@ if (!leftDrawerOpen) return null;
                       </div>
 
                       {/* Main Navigation Menu */}
-                      <div className="space-y-2 mt-2">
+                      <div className="space-y-1.5 mt-1.5">
                         {/* Profile Settings */}
                         <button 
                           type="button"
                           onClick={() => setDrawerCurrentView('profile')} 
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:border-cyan-500/45 group-hover:bg-cyan-500/15 transition-colors shrink-0">
                               <User className="w-4 h-4" />
                             </div>
@@ -1006,14 +1204,14 @@ if (!leftDrawerOpen) return null;
                           <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-zinc-300 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
                         </button>
 
-                        {/* Saved Payment Methods */}
-                        {!isPromoter && (
+                        {/* Saved Payment Methods (Individual Accounts Only: fan_only / industry_pro) */}
+                        {drawerSections.showSavedPayments && (
                           <button 
                             type="button"
                             onClick={() => setDrawerCurrentView('payment')} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/25 flex items-center justify-center text-purple-400 group-hover:border-purple-500/45 group-hover:bg-purple-500/15 transition-colors shrink-0">
                                 <CreditCard className="w-4 h-4" />
                               </div>
@@ -1031,13 +1229,13 @@ if (!leftDrawerOpen) return null;
                         )}
 
                         {/* VIP Club Info */}
-                        {!isEmbedded && (
+                        {!isEmbedded && portalRole !== 'band' && (
                           <button 
                             type="button"
                             onClick={() => setDrawerCurrentView('vip')} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:border-rose-500/45 group-hover:bg-rose-500/15 transition-colors shrink-0">
                                 <Crown className="w-4 h-4" />
                               </div>
@@ -1055,13 +1253,13 @@ if (!leftDrawerOpen) return null;
                         )}
 
                         {/* My Collections */}
-                        {!isEmbedded && !isPromoter && (
+                        {!isEmbedded && !isPromoter && portalRole !== 'band' && (
                           <button 
                             type="button"
                             onClick={() => setDrawerCurrentView('collections')} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 group-hover:border-emerald-500/45 group-hover:bg-emerald-500/15 transition-colors shrink-0">
                                 <Library className="w-4 h-4" />
                               </div>
@@ -1085,9 +1283,9 @@ if (!leftDrawerOpen) return null;
                             setLeftDrawerOpen(false);
                             setShowMapModal?.(true);
                           }} 
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:border-cyan-500/45 group-hover:bg-cyan-500/15 transition-colors shrink-0">
                               <Calendar className="w-4 h-4" />
                             </div>
@@ -1107,9 +1305,9 @@ if (!leftDrawerOpen) return null;
                         <button 
                           type="button"
                           onClick={() => setDrawerCurrentView('following')} 
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/25 flex items-center justify-center text-blue-400 group-hover:border-blue-500/45 group-hover:bg-blue-500/15 transition-colors shrink-0">
                               <Users className="w-4 h-4" />
                             </div>
@@ -1125,17 +1323,17 @@ if (!leftDrawerOpen) return null;
                           <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-zinc-300 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
                         </button>
 
-                        {/* Band Archivist */}
-                        {!isPromoter && (
+                        {/* Band Archivist (fan_only & industry_pro only) */}
+                        {drawerSections.showBandArchivist && (
                           <button 
                             type="button"
                             onClick={() => {
                               communityBandManager.fetchFromSupabase().catch(() => {});
                               setIsCommunityCuratorOpen(true);
                             }} 
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.15] transition-colors duration-200 group cursor-pointer text-left"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:border-amber-500/45 group-hover:bg-amber-500/15 transition-colors shrink-0">
                                 <Disc className="w-4 h-4" />
                               </div>
@@ -1156,9 +1354,9 @@ if (!leftDrawerOpen) return null;
                         <button
                           type="button"
                           onClick={() => setDrawerCurrentView('public_entities')}
-                          className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-amber-500/40 transition-colors duration-200 group cursor-pointer text-left"
+                          className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-amber-500/40 transition-colors duration-200 group cursor-pointer text-left"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:border-amber-500/45 group-hover:bg-amber-500/15 transition-colors shrink-0">
                               <Building2 className="w-4 h-4" />
                             </div>
@@ -1174,8 +1372,8 @@ if (!leftDrawerOpen) return null;
                           <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-zinc-300 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
                         </button>
 
-                        {/* Autonomous Bug Diagnostics (Shake & Instabug Mode) - Located right under Band Archivist */}
-                        {isOwner && (
+                        {/* Autonomous Bug Diagnostics (Strictly industry_pro + verified owner) */}
+                        {drawerSections.showBugDiagnostics && (
                           <button 
                             type="button"
                             onClick={() => {
@@ -1183,13 +1381,13 @@ if (!leftDrawerOpen) return null;
                               useModalStore.getState().openBugMonitor();
                               window.dispatchEvent(new CustomEvent('nexus:open-bug-monitor'));
                             }} 
-                            className={`w-full flex items-center justify-between p-2.5 rounded-xl transition-colors duration-200 group cursor-pointer text-left border ${
+                            className={`w-full flex items-center justify-between p-2 rounded-xl transition-colors duration-200 group cursor-pointer text-left border ${
                               bugStats.unresolved > 0
                                 ? 'bg-[#0d0d11] hover:bg-[#111116] border-amber-500/45 hover:border-amber-400'
                                 : 'bg-[#0d0d11] hover:bg-[#111116] border-white/[0.08] hover:border-white/[0.15]'
                             }`}
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                                 bugStats.unresolved > 0 
                                   ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400 group-hover:border-amber-400 group-hover:bg-amber-500/20' 
@@ -1217,7 +1415,7 @@ if (!leftDrawerOpen) return null;
                               </div>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 group-hover:text-amber-300 group-hover:border-amber-500/30">
+                              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#111116] border border-white/[0.08] text-zinc-400 group-hover:text-amber-300 group-hover:border-amber-500/30">
                                 Owner
                               </span>
                               <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-zinc-300 group-hover:translate-x-0.5 transition-all" />
@@ -1225,18 +1423,18 @@ if (!leftDrawerOpen) return null;
                           </button>
                         )}
 
-                        {/* Role-Gated Ban Control & Moderation Console (Verified Admins Only) */}
-                        {isClientAdmin(userProfile) && onOpenAdminConsole && (
+                        {/* Role-Gated Ban Control & Moderation Console (Strictly industry_pro + verified admin) */}
+                        {drawerSections.showBanControl && onOpenAdminConsole && (
                           <button
                             type="button"
                             onClick={() => {
                               setLeftDrawerOpen(false);
                               onOpenAdminConsole();
                             }}
-                            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-[#0b0b0e] hover:bg-zinc-900/90 border border-zinc-800/80 hover:border-rose-500/40 transition-all duration-200 group cursor-pointer text-left"
+                            className="w-full flex items-center justify-between p-2 rounded-xl bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] hover:border-rose-500/40 transition-colors duration-200 group cursor-pointer text-left"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:border-rose-500/45 group-hover:bg-rose-500/15 transition-all shrink-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:border-rose-500/45 group-hover:bg-rose-500/15 transition-colors shrink-0">
                                 <Shield className="w-4 h-4" />
                               </div>
                               <div className="flex flex-col min-w-0">
@@ -1244,7 +1442,7 @@ if (!leftDrawerOpen) return null;
                                   Ban Control & Moderation
                                 </span>
                                 <span className="text-[10px] text-zinc-500 group-hover:text-zinc-400 font-mono transition-colors truncate">
-                                  Blacklist registry & report queue
+                                  Blacklist & report queue
                                 </span>
                               </div>
                             </div>
@@ -1259,7 +1457,7 @@ if (!leftDrawerOpen) return null;
                       </div>
 
                       {/* Scene Cred Block moved to bottom of root drawer view */}
-                      {!isPromoter && (
+                      {!isPromoter && portalRole !== 'band' && (
                         <div className="mx-1 mt-5 bg-zinc-950/60 border border-zinc-900 p-3.5 rounded-2xl space-y-3 shadow-md">
                           <div className="flex items-center justify-between">
                             <h4 className="text-[10px] font-black uppercase text-rose-400 tracking-wider font-mono flex items-center gap-1.5">
@@ -1292,17 +1490,19 @@ if (!leftDrawerOpen) return null;
                       )}
                     </div>
                   <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-zinc-900 bg-zinc-950/50 mt-auto shrink-0 space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLeftDrawerOpen(false);
-                        window.dispatchEvent(new CustomEvent('nexus_open_my_tickets'));
-                      }}
-                      className="w-full py-3 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-black uppercase tracking-wider rounded-lg hover:bg-amber-500/25 transition-colors cursor-pointer flex items-center justify-center gap-2"
-                    >
-                      <span>🎟️</span>
-                      <span>My Tickets & QR Passes</span>
-                    </button>
+                    {portalRole !== 'band' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLeftDrawerOpen(false);
+                          window.dispatchEvent(new CustomEvent('nexus_open_my_tickets'));
+                        }}
+                        className="w-full py-3 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-black uppercase tracking-wider rounded-lg hover:bg-amber-500/25 transition-colors cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        <span>🎟️</span>
+                        <span>My Tickets & QR Passes</span>
+                      </button>
+                    )}
                     <button onClick={() => { setLeftDrawerOpen(false); onLogout?.(); }} className="w-full py-3.5 bg-zinc-900 text-rose-500 text-xs font-black uppercase tracking-wider rounded-lg hover:bg-zinc-800 transition-colors">
                       Log Out
                     </button>
@@ -1325,318 +1525,587 @@ if (!leftDrawerOpen) return null;
                     </div>
                     <div className="flex-1 p-4">
                       {drawerCurrentView === 'profile' && (
-                        !(portalRole === 'industry_pro' || portalRole === 'fan_only') ? (
-                          <div className="space-y-5 pb-8">
-                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3 mb-4 flex-wrap">
-                              <h3 className="text-sm font-black text-orange-400 uppercase tracking-widest font-display">
-                                {(portalRole as any) === 'label' ? 'Label Brand Registry' : 'Professional Brand Registry'}
-                              </h3>
-                              <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded ${(currentClearance as any) == 5 ? 'bg-orange-500/10 text-orange-400 border border-orange-500/30' : (currentClearance as any) == 4 ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30'}`}>
-                                {(currentClearance as any) == 5 && 'LEVEL 5 OWNER'}
-                                {(currentClearance as any) == 4 && 'LEVEL 4 PARTNER'}
-                                {(currentClearance as any) == 3 && 'LEVEL 3 REP'}
-                                {(currentClearance as any) == 2 && 'LEVEL 2 STAFF'}
-                                {(currentClearance as any) == 1 && 'LEVEL 1 TEMP'}
-                              </span>
-                            </div>
+                        !(portalRole === 'industry_pro' || portalRole === 'fan_only') ? (() => {
+                          const roleKey = String(portalRole || 'band').toLowerCase();
+                          const isBandWs = roleKey === 'band';
+                          const isPromoterWs = roleKey === 'promoter';
+                          const isCreativeWs = roleKey === 'creative';
+                          const isLabelWs = roleKey === 'label';
 
-                            <div className="p-3.5 bg-[#0d0d11] border border-cyan-500/30 text-cyan-300 rounded-xl text-[10px] leading-normal font-medium">
-                              <strong>CORE IDENTITY LOCKED:</strong> Most brand identity settings are locked in the social feed to maintain a single source of truth. Please use the workspace portal settings to update your core details. You can update your Bio/Manifesto and Roster Ticker below.
-                            </div>
+                          const wsTitle = isBandWs
+                            ? 'Band Profile Settings'
+                            : isPromoterWs
+                            ? 'Promoter Profile Settings'
+                            : isCreativeWs
+                            ? 'Creative Studio Settings'
+                            : 'Record Label Settings';
 
-                            {/* Owner Bug Diagnostics Console */}
-                            {isOwner && (
-                              <div className="bg-[#0d0d11] border border-amber-500/30 p-3 rounded-2xl flex items-center justify-between gap-3">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                                    bugStats.unresolved > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-[#111116] text-zinc-400'
-                                  }`}>
-                                    <Bug className="w-4 h-4" />
-                                  </div>
+                          const wsEntityName = isBandWs
+                            ? resolveBandName(activeBand, userProfile)
+                            : isCreativeWs
+                            ? resolveCreativeName(userProfile)
+                            : isPromoterWs
+                            ? resolvePromoterName(userProfile)
+                            : (userProfile?.label_company_name || 'Record Label');
+
+                          const wsHandle = (isBandWs
+                            ? resolveBandHandle(activeBand, userProfile)
+                            : isCreativeWs
+                            ? resolveCreativeHandle(userProfile)
+                            : isPromoterWs
+                            ? resolvePromoterHandle(userProfile)
+                            : (userProfile?.label_url_slug || '')
+                          ).replace(/^@+/, '');
+
+                          const wsLocation = isBandWs
+                            ? resolveBandLocation(activeBand, userProfile)
+                            : isPromoterWs
+                            ? String(userProfile?.promoter_metadata?.city || userProfile?.promoter_city || userProfile?.location || '')
+                            : isCreativeWs
+                            ? String(userProfile?.creative_metadata?.location || userProfile?.creative_location || userProfile?.location || '')
+                            : String(labelHeadquarters || userProfile?.label_headquarters || userProfile?.label_metadata?.headquarters || '');
+
+                          const wsFormedYear = isBandWs
+                            ? String(activeBand?.formed_year || activeBand?.year_formed || '')
+                            : isLabelWs
+                            ? String(labelFoundedYear || userProfile?.label_metadata?.founded_year || '')
+                            : isPromoterWs
+                            ? String(userProfile?.promoter_metadata?.founded_year || '')
+                            : String(userProfile?.creative_metadata?.founded_year || '');
+
+                          const wsGenres: string[] = (() => {
+                            if (isBandWs && activeBand) {
+                              const rawArr =
+                                Array.isArray(activeBand.micro_genres) && activeBand.micro_genres.length > 0
+                                  ? activeBand.micro_genres
+                                  : Array.isArray(activeBand.genre_tags) && activeBand.genre_tags.length > 0
+                                  ? activeBand.genre_tags
+                                  : Array.isArray(activeBand.genres) && activeBand.genres.length > 0
+                                  ? activeBand.genres
+                                  : null;
+                              if (rawArr) {
+                                const cleaned = rawArr
+                                  .map((g: any) => String(g || '').trim())
+                                  .filter((g: string) => Boolean(g) && !g.includes('•'));
+                                return dedupeGenresCaseInsensitive(cleaned);
+                              }
+                              if (typeof activeBand.genre === 'string' && activeBand.genre.trim()) {
+                                const parts = activeBand.genre
+                                  .split(/[\/,•]/)
+                                  .map((s: string) => s.trim())
+                                  .filter(Boolean);
+                                return dedupeGenresCaseInsensitive(parts);
+                              }
+                            }
+                            if (isLabelWs) {
+                              if (Array.isArray(labelPrimaryGenres) && labelPrimaryGenres.length > 0) return labelPrimaryGenres;
+                              if (Array.isArray(userProfile?.label_metadata?.genres)) return userProfile.label_metadata.genres.filter(Boolean);
+                            }
+                            if (isPromoterWs && Array.isArray(userProfile?.promoter_metadata?.genres)) {
+                              return userProfile.promoter_metadata.genres.filter(Boolean);
+                            }
+                            if (isCreativeWs && Array.isArray(userProfile?.creative_metadata?.specialties)) {
+                              return userProfile.creative_metadata.specialties.filter(Boolean);
+                            }
+                            return [];
+                          })();
+
+                          const wsSceneTargetId = isBandWs
+                            ? String(activeBand?.id || userProfile?.band_id || '').trim()
+                            : isLabelWs
+                            ? String(
+                                (userProfile?.label_id && String(userProfile.label_id) !== String(userProfile?.id || '')
+                                  ? userProfile.label_id
+                                  : userProfile?.id) || ''
+                              ).trim()
+                            : String(userProfile?.id || '').trim();
+
+                          const wsSceneOfflineKey = wsSceneTargetId
+                            ? isBandWs
+                              ? `band:${wsSceneTargetId}`
+                              : isLabelWs
+                              ? `label:${wsSceneTargetId}`
+                              : `profile:${wsSceneTargetId}`
+                            : null;
+
+                          const wsCurrentScene = isBandWs
+                            ? normalizeSceneCategory(activeBand?.scene_category) || loadSceneCategoryOffline(wsSceneOfflineKey)
+                            : isLabelWs
+                            ? normalizeSceneCategory(userProfile?.label_metadata?.scene_category || userProfile?.label_scene_category || userProfile?.scene_category) || loadSceneCategoryOffline(wsSceneOfflineKey)
+                            : normalizeSceneCategory(userProfile?.scene_category) || loadSceneCategoryOffline(wsSceneOfflineKey);
+
+                          const handleWorkspaceSceneChange = async (nextScene: SceneCategoryId | null) => {
+                            if (wsSceneOfflineKey) {
+                              saveSceneCategoryOffline(wsSceneOfflineKey, nextScene);
+                            }
+                            const sbClient = typeof getSupabase === 'function' ? getSupabase() : getSupabaseClient();
+                            try {
+                              if (isBandWs && wsSceneTargetId) {
+                                if (sbClient) {
+                                  await executeWithSchemaResilience(
+                                    async (payload) => await sbClient.from('bands').update(payload).eq('id', wsSceneTargetId),
+                                    { scene_category: nextScene }
+                                  );
+                                }
+                                if (typeof window !== 'undefined') {
+                                  window.dispatchEvent(new CustomEvent('nexus_band_updated', {
+                                    detail: { id: wsSceneTargetId, scene_category: nextScene },
+                                  }));
+                                }
+                              } else if (isLabelWs && userProfile?.id) {
+                                const nextLabelMeta = { ...(userProfile?.label_metadata || {}), scene_category: nextScene };
+                                if (setUserProfile) {
+                                  setUserProfile((prev: any) => prev ? { ...prev, label_scene_category: nextScene, label_metadata: nextLabelMeta } : prev);
+                                }
+                                useSessionStore.getState().patchUserProfile({ label_metadata: nextLabelMeta } as any);
+                                if (sbClient) {
+                                  const labelId = userProfile?.label_id && String(userProfile.label_id) !== String(userProfile.id)
+                                    ? String(userProfile.label_id)
+                                    : '';
+                                  if (labelId) {
+                                    await executeWithSchemaResilience(
+                                      async (payload) => await sbClient.from('labels').update(payload).eq('id', labelId),
+                                      { scene_category: nextScene }
+                                    );
+                                  } else {
+                                    await executeWithSchemaResilience(
+                                      async (payload) => await sbClient.from('labels').update(payload).eq('owner_id', userProfile.id),
+                                      { scene_category: nextScene }
+                                    );
+                                  }
+                                  await executeSanitizedProfileUpsert(sbClient, {
+                                    id: userProfile.id,
+                                    label_metadata: nextLabelMeta,
+                                  });
+                                }
+                              } else if (userProfile?.id) {
+                                if (setUserProfile) {
+                                  setUserProfile((prev: any) => prev ? { ...prev, scene_category: nextScene } : prev);
+                                }
+                                useSessionStore.getState().patchUserProfile({ scene_category: nextScene });
+                                if (sbClient) {
+                                  await executeWithSchemaResilience(
+                                    async (payload) => await sbClient.from('profiles').update(payload).eq('id', userProfile.id),
+                                    { scene_category: nextScene }
+                                  );
+                                }
+                              }
+                              const sceneLabel = getSceneCategoryLabel(nextScene);
+                              triggerNotification?.(
+                                sceneLabel ? `Primary scene set to ${sceneLabel}.` : 'Primary scene cleared.'
+                              );
+                            } catch {
+                              triggerNotification?.('Primary scene saved locally.');
+                            }
+                          };
+
+                          const handleSaveWorkspaceSettings = async () => {
+                            if (isSavingWorkspaceSettings) return;
+                            setIsSavingWorkspaceSettings(true);
+                            const trimmedBio = workspaceBioDraft.trim().slice(0, 500);
+                            const trimmedTicker = workspaceTickerDraft.trim().slice(0, 200);
+                            const sbClient = typeof getSupabase === 'function' ? getSupabase() : getSupabaseClient();
+                            try {
+                              setLabelRosterTicker(trimmedTicker);
+                              if (isBandWs) {
+                                const targetBandId = String(activeBand?.id || userProfile?.band_id || '').trim();
+                                if (sbClient && targetBandId) {
+                                  await executeWithSchemaResilience(
+                                    async (payload) => await sbClient.from('bands').update(payload).eq('id', targetBandId),
+                                    { bio: trimmedBio, update_ticker: trimmedTicker }
+                                  );
+                                }
+                                if (targetBandId && typeof window !== 'undefined') {
+                                  window.dispatchEvent(new CustomEvent('nexus_band_updated', {
+                                    detail: { id: targetBandId, bio: trimmedBio, update_ticker: trimmedTicker },
+                                  }));
+                                }
+                              } else if (isLabelWs && userProfile?.id) {
+                                const nextLabelMeta = {
+                                  ...(userProfile?.label_metadata || {}),
+                                  bio: trimmedBio,
+                                  ticker: trimmedTicker,
+                                };
+                                if (setUserProfile) {
+                                  setUserProfile((prev: any) =>
+                                    prev ? { ...prev, label_bio: trimmedBio, label_metadata: nextLabelMeta } : prev
+                                  );
+                                }
+                                useSessionStore.getState().patchUserProfile({
+                                  label_bio: trimmedBio,
+                                  label_metadata: nextLabelMeta,
+                                } as any);
+                                if (sbClient) {
+                                  await executeSanitizedProfileUpsert(sbClient, {
+                                    id: userProfile.id,
+                                    label_bio: trimmedBio,
+                                    label_metadata: nextLabelMeta,
+                                  });
+                                  const labelId = userProfile?.label_id && String(userProfile.label_id) !== String(userProfile.id)
+                                    ? String(userProfile.label_id)
+                                    : '';
+                                  if (labelId) {
+                                    await executeWithSchemaResilience(
+                                      async (payload) => await sbClient.from('labels').update(payload).eq('id', labelId),
+                                      { bio: trimmedBio }
+                                    );
+                                  } else {
+                                    await executeWithSchemaResilience(
+                                      async (payload) => await sbClient.from('labels').update(payload).eq('owner_id', userProfile.id),
+                                      { bio: trimmedBio }
+                                    );
+                                  }
+                                }
+                              } else if (isPromoterWs && userProfile?.id) {
+                                const nextPromoterMeta = {
+                                  ...(userProfile?.promoter_metadata || {}),
+                                  bio: trimmedBio,
+                                  ticker: trimmedTicker,
+                                };
+                                if (setUserProfile) {
+                                  setUserProfile((prev: any) =>
+                                    prev ? { ...prev, promoter_bio: trimmedBio, promoter_metadata: nextPromoterMeta } : prev
+                                  );
+                                }
+                                useSessionStore.getState().patchUserProfile({
+                                  promoter_bio: trimmedBio,
+                                  promoter_metadata: nextPromoterMeta,
+                                } as any);
+                                if (sbClient) {
+                                  await executeSanitizedProfileUpsert(sbClient, {
+                                    id: userProfile.id,
+                                    promoter_bio: trimmedBio,
+                                    promoter_metadata: nextPromoterMeta,
+                                  });
+                                  await executeWithSchemaResilience(
+                                    async (payload) => await sbClient.from('promoters').update(payload).eq('user_id', userProfile.id),
+                                    { bio: trimmedBio }
+                                  );
+                                }
+                              } else if (isCreativeWs && userProfile?.id) {
+                                const nextCreativeMeta = {
+                                  ...(userProfile?.creative_metadata || {}),
+                                  bio: trimmedBio,
+                                  ticker: trimmedTicker,
+                                };
+                                if (setUserProfile) {
+                                  setUserProfile((prev: any) =>
+                                    prev ? { ...prev, creative_bio: trimmedBio, creative_metadata: nextCreativeMeta } : prev
+                                  );
+                                }
+                                useSessionStore.getState().patchUserProfile({
+                                  creative_bio: trimmedBio,
+                                  creative_metadata: nextCreativeMeta,
+                                } as any);
+                                if (sbClient) {
+                                  await executeSanitizedProfileUpsert(sbClient, {
+                                    id: userProfile.id,
+                                    creative_bio: trimmedBio,
+                                    creative_metadata: nextCreativeMeta,
+                                  });
+                                  await executeWithSchemaResilience(
+                                    async (payload) => await sbClient.from('creatives').update(payload).eq('user_id', userProfile.id),
+                                    { bio: trimmedBio }
+                                  );
+                                }
+                              }
+                              saveProfileData?.(true);
+                              setDrawerCurrentView('root');
+                              triggerNotification?.(`${wsTitle} saved.`);
+                            } catch {
+                              triggerNotification?.('Failed to save workspace settings. Please try again.');
+                            } finally {
+                              setIsSavingWorkspaceSettings(false);
+                            }
+                          };
+
+                          const logoUrl = resolveEffectiveAvatar(portalRole || 'band', activeBand, userProfile, profileAvatarUrl);
+                          const coverUrl = resolveEffectiveCover(portalRole || 'band', activeBand, userProfile, profileCoverUrl);
+                          const entityInitial = (wsEntityName || 'N').replace(/^@+/, '').charAt(0).toUpperCase();
+
+                          return (
+                            <div className="space-y-5 pb-8">
+                              <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3 mb-4 flex-wrap">
+                                <h3 className={`text-sm font-black uppercase tracking-widest font-display ${workspaceTheme.text}`}>
+                                  {wsTitle}
+                                </h3>
+                                <span className={`text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded border ${workspaceTheme.badge}`}>
+                                  {workspaceTheme.label}
+                                </span>
+                              </div>
+
+                              {isBandWs ? (
+                                <div className="p-3 bg-[#0d0d11] border border-white/[0.08] rounded-xl flex items-center justify-between gap-2.5">
                                   <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-xs font-bold text-zinc-200 truncate">Bug Diagnostics</span>
-                                      {bugStats.unresolved > 0 && (
-                                        <span className="px-1.5 py-0.2 text-[9px] font-mono font-bold bg-rose-600 text-white rounded-full">
-                                          {bugStats.unresolved}
-                                        </span>
-                                      )}
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-white">
+                                      Full Band Identity & EPK
                                     </div>
-                                    <span className="text-[10px] text-zinc-500 font-mono block truncate">
-                                      {bugStats.nonUiBreaking > 0 ? `${bugStats.nonUiBreaking} silent non-UI errors` : 'Shake & Instabug active'}
-                                    </span>
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setLeftDrawerOpen(false);
-                                    useModalStore.getState().openBugMonitor();
-                                    window.dispatchEvent(new CustomEvent('nexus:open-bug-monitor'));
-                                  }}
-                                  className="px-2.5 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-bold rounded-lg transition-colors shrink-0"
-                                >
-                                  Open Console
-                                </button>
-                              </div>
-                            )}
-
-                            {/* Brand Identity details (Read Only) */}
-                            <div className="space-y-4">
-                              <div className="grid grid-cols-2 gap-3">
-                                {/* Readonly Avatar */}
-                                <div className="space-y-1">
-                                  <label className="text-[10px] uppercase font-bold text-zinc-500">{portalRole === 'band' ? 'Band Logo' : (portalRole === 'creative' ? 'Creative Avatar' : ((portalRole as any) === 'label' ? 'Label Avatar' : (portalRole === 'promoter' ? 'Promoter Logo' : 'Profile Avatar')))}</label>
-                                  <div className="flex items-center gap-2 mt-1">
-                                    <div className="w-12 h-12 rounded-full border border-zinc-800 bg-zinc-950 flex items-center justify-center overflow-hidden">
-                                      {(() => {
-                                        const logo = resolveEffectiveAvatar(portalRole || 'industry_pro', activeBand, userProfile, profileAvatarUrl);
-                                        return logo ? (
-                                          <img src={logo} className="w-full h-full object-cover opacity-90" alt="Avatar" referrerPolicy="no-referrer" />
-                                        ) : (
-                                          <span className="font-black text-zinc-600 text-sm">{(profileHandle || 'U').replace(/^@+/, '').charAt(0).toUpperCase()}</span>
-                                        );
-                                      })()}
+                                    <div className="text-[10px] text-zinc-400 leading-snug mt-0.5">
+                                      Edit name, slug, rider & lineup in Band Settings.
                                     </div>
-                                    <span className="text-[8px] font-mono text-zinc-600">Locked to Portal</span>
                                   </div>
-                                </div>
-
-                                {/* Readonly Cover */}
-                                <div className="space-y-1">
-                                  <label className="text-[10px] uppercase font-bold text-zinc-500">{portalRole === 'band' ? 'Band Cover Banner' : (portalRole === 'creative' ? 'Creative Banner' : ((portalRole as any) === 'label' ? 'Label Banner' : (portalRole === 'promoter' ? 'Promoter Banner' : 'Cover Banner')))}</label>
-                                  <div className="flex items-center gap-2 mt-1">
-                                    <div className="w-16 h-12 rounded border border-white/[0.08] bg-[#111116] flex items-center justify-center overflow-hidden">
-                                      {(() => {
-                                        const cover = resolveEffectiveCover(portalRole || 'industry_pro', activeBand, userProfile, profileCoverUrl);
-                                        return cover ? (
-                                          <img src={cover} className="w-full h-full object-cover opacity-90" alt="Cover" referrerPolicy="no-referrer" />
-                                        ) : (
-                                          <span className="text-[8px] text-zinc-600 font-mono">None</span>
-                                        );
-                                      })()}
-                                    </div>
-                                    <span className="text-[8px] font-mono text-zinc-600">Locked to Portal</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div>
-                                <label className="text-[10px] uppercase font-bold text-zinc-400">{portalRole === 'band' ? 'Band / Artist Entity Name' : (portalRole === 'creative' ? 'Creative Business / Brand Name' : ((portalRole as any) === 'label' ? 'Record Label Entity Name' : (portalRole === 'promoter' ? 'Promoter Brand Name' : 'Entity Name')))}</label>
-                                <input 
-                                  type="text" 
-                                  value={
-                                    portalRole === 'band' 
-                                      ? resolveBandName(activeBand, userProfile) 
-                                      : portalRole === 'creative'
-                                      ? resolveCreativeName(userProfile)
-                                      : portalRole === 'promoter'
-                                      ? resolvePromoterName(userProfile)
-                                      : ((portalRole as any) === 'label' ? (userProfile?.label_company_name || 'Pro Label') : (profileFullLegalName || ''))
-                                  } 
-                                  disabled
-                                  className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
-                                />
-                              </div>
-
-                              <div>
-                                <label className="text-[10px] uppercase font-bold text-zinc-400">{portalRole === 'band' ? 'Band Handle / Screen Name' : (portalRole === 'creative' ? 'Creative Handle / Screen Name' : ((portalRole as any) === 'label' ? 'Label Handle / Screen Name' : (portalRole === 'promoter' ? 'Promoter Handle / Screen Name' : 'Handle / Screen Name')))}</label>
-                                <div className="relative mt-1">
-                                  <span className="absolute left-3.5 top-2.5 text-zinc-600 text-xs font-mono">@</span>
-                                  <input 
-                                    type="text" 
-                                    value={
-                                      portalRole === 'band' 
-                                        ? resolveBandHandle(activeBand, userProfile).replace(/^@+/, '') 
-                                        : portalRole === 'creative'
-                                        ? resolveCreativeHandle(userProfile).replace(/^@+/, '')
-                                        : portalRole === 'promoter'
-                                        ? resolvePromoterHandle(userProfile).replace(/^@+/, '')
-                                        : ((portalRole as any) === 'label' ? (userProfile?.label_url_slug || 'label_pro').replace(/^@+/, '') : (profileHandle || '').replace(/^@+/, ''))
-                                    } 
-                                    disabled
-                                    className="w-full bg-zinc-950/50 border border-white/[0.08] rounded-xl py-2.5 pl-7 pr-3 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                  <label className="text-[10px] uppercase font-bold text-zinc-400">{portalRole === 'band' ? 'Homebase / Location' : ((portalRole as any) === 'label' ? 'Distribution HQ' : 'Headquarters')}</label>
-                                  <input 
-                                    type="text" 
-                                    value={portalRole === 'band' ? (activeBand?.homebase || activeBand?.city || profileLocation || '') : labelHeadquarters} 
-                                    placeholder="Not set"
-                                    disabled
-                                    className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
-                                  />
-                                </div>
-                                <div>
-                                  <label className="text-[10px] uppercase font-bold text-zinc-400">{portalRole === 'band' ? 'Formed Year' : 'Founded Year'}</label>
-                                  <input 
-                                    type="text" 
-                                    value={portalRole === 'band' ? (activeBand?.formed_year || activeBand?.year_formed || '2023') : labelFoundedYear} 
-                                    disabled
-                                    className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium" 
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-3">
-                                {(portalRole as any) === 'label' ? (
-                                  <div>
-                                    <label className="text-[10px] uppercase font-bold text-zinc-400">Roster Count</label>
-                                    <input 
-                                      type="text" 
-                                      value={labelRosterCount} 
-                                      disabled
-                                      className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-500 disabled:cursor-not-allowed font-medium" 
-                                    />
-                                  </div>
-                                ) : null}
-                                <div className="col-span-2">
-                                  <label className="text-[10px] uppercase font-bold text-zinc-400">Security PIN</label>
-                                  <input 
-                                    type="password" 
-                                    maxLength={6}
-                                    value={profilePin} 
-                                    disabled
-                                    placeholder="******"
-                                    className="w-full mt-1 bg-zinc-950/50 border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-500 font-mono tracking-widest text-center disabled:cursor-not-allowed font-medium" 
-                                  />
-                                </div>
-                              </div>
-
-                              {/* Label / Band Genres */}
-                              <div className="opacity-75 pointer-events-none">
-                                <label className="text-[10px] uppercase font-bold text-zinc-400 block mb-1.5">{(portalRole as any) === 'label' ? 'Primary Label Genres' : 'Genres / Genre Tags'}</label>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {(() => {
-                                    let bandGenreList: string[] = [];
-                                    if ((portalRole as any) === 'band' && activeBand) {
-                                      if (Array.isArray(activeBand.micro_genres) && activeBand.micro_genres.length > 0) {
-                                        bandGenreList = activeBand.micro_genres;
-                                      } else if (Array.isArray(activeBand.genre_tags) && activeBand.genre_tags.length > 0) {
-                                        bandGenreList = activeBand.genre_tags;
-                                      } else if (Array.isArray(activeBand.genres) && activeBand.genres.length > 0) {
-                                        bandGenreList = activeBand.genres;
-                                      } else if (activeBand.genre) {
-                                        bandGenreList = activeBand.genre.split(/[\/,]/).map((s: string) => s.trim()).filter(Boolean);
-                                      }
-                                    }
-                                    const listToDisplay = bandGenreList.length > 0 ? bandGenreList : (labelPrimaryGenres.length > 0 ? labelPrimaryGenres : ['Metal']);
-                                    return listToDisplay.map((genre, idx) => (
-                                      <span
-                                        key={`genre-${genre}-${idx}`}
-                                        className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider rounded border bg-orange-950/35 text-orange-300 border-orange-500/35"
-                                      >
-                                        {genre}
-                                      </span>
-                                    ));
-                                  })()}
-                                </div>
-                              </div>
-
-                              {/* Our Most Popular Track (Only for Bands) - Restricted exclusively to band's own catalog */}
-                              {(portalRole as any) === 'band' && (
-                                <div className="space-y-1.5 mt-6 border-t border-zinc-900/60 pt-4">
-                                  <div className="flex justify-between items-center">
-                                    <label className="text-[10px] uppercase font-bold text-orange-400 font-mono tracking-wider">Our Most Popular Track</label>
-                                    <span className="text-[7.5px] font-mono text-zinc-500 uppercase">CATALOG RESTRICTED</span>
-                                  </div>
-                                  <select
-                                    value={profileFavoriteSong}
-                                    onChange={(e) => {
-                                      setProfileFavoriteSong(e.target.value);
+                                  <button
+                                    type="button"
+                                    data-testid="edit-band-identity-btn"
+                                    onClick={() => {
+                                      try {
+                                        sessionStorage.setItem('nexus_open_band_identity_once', '1');
+                                      } catch {}
+                                      setLeftDrawerOpen(false);
+                                      window.dispatchEvent(
+                                        new CustomEvent('nexus_navigate', {
+                                          detail: { tab: 'home-v2', subNav: 'SETTINGS' },
+                                        })
+                                      );
+                                      window.dispatchEvent(
+                                        new CustomEvent('nexus_open_band_identity_editor')
+                                      );
                                     }}
-                                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-white focus:border-orange-500 focus:outline-none font-medium cursor-pointer"
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#111116] hover:bg-[#39ff14]/15 border border-[#39ff14]/35 text-[#39ff14] text-[10px] font-mono font-bold uppercase tracking-wider shrink-0 transition-colors cursor-pointer"
                                   >
-                                    <option value="None Selected">-- Select Track from Catalog --</option>
-                                    <optgroup label="Cosmic Descent (EP)">
-                                      <option value="Into the Void">Into the Void</option>
-                                      <option value="Abyssal">Abyssal</option>
-                                      <option value="Cosmic Ascent">Cosmic Ascent</option>
-                                    </optgroup>
-                                    <optgroup label="Necrotic Rituals (LP)">
-                                      <option value="Necrotic Ritual">Necrotic Ritual</option>
-                                      <option value="Gateway to Madness">Gateway to Madness</option>
-                                      <option value="Slam Torment">Slam Torment</option>
-                                    </optgroup>
-                                    <optgroup label="Goregrind Overdrive (EP)">
-                                      <option value="Rotting in Gutturals">Rotting in Gutturals</option>
-                                      <option value="Flesh Carver">Flesh Carver</option>
-                                    </optgroup>
-                                  </select>
+                                    Edit Band Identity
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="p-3 bg-[#0d0d11] border border-white/[0.08] text-zinc-400 rounded-xl text-[10px] leading-normal">
+                                  Core identity fields sync from your {workspaceTheme.label} portal. Update your Primary Scene, Ticker, and Bio below.
                                 </div>
                               )}
 
-                              {/* Ticker (Editable) */}
-                              <div className="space-y-1 mt-4">
-                                <div className="flex justify-between items-center">
-                                  <label className="text-[10px] uppercase font-bold text-orange-400">
-                                    {(portalRole as any) === 'band' ? 'Band Update Ticker (Marquee)' : 'Update Ticker (Marquee)'}
+                              {/* Brand Identity details (Read Only) */}
+                              <div className="space-y-4">
+                                <div className="grid grid-cols-2 gap-3">
+                                  {/* Readonly Avatar */}
+                                  <div className="space-y-1">
+                                    <label className="text-[10px] uppercase font-bold text-zinc-500">
+                                      {isBandWs ? 'Band Logo' : isCreativeWs ? 'Creative Avatar' : isLabelWs ? 'Label Avatar' : 'Promoter Logo'}
+                                    </label>
+                                    <div className="flex items-center gap-2 mt-1">
+                                      <div className="w-12 h-12 rounded-full border border-white/[0.08] bg-[#111116] flex items-center justify-center overflow-hidden relative shrink-0">
+                                        {logoUrl && (
+                                          <img
+                                            src={logoUrl}
+                                            className="w-full h-full object-cover opacity-90"
+                                            alt={wsEntityName}
+                                            referrerPolicy="no-referrer"
+                                            onError={(e) => {
+                                              const cacheKey = isBandWs ? getBandLogoCacheKey(activeBand?.id || userProfile?.band_id) : undefined;
+                                              handleImageErrorWithCache(e, logoUrl, cacheKey).catch(() => {});
+                                              e.currentTarget.onerror = null;
+                                              e.currentTarget.style.display = 'none';
+                                              if (e.currentTarget.nextElementSibling) {
+                                                (e.currentTarget.nextElementSibling as HTMLElement).style.display = 'flex';
+                                              }
+                                            }}
+                                          />
+                                        )}
+                                        <span className={`font-black text-zinc-500 text-sm items-center justify-center w-full h-full ${logoUrl ? 'hidden' : 'flex'}`}>
+                                          {entityInitial}
+                                        </span>
+                                      </div>
+                                      <span className="text-[8px] font-mono text-zinc-600">Synced to Portal</span>
+                                    </div>
+                                  </div>
+
+                                  {/* Readonly Cover */}
+                                  <div className="space-y-1">
+                                    <label className="text-[10px] uppercase font-bold text-zinc-500">
+                                      {isBandWs ? 'Band Cover Banner' : isCreativeWs ? 'Creative Banner' : isLabelWs ? 'Label Banner' : 'Promoter Banner'}
+                                    </label>
+                                    <div className="flex items-center gap-2 mt-1">
+                                      <div className="w-16 h-12 rounded border border-white/[0.08] bg-[#111116] flex items-center justify-center overflow-hidden shrink-0">
+                                        {coverUrl ? (
+                                          <img
+                                            src={coverUrl}
+                                            className="w-full h-full object-cover opacity-90"
+                                            alt={`${wsEntityName} cover`}
+                                            referrerPolicy="no-referrer"
+                                            onError={(e) => {
+                                              const cacheKey = isBandWs ? getBandCoverCacheKey(activeBand?.id || userProfile?.band_id) : undefined;
+                                              handleImageErrorWithCache(e, coverUrl, cacheKey).catch(() => {});
+                                              e.currentTarget.onerror = null;
+                                              e.currentTarget.style.display = 'none';
+                                              if (e.currentTarget.nextElementSibling) {
+                                                (e.currentTarget.nextElementSibling as HTMLElement).style.display = 'flex';
+                                              }
+                                            }}
+                                          />
+                                        ) : null}
+                                        <span className={`text-[8px] text-zinc-600 font-mono items-center justify-center ${coverUrl ? 'hidden' : 'flex'}`}>
+                                          None
+                                        </span>
+                                      </div>
+                                      <span className="text-[8px] font-mono text-zinc-600">Synced to Portal</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {!isBandWs && (
+                                  <>
+                                    <div>
+                                      <label className="text-[10px] uppercase font-bold text-zinc-400">
+                                        {isCreativeWs ? 'Creative Brand Name' : isLabelWs ? 'Record Label Name' : 'Promoter Brand Name'}
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={wsEntityName}
+                                        disabled
+                                        className="w-full mt-1 bg-[#0d0d11] border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className="text-[10px] uppercase font-bold text-zinc-400">
+                                        {isCreativeWs ? 'Creative Handle' : isLabelWs ? 'Label Handle' : 'Promoter Handle'}
+                                      </label>
+                                      <div className="relative mt-1">
+                                        <span className="absolute left-3.5 top-2.5 text-zinc-600 text-xs font-mono">@</span>
+                                        <input
+                                          type="text"
+                                          value={wsHandle}
+                                          placeholder="not-set"
+                                          disabled
+                                          className="w-full bg-[#0d0d11] border border-white/[0.08] rounded-xl py-2.5 pl-7 pr-3 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-3">
+                                      <div>
+                                        <label className="text-[10px] uppercase font-bold text-zinc-400">
+                                          {isLabelWs ? 'Distribution HQ' : 'Location / HQ'}
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={wsLocation}
+                                          placeholder="Not set"
+                                          disabled
+                                          className="w-full mt-1 bg-[#0d0d11] border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="text-[10px] uppercase font-bold text-zinc-400">
+                                          Founded Year
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={wsFormedYear}
+                                          placeholder="Not set"
+                                          disabled
+                                          className="w-full mt-1 bg-[#0d0d11] border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-400 disabled:cursor-not-allowed font-medium"
+                                        />
+                                      </div>
+                                    </div>
+                                  </>
+                                )}
+
+                                {isLabelWs && (
+                                  <div>
+                                    <label className="text-[10px] uppercase font-bold text-zinc-400">Roster Count</label>
+                                    <input
+                                      type="text"
+                                      value={labelRosterCount}
+                                      disabled
+                                      className="w-full mt-1 bg-[#0d0d11] border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-zinc-500 disabled:cursor-not-allowed font-medium"
+                                    />
+                                  </div>
+                                )}
+
+                                {/* Primary Scene Selector (All Workspace Roles) */}
+                                <div className="pt-3 border-t border-white/[0.08]">
+                                  <PrimarySceneSelector
+                                    compact
+                                    value={wsCurrentScene}
+                                    portalRole={portalRole}
+                                    activeWorkspace={userProfile?.active_workspace}
+                                    onChange={handleWorkspaceSceneChange}
+                                  />
+                                </div>
+
+                                {/* Genres / Specialties */}
+                                <div>
+                                  <label className="text-[10px] uppercase font-bold text-zinc-400 block mb-1.5">
+                                    {isLabelWs ? 'Primary Label Genres' : isCreativeWs ? 'Specialties' : 'Genres / Genre Tags'}
                                   </label>
-                                  <span className="text-[9px] font-mono font-bold text-zinc-500">{labelRosterTicker.length}/200</span>
+                                  {wsGenres.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {wsGenres.map((genre, idx) => (
+                                        <span
+                                          key={`genre-${genre}-${idx}`}
+                                          className={`px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider rounded border ${workspaceTheme.badge}`}
+                                        >
+                                          {genre}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <p className="text-[10px] font-mono text-zinc-500">No genres configured yet.</p>
+                                  )}
                                 </div>
-                                <textarea 
-                                  maxLength={200}
-                                  value={labelRosterTicker}
-                                  onChange={(e) => setLabelRosterTicker(e.target.value)}
-                                  rows={2.5}
-                                  placeholder={(portalRole as any) === 'band' ? "Enter band news, gigs, tape drops for marquee ticker..." : "Enter live news, updates, or announcements for marquee ticker..."}
-                                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-orange-400 font-mono tracking-widest uppercase placeholder-zinc-600 focus:border-orange-500 focus:outline-none resize-none font-black transition-colors"
-                                />
+
+                                {/* Update Ticker (Editable) */}
+                                <div className="space-y-1 mt-4">
+                                  <div className="flex justify-between items-center">
+                                    <label className={`text-[10px] uppercase font-bold ${workspaceTheme.text}`}>
+                                      {isBandWs ? 'Band Update Ticker (Marquee)' : 'Update Ticker (Marquee)'}
+                                    </label>
+                                    <span className="text-[9px] font-mono font-bold text-zinc-500">{workspaceTickerDraft.length}/200</span>
+                                  </div>
+                                  <textarea
+                                    maxLength={200}
+                                    value={workspaceTickerDraft}
+                                    onChange={(e) => setWorkspaceTickerDraft(e.target.value)}
+                                    rows={3}
+                                    placeholder={isBandWs ? 'Enter band news, gigs, tape drops for marquee ticker...' : 'Enter live news, updates, or announcements for marquee ticker...'}
+                                    className="w-full bg-[#0d0d11] border border-white/[0.08] rounded-xl p-2.5 text-xs text-zinc-100 font-mono tracking-wider uppercase placeholder-zinc-600 focus:border-white/25 focus:outline-none resize-none transition-colors"
+                                  />
+                                </div>
+
+                                {/* Bio / Manifesto (Editable) */}
+                                <div className="space-y-1 mt-4 border-t border-white/[0.08] pt-4">
+                                  <div className="flex justify-between items-center">
+                                    <label className={`text-[10px] uppercase font-bold ${workspaceTheme.text}`}>
+                                      {isLabelWs ? 'Label Bio & Manifesto' : isBandWs ? 'Band Bio & Manifesto' : 'Bio & Manifesto'}
+                                    </label>
+                                    <span className="text-[9px] font-mono font-bold text-zinc-500">{workspaceBioDraft.length}/500</span>
+                                  </div>
+                                  <textarea
+                                    maxLength={500}
+                                    value={workspaceBioDraft}
+                                    onChange={(e) => setWorkspaceBioDraft(e.target.value.slice(0, 500))}
+                                    rows={3}
+                                    placeholder="Enter bio, mission statement or underground manifesto..."
+                                    className="w-full bg-[#0d0d11] border border-white/[0.08] rounded-xl p-2.5 text-xs text-white placeholder-zinc-600 focus:border-white/25 focus:outline-none resize-none font-medium transition-colors"
+                                  />
+                                </div>
+
+                                {/* Account Preferences (Birthday shoutouts are personal Fan / Industry Pro only) */}
+                                <div className="pt-3 border-t border-white/[0.08]">
+                                  {renderShowSetupChecklistToggle()}
+                                </div>
                               </div>
 
-                              {/* Label Bio / Manifesto (Editable) - Moved to bottom */}
-                              <div className="space-y-1 mt-4 border-t border-zinc-900/60 pt-4">
-                                <div className="flex justify-between items-center">
-                                  <label className="text-[10px] uppercase font-bold text-orange-400">{(portalRole as any) === 'label' ? 'Label Bio & Manifesto' : 'Bio & Manifesto'}</label>
-                                  <span className="text-[9px] font-mono font-bold text-zinc-500">{profileBlurb.length}/500</span>
-                                </div>
-                                <textarea 
-                                  maxLength={500}
-                                  value={profileBlurb}
-                                  onChange={(e) => setProfileBlurb(e.target.value.slice(0, 500))}
-                                  rows={3}
-                                  placeholder="Enter bio, mission statement or underground manifesto..."
-                                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none resize-none font-medium transition-colors"
-                                />
-                              </div>
-
-                              {/* Personal Account Preferences inside Brand Settings too */}
-                              {renderBirthdaySettingsCard()}
-                              <div className="pt-3 border-t border-zinc-900">
-                                {renderShowSetupChecklistToggle()}
+                              {/* Save & Back buttons */}
+                              <div className="pt-4 border-t border-white/[0.08] space-y-2">
+                                <button
+                                  type="button"
+                                  disabled={isSavingWorkspaceSettings}
+                                  onClick={handleSaveWorkspaceSettings}
+                                  className={`w-full py-3 text-xs font-black uppercase tracking-wider rounded-xl transition-colors font-display border border-white/[0.08] cursor-pointer disabled:opacity-50 ${workspaceTheme.ctaSolid}`}
+                                >
+                                  {isSavingWorkspaceSettings ? 'Saving...' : `Save ${workspaceTheme.label} Settings`}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerCurrentView('root')}
+                                  className="w-full py-2.5 bg-[#0d0d11] hover:bg-[#111116] border border-white/[0.08] text-zinc-400 text-[10px] font-black uppercase tracking-wider rounded-xl transition-colors font-display cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
                               </div>
                             </div>
-
-                            {/* Save & Back buttons */}
-                            <div className="pt-4 border-t border-zinc-900 space-y-2">
-                              <button 
-                                type="button"
-                                onClick={() => {
-                                  if ((currentClearance as any) < 4) {
-                                    triggerNotification?.("❌ Access Denied: Level 5 Clearance required to save brand registry.");
-                                    return;
-                                  }
-                                  setDrawerCurrentView('root');
-                                  triggerNotification?.("✨ Label Brand Configuration saved successfully!");
-                                }}
-                                className={`w-full py-3 text-xs font-black uppercase tracking-wider rounded-xl transition-colors font-display shadow-lg ${(currentClearance as any) < 4 ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed' : 'bg-orange-600 hover:bg-orange-500 text-white cursor-pointer'}`}
-                              >
-                                Save Brand Settings
-                              </button>
-                              <button 
-                                type="button"
-                                onClick={() => setDrawerCurrentView('root')}
-                                className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 text-[10px] font-black uppercase tracking-wider rounded-xl transition-colors font-display"
-                              >
-                                Discard Changes
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
+                          );
+                        })() : (
                           <div className="space-y-5 pb-8">
                           <div className="flex items-center justify-between gap-2 border-b border-zinc-900 pb-3 mb-4 flex-wrap">
                             <h3 className="text-sm font-black text-rose-500 uppercase tracking-widest font-display">Profile Settings</h3>
@@ -1646,43 +2115,6 @@ if (!leftDrawerOpen) return null;
                               </span>
                             )}
                           </div>
-
-                          {/* Owner Bug Diagnostics Console */}
-                          {isOwner && (
-                            <div className="bg-zinc-950/80 border border-amber-500/30 p-3 rounded-2xl flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                                  bugStats.unresolved > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-[#111116] text-zinc-400'
-                                }`}>
-                                  <Bug className="w-4 h-4" />
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-xs font-bold text-zinc-200 truncate">Bug Diagnostics</span>
-                                    {bugStats.unresolved > 0 && (
-                                      <span className="px-1.5 py-0.2 text-[9px] font-mono font-bold bg-rose-600 text-white rounded-full">
-                                        {bugStats.unresolved}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="text-[10px] text-zinc-500 font-mono block truncate">
-                                    {bugStats.nonUiBreaking > 0 ? `${bugStats.nonUiBreaking} silent non-UI errors logged` : 'Shake & Instabug active'}
-                                  </span>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setLeftDrawerOpen(false);
-                                  useModalStore.getState().openBugMonitor();
-                                  window.dispatchEvent(new CustomEvent('nexus:open-bug-monitor'));
-                                }}
-                                className="px-2.5 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-bold rounded-lg transition-colors shrink-0"
-                              >
-                                Open Console
-                              </button>
-                            </div>
-                          )}
 
                           {/* Profile Pictures section */}
                           <div className="space-y-3 bg-zinc-950/40 p-3.5 rounded-2xl border border-zinc-900">
@@ -2132,6 +2564,55 @@ if (!leftDrawerOpen) return null;
                                 />
                               </div>
 
+
+                              {/* Optional Primary Scene Selector (partial update only) */}
+                              <div className="pt-3 border-t border-zinc-900/80">
+                                <PrimarySceneSelector
+                                  compact
+                                  value={
+                                    normalizeSceneCategory(userProfile?.scene_category) ||
+                                    loadSceneCategoryOffline(
+                                      userProfile?.id ? `profile:${userProfile.id}` : null
+                                    )
+                                  }
+                                  portalRole={portalRole}
+                                  activeWorkspace={userProfile?.active_workspace}
+                                  onChange={async (nextScene: SceneCategoryId | null) => {
+                                    if (userProfile?.id) {
+                                      saveSceneCategoryOffline(`profile:${userProfile.id}`, nextScene);
+                                    }
+                                    if (setUserProfile) {
+                                      setUserProfile((prev: any) =>
+                                        prev ? { ...prev, scene_category: nextScene } : prev
+                                      );
+                                    }
+                                    useSessionStore.getState().patchUserProfile({
+                                      scene_category: nextScene,
+                                    });
+                                    try {
+                                      const supabase = getSupabase();
+                                      if (supabase && userProfile?.id) {
+                                        await executeWithSchemaResilience(
+                                          async (payload) =>
+                                            supabase
+                                              .from('profiles')
+                                              .update(payload)
+                                              .eq('id', userProfile.id),
+                                          { scene_category: nextScene }
+                                        );
+                                      }
+                                      const label = getSceneCategoryLabel(nextScene);
+                                      triggerNotification?.(
+                                        label
+                                          ? `Primary scene set to ${label}.`
+                                          : 'Primary scene cleared.'
+                                      );
+                                    } catch {
+                                      triggerNotification?.('Primary scene saved locally.');
+                                    }
+                                  }}
+                                />
+                              </div>
 
                               {/* Favorite Extreme Micro-Genres Accordions */}
                               <div className="space-y-3 pt-3 border-t border-zinc-900/80">
@@ -3374,26 +3855,10 @@ if (!leftDrawerOpen) return null;
                                             </div>
                                           </div>
 
-                                          {/* Equalizer bars */}
-                                          <div className="h-3 flex items-end justify-center gap-0.5 overflow-hidden border-b border-zinc-900/40 pb-0.5 w-full max-w-xs mx-auto">
-                                            {Array.from({ length: 24 }).map((_, idx) => (
-                                              <div
-                                                key={`eq-bar-${activeMusicItem.id}-${idx}`}
-                                                className={`flex-1 rounded-t-sm transition-all duration-300 ${collPlayerIsPlaying ? 'bg-rose-500' : 'bg-zinc-800'}`}
-                                                style={{ height: `${collPlayerIsPlaying ? Math.floor(15 + Math.random() * 85) : 10}%` }}
-                                              />
-                                            ))}
-                                          </div>
-
                                           {/* Track length progress bar */}
                                           <div className="space-y-1 w-full max-w-xs mx-auto">
                                             <div className="flex items-center justify-between text-[8px] font-mono text-zinc-500 font-bold">
                                               <span>{Math.floor(collPlayerProgress / 30)}:{(collPlayerProgress % 30 * 2).toString().padStart(2, '0')}</span>
-                                              
-                                              <div className="flex items-center gap-1 text-[7px]">
-                                                 <span className="px-1 py-0.2 rounded-sm bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-black">[ LOSSLESS 24-BIT ]</span>
-                                              </div>
-
                                               <span>{trackDuration}</span>
                                             </div>
                                             <div 
@@ -3568,15 +4033,6 @@ if (!leftDrawerOpen) return null;
                                                   </div>
                                                 </div>
 
-                                                <button 
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                  }}
-                                                  className="w-8 h-8 rounded-full border border-zinc-800 hover:border-zinc-700 text-zinc-500 hover:text-rose-400 flex items-center justify-center hover:bg-zinc-900 transition-all active:scale-90 shadow-md"
-                                                  title="Download WAV Bundle"
-                                                >
-                                                  <Download className="w-3.5 h-3.5" />
-                                                </button>
                                               </div>
                                             </div>
                                           );
@@ -3634,7 +4090,6 @@ if (!leftDrawerOpen) return null;
                                               setViewingReceipt(item);
                                             }
                                           }}>
-                                            <div className="absolute top-0 right-0 w-16 h-16 bg-rose-500/5 blur-xl rounded-full pointer-events-none" />
                                             <div className="p-4 relative z-10">
                                               {item.type === 'ticket' && (
                                                 <>
@@ -3747,35 +4202,6 @@ if (!leftDrawerOpen) return null;
                             ? `🔕 Muted all alert notifications for this section.` 
                             : `🔔 Enabled real-time alert notifications for all followed profiles here!`
                           );
-                        };
-
-                        const getLiveStatus = (profile: any) => {
-                          if (profile.category === 'bands') {
-                            const mod = profile?.name.length % 3;
-                            if (mod === 0) return { label: 'LIVE SHOW TONIGHT', color: 'text-emerald-400 bg-emerald-950/25 border-emerald-500/25' };
-                            if (mod === 1) return { label: 'IN THE STUDIO', color: 'text-amber-400 bg-amber-950/25 border-amber-500/25' };
-                            return { label: 'ACTIVE ONLINE', color: 'text-rose-400 bg-rose-950/25 border-rose-500/25' };
-                          }
-                          if (profile.category === 'venues') {
-                            const mod = profile?.name.length % 3;
-                            if (mod === 0) return { label: 'GIG TONIGHT', color: 'text-emerald-400 bg-emerald-950/25 border-emerald-500/25' };
-                            if (mod === 1) return { label: 'BOOKING OPEN', color: 'text-amber-400 bg-amber-950/25 border-amber-500/25' };
-                            return { label: 'SOLD OUT GIG', color: 'text-zinc-500 bg-[#111116] border-white/[0.08]' };
-                          }
-                          if (profile.category === 'creatives') {
-                            const mod = profile?.name.length % 2;
-                            if (mod === 0) return { label: 'COMMISSIONS OPEN', color: 'text-pink-400 bg-pink-950/25 border-pink-500/25' };
-                            return { label: 'NEW ART RELEASED', color: 'text-rose-400 bg-rose-950/25 border-rose-500/25' };
-                          }
-                          if (profile.category === 'labels') {
-                            const mod = profile?.name.length % 2;
-                            if (mod === 0) return { label: 'NEW RELEASES', color: 'text-orange-400 bg-orange-950/25 border-orange-500/25' };
-                            return { label: 'SHIPS WORLDWIDE', color: 'text-zinc-300 bg-[#111116] border-white/[0.08]' };
-                          }
-                          const mod = profile?.name.length % 3;
-                          if (mod === 0) return { label: 'IN THE PIT', color: 'text-rose-400 bg-rose-950/25 border-rose-500/25' };
-                          if (mod === 1) return { label: 'JAMMING', color: 'text-emerald-400 bg-emerald-950/25 border-emerald-500/25' };
-                          return { label: 'OFFLINE', color: 'text-zinc-500 bg-[#0d0d11] border-white/[0.06]' };
                         };
 
                         const activeCategoryCount = (cat: 'bands' | 'venues' | 'creatives' | 'labels' | 'friends') => {
@@ -3926,15 +4352,6 @@ if (!leftDrawerOpen) return null;
                                         <div className="min-w-0">
                                           <div className="text-xs font-black text-white truncate uppercase tracking-wide leading-tight">{profile?.name}</div>
                                           <p className="text-[9px] text-zinc-500 truncate mt-0.5 leading-none">{profile.desc}</p>
-                                          {/* Live Status Pill */}
-                                          {(() => {
-                                            const status = getLiveStatus(profile);
-                                            return (
-                                              <span className={`inline-flex items-center text-[7px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded border mt-1 leading-none ${status.color}`}>
-                                                {status.label}
-                                              </span>
-                                            );
-                                          })()}
                                         </div>
                                       </div>
 
@@ -4299,6 +4716,11 @@ if (!leftDrawerOpen) return null;
                           } else if (isLabelRole) {
                             rolePatch = {
                               label_banner: publicUrl,
+                              label_metadata: {
+                                ...(prev.label_metadata || {}),
+                                banner_url: publicUrl,
+                                cover_url: publicUrl,
+                              },
                             };
                           } else if (isBandRole && activeBandTargetId && (!prev.band_id || String(prev.band_id).trim().toLowerCase() === activeBandTargetId.toLowerCase())) {
                             rolePatch = {
@@ -4318,7 +4740,7 @@ if (!leftDrawerOpen) return null;
                     }
 
                     if (userProfile?.id) {
-                      const sbClient = getSupabase();
+                      const sbClient = typeof getSupabase === 'function' ? getSupabase() : getSupabaseClient();
                       if (sbClient) {
                         if (isPersonalRole) {
                           if (cropperType === 'avatar') {
@@ -4374,6 +4796,8 @@ if (!leftDrawerOpen) return null;
                             id: userProfile.id,
                             ...columnToUpdate
                           });
+                        } else if (isLabelRole) {
+                          await persistLabelImageToSupabase(sbClient, userProfile, cropperType, publicUrl);
                         } else if (isBandRole) {
                           const targetBandId = (props as any)?.activeBand?.id || (userProfile as any)?.band_id || userProfile.id;
                           if (targetBandId) {

@@ -278,6 +278,62 @@ interface CommunityBandCuratorModalProps {
   triggerNotification?: (msg: string) => void;
 }
 
+const ENSURED_COMMUNITY_BAND_STUBS: ReadonlyArray<{
+  name: string;
+  slug: string;
+  genre: string;
+}> = [
+  { name: 'Exhumed', slug: 'exhumed', genre: 'Death Metal' },
+  { name: 'Testament', slug: 'testament', genre: 'Thrash Metal' },
+  { name: 'Abominable Putridity', slug: 'abominable-putridity', genre: 'Slamming Brutal Death Metal' },
+  { name: 'Disgorge', slug: 'disgorge', genre: 'Brutal Death Metal' },
+  { name: 'Epicardiectomy', slug: 'epicardiectomy', genre: 'Slamming Brutal Death Metal' },
+  { name: 'Morbid Angel', slug: 'morbid-angel', genre: 'Death Metal' },
+];
+
+function mergeEnsuredCommunityBands(list: CommunityBandRecord[]): CommunityBandRecord[] {
+  const existingKeys = new Set<string>();
+  for (const band of list) {
+    const rawName = String(band?.name || (band as any)?.band_name || '').toLowerCase().trim();
+    const rawSlug = String(band?.custom_slug || band?.slug || '').toLowerCase().trim();
+    if (rawName) {
+      existingKeys.add(rawName);
+      existingKeys.add(rawName.replace(/[^a-z0-9]/g, ''));
+    }
+    if (rawSlug) {
+      existingKeys.add(rawSlug);
+      existingKeys.add(rawSlug.replace(/[^a-z0-9]/g, ''));
+    }
+  }
+
+  const additions: CommunityBandRecord[] = [];
+  for (const stub of ENSURED_COMMUNITY_BAND_STUBS) {
+    const normName = stub.name.toLowerCase().trim();
+    const alphaName = normName.replace(/[^a-z0-9]/g, '');
+    if (
+      existingKeys.has(normName) ||
+      existingKeys.has(stub.slug) ||
+      existingKeys.has(alphaName)
+    ) {
+      continue;
+    }
+    additions.push({
+      id: ensureUUID(stub.slug),
+      name: stub.name,
+      band_name: stub.name,
+      custom_slug: stub.slug,
+      slug: stub.slug,
+      genre: stub.genre,
+      micro_genres: [stub.genre],
+      verification_status: 'community_archive',
+      is_community_archive: true,
+      created_at: new Date().toISOString(),
+    });
+  }
+
+  return additions.length > 0 ? [...list, ...additions] : list;
+}
+
 export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps> = ({
   isOpen,
   onClose,
@@ -567,12 +623,12 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   };
 
   const loadBands = () => {
-    const list = communityBandManager.getAll();
+    const list = mergeEnsuredCommunityBands(communityBandManager.getAll());
     setBandsList(list);
     communityBandManager.fetchFromSupabase({ authoritative: true }).then((remoteList) => {
       if (remoteList && remoteList.length > 0) {
         setFailedLogoKeys({});
-        setBandsList(remoteList);
+        setBandsList(mergeEnsuredCommunityBands(remoteList));
       }
     }).catch(() => {});
   };
@@ -2303,7 +2359,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     triggerNotification?.('Syncing community bands from cloud...');
                     try {
                       const remote = await communityBandManager.fetchFromSupabase({ authoritative: true });
-                      const nextList = remote && remote.length > 0 ? remote : communityBandManager.getAll();
+                      const nextList = mergeEnsuredCommunityBands(
+                        remote && remote.length > 0 ? remote : communityBandManager.getAll()
+                      );
                       setBandsList(nextList);
                       setPendingSyncVersion((v) => v + 1);
                       if (remote && remote.length > 0) {
@@ -2312,7 +2370,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                         triggerNotification?.(`Loaded ${nextList.length} community bands from local archives.`);
                       }
                     } catch {
-                      const fallbackList = communityBandManager.getAll();
+                      const fallbackList = mergeEnsuredCommunityBands(communityBandManager.getAll());
                       setBandsList(fallbackList);
                       triggerNotification?.(`Loaded ${fallbackList.length} community bands.`);
                     } finally {

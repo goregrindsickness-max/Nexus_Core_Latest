@@ -42,8 +42,11 @@ import { formatPostTimestamp } from '../../utils/socialFeedUtils';
 import { mergePostWithReactions } from './utils/reactionStore';
 import {
   resolveCreativeLogo,
+  resolveCreativeName,
   resolvePromoterLogo,
+  resolvePromoterName,
   resolveBandLogo,
+  resolveBandName,
   resolveLabelLogo,
   isLabelAvatarUrl,
   isPromoterAvatarUrl,
@@ -55,6 +58,269 @@ import { resolvePersonalPortalAvatar } from './navigation/SwipableWorkspaceEntit
 import { generateValidUUID } from '../../services/postInteractionsService';
 import { isProfileFollowedGlobally } from '../../utils/followSyncService';
 import { resolveConnectedTourForPost } from '../../utils/showDisplayUtils';
+import { executeWithSchemaResilience } from '../../supabase';
+import { useSessionStore } from '../../store/useSessionStore';
+import {
+  filterPostsByFeedScope,
+  getSceneCategoryLabel,
+  loadFeedScopeOffline,
+  loadSceneCategoryOffline,
+  normalizeSceneCategory,
+  saveFeedScopeOffline,
+  saveSceneCategoryOffline,
+  type FeedScope,
+  type SceneCategoryId,
+} from '../../utils/sceneCategories';
+
+/**
+ * Reads the real stored workspace avatar columns/metadata on a hydrated public.profiles row
+ * for non-self Creative, Promoter, or Label posts.
+ */
+export function resolveMatchedProfileWorkspaceAvatar(
+  kind: 'creative' | 'promoter' | 'label',
+  matchedProfile: any
+): string | undefined {
+  if (!matchedProfile || typeof matchedProfile !== 'object') return undefined;
+  const candidates =
+    kind === 'creative'
+      ? [
+          matchedProfile.creative_avatar,
+          matchedProfile.creative_metadata?.avatar_url,
+          matchedProfile.creative_metadata?.image,
+          matchedProfile.creative_metadata?.logo_url,
+          matchedProfile.creative_logo_url,
+        ]
+      : kind === 'promoter'
+      ? [
+          matchedProfile.promoter_logo,
+          matchedProfile.promoter_metadata?.logo_url,
+          matchedProfile.promoter_metadata?.avatar_url,
+          matchedProfile.promoter_logo_url,
+        ]
+      : [
+          matchedProfile.label_avatar,
+          matchedProfile.label_logo,
+          matchedProfile.label_metadata?.logo_url,
+          matchedProfile.label_metadata?.avatar_url,
+          matchedProfile.label_logo_url,
+        ];
+  return candidates.find(
+    (cand): cand is string =>
+      typeof cand === 'string' && cand.trim().length > 0 && !isPlaceholderAvatarUrl(cand)
+  );
+}
+
+/**
+ * Resolves the active workspace identity (Band, Promoter, Creative, Label, or Personal)
+ * for reposts and comments so workspace personas never fall back to personal profile fields.
+ */
+export function resolveWorkspaceFeedActor(
+  portalRole: string | undefined,
+  activeBand: any,
+  userProfile: any,
+  liveUserAvatar?: string | null
+): {
+  actorName: string;
+  actorAvatar: string;
+  actorRole: string;
+  workspaceType: string;
+  bandId: string | null;
+  isBand: boolean;
+} {
+  const role = String(portalRole || '').toLowerCase();
+  if (role === 'band' && (activeBand?.id || userProfile?.band_id)) {
+    const bandId = String(activeBand?.id || userProfile?.band_id);
+    return {
+      actorName: resolveBandName(activeBand, userProfile) || 'Band',
+      actorAvatar:
+        resolveBandLogo(activeBand, userProfile) ||
+        activeBand?.logo_url ||
+        activeBand?.avatar_url ||
+        activeBand?.avatar ||
+        DEFAULT_PERSONAL_AVATAR,
+      actorRole: 'Band / Artist',
+      workspaceType: 'band',
+      bandId,
+      isBand: true,
+    };
+  }
+  if (role === 'promoter') {
+    return {
+      actorName: resolvePromoterName(userProfile) || 'Promoter',
+      actorAvatar: resolvePromoterLogo(userProfile) || DEFAULT_PERSONAL_AVATAR,
+      actorRole: 'Promoter / Venue',
+      workspaceType: 'promoter',
+      bandId: null,
+      isBand: false,
+    };
+  }
+  if (role === 'creative') {
+    return {
+      actorName: resolveCreativeName(userProfile) || 'Creative',
+      actorAvatar: resolveCreativeLogo(userProfile) || DEFAULT_PERSONAL_AVATAR,
+      actorRole: 'Creative Pro',
+      workspaceType: 'creative',
+      bandId: null,
+      isBand: false,
+    };
+  }
+  if (role === 'label') {
+    const labelName = String(
+      userProfile?.label_company_name ||
+      userProfile?.label_metadata?.company_name ||
+      userProfile?.label_metadata?.label_name ||
+      userProfile?.label_name ||
+      'Record Label'
+    ).trim();
+    return {
+      actorName: labelName || 'Record Label',
+      actorAvatar: resolveLabelLogo(userProfile) || DEFAULT_PERSONAL_AVATAR,
+      actorRole: 'Record Label',
+      workspaceType: 'label',
+      bandId: null,
+      isBand: false,
+    };
+  }
+  return {
+    actorName: userProfile?.full_name || userProfile?.name || 'Member',
+    actorAvatar:
+      liveUserAvatar ||
+      userProfile?.avatar_url ||
+      userProfile?.avatar ||
+      DEFAULT_PERSONAL_AVATAR,
+    actorRole: userProfile?.role || 'Member',
+    workspaceType: portalRole || 'industry_pro',
+    bandId: null,
+    isBand: false,
+  };
+}
+
+/**
+ * Resolves the workspace-scoped scene_category entity target, offline storage key,
+ * and current value so Band and Label accounts read/write their own tables instead of profiles.
+ */
+export function resolveWorkspaceSceneContext(
+  portalRole: string | undefined,
+  activeBand: any,
+  userProfile: any
+): {
+  scopeKind: 'band' | 'label' | 'profile';
+  entityId: string | null;
+  offlineKey: string | null;
+  currentScene: SceneCategoryId | null;
+} {
+  const role = String(portalRole || '').toLowerCase();
+  if (role === 'band') {
+    const bandId = String(activeBand?.id || userProfile?.band_id || '').trim() || null;
+    const offlineKey = bandId ? `band:${bandId}` : null;
+    const currentScene =
+      normalizeSceneCategory(activeBand?.scene_category) ||
+      loadSceneCategoryOffline(offlineKey);
+    return { scopeKind: 'band', entityId: bandId, offlineKey, currentScene };
+  }
+  if (role === 'label') {
+    const rawLabelId =
+      userProfile?.label_id && String(userProfile.label_id) !== String(userProfile?.id || '')
+        ? String(userProfile.label_id).trim()
+        : '';
+    const entityId = rawLabelId || (userProfile?.id ? String(userProfile.id).trim() : null);
+    const offlineKey = entityId ? `label:${entityId}` : null;
+    const currentScene =
+      normalizeSceneCategory(
+        userProfile?.label_metadata?.scene_category ||
+        userProfile?.label_scene_category ||
+        userProfile?.scene_category
+      ) || loadSceneCategoryOffline(offlineKey);
+    return { scopeKind: 'label', entityId, offlineKey, currentScene };
+  }
+  const profileId = userProfile?.id ? String(userProfile.id).trim() : null;
+  const offlineKey = profileId ? `profile:${profileId}` : null;
+  const currentScene =
+    normalizeSceneCategory(userProfile?.scene_category) ||
+    loadSceneCategoryOffline(offlineKey);
+  return { scopeKind: 'profile', entityId: profileId, offlineKey, currentScene };
+}
+
+/**
+ * Persists a workspace-scoped primary scene selection to public.bands, public.labels, or public.profiles.
+ */
+export async function persistWorkspaceSceneCategory(params: {
+  portalRole: string | undefined;
+  activeBand: any;
+  userProfile: any;
+  nextScene: SceneCategoryId;
+  supabase?: any;
+  setUserProfile?: React.Dispatch<React.SetStateAction<any>>;
+}): Promise<{ scopeKind: 'band' | 'label' | 'profile'; offlineKey: string | null }> {
+  const { portalRole, activeBand, userProfile, nextScene, supabase, setUserProfile } = params;
+  const ctx = resolveWorkspaceSceneContext(portalRole, activeBand, userProfile);
+
+  if (ctx.offlineKey) {
+    saveSceneCategoryOffline(ctx.offlineKey, nextScene);
+  }
+
+  if (ctx.scopeKind === 'band') {
+    if (supabase && ctx.entityId) {
+      await executeWithSchemaResilience(
+        async (payload) => supabase.from('bands').update(payload).eq('id', ctx.entityId),
+        { scene_category: nextScene }
+      );
+    }
+    if (ctx.entityId && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('nexus_band_updated', {
+          detail: { id: ctx.entityId, scene_category: nextScene },
+        })
+      );
+    }
+    return { scopeKind: ctx.scopeKind, offlineKey: ctx.offlineKey };
+  }
+
+  if (ctx.scopeKind === 'label') {
+    const nextLabelMeta = {
+      ...(userProfile?.label_metadata || {}),
+      scene_category: nextScene,
+    };
+    setUserProfile?.((prev: any) =>
+      prev ? { ...prev, label_scene_category: nextScene, label_metadata: nextLabelMeta } : prev
+    );
+    useSessionStore.getState().patchUserProfile({
+      label_metadata: nextLabelMeta,
+    } as any);
+    if (supabase && userProfile?.id) {
+      const explicitLabelId =
+        userProfile?.label_id && String(userProfile.label_id) !== String(userProfile.id)
+          ? String(userProfile.label_id)
+          : '';
+      if (explicitLabelId) {
+        await executeWithSchemaResilience(
+          async (payload) => supabase.from('labels').update(payload).eq('id', explicitLabelId),
+          { scene_category: nextScene }
+        );
+      } else {
+        await executeWithSchemaResilience(
+          async (payload) => supabase.from('labels').update(payload).eq('owner_id', userProfile.id),
+          { scene_category: nextScene }
+        );
+      }
+      await executeWithSchemaResilience(
+        async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+        { label_metadata: nextLabelMeta }
+      );
+    }
+    return { scopeKind: ctx.scopeKind, offlineKey: ctx.offlineKey };
+  }
+
+  setUserProfile?.((prev: any) => (prev ? { ...prev, scene_category: nextScene } : prev));
+  useSessionStore.getState().patchUserProfile({ scene_category: nextScene });
+  if (supabase && userProfile?.id) {
+    await executeWithSchemaResilience(
+      async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+      { scene_category: nextScene }
+    );
+  }
+  return { scopeKind: ctx.scopeKind, offlineKey: ctx.offlineKey };
+}
 
 export {
   PostComposerTrigger,
@@ -220,7 +486,6 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     }
   });
   const [feedSearchQuery, setFeedSearchQuery] = useState<string>('');
-  const [feedSortBy, setFeedSortBy] = useState<'latest' | 'hyped' | 'discussed'>('latest');
   const userScopeKey = String(userProfile?.id || 'guest').trim() || 'guest';
   const bookmarksStorageKey = `nexus_bookmarked_feed_posts_v1_${userScopeKey}`;
   const hiddenPostsStorageKey = `nexus_hidden_posts_v1_${userScopeKey}`;
@@ -574,8 +839,85 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     return map;
   }, [props.bands, activeBand]);
 
+  const [feedScope, setFeedScopeState] = useState<FeedScope>(() =>
+    loadFeedScopeOffline(userProfile?.id)
+  );
+
+  useEffect(() => {
+    setFeedScopeState(loadFeedScopeOffline(userProfile?.id));
+  }, [userProfile?.id]);
+
+  const [workspaceSceneOverrides, setWorkspaceSceneOverrides] = useState<
+    Record<string, SceneCategoryId>
+  >({});
+
+  const workspaceSceneContext = useMemo(
+    () => resolveWorkspaceSceneContext(portalRole, activeBand, userProfile),
+    [
+      portalRole,
+      activeBand?.id,
+      activeBand?.scene_category,
+      userProfile?.id,
+      userProfile?.band_id,
+      userProfile?.label_id,
+      userProfile?.scene_category,
+      userProfile?.label_scene_category,
+      userProfile?.label_metadata?.scene_category,
+    ]
+  );
+
+  const effectiveUserSceneCategory = useMemo(() => {
+    if (
+      workspaceSceneContext.offlineKey &&
+      workspaceSceneOverrides[workspaceSceneContext.offlineKey]
+    ) {
+      return workspaceSceneOverrides[workspaceSceneContext.offlineKey];
+    }
+    return workspaceSceneContext.currentScene;
+  }, [workspaceSceneContext, workspaceSceneOverrides]);
+
+  const handleFeedScopeChange = (nextScope: FeedScope) => {
+    setFeedScopeState(nextScope);
+    saveFeedScopeOffline(userProfile?.id, nextScope);
+    if (
+      nextScope !== 'following' &&
+      (props.activeFeedCategoryFilter === 'followed' || props.activeFeedCategoryFilter === 'following')
+    ) {
+      props.setActiveFeedCategoryFilter?.('all');
+    }
+  };
+
+  const handleCategoryFilterChange = (category: string) => {
+    props.setActiveFeedCategoryFilter?.(category);
+  };
+
+  const handleQuickSelectScene = async (nextScene: SceneCategoryId) => {
+    if (workspaceSceneContext.offlineKey) {
+      setWorkspaceSceneOverrides((prev) => ({
+        ...prev,
+        [workspaceSceneContext.offlineKey as string]: nextScene,
+      }));
+    }
+    try {
+      await persistWorkspaceSceneCategory({
+        portalRole,
+        activeBand,
+        userProfile,
+        nextScene,
+        supabase: props.getSupabase?.(),
+        setUserProfile,
+      });
+      const label = getSceneCategoryLabel(nextScene);
+      triggerNotification?.(label ? `Primary scene set to ${label}.` : 'Primary scene updated.');
+    } catch {
+      triggerNotification?.('Primary scene saved locally.');
+    }
+  };
+
   const isFilterActive = Boolean(
     (props.activeFeedCategoryFilter && props.activeFeedCategoryFilter !== 'all') ||
+    feedScope === 'following' ||
+    (feedScope === 'my_scene' && Boolean(effectiveUserSceneCategory)) ||
     feedSearchQuery.trim().length > 0
   );
 
@@ -583,7 +925,92 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     const hiddenSet = new Set(hiddenPostIds.map(String));
     const mutedSet = new Set(mutedAuthorIds.map(String));
 
-    return (feed || []).filter((post: any) => {
+    const isPostFollowedOrSelf = (post: any): boolean => {
+      const rawData =
+        typeof post?.data === 'string'
+          ? (() => { try { return JSON.parse(post.data); } catch { return {}; } })()
+          : (post?.data || {});
+      const authorName = String(post?.author?.name || post?.profile?.name || post?.author_name || post?.authorName || '').toLowerCase().trim();
+      const authorId = post?.author?.id || post?.author_id || post?.authorId || post?.profile_id || post?.user_id || post?.band_id || rawData.band_id;
+      const authorHandle = String(post?.author?.handle || post?.handle || post?.console_handle || '').toLowerCase().trim().replace(/^@/, '');
+
+      const isSelf = Boolean(
+        (userProfile?.id && (
+          String(post.author?.id || '') === String(userProfile.id) ||
+          String(post.profile_id || '') === String(userProfile.id) ||
+          String(post.user_id || '') === String(userProfile.id) ||
+          String(post.author_id || '') === String(userProfile.id) ||
+          String(post.authorId || '') === String(userProfile.id)
+        )) ||
+        (post.band_id && ownedBandIds.has(String(post.band_id))) ||
+        (rawData.band_id && ownedBandIds.has(String(rawData.band_id)))
+      );
+      if (isSelf) return true;
+
+      const isLocallyFollowed = isProfileFollowedGlobally(
+        {
+          id: authorId,
+          band_id: post?.band_id || rawData.band_id,
+          name: authorName,
+          band_name: (post?.band_id || rawData.band_id) ? authorName : undefined,
+          handle: authorHandle,
+          type: (post?.band_id || rawData.band_id) ? 'band' : undefined,
+          isBandProfile: Boolean(post?.band_id || rawData.band_id),
+        },
+        undefined,
+        userProfile?.id
+      );
+      if (isLocallyFollowed) return true;
+
+      const isDiscoverFollowed = (discoverProfiles || []).some((p: any) => {
+        if (!p?.followed) return false;
+        const pName = String(p?.name || p?.band_name || '').toLowerCase().trim();
+        const pHandle = String(p?.handle || '').toLowerCase().trim().replace(/^@/, '');
+        const pId = p?.id;
+        return (
+          (authorId && pId && String(pId) === String(authorId)) ||
+          (authorName && pName === authorName) ||
+          (authorHandle && pHandle && pHandle === authorHandle)
+        );
+      });
+      if (isDiscoverFollowed) return true;
+
+      const isAllProfilesFollowed = (allProfiles || []).some((p: any) => {
+        if (!p?.followed && !p?.is_followed) return false;
+        const pName = String(p?.name || p?.full_name || p?.band_name || '').toLowerCase().trim();
+        const pId = p?.id;
+        return (
+          (authorId && pId && String(pId) === String(authorId)) ||
+          (authorName && pName === authorName)
+        );
+      });
+      if (isAllProfilesFollowed) return true;
+
+      return Boolean(
+        (authorId && (
+          userProfile?.following?.includes(authorId) ||
+          userProfile?.followed_artists?.includes(authorId) ||
+          userProfile?.saved_bands?.includes(authorId)
+        )) ||
+        (authorName && userProfile?.following?.some((f: any) => typeof f === 'string' && f.toLowerCase() === authorName))
+      );
+    };
+
+    const scopeResult = filterPostsByFeedScope({
+      posts: feed || [],
+      feedScope,
+      userSceneCategory: effectiveUserSceneCategory,
+      isFollowedOrSelf: isPostFollowedOrSelf,
+      lookup: {
+        bands: props.bands,
+        allProfiles,
+        discoverProfiles,
+        userProfile,
+        activeBand,
+      },
+    });
+
+    return scopeResult.posts.filter((post: any) => {
       if (!post) return false;
       const postIdStr = String(post.id || '');
       if (hiddenSet.has(postIdStr)) return false;
@@ -836,25 +1263,14 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     }).sort((a: any, b: any) => {
       if (a.effective_boost && !b.effective_boost) return -1;
       if (!a.effective_boost && b.effective_boost) return 1;
-      if (feedSortBy === 'hyped') {
-        const getReactionSum = (p: any) => {
-          if (Array.isArray(p.reactions)) {
-            return p.reactions.reduce((acc: number, r: any) => acc + (Number(r?.count) || 0), 0);
-          }
-          if (p.reactions && typeof p.reactions === 'object') {
-            return Object.values(p.reactions).reduce((acc: number, v: any) => acc + (Number(v) || 0), 0);
-          }
-          return Number(p.likes_count || p.likes || 0);
-        };
-        return getReactionSum(b) - getReactionSum(a);
-      }
-      if (feedSortBy === 'discussed') {
-        return (b.comments?.length || 0) - (a.comments?.length || 0);
-      }
       return 0;
     });
   }, [
     feed,
+    feedScope,
+    effectiveUserSceneCategory,
+    props.bands,
+    activeBand,
     hiddenPostIds,
     mutedAuthorIds,
     filterHideTicketPresales,
@@ -862,7 +1278,6 @@ export const FeedViewRouter: React.FC<any> = (props) => {
     filterShowMerchDropsOnlyFromFollowed,
     props.activeFeedCategoryFilter,
     feedSearchQuery,
-    feedSortBy,
     bookmarkedPostIds,
     discoverProfiles,
     allProfiles,
@@ -973,15 +1388,15 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       } else if (isCreativePost) {
         resolvedAuthorAvatar = isSelf
           ? resolveCreativeLogo(userProfile, rawAvatar)
-          : (matchedProfile?.creative_logo_url || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
+          : (resolveMatchedProfileWorkspaceAvatar('creative', matchedProfile) || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
       } else if (isPromoterPost) {
         resolvedAuthorAvatar = isSelf
           ? resolvePromoterLogo(userProfile, rawAvatar)
-          : (matchedProfile?.promoter_logo_url || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
+          : (resolveMatchedProfileWorkspaceAvatar('promoter', matchedProfile) || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
       } else if (isLabelPost) {
         resolvedAuthorAvatar = isSelf
           ? (resolveLabelLogo(userProfile, rawAvatar) || rawAvatar || DEFAULT_PERSONAL_AVATAR)
-          : (matchedProfile?.label_logo_url || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
+          : (resolveMatchedProfileWorkspaceAvatar('label', matchedProfile) || liveMatchedProfileAvatar || (!isGenericUiAvatar ? rawAvatar : undefined) || DEFAULT_PERSONAL_AVATAR);
       } else {
         const cleanRawPersonal =
           rawAvatar &&
@@ -1029,6 +1444,48 @@ export const FeedViewRouter: React.FC<any> = (props) => {
       const resolvedImageUrl =
         p.image || p.image_url || rawData.image_url || rawData.image || (resolvedImages && resolvedImages[0]);
 
+      const resolvedCustomSlug = isBandPost
+        ? (matchedBand?.custom_slug ||
+            (isOwnedBandPost ? activeBand?.custom_slug : undefined) ||
+            p.author?.custom_slug ||
+            p.custom_slug ||
+            rawData.custom_slug ||
+            undefined)
+        : isLabelPost
+        ? (p.author?.custom_slug ||
+            p.author?.label_url_slug ||
+            p.custom_slug ||
+            rawData.custom_slug ||
+            matchedProfile?.label_url_slug ||
+            matchedProfile?.label_metadata?.custom_slug ||
+            matchedProfile?.label_metadata?.label_url_slug ||
+            matchedProfile?.label_metadata?.slug ||
+            (isSelf ? userProfile?.label_url_slug : undefined) ||
+            undefined)
+        : undefined;
+
+      const resolvedProfileHandle =
+        p.author?.console_handle ||
+        p.author?.username ||
+        p.author?.handle ||
+        p.authorHandle ||
+        rawData.authorHandle ||
+        matchedProfile?.console_handle ||
+        matchedProfile?.username ||
+        matchedProfile?.handle ||
+        (isIdMatch ? (userProfile?.console_handle || (userProfile as any)?.username || (userProfile as any)?.handle) : undefined) ||
+        undefined;
+
+      const resolvedAuthorHandle = resolvedCustomSlug || resolvedProfileHandle || undefined;
+      const resolvedLegalOrFullName =
+        p.legalName ||
+        p.realName ||
+        p.author?.full_name ||
+        p.author?.legalName ||
+        p.author?.realName ||
+        matchedProfile?.full_name ||
+        (isIdMatch ? userProfile?.full_name : undefined);
+
       const parsedPost = {
         id: p.id,
         type: p.type || (resolvedSongData ? 'song' : 'post'),
@@ -1038,15 +1495,35 @@ export const FeedViewRouter: React.FC<any> = (props) => {
         band_id: resolvedBandId,
         authorId: resolvedAuthorId || (isSelf ? (userProfile?.id || 'current_user') : (p.id ? `author_${p.id}` : 'author_unknown')),
         authorName:
-          (isBandPost && matchedBand?.name) ||
+          (isBandPost && (matchedBand?.band_name || matchedBand?.name)) ||
           getPostAuthorDisplayName(p.author || { name: p.authorName || rawData.authorName, legalName: p.legalName || p.realName }),
-        legalName: p.legalName || p.realName || p.author?.legalName || p.author?.realName || matchedProfile?.full_name,
+        authorHandle: resolvedAuthorHandle,
+        custom_slug: resolvedCustomSlug,
+        legalName: resolvedLegalOrFullName,
         authorAvatar: resolvedAuthorAvatar,
         workspace_type: postWorkspace || (isBandPost ? 'band' : isExplicitPersonalPost ? 'industry_pro' : undefined),
         workspaceType: postWorkspace || (isBandPost ? 'band' : isExplicitPersonalPost ? 'industry_pro' : undefined),
         author: p.author
-          ? { ...p.author, id: p.author.id || resolvedAuthorId, band_id: resolvedBandId, avatar: resolvedAuthorAvatar || p.author?.avatar }
-          : { id: resolvedAuthorId, band_id: resolvedBandId, name: p.authorName || rawData.authorName || 'Member', avatar: resolvedAuthorAvatar },
+          ? {
+              ...p.author,
+              id: p.author.id || resolvedAuthorId,
+              band_id: resolvedBandId,
+              ...(resolvedLegalOrFullName ? { full_name: p.author.full_name || resolvedLegalOrFullName } : {}),
+              ...(resolvedProfileHandle ? { console_handle: p.author.console_handle || resolvedProfileHandle, username: p.author.username || matchedProfile?.username || resolvedProfileHandle } : {}),
+              ...(resolvedAuthorHandle ? { handle: p.author.handle || resolvedAuthorHandle } : {}),
+              ...(resolvedCustomSlug ? { custom_slug: p.author.custom_slug || resolvedCustomSlug } : {}),
+              avatar: resolvedAuthorAvatar || p.author?.avatar,
+            }
+          : {
+              id: resolvedAuthorId,
+              band_id: resolvedBandId,
+              name: p.authorName || rawData.authorName || 'Member',
+              ...(resolvedLegalOrFullName ? { full_name: resolvedLegalOrFullName } : {}),
+              ...(resolvedProfileHandle ? { console_handle: resolvedProfileHandle, username: matchedProfile?.username || resolvedProfileHandle } : {}),
+              ...(resolvedAuthorHandle ? { handle: resolvedAuthorHandle } : {}),
+              ...(resolvedCustomSlug ? { custom_slug: resolvedCustomSlug } : {}),
+              avatar: resolvedAuthorAvatar,
+            },
         authorRole: p.authorRole || p.author?.role || rawData.authorRole || (
           p.author?.account_type === 'industry pro' || p.author?.account_type === 'industry_pro'
             ? 'Industry Pro'
@@ -1292,14 +1769,23 @@ export const FeedViewRouter: React.FC<any> = (props) => {
               activeWorkspace={userProfile?.active_workspace}
               feedSearchQuery={feedSearchQuery}
               onSearchChange={setFeedSearchQuery}
-              feedSortBy={feedSortBy}
-              onSortChange={setFeedSortBy}
               activeCategoryFilter={props.activeFeedCategoryFilter}
-              onCategoryChange={props.setActiveFeedCategoryFilter}
+              onCategoryChange={handleCategoryFilterChange}
+              feedScope={feedScope}
+              onFeedScopeChange={handleFeedScopeChange}
+              userSceneCategory={effectiveUserSceneCategory}
+              onQuickSelectScene={handleQuickSelectScene}
+              onOpenSceneSettings={() => {
+                if (props.setLeftDrawerOpen && props.setDrawerCurrentView) {
+                  props.setDrawerCurrentView('profile');
+                  props.setLeftDrawerOpen(true);
+                }
+              }}
               savedCount={bookmarkedPostIds.length}
               isFilterActive={isFilterActive}
               filteredCount={filteredFeed.length}
               onResetFilters={() => {
+                handleFeedScopeChange('all_nexus');
                 props.setActiveFeedCategoryFilter?.('all');
                 setFeedSearchQuery('');
               }}
@@ -1343,11 +1829,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
                 triggerNotification?.('🚩 Thread reported to scene moderators.');
               }}
               onShareToTimeline={(sharedPost) => {
-                const isBandContext = portalRole === 'band' && Boolean(activeBand?.id);
-                const actorName = isBandContext ? (activeBand?.name || 'Band') : (userProfile?.name || 'Member');
-                const actorAvatar = isBandContext
-                  ? (activeBand?.logo_url || activeBand?.avatar_url || activeBand?.avatar || DEFAULT_PERSONAL_AVATAR)
-                  : (liveUserAvatar || userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR);
+                const actor = resolveWorkspaceFeedActor(portalRole, activeBand, userProfile, liveUserAvatar);
                 const mintedId = generateValidUUID();
                 const repostText = `Reposted from @${sharedPost.authorName}: "${sharedPost.message || ''}"`;
                 const newPost: any = {
@@ -1355,18 +1837,18 @@ export const FeedViewRouter: React.FC<any> = (props) => {
                   type: sharedPost.songData ? 'song' : 'post',
                   authorId: userProfile?.id || 'user',
                   author_id: userProfile?.id || 'user',
-                  band_id: isBandContext ? activeBand.id : null,
-                  workspace_type: isBandContext ? 'band' : (portalRole || 'industry_pro'),
-                  authorName: actorName,
-                  authorAvatar: actorAvatar,
+                  band_id: actor.bandId,
+                  workspace_type: actor.workspaceType,
+                  authorName: actor.actorName,
+                  authorAvatar: actor.actorAvatar,
                   author: {
                     id: userProfile?.id || 'user',
-                    band_id: isBandContext ? activeBand.id : null,
-                    name: actorName,
-                    avatar: actorAvatar,
-                    role: isBandContext ? 'Band / Artist' : (userProfile?.role || 'Member'),
-                    isBand: isBandContext,
-                    workspace_type: isBandContext ? 'band' : (portalRole || 'industry_pro'),
+                    band_id: actor.bandId,
+                    name: actor.actorName,
+                    avatar: actor.actorAvatar,
+                    role: actor.actorRole,
+                    isBand: actor.isBand,
+                    workspace_type: actor.workspaceType,
                   },
                   legal_name: userProfile?.name,
                   timestamp: new Date().toISOString(),
@@ -1419,8 +1901,7 @@ export const FeedViewRouter: React.FC<any> = (props) => {
               onAddComment={(postId, text, parentCommentId, mediaUrl) => {
                 handleAddComment(postId, text, parentCommentId, mediaUrl);
                 if (portalRole === 'label') {
-                  const activeName = userProfile?.full_name || userProfile?.name || 'Member';
-                  const activeAvatar = liveUserAvatar || userProfile?.avatar_url || userProfile?.avatar || DEFAULT_PERSONAL_AVATAR;
+                  const actor = resolveWorkspaceFeedActor(portalRole, activeBand, userProfile, liveUserAvatar);
                   setLabelPosts((prev: any[]) => prev.map(p => p.id === postId ? {
                     ...p,
                     comments: [
@@ -1430,10 +1911,11 @@ export const FeedViewRouter: React.FC<any> = (props) => {
                         post_id: postId,
                         user_id: userProfile?.id,
                         parent_comment_id: parentCommentId || null,
-                        username: activeName,
-                        author: activeName,
-                        avatar: activeAvatar,
-                        user_avatar: activeAvatar,
+                        username: actor.actorName,
+                        author: actor.actorName,
+                        avatar: actor.actorAvatar,
+                        user_avatar: actor.actorAvatar,
+                        workspace_type: actor.workspaceType,
                         text,
                         mediaUrl: mediaUrl || null,
                         media_url: mediaUrl || null,

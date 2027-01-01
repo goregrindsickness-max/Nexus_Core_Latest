@@ -577,3 +577,148 @@ adminRouter.post(
     }
   }
 );
+
+const ALLOWED_BAND_IDENTITY_PATCH_KEYS = new Set([
+  'name',
+  'band_name',
+  'custom_slug',
+  'handle',
+  'slug',
+  'owner_id',
+  'creator_id',
+]);
+
+export function applyAllowedBandIdentityPatch(
+  proposedChanges: Record<string, any> | null | undefined
+): Record<string, string> {
+  const safePatch: Record<string, string> = {};
+  if (!proposedChanges || typeof proposedChanges !== 'object') return safePatch;
+  for (const [key, value] of Object.entries(proposedChanges)) {
+    if (!ALLOWED_BAND_IDENTITY_PATCH_KEYS.has(key)) continue;
+    if (value === null || value === undefined) continue;
+    const trimmed = String(value).trim();
+    if (!trimmed) continue;
+    if (key === 'custom_slug' || key === 'handle' || key === 'slug') {
+      safePatch[key] = trimmed.replace(/^@+/, '').toLowerCase().slice(0, 100);
+    } else if (key === 'name' || key === 'band_name') {
+      safePatch[key] = trimmed.slice(0, 140);
+    } else {
+      safePatch[key] = trimmed.slice(0, 120);
+    }
+  }
+  return safePatch;
+}
+
+// ============================================================
+// GET /api/admin/band-identity-changes (Admin-only queue read)
+// ============================================================
+adminRouter.get('/api/admin/band-identity-changes', requireAdmin, async (req, res) => {
+  try {
+    const supabase = getSupabaseService();
+    if (!supabase) {
+      return res.json({ changes: [], warning: 'Supabase service client unavailable.' });
+    }
+    const statusFilter = String(req.query?.status || 'pending').trim().toLowerCase();
+    let query = supabase
+      .from('pending_band_identity_changes')
+      .select('id, band_id, submitted_by, proposed_changes, reason, status, reviewed_by, reviewed_at, created_at')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (['pending', 'approved', 'rejected'].includes(statusFilter)) {
+      query = query.eq('status', statusFilter);
+    }
+    const { data, error } = await query;
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('pending_band_identity_changes') && msg.includes('does not exist')) {
+        return res.json({ changes: [], migrationMissing: true });
+      }
+      return res.status(500).json({ error: error.message || 'Failed to load pending changes.' });
+    }
+    return res.json({ changes: Array.isArray(data) ? data : [] });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to load pending changes.' });
+  }
+});
+
+// ============================================================
+// POST /api/admin/band-identity-changes/:id/review (Admin-only)
+// ============================================================
+adminRouter.post(
+  '/api/admin/band-identity-changes/:id/review',
+  requireAdmin,
+  apiMutationLimiter,
+  async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const decision = String(req.body?.decision || '').trim().toLowerCase();
+      const reason = req.body?.reason ? String(req.body.reason).trim().slice(0, 500) : null;
+
+      if (!id) {
+        return res.status(400).json({ error: 'Change request ID is required.' });
+      }
+      if (decision !== 'approved' && decision !== 'rejected') {
+        return res.status(400).json({ error: 'Decision must be "approved" or "rejected".' });
+      }
+
+      const supabase = getSupabaseService();
+      if (!supabase) {
+        return res.status(503).json({ error: 'Supabase service client unavailable.' });
+      }
+
+      const { data: existing, error: fetchErr } = await supabase
+        .from('pending_band_identity_changes')
+        .select('id, band_id, submitted_by, proposed_changes, reason, status, reviewed_by, reviewed_at, created_at')
+        .eq('id', id)
+        .single();
+
+      if (fetchErr || !existing) {
+        return res.status(404).json({ error: 'Pending band identity change not found.' });
+      }
+      if (existing.status !== 'pending') {
+        return res.status(409).json({ error: `Change request is already ${existing.status}.` });
+      }
+
+      if (decision === 'approved') {
+        const bandPatch = applyAllowedBandIdentityPatch(existing.proposed_changes);
+        if (Object.keys(bandPatch).length === 0) {
+          return res.status(400).json({ error: 'No valid identity fields found to apply.' });
+        }
+        const { error: bandErr } = await supabase
+          .from('bands')
+          .update(bandPatch)
+          .eq('id', existing.band_id);
+        if (bandErr) {
+          return res.status(500).json({ error: bandErr.message || 'Failed to apply approved band changes.' });
+        }
+      }
+
+      const reviewedBy = req.authUser?.id || null;
+      const reviewedAt = new Date().toISOString();
+      const updatePayload: Record<string, any> = {
+        status: decision,
+        reviewed_by: reviewedBy,
+        reviewed_at: reviewedAt,
+      };
+      if (reason !== null) {
+        updatePayload.reason = reason;
+      }
+
+      const { data: updated, error: updErr } = await supabase
+        .from('pending_band_identity_changes')
+        .update(updatePayload)
+        .eq('id', id)
+        .select('id, band_id, submitted_by, proposed_changes, reason, status, reviewed_by, reviewed_at, created_at')
+        .single();
+
+      if (updErr) {
+        return res.status(500).json({ error: updErr.message || 'Failed to update change request status.' });
+      }
+
+      return res.json({ success: true, record: updated });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to review pending band identity change.' });
+    }
+  }
+);
+

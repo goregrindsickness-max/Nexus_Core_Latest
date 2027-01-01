@@ -1298,6 +1298,15 @@ export function HomeV2DashboardView(props: any & { renderTourNotesCard: any; ren
   setEditingItem={setEditingItem}
   filteredInventory={filteredInventory}
   setSettingsExpandedSection={setSettingsExpandedSection}
+  hasSettleReminder={hasSettleReminder}
+  firstShowToSettle={firstShowToSettle}
+  setAutoOpenSettlementShowId={setAutoOpenSettlementShowId}
+  onOpenTransferModal={(itemId?: string) => {
+    setTransferPreselectedId?.(itemId || null);
+    setIsTransferModalOpen?.(true);
+  }}
+  musicTrackCount={musicTrackCount}
+  setDistroDeckSubTab={setDistroDeckSubTab}
 />
 )}
 

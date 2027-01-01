@@ -2,6 +2,8 @@ import React from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { COUNTRIES, US_STATES, isUnitedStatesCountry, isStateRequiredCountry, normalizeCountryCode } from '../../constants/location';
 import { MASTER_GENRES } from '../../constants/genres';
+import { PrimarySceneSelector } from '../shared/PrimarySceneSelector';
+import type { SceneCategoryId } from '../../utils/sceneCategories';
 
 export interface FanRegistrationSectionProps {
   fullName: string;
@@ -37,6 +39,9 @@ export interface FanRegistrationSectionProps {
   setIsMicroGenresExpanded: (val: boolean) => void;
   expandedSignupClusters: Record<string, boolean>;
   setExpandedSignupClusters: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  primarySceneCategory?: SceneCategoryId | null;
+  setPrimarySceneCategory?: (val: SceneCategoryId | null) => void;
+  portalRole?: string;
 }
 
 export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
@@ -73,6 +78,9 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
   setIsMicroGenresExpanded,
   expandedSignupClusters,
   setExpandedSignupClusters,
+  primarySceneCategory = null,
+  setPrimarySceneCategory,
+  portalRole = 'fan_only',
 }) => {
   return (
     <div className="space-y-4 text-left">
@@ -275,6 +283,16 @@ export const FanRegistrationSection: React.FC<FanRegistrationSectionProps> = ({
           />
         </div>
       </div>
+
+      {/* Optional Primary Scene Selector */}
+      {!isWorkspaceRegistration && setPrimarySceneCategory && (
+        <PrimarySceneSelector
+          value={primarySceneCategory}
+          onChange={setPrimarySceneCategory}
+          portalRole={portalRole}
+          compact
+        />
+      )}
 
       {/* Algorithmic Micro-Genre Clustering Panel */}
       {!isWorkspaceRegistration && (

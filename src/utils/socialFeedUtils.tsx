@@ -319,8 +319,8 @@ export function getEmbedUrl(url: string | undefined | null): string | null {
     return cleanedUrl.replace(/open\.spotify\.com\/(track|playlist|album|artist)\/([a-zA-Z0-9]+)/i, 'open.spotify.com/embed/$1/$2');
   }
 
-  // YouTube (supports watch, shorts, live, youtu.be, embed, mobile, with query params like ?si=)
-  const ytMatch = cleanedUrl.match(/(?:(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com\/(?:[^\/\n\s]+\/\S+\/|(?:v|e(?:mbed)?|shorts|live)\/|\S*?[?&]v=)|(?:\/)?youtu\.be\/))([a-zA-Z0-9_-]{11})/i);
+  // YouTube (supports watch, shorts, live, youtu.be, embed, mobile, music.youtube.com, with query params like ?si=)
+  const ytMatch = cleanedUrl.match(/(?:(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube(?:-nocookie)?\.com\/(?:[^\/\n\s]+\/\S+\/|(?:v|e(?:mbed)?|shorts|live)\/|\S*?[?&]v=)|(?:\/)?youtu\.be\/))([a-zA-Z0-9_-]{11})/i);
   if (ytMatch && ytMatch[1]) {
     return `https://www.youtube.com/embed/${ytMatch[1]}`;
   }

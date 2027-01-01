@@ -1,5 +1,17 @@
 import React from 'react';
-import { ArrowUpDown } from 'lucide-react';
+import {
+  SCENE_CATEGORY_OPTIONS,
+  getSceneCategoryLabel,
+  getSceneCategoryShortLabel,
+  normalizeSceneCategory,
+  type FeedScope,
+  type SceneCategoryId,
+} from '../../../utils/sceneCategories';
+import {
+  normalizeObsidianWorkspaceKey,
+  resolveObsidianWorkspaceTheme,
+} from '../../../utils/obsidianWorkspaceTheme';
+import { FeedCategoryDropdown } from './FeedCategoryDropdown';
 
 export type FeedSortOption = 'latest' | 'hyped' | 'discussed';
 
@@ -15,10 +27,15 @@ export interface FeedFilterBarProps {
   activeWorkspace?: string;
   feedSearchQuery?: string;
   onSearchChange?: (value: string) => void;
-  feedSortBy: FeedSortOption;
-  onSortChange: (value: FeedSortOption) => void;
+  feedSortBy?: FeedSortOption;
+  onSortChange?: (value: FeedSortOption) => void;
   activeCategoryFilter?: string;
   onCategoryChange?: (category: string) => void;
+  feedScope?: FeedScope;
+  onFeedScopeChange?: (scope: FeedScope) => void;
+  userSceneCategory?: string | null;
+  onQuickSelectScene?: (scene: SceneCategoryId) => void;
+  onOpenSceneSettings?: () => void;
   savedCount: number;
   isFilterActive: boolean;
   filteredCount: number;
@@ -29,26 +46,32 @@ export function getFeedFilterSelectedChipClass(
   portalRole?: string,
   activeWorkspace?: string
 ): string {
-  if (portalRole === 'fan_only') {
-    return 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/70 shadow-[0_0_12px_rgba(34,211,238,0.35)]';
+  const workspaceKey = normalizeObsidianWorkspaceKey(portalRole, activeWorkspace);
+  if (workspaceKey === 'fan') {
+    return 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/50';
   }
-  if (portalRole === 'promoter') {
-    return 'bg-yellow-500/25 text-yellow-300 border border-yellow-400/80 shadow-[0_0_12px_rgba(234,179,8,0.4)]';
+  if (workspaceKey === 'promoter') {
+    return 'bg-amber-500/15 text-amber-300 border border-amber-400/55';
   }
-  if (portalRole === 'band' || activeWorkspace === 'band') {
-    return 'bg-[#39ff14]/20 text-[#39ff14] border border-[#39ff14]/80 shadow-[0_0_12px_rgba(57,255,20,0.4)]';
+  if (workspaceKey === 'band') {
+    return 'bg-[#39ff14]/15 text-[#39ff14] border border-[#39ff14]/55';
   }
-  if (portalRole === 'label') {
-    return 'bg-orange-500/20 text-orange-300 border border-orange-400/80 shadow-[0_0_12px_rgba(249,115,22,0.4)]';
+  if (workspaceKey === 'label') {
+    return 'bg-orange-500/15 text-orange-300 border border-orange-400/55';
   }
-  if (portalRole === 'creative') {
-    return 'bg-pink-500/20 text-pink-300 border border-pink-400/80 shadow-[0_0_12px_rgba(236,72,153,0.42)]';
+  if (workspaceKey === 'creative') {
+    return 'bg-pink-500/15 text-pink-300 border border-pink-400/55';
   }
-  return 'bg-[#6601BB]/30 text-[#e9d5ff] border border-[#a855f7]/70 shadow-[0_0_12px_rgba(168,85,247,0.35)]';
+  return 'bg-purple-500/15 text-purple-300 border border-purple-400/55';
 }
 
-function getEmptyStateEmoji(activeCategoryFilter?: string): string {
-  if (activeCategoryFilter === 'followed' || activeCategoryFilter === 'following') return '⭐';
+function getEmptyStateEmoji(activeCategoryFilter?: string, feedScope?: FeedScope): string {
+  if (activeCategoryFilter === 'followed' || activeCategoryFilter === 'following' || feedScope === 'following') {
+    return '⭐';
+  }
+  if (feedScope === 'my_scene' && (!activeCategoryFilter || activeCategoryFilter === 'all')) {
+    return '🧭';
+  }
   if (activeCategoryFilter === 'saved') return '🔖';
   if (activeCategoryFilter === 'tour') return '🎟️';
   if (activeCategoryFilter === 'merch') return '👕';
@@ -58,42 +81,67 @@ function getEmptyStateEmoji(activeCategoryFilter?: string): string {
   return '';
 }
 
-function getEmptyStateLabel(activeCategoryFilter?: string): string {
-  if (activeCategoryFilter === 'followed' || activeCategoryFilter === 'following') return 'Followed Posts';
+export function getEmptyStateLabel(
+  activeCategoryFilter?: string,
+  feedScope?: FeedScope,
+  userSceneLabel?: string | null
+): string {
+  if (
+    feedScope === 'my_scene' &&
+    userSceneLabel &&
+    (!activeCategoryFilter || activeCategoryFilter === 'all')
+  ) {
+    return `${userSceneLabel} Posts`;
+  }
+  if (
+    activeCategoryFilter === 'followed' ||
+    activeCategoryFilter === 'following' ||
+    (feedScope === 'following' && (!activeCategoryFilter || activeCategoryFilter === 'all'))
+  ) {
+    return 'Followed Posts';
+  }
   if (activeCategoryFilter === 'saved') return 'Saved Posts';
   if (activeCategoryFilter === 'tour') return 'Tour Dates';
   if (activeCategoryFilter === 'merch') return 'Merch Drops';
   if (activeCategoryFilter === 'audio') return 'Demos & Tapes';
   if (activeCategoryFilter === 'bulletin') return 'Bulletin & Gear Notices';
-  return 'Photo Pit Snaps';
+  if (activeCategoryFilter === 'photos') return 'Photo Pit Snaps';
+  return 'Matching Posts';
 }
 
-function getEmptyStateBody(activeCategoryFilter?: string): string {
+function getEmptyStateBody(
+  activeCategoryFilter?: string,
+  feedScope?: FeedScope,
+  userSceneLabel?: string | null
+): string {
+  if (
+    feedScope === 'my_scene' &&
+    userSceneLabel &&
+    (!activeCategoryFilter || activeCategoryFilter === 'all')
+  ) {
+    return `No posts tagged in ${userSceneLabel} right now. Switch to All Nexus to browse every scene.`;
+  }
   if (activeCategoryFilter === 'saved') {
     return 'Tap the bookmark icon on any post in the feed to save it here for quick reference.';
   }
-  if (activeCategoryFilter === 'followed' || activeCategoryFilter === 'following') {
+  if (
+    activeCategoryFilter === 'followed' ||
+    activeCategoryFilter === 'following' ||
+    (feedScope === 'following' && (!activeCategoryFilter || activeCategoryFilter === 'all'))
+  ) {
     return 'Follow more bands, venues, labels, and scene members to see their posts exclusively here.';
   }
   return 'There are currently no active posts in the stream tagged with this category.';
 }
 
-export const FeedFilterBar: React.FC<FeedFilterBarProps> = ({
-  portalRole,
-  activeWorkspace,
-  feedSearchQuery = '',
-  feedSortBy,
-  onSortChange,
-  activeCategoryFilter,
-  onCategoryChange,
-  savedCount,
-  isFilterActive,
-  filteredCount,
-  onResetFilters,
-}) => {
-  const chips: FeedFilterChip[] = [
-    { id: 'all', label: 'All Stream', emoji: '🔥' },
-    { id: 'followed', label: 'Followed', emoji: '⭐' },
+const FEED_SCOPE_ITEMS: readonly { id: FeedScope; label: string }[] = [
+  { id: 'following', label: 'Following' },
+  { id: 'my_scene', label: 'My Scene' },
+  { id: 'all_nexus', label: 'All Nexus' },
+] as const;
+
+export function buildFeedCategoryOptions(savedCount: number): FeedFilterChip[] {
+  return [
     { id: 'saved', label: 'Saved', emoji: '🔖', count: savedCount },
     { id: 'bulletin', label: 'Bulletin & Gear', emoji: '📌' },
     { id: 'tour', label: 'Tour Dates', emoji: '🎟️' },
@@ -101,36 +149,74 @@ export const FeedFilterBar: React.FC<FeedFilterBarProps> = ({
     { id: 'audio', label: 'Demos & Tapes', emoji: '🎙️' },
     { id: 'photos', label: 'Photo Pit', emoji: '📸' },
   ];
+}
 
+export const FeedFilterBar: React.FC<FeedFilterBarProps> = ({
+  portalRole,
+  activeWorkspace,
+  feedSearchQuery = '',
+  activeCategoryFilter,
+  onCategoryChange,
+  feedScope = 'all_nexus',
+  onFeedScopeChange,
+  userSceneCategory = null,
+  onQuickSelectScene,
+  onOpenSceneSettings,
+  savedCount,
+  isFilterActive,
+  filteredCount,
+  onResetFilters,
+}) => {
+  const categoryOptions = buildFeedCategoryOptions(savedCount);
+
+  const obsidianTheme = resolveObsidianWorkspaceTheme(portalRole, activeWorkspace);
   const selectedChipClass = getFeedFilterSelectedChipClass(portalRole, activeWorkspace);
   const trimmedSearch = feedSearchQuery.trim();
+  const normalizedUserScene = normalizeSceneCategory(userSceneCategory);
+  const userSceneLabel = getSceneCategoryLabel(normalizedUserScene);
+  const userSceneShortLabel = getSceneCategoryShortLabel(normalizedUserScene);
+  const showUnsetScenePrompt = feedScope === 'my_scene' && !normalizedUserScene;
 
   return (
     <>
-      {/* Compact Single-Row Filter Pills & Sort Dropdown right above the feed stream */}
-      <div className="max-w-2xl mx-auto pt-1.5 pb-1 text-left">
-        <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 select-none">
-            {chips.map((chip) => {
-              const isSelected =
-                (activeCategoryFilter || 'all') === chip.id ||
-                (chip.id === 'followed' && activeCategoryFilter === 'following');
+      <div className="max-w-2xl mx-auto w-full pt-1.5 pb-1 text-left space-y-2">
+        {/* Single-Bar Scope Toggle + Category Filter Dropdown */}
+        <div
+          data-feed-single-bar="true"
+          className="flex items-center justify-between gap-2 flex-nowrap"
+        >
+          <div
+            role="tablist"
+            aria-label="Feed scope"
+            data-feed-scope-toggle="true"
+            className="inline-flex items-center p-0.5 rounded-xl bg-[#0d0d11] border border-white/[0.08] min-w-0"
+          >
+            {FEED_SCOPE_ITEMS.map((item) => {
+              const isActive = feedScope === item.id;
               return (
                 <button
-                  key={`feed-filter-chip-${chip.id}`}
+                  key={`feed-scope-${item.id}`}
                   type="button"
-                  onClick={() => onCategoryChange?.(chip.id)}
-                  className={`min-h-[36px] flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tracking-tight whitespace-nowrap shrink-0 transition-all cursor-pointer ${
-                    isSelected
-                      ? selectedChipClass
-                      : 'bg-zinc-900/90 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/80 border border-zinc-800/80'
+                  role="tab"
+                  aria-selected={isActive}
+                  data-feed-scope={item.id}
+                  onClick={() => onFeedScopeChange?.(item.id)}
+                  className={`min-h-[30px] px-2 sm:px-3 py-1 rounded-lg text-[11px] font-bold tracking-tight whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
+                    isActive
+                      ? `${obsidianTheme.bgTint} ${obsidianTheme.text} border ${obsidianTheme.borderStrong} shadow-sm`
+                      : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
                   }`}
                 >
-                  <span className="text-sm">{chip.emoji}</span>
-                  <span>{chip.label}</span>
-                  {typeof chip.count === 'number' && chip.count > 0 && (
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-black/50 text-amber-300 border border-amber-500/40">
-                      {chip.count}
+                  <span>{item.label}</span>
+                  {item.id === 'my_scene' && userSceneShortLabel && (
+                    <span
+                      className={`hidden sm:inline-flex text-[9px] font-mono px-1.5 py-0.2 rounded ${
+                        isActive
+                          ? 'bg-black/40 text-white border border-white/15'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                      }`}
+                    >
+                      {userSceneShortLabel}
                     </span>
                   )}
                 </button>
@@ -139,55 +225,105 @@ export const FeedFilterBar: React.FC<FeedFilterBarProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-full bg-zinc-900/90 border border-zinc-800 text-xs font-mono text-zinc-300 whitespace-nowrap shrink-0">
-              <ArrowUpDown className="w-3 h-3 text-zinc-400 shrink-0" />
-              <select
-                value={feedSortBy}
-                onChange={(e) => onSortChange(e.target.value as FeedSortOption)}
-                aria-label="Sort feed"
-                className="bg-transparent text-xs font-mono font-bold text-zinc-200 focus:outline-none cursor-pointer whitespace-nowrap"
-              >
-                <option value="latest" className="bg-zinc-950 text-white">Latest</option>
-                <option value="hyped" className="bg-zinc-950 text-white">Most Hyped</option>
-                <option value="discussed" className="bg-zinc-950 text-white">Most Discussed</option>
-              </select>
-            </div>
+            <FeedCategoryDropdown
+              options={categoryOptions}
+              activeCategory={activeCategoryFilter}
+              onSelect={(category) => onCategoryChange?.(category)}
+              selectedClass={selectedChipClass}
+              accentTextClass={obsidianTheme.text}
+              isFilterActive={isFilterActive}
+              onResetFilters={onResetFilters}
+            />
 
             {isFilterActive && (
               <button
                 type="button"
                 onClick={onResetFilters}
-                className="min-h-[36px] px-2.5 rounded-full bg-amber-950/50 border border-amber-500/40 text-[10px] font-mono font-bold text-amber-300 hover:text-amber-200 uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer"
+                className="hidden sm:inline-flex items-center min-h-[34px] px-2.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-[10px] font-mono font-bold text-amber-300 hover:text-amber-200 uppercase tracking-wider shrink-0 whitespace-nowrap cursor-pointer"
               >
                 Reset
               </button>
             )}
           </div>
         </div>
+
+        {feedScope === 'my_scene' && userSceneLabel && onOpenSceneSettings && (
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              onClick={onOpenSceneSettings}
+              className="text-[10px] font-mono text-zinc-400 hover:text-zinc-200 underline underline-offset-2 cursor-pointer"
+            >
+              Change scene ({userSceneLabel})
+            </button>
+          </div>
+        )}
+
+        {/* Subtle inline Obsidian 2.0 prompt when My Scene is selected but user scene_category is unset */}
+        {showUnsetScenePrompt && (
+          <div
+            data-unset-scene-prompt="true"
+            className="bg-[#0d0d11] border border-white/[0.08] rounded-xl p-3 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-[11px] text-zinc-300 leading-snug">
+                <span className={`font-semibold ${obsidianTheme.text}`}>No primary scene set yet</span>
+                {' — showing '}
+                <span className="font-semibold text-white">All Nexus</span>
+                {'. Pick your scene to scope this feed:'}
+              </p>
+              {onOpenSceneSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSceneSettings}
+                  className={`text-[10px] font-mono font-bold uppercase tracking-wider ${obsidianTheme.text} hover:underline cursor-pointer`}
+                >
+                  Scene Settings
+                </button>
+              )}
+            </div>
+
+            {onQuickSelectScene && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {SCENE_CATEGORY_OPTIONS.map((option) => (
+                  <button
+                    key={`quick-scene-${option.id}`}
+                    type="button"
+                    data-quick-scene-option={option.id}
+                    onClick={() => onQuickSelectScene(option.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-[#070709] border border-zinc-800 text-zinc-300 hover:text-white ${obsidianTheme.hoverBorder} transition cursor-pointer`}
+                  >
+                    {option.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Empty state for active category filter or search */}
+      {/* Empty state for active category filter, scope, or search */}
       {isFilterActive && filteredCount === 0 && (
-        <div className="bg-[#0b0b0d] border border-zinc-800/80 rounded-2xl p-8 text-center my-4 space-y-3 shadow-xl animate-in fade-in duration-200">
-          <div className="w-12 h-12 mx-auto rounded-full bg-zinc-900/90 border border-zinc-800 flex items-center justify-center text-xl shadow-inner">
-            {trimmedSearch ? '🔍' : getEmptyStateEmoji(activeCategoryFilter)}
+        <div className="bg-[#0d0d11] border border-white/[0.08] rounded-2xl p-8 text-center my-4 space-y-3 animate-in fade-in duration-200">
+          <div className="w-12 h-12 mx-auto rounded-full bg-[#111116] border border-white/[0.08] flex items-center justify-center text-xl">
+            {trimmedSearch ? '🔍' : getEmptyStateEmoji(activeCategoryFilter, feedScope)}
           </div>
           <div>
             <h3 className="text-sm font-black text-white uppercase tracking-wider">
               {trimmedSearch
                 ? `No Results for "${trimmedSearch}"`
-                : `No ${getEmptyStateLabel(activeCategoryFilter)} Yet`}
+                : `No ${getEmptyStateLabel(activeCategoryFilter, feedScope, userSceneLabel)} Yet`}
             </h3>
             <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">
               {trimmedSearch
                 ? 'Try another band name, venue, or keyword.'
-                : getEmptyStateBody(activeCategoryFilter)}
+                : getEmptyStateBody(activeCategoryFilter, feedScope, userSceneLabel)}
             </p>
           </div>
           <button
             type="button"
             onClick={onResetFilters}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700 transition-all cursor-pointer shadow"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold bg-[#111116] hover:bg-white/[0.08] text-white border border-white/[0.12] transition-colors cursor-pointer"
           >
             🔥 Show All Stream
           </button>

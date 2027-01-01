@@ -163,6 +163,52 @@ export function writeLastPlayedTrackId(videoId: string, userId?: string | null):
   }
 }
 
+export const RECENT_TRACKS_STORAGE_KEY = 'nexus_scene_radio_recent_tracks_v1';
+export const MAX_RECENT_TRACK_HISTORY = 40;
+
+export function readRecentPlayedTrackIds(userId?: string | null): string[] {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return [];
+  try {
+    const scopeId = resolveStorageScope(userId);
+    const raw = scopeId
+      ? readScopedStorageItem(RECENT_TRACKS_STORAGE_KEY, scopeId)
+      : localStorage.getItem(RECENT_TRACKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((id) => String(id || '').trim())
+      .filter((id) => id.length > 0)
+      .slice(0, MAX_RECENT_TRACK_HISTORY);
+  } catch {
+    return [];
+  }
+}
+
+export function writeRecentPlayedTrackId(videoId: string, userId?: string | null): string[] {
+  const cleanId = String(videoId || '').trim();
+  const existing = readRecentPlayedTrackIds(userId);
+  if (!cleanId) return existing;
+  const next = [cleanId, ...existing.filter((id) => id !== cleanId)].slice(
+    0,
+    MAX_RECENT_TRACK_HISTORY
+  );
+  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    try {
+      const serialized = JSON.stringify(next);
+      const scopeId = resolveStorageScope(userId);
+      if (scopeId) {
+        writeScopedStorageItem(RECENT_TRACKS_STORAGE_KEY, scopeId, serialized);
+      } else {
+        localStorage.setItem(RECENT_TRACKS_STORAGE_KEY, serialized);
+      }
+    } catch {
+      // Ignore quota or blocked storage writes
+    }
+  }
+  return next;
+}
+
 /**
  * Unbiased Fisher-Yates shuffle returning a new array.
  */
@@ -181,8 +227,8 @@ export function fisherYatesShuffle<T>(
 }
 
 /**
- * Builds a shuffled queue that rotates across distinct genreKey/playlist buckets
- * so consecutive tracks avoid unnecessary same-playlist clustering.
+ * Builds a shuffled queue that rotates evenly across distinct genreKey/playlist
+ * buckets without letting a single larger bucket dominate the opening run.
  */
 export function rotateTracksAcrossPlaylists<T extends { genreKey?: string }>(
   tracks: readonly T[],
@@ -204,52 +250,74 @@ export function rotateTracksAcrossPlaylists<T extends { genreKey?: string }>(
   const output: T[] = [];
   let lastKey: string | null = null;
 
+  // Shuffled round-robin passes: every active genre plays once per round in a
+  // fresh random order, preventing both largest-bucket dominance and back-to-back
+  // same-genre clustering (including across round boundaries).
   while (output.length < tracks.length) {
-    const activeEntries = Array.from(buckets.entries()).filter(([, list]) => list.length > 0);
-    if (activeEntries.length === 0) break;
+    const activeKeys = Array.from(buckets.entries())
+      .filter(([, list]) => list.length > 0)
+      .map(([key]) => key);
+    if (activeKeys.length === 0) break;
 
-    const differentKeyEntries = activeEntries.filter(([key]) => key !== lastKey);
-    const candidates = differentKeyEntries.length > 0 ? differentKeyEntries : activeEntries;
+    const roundOrder = fisherYatesShuffle(activeKeys, rng);
+    if (roundOrder.length > 1 && lastKey && roundOrder[0] === lastKey) {
+      const swapIdx = 1 + Math.floor(rng() * (roundOrder.length - 1));
+      const temp = roundOrder[0];
+      roundOrder[0] = roundOrder[swapIdx];
+      roundOrder[swapIdx] = temp;
+    }
 
-    // Weight selection toward larger remaining buckets while keeping randomness
-    const maxLen = Math.max(...candidates.map(([, list]) => list.length));
-    const largest = candidates.filter(([, list]) => list.length === maxLen);
-    const pickPool =
-      candidates.length > 1 && maxLen > 1 && largest.length < candidates.length
-        ? largest
-        : candidates;
-
-    const pickedIdx = Math.floor(rng() * pickPool.length);
-    const [pickedKey, pickedList] = pickPool[pickedIdx];
-    const nextTrack = pickedList.pop()!;
-    output.push(nextTrack);
-    lastKey = pickedKey;
+    for (const key of roundOrder) {
+      const list = buckets.get(key);
+      if (!list || list.length === 0) continue;
+      const nextTrack = list.pop()!;
+      output.push(nextTrack);
+      lastKey = key;
+    }
   }
 
   return output;
 }
 
 /**
- * Ensures index 0 does not match lastPlayedVideoId when more than one unique track exists.
+ * Ensures index 0 does not match lastPlayedVideoId (or recently played IDs
+ * when alternatives exist) when more than one unique track exists.
  */
 export function applyAntiRepeatOpeningSeed<T extends { videoId: string; genreKey?: string }>(
   tracks: readonly T[],
-  lastPlayedVideoId?: string | null
+  lastPlayedVideoId?: string | null,
+  recentPlayedVideoIds?: readonly string[]
 ): T[] {
-  if (!lastPlayedVideoId || tracks.length <= 1) return [...tracks];
-  if (tracks[0]?.videoId !== lastPlayedVideoId) return [...tracks];
+  if (tracks.length <= 1) return [...tracks];
+
+  const recentSet = new Set<string>();
+  if (lastPlayedVideoId) recentSet.add(lastPlayedVideoId);
+  if (Array.isArray(recentPlayedVideoIds)) {
+    for (const id of recentPlayedVideoIds) {
+      if (id) recentSet.add(id);
+    }
+  }
+  if (recentSet.size === 0) return [...tracks];
+
+  const firstId = tracks[0]?.videoId;
+  if (!firstId || !recentSet.has(firstId)) return [...tracks];
 
   const result = [...tracks];
-  // Prefer a swap target that differs in both videoId and neighbor genreKey when possible
+  const neighborGenre = result[1]?.genreKey;
+
+  // 1. Prefer a track NOT in recent history and different from neighbor genre
   let swapIdx = result.findIndex(
-    (t, idx) =>
-      idx > 0 &&
-      t.videoId !== lastPlayedVideoId &&
-      t.genreKey !== result[1]?.genreKey
+    (t, idx) => idx > 0 && !recentSet.has(t.videoId) && t.genreKey !== neighborGenre
   );
+  // 2. Otherwise any track NOT in recent history
   if (swapIdx === -1) {
+    swapIdx = result.findIndex((t, idx) => idx > 0 && !recentSet.has(t.videoId));
+  }
+  // 3. Fallback: at least avoid repeating the single most recent track
+  if (swapIdx === -1 && lastPlayedVideoId) {
     swapIdx = result.findIndex((t, idx) => idx > 0 && t.videoId !== lastPlayedVideoId);
   }
+
   if (swapIdx > 0) {
     const temp = result[0];
     result[0] = result[swapIdx];
@@ -291,6 +359,7 @@ export function buildSceneRadioQueue<T extends BaseRadioTrack>(
   fallbackPlaylists: Record<string, T[]>,
   options: {
     lastPlayedVideoId?: string | null;
+    recentPlayedVideoIds?: readonly string[];
     rng?: () => number;
     extraTracksByPlaylistId?: Record<string, T[]>;
   } = {}
@@ -310,7 +379,11 @@ export function buildSceneRadioQueue<T extends BaseRadioTrack>(
       playlistId: station.playlistId,
     }));
     const shuffled = fisherYatesShuffle(tagged, rng);
-    return applyAntiRepeatOpeningSeed(shuffled, options.lastPlayedVideoId);
+    return applyAntiRepeatOpeningSeed(
+      shuffled,
+      options.lastPlayedVideoId,
+      options.recentPlayedVideoIds
+    );
   }
 
   const combined = buildCombinedRadioPool(
@@ -319,7 +392,42 @@ export function buildSceneRadioQueue<T extends BaseRadioTrack>(
     options.extraTracksByPlaylistId
   );
   const rotated = rotateTracksAcrossPlaylists(combined, rng);
-  return applyAntiRepeatOpeningSeed(rotated, options.lastPlayedVideoId);
+  return applyAntiRepeatOpeningSeed(
+    rotated,
+    options.lastPlayedVideoId,
+    options.recentPlayedVideoIds
+  );
+}
+
+/**
+ * Draws the next unplayed index from a mutable Fisher-Yates shuffle deck so
+ * single-genre shuffle plays every track once before repeating any song.
+ */
+export function drawNextDeckIndex(
+  length: number,
+  currentIndex: number,
+  deck: number[],
+  rng: () => number = Math.random
+): number {
+  if (length <= 1) return 0;
+
+  // Prune any out-of-range or duplicate current index entries
+  for (let i = deck.length - 1; i >= 0; i--) {
+    if (deck[i] < 0 || deck[i] >= length || deck[i] === currentIndex) {
+      deck.splice(i, 1);
+    }
+  }
+
+  if (deck.length === 0) {
+    const indices: number[] = [];
+    for (let i = 0; i < length; i++) {
+      if (i !== currentIndex) indices.push(i);
+    }
+    const fresh = fisherYatesShuffle(indices, rng);
+    deck.push(...fresh);
+  }
+
+  return deck.pop() ?? 0;
 }
 
 /**

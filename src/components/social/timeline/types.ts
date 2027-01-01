@@ -112,6 +112,10 @@ export interface FeedPost {
   timeAgo?: string;
   authorId: string;
   authorName: string;
+  authorHandle?: string;
+  username?: string;
+  handle?: string;
+  custom_slug?: string;
   legalName?: string;
   realName?: string;
   authorAvatar?: string;

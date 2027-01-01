@@ -44,6 +44,14 @@ import {
   saveProfilePrivacyPrefsOffline,
   shouldHideLegalNamePublicly,
 } from '../utils/profilePrivacyUtils';
+import { PrimarySceneSelector } from './shared/PrimarySceneSelector';
+import {
+  getSceneCategoryLabel,
+  loadSceneCategoryOffline,
+  normalizeSceneCategory,
+  saveSceneCategoryOffline,
+  type SceneCategoryId,
+} from '../utils/sceneCategories';
 
 export type SettingsOnlySection =
   | 'processors'
@@ -226,6 +234,62 @@ export default function SettingsView({
   const [isPrivateLegalRevealed, setIsPrivateLegalRevealed] = useState(false);
   const [isEditingPrivateLegal, setIsEditingPrivateLegal] = useState(false);
   const [isSavingPrivacy, setIsSavingPrivacy] = useState(false);
+  const [primarySceneCategory, setPrimarySceneCategory] = useState<SceneCategoryId | null>(() =>
+    normalizeSceneCategory(userProfile?.scene_category) ||
+    loadSceneCategoryOffline(userProfile?.id ? `profile:${userProfile.id}` : null)
+  );
+  const [isSavingPrimaryScene, setIsSavingPrimaryScene] = useState(false);
+
+  useEffect(() => {
+    setPrimarySceneCategory(
+      normalizeSceneCategory(userProfile?.scene_category) ||
+        loadSceneCategoryOffline(userProfile?.id ? `profile:${userProfile.id}` : null)
+    );
+  }, [userProfile?.id, userProfile?.scene_category]);
+
+  const handleSavePrimaryScene = async (nextScene: SceneCategoryId | null) => {
+    setPrimarySceneCategory(nextScene);
+    setIsSavingPrimaryScene(true);
+    try {
+      if (userProfile?.id) {
+        saveSceneCategoryOffline(`profile:${userProfile.id}`, nextScene);
+      }
+      setUserProfile((prev) => ({
+        ...prev,
+        scene_category: nextScene,
+      }));
+      useSessionStore.getState().patchUserProfile({ scene_category: nextScene });
+
+      const supabase = getSupabase();
+      if (supabase && userProfile?.id) {
+        await executeWithSchemaResilience(
+          async (payload) => supabase.from('profiles').update(payload).eq('id', userProfile.id),
+          { scene_category: nextScene }
+        );
+
+        // If managing a Label workspace, also mirror partial scene_category update on public.labels
+        if (portalType === 'label' && userProfile.label_id) {
+          saveSceneCategoryOffline(`label:${userProfile.label_id}`, nextScene);
+          await executeWithSchemaResilience(
+            async (payload) => supabase.from('labels').update(payload).eq('id', userProfile.label_id),
+            { scene_category: nextScene }
+          ).catch(() => {});
+        }
+      }
+
+      const label = getSceneCategoryLabel(nextScene);
+      triggerNotification(
+        label
+          ? `Primary scene updated to ${label}.`
+          : 'Primary scene cleared. "My Scene" will default to All Nexus.'
+      );
+    } catch (err: any) {
+      addLog?.(`Primary scene update fell back to local storage: ${err?.message || 'offline'}`);
+      triggerNotification('Primary scene saved locally.');
+    } finally {
+      setIsSavingPrimaryScene(false);
+    }
+  };
 
   useEffect(() => {
     const offline = loadProfilePrivacyPrefsOffline(userProfile);
@@ -878,6 +942,15 @@ export default function SettingsView({
           </button>
         </div>
       </div>
+
+      <PrimarySceneSelector
+        value={primarySceneCategory}
+        onChange={handleSavePrimaryScene}
+        portalRole={portalType}
+        activeWorkspace={userProfile?.active_workspace}
+        saving={isSavingPrimaryScene}
+        savedLabel={primarySceneCategory ? getSceneCategoryLabel(primarySceneCategory) : null}
+      />
     </form>
   );
 

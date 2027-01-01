@@ -31,6 +31,10 @@ import {
   type NexusRadioTrack,
 } from './nexusRadioTypes';
 import { countVerifiedBandsInCatalog } from './nexusRadioFallback';
+import {
+  NEXUS_RADIO_SCENE_GENRE_ALL,
+  filterNexusRadioTracksBySceneOrGenre,
+} from '../../../utils/sceneCategories';
 
 export interface UseNexusRadioPlayerOptions {
   isActiveMode: boolean;
@@ -89,6 +93,9 @@ export function useNexusRadioPlayer({
   const [isShuffle, setIsShuffle] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedBandFilter, setSelectedBandFilter] = useState<string>('all');
+  const [selectedSceneGenreFilter, setSelectedSceneGenreFilter] = useState<string>(
+    NEXUS_RADIO_SCENE_GENRE_ALL
+  );
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(
     initialCatalog?.[0]?.durationSec ?? 0
@@ -215,10 +222,16 @@ export function useNexusRadioPlayer({
   }, [availableBands, selectedBandFilter]);
 
   const activeQueueTracks = useMemo(() => {
-    if (selectedBandFilter === 'all') return tracks;
+    const bySceneOrGenre = filterNexusRadioTracksBySceneOrGenre(
+      tracks,
+      selectedSceneGenreFilter
+    );
+    if (selectedBandFilter === 'all') return bySceneOrGenre;
     const target = selectedBandFilter.toLowerCase();
-    return tracks.filter((t) => String(t.bandName || '').trim().toLowerCase() === target);
-  }, [tracks, selectedBandFilter]);
+    return bySceneOrGenre.filter(
+      (t) => String(t.bandName || '').trim().toLowerCase() === target
+    );
+  }, [tracks, selectedBandFilter, selectedSceneGenreFilter]);
 
   useEffect(() => {
     activeQueueTracksRef.current = activeQueueTracks;
@@ -829,6 +842,8 @@ export function useNexusRadioPlayer({
     setSearchQuery,
     selectedBandFilter,
     setSelectedBandFilter,
+    selectedSceneGenreFilter,
+    setSelectedSceneGenreFilter,
     availableBands,
     activeQueueTracks,
     currentTime,

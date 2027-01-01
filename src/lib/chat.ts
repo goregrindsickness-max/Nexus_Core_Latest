@@ -44,10 +44,25 @@ export const isUnread = (
   return true;
 };
 
+export const isReadReceiptsEnabled = (explicitFlag?: boolean): boolean => {
+  if (typeof explicitFlag === 'boolean') return explicitFlag;
+  const sessionStore = useSessionStore.getState();
+  const profile = !sessionStore.isLoggedOut ? sessionStore.userProfile : null;
+  if (profile && typeof profile.read_receipts_enabled === 'boolean') {
+    return profile.read_receipts_enabled;
+  }
+  return true;
+};
+
 export const markChatAsRead = async (
   chatId?: string,
   currentUserId?: string,
-  options?: { scopeKey?: string; userEmail?: string | null; messageIds?: string[] }
+  options?: {
+    scopeKey?: string;
+    userEmail?: string | null;
+    messageIds?: string[];
+    readReceiptsEnabled?: boolean;
+  }
 ) => {
   try {
     // 1. Resolve Active User ID safely from explicit arg, live Supabase auth session, or useSessionStore
@@ -68,10 +83,13 @@ export const markChatAsRead = async (
 
     const isGroupThread = Boolean(chatId && String(chatId).startsWith('grp_'));
     const isWorkspaceThread = Boolean(chatId && String(chatId).startsWith('ws::'));
+    const canPersistReadReceipt = isReadReceiptsEnabled(options?.readReceiptsEnabled);
 
-    // 2. Call thread-scoped RPC when chatId is a standard DM (NEVER fall back to mark-all!)
+    // 2. Persist is_read = true in Postgres ONLY when read receipts are enabled.
+    // When disabled, skip nexus_chats writes so senders never see read ticks,
+    // while still clearing local unread UI state and the user's private notifications.
     let rpcSuccess = false;
-    if (chatId && !isGroupThread && !isWorkspaceThread) {
+    if (canPersistReadReceipt && chatId && !isWorkspaceThread) {
       try {
         const { data, error } = await supabase.rpc('mark_thread_as_read', {
           p_chat_id: chatId,
@@ -87,9 +105,9 @@ export const markChatAsRead = async (
       }
     }
 
-    // Direct scoped fallback update on nexus_chats (ALWAYS requires targetUserId)
-    // Also handles grp_* threads and ws::* cross-workspace threads without touching sibling workspaces
-    if (chatId && targetUserId && (!rpcSuccess || isGroupThread || isWorkspaceThread)) {
+    // Direct scoped fallback update on nexus_chats ONLY when read receipts are enabled
+    // and either this is a ws::* cross-workspace thread or the RPC did not succeed.
+    if (canPersistReadReceipt && chatId && targetUserId && (!rpcSuccess || isWorkspaceThread)) {
       if (isWorkspaceThread) {
         let cleanIds = (options?.messageIds || []).filter((id) =>
           UUID_PATTERN.test(String(id || ''))
@@ -142,6 +160,7 @@ export const markChatAsRead = async (
           }
         }
       } else if (isGroupThread) {
+        // Only reached if mark_thread_as_read RPC failed for grp_*
         const safeGroupId = String(chatId).replace(/[%_\\"']/g, '');
         if (safeGroupId) {
           const { error: grpUpdErr } = await supabase
@@ -169,8 +188,13 @@ export const markChatAsRead = async (
       }
     }
 
-    // Scope notification read update strictly to actor_id = chatId when marking a single 1-on-1 UUID thread
-    if (targetUserId && (!chatId || UUID_PATTERN.test(chatId))) {
+    // Scope private notification read update when RPC did not already clear it
+    // (mark_thread_as_read RPC already marks nexus_notifications read for 1:1 threads)
+    const shouldClearNotificationsDirectly =
+      Boolean(targetUserId) &&
+      (!chatId || UUID_PATTERN.test(chatId)) &&
+      (!rpcSuccess || !canPersistReadReceipt);
+    if (shouldClearNotificationsDirectly) {
       try {
         let notifQuery = supabase
           .from('nexus_notifications')
@@ -253,7 +277,7 @@ export const markChatAsRead = async (
 export const handleMarkAllAsRead = async (
   profileId?: string,
   setThreads?: React.Dispatch<React.SetStateAction<any[]>>,
-  options?: { scopeKey?: string; userEmail?: string | null }
+  options?: { scopeKey?: string; userEmail?: string | null; readReceiptsEnabled?: boolean }
 ) => {
   // 1. Instantly update local React state for immediate visual responsiveness
   if (setThreads) {
@@ -285,26 +309,41 @@ export const handleMarkAllAsRead = async (
       return;
     }
 
-    // 2. Persist to database via Security Definer RPC + scoped fallback (matching false OR null)
-    const { error } = await supabase.rpc('mark_all_chats_and_notifications_read', {
-      p_profile_id: targetUserId,
-    });
+    const canPersistReadReceipt = isReadReceiptsEnabled(options?.readReceiptsEnabled);
 
-    if (error) {
-      console.warn('[MARK ALL READ RPC ERROR]:', error.message);
+    // 2. Persist to database:
+    // - If read receipts are disabled, NEVER set nexus_chats.is_read = true (only clear private notifications)
+    // - If read receipts are enabled, call the atomic RPC and ONLY run direct fallback UPDATEs if RPC failed
+    if (canPersistReadReceipt) {
+      const { data, error } = await supabase.rpc('mark_all_chats_and_notifications_read', {
+        p_profile_id: targetUserId,
+      });
+
+      const rpcSucceeded = !error && data !== false;
+      if (!rpcSucceeded) {
+        if (error) {
+          console.warn('[MARK ALL READ RPC ERROR]:', error.message);
+        }
+
+        await supabase
+          .from('nexus_chats')
+          .update({ is_read: true })
+          .or('is_read.eq.false,is_read.is.null')
+          .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`);
+
+        await supabase
+          .from('nexus_notifications')
+          .update({ is_read: true })
+          .eq('user_id', targetUserId)
+          .or('is_read.eq.false,is_read.is.null');
+      }
+    } else {
+      await supabase
+        .from('nexus_notifications')
+        .update({ is_read: true })
+        .eq('user_id', targetUserId)
+        .or('is_read.eq.false,is_read.is.null');
     }
-
-    await supabase
-      .from('nexus_chats')
-      .update({ is_read: true })
-      .or('is_read.eq.false,is_read.is.null')
-      .or(`receiver_id.eq.${targetUserId},recipient_id.eq.${targetUserId}`);
-
-    await supabase
-      .from('nexus_notifications')
-      .update({ is_read: true })
-      .eq('user_id', targetUserId)
-      .or('is_read.eq.false,is_read.is.null');
 
     // 3. Update localStorage caches strictly for the active user / workspace scope
     if (typeof localStorage !== 'undefined') {

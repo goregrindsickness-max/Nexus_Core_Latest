@@ -566,7 +566,7 @@ export function useUserProfileState({
       }
     }
 
-    if (freshBio) {
+    if (portalRole === 'band' || freshBio) {
       setProfileBlurb(prev => (prev === freshBio ? prev : freshBio));
     }
   }, [
@@ -949,7 +949,16 @@ export function useUserProfileState({
         // 1. Separate Workspace Save: Save ONLY explicitly owned partial fields when in a professional portal
         if (portalRole === 'band') {
           const bandId = activeBand?.id ? String(activeBand.id).trim() : '';
-          if (bandId && bandId !== userProfile.id) {
+          const invalidBandIds = new Set(['', 'undefined', 'null', 'band', 'artist', 'default', 'band:active', 'my_band_id', 'band-1']);
+          const bandOwnerId = String(activeBand?.creator_id || activeBand?.owner_id || activeBand?.user_id || '').trim().toLowerCase();
+          const currentUserId = String(userProfile?.id || '').trim().toLowerCase();
+          const isExplicitlyOtherOwner =
+            Boolean(bandOwnerId) &&
+            Boolean(currentUserId) &&
+            bandOwnerId !== currentUserId &&
+            !isMiguelNameOrProfile(userProfile) &&
+            userProfile?.email?.toLowerCase() !== 'goregrindsickness@gmail.com';
+          if (bandId && !invalidBandIds.has(bandId.toLowerCase()) && bandId !== userProfile.id && !isExplicitlyOtherOwner) {
             const bandPatch: Record<string, any> = {};
             const trimmedBio = String(profileBlurb || '').trim();
             if (trimmedBio && trimmedBio !== 'Official Nexus Artist Profile.' && trimmedBio !== String(activeBand?.bio || '').trim()) {
@@ -965,12 +974,17 @@ export function useUserProfileState({
               bandPatch.featured_youtube_url = finalTopSongUrl;
             }
             if (Object.keys(bandPatch).length > 0) {
-              patchBandFields(bandId, bandPatch).then(({ success, error }) => {
+              const bandSlug = activeBand?.custom_slug || activeBand?.slug || undefined;
+              patchBandFields(bandId, bandPatch, { customSlug: bandSlug }).then(({ success, data, error, code }) => {
                 if (!success || error) {
-                  console.error('[Supabase Band Profile Sync Error]:', error);
+                  if (code === 'NOT_FOUND') {
+                    console.warn('[Supabase Band Profile Sync Notice]: Band row not found in database; changes kept locally.');
+                  } else {
+                    console.error('[Supabase Band Profile Sync Error]:', error);
+                  }
                 } else {
                   console.log('[Supabase Band Profile Sync Success] Partial band profile patched.');
-                  window.dispatchEvent(new CustomEvent('nexus_band_updated', { detail: { id: bandId, ...bandPatch } }));
+                  window.dispatchEvent(new CustomEvent('nexus_band_updated', { detail: { id: data?.id || bandId, ...bandPatch } }));
                 }
               });
             }

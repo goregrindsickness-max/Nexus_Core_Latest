@@ -31,6 +31,7 @@ import {
   Sparkles,
   Info,
   Pin,
+  PinOff,
   VolumeX,
   Plus,
   Music,
@@ -58,6 +59,9 @@ import {
   Copy,
   SmilePlus,
   MoreHorizontal,
+  Ticket,
+  Disc3,
+  ShoppingBag,
 } from 'lucide-react';
 import { InboxComposerModal, ComposerContact } from './InboxComposerModal';
 import { InboxThreadDetailsModal } from './InboxThreadDetailsModal';
@@ -98,6 +102,29 @@ import { pushManager } from '../../lib/pushNotifications';
 import { setActiveDmThreadId, consumePendingDmThread } from '../../lib/pushClient';
 import { authFetch, getSupabaseAccessToken } from '../../utils/apiConfig';
 import {
+  fetchMutedConversations,
+  setConversationMuteState,
+  fetchFollowedUserIds,
+  classifyConversationRequest,
+  readAcceptedRequestThreads,
+  writeAcceptedRequestThreads,
+  MessageRequestReason,
+  ThreadPinRecord,
+  buildCanonicalThreadPinKey,
+  buildPinnedMessageSnippet,
+  upsertThreadPinList,
+  removeThreadPinFromList,
+  fetchThreadPins,
+  pinThreadMessage,
+  unpinThreadMessage,
+} from '../../utils/inboxModerationHelpers';
+import {
+  tokenizeMessageTextWithLinks,
+  extractNexusSmartPreviewsFromText,
+  readAudioFileDurationSec,
+  NexusSmartLinkPreview,
+} from '../../utils/chatLinkPreviewUtils';
+import {
   InboxConversation,
   InboxWorkspaceScope,
   GroupMember,
@@ -108,6 +135,7 @@ import {
   OfferCardPayload,
   FileAttachmentPayload,
   ReactionUpdatePayload,
+  ThreadReactionsMap,
   isValidUuid,
   createClientMsgId,
   createGroupId,
@@ -127,6 +155,7 @@ import {
   formatDefaultGroupName,
   buildThreadTimeline,
   extractPersistedReactions,
+  applyOptimisticReactionToggle,
   aggregateInboxConversations,
   computeOfferStatuses,
   writePersistedOfferStatus,
@@ -163,6 +192,7 @@ interface ScopedInboxControls {
   deletedThreads: Record<string, number>;
   blockedContacts: Record<string, boolean>;
   restrictedContacts: Record<string, boolean>;
+  acceptedRequests: Record<string, boolean>;
   globalReadReceipts: boolean;
   globalActiveStatus: boolean;
   whoCanReachMe: 'everyone' | 'artists_bands' | 'mutuals';
@@ -176,6 +206,7 @@ const DEFAULT_SCOPED_CONTROLS: ScopedInboxControls = {
   deletedThreads: {},
   blockedContacts: {},
   restrictedContacts: {},
+  acceptedRequests: {},
   globalReadReceipts: true,
   globalActiveStatus: true,
   whoCanReachMe: 'everyone',
@@ -195,6 +226,7 @@ function readScopedInboxControls(scopeKey: string): ScopedInboxControls {
       deletedThreads: parsed?.deletedThreads || {},
       blockedContacts: parsed?.blockedContacts || {},
       restrictedContacts: parsed?.restrictedContacts || {},
+      acceptedRequests: parsed?.acceptedRequests || {},
       globalReadReceipts:
         typeof parsed?.globalReadReceipts === 'boolean' ? parsed.globalReadReceipts : true,
       globalActiveStatus:
@@ -644,7 +676,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   });
   const [loading, setLoading] = useState(() => conversations.length === 0);
   const [searchQuery, setSearchQuery] = useState('');
-  const [threadFilter, setThreadFilter] = useState<'all' | 'unread' | 'groups' | 'archived'>('all');
+  const [threadFilter, setThreadFilter] = useState<'all' | 'unread' | 'requests' | 'groups' | 'archived'>('all');
   const [refreshing, setRefreshing] = useState(false);
 
   // Active conversation & messages
@@ -751,14 +783,26 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   const [restrictedContacts, setRestrictedContacts] = useState<Record<string, boolean>>(
     initialControls.restrictedContacts
   );
+  const [acceptedRequests, setAcceptedRequests] = useState<Record<string, boolean>>(() => ({
+    ...initialControls.acceptedRequests,
+    ...readAcceptedRequestThreads(initialUserProfile?.id),
+  }));
+  const [followedUserIds, setFollowedUserIds] = useState<Set<string>>(() => new Set());
   const [globalReadReceipts, setGlobalReadReceipts] = useState<boolean>(
-    initialControls.globalReadReceipts
+    typeof initialUserProfile?.read_receipts_enabled === 'boolean'
+      ? initialUserProfile.read_receipts_enabled
+      : initialControls.globalReadReceipts
   );
   const [globalActiveStatus, setGlobalActiveStatus] = useState<boolean>(
-    initialControls.globalActiveStatus
+    typeof initialUserProfile?.show_active_status === 'boolean'
+      ? initialUserProfile.show_active_status
+      : initialControls.globalActiveStatus
   );
   const [whoCanReachMe, setWhoCanReachMe] = useState<'everyone' | 'artists_bands' | 'mutuals'>(
-    initialControls.whoCanReachMe
+    initialUserProfile?.gatekeeper_setting === 'artists_bands' ||
+      initialUserProfile?.gatekeeper_setting === 'mutuals'
+      ? initialUserProfile.gatekeeper_setting
+      : initialControls.whoCanReachMe
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -784,6 +828,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       setDeletedThreads(loaded.deletedThreads);
       setBlockedContacts(loaded.blockedContacts);
       setRestrictedContacts(loaded.restrictedContacts);
+      setAcceptedRequests({
+        ...loaded.acceptedRequests,
+        ...readAcceptedRequestThreads(currentUserIdRef.current || initialUserProfileRef.current?.id),
+      });
       setGlobalReadReceipts(loaded.globalReadReceipts);
       setGlobalActiveStatus(loaded.globalActiveStatus);
       setWhoCanReachMe(loaded.whoCanReachMe);
@@ -807,6 +855,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       deletedThreads,
       blockedContacts,
       restrictedContacts,
+      acceptedRequests,
       globalReadReceipts,
       globalActiveStatus,
       whoCanReachMe,
@@ -820,22 +869,56 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     deletedThreads,
     blockedContacts,
     restrictedContacts,
+    acceptedRequests,
     globalReadReceipts,
     globalActiveStatus,
     whoCanReachMe,
   ]);
 
-  // Hydrate persisted moderation state (blocks, restricted_profiles, hidden_conversations) from Supabase
+  // Keep privacy toggles synchronized with hydrated profile preferences
+  useEffect(() => {
+    if (typeof userProfile?.read_receipts_enabled === 'boolean') {
+      setGlobalReadReceipts(userProfile.read_receipts_enabled);
+    }
+    if (typeof userProfile?.show_active_status === 'boolean') {
+      setGlobalActiveStatus(userProfile.show_active_status);
+    }
+    if (
+      userProfile?.gatekeeper_setting === 'everyone' ||
+      userProfile?.gatekeeper_setting === 'artists_bands' ||
+      userProfile?.gatekeeper_setting === 'mutuals'
+    ) {
+      setWhoCanReachMe(userProfile.gatekeeper_setting);
+    }
+  }, [
+    userProfile?.read_receipts_enabled,
+    userProfile?.show_active_status,
+    userProfile?.gatekeeper_setting,
+  ]);
+
+  // Hydrate persisted moderation state (blocks, restricted_profiles, hidden_conversations, muted_conversations, follows, gatekeeper) from Supabase
   useEffect(() => {
     if (!currentUserId || !isValidUuid(currentUserId)) return;
     let cancelled = false;
 
+    const savedAccepted = readAcceptedRequestThreads(currentUserId);
+    if (Object.keys(savedAccepted).length > 0) {
+      setAcceptedRequests((prev) => ({ ...prev, ...savedAccepted }));
+    }
+
     const hydrateModerationState = async () => {
       try {
-        const [blocksRes, restrictedRes, hiddenRes] = await Promise.all([
+        const [blocksRes, restrictedRes, hiddenRes, mutedMap, followedSet, prefRes] = await Promise.all([
           supabase.from('blocks').select('blocked_id').eq('blocker_id', currentUserId),
           supabase.from('restricted_profiles').select('restricted_id').eq('restricting_id', currentUserId),
           supabase.from('hidden_conversations').select('conversation_id').eq('user_id', currentUserId),
+          fetchMutedConversations(supabase, currentUserId),
+          fetchFollowedUserIds(supabase, currentUserId),
+          supabase
+            .from('profiles')
+            .select('gatekeeper_setting, read_receipts_enabled, show_active_status')
+            .eq('id', currentUserId)
+            .maybeSingle(),
         ]);
 
         if (cancelled) return;
@@ -868,6 +951,27 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             });
             return next;
           });
+        }
+
+        if (mutedMap && Object.keys(mutedMap).length > 0) {
+          setMutedThreads((prev) => ({ ...prev, ...mutedMap }));
+        }
+
+        if (followedSet) {
+          setFollowedUserIds(followedSet);
+        }
+
+        if (!prefRes.error && prefRes.data) {
+          const gk = prefRes.data.gatekeeper_setting;
+          if (gk === 'everyone' || gk === 'artists_bands' || gk === 'mutuals') {
+            setWhoCanReachMe(gk);
+          }
+          if (typeof prefRes.data.read_receipts_enabled === 'boolean') {
+            setGlobalReadReceipts(prefRes.data.read_receipts_enabled);
+          }
+          if (typeof prefRes.data.show_active_status === 'boolean') {
+            setGlobalActiveStatus(prefRes.data.show_active_status);
+          }
         }
       } catch (err) {
         console.warn('[InboxTerminal] Moderation state hydration fallback:', err);
@@ -923,8 +1027,250 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     setToastMessage(`Thread theme set to ${chosen.name}`);
   }, []);
 
-  // Message Reactions State (hydrated from persisted reactionUpdate rows + optimistic updates)
-  const [messageReactions, setMessageReactions] = useState<Record<string, string[]>>({});
+  // Message Reactions State (per-message, per-emoji counts & reacting userIds)
+  const [messageReactions, setMessageReactions] = useState<ThreadReactionsMap>({});
+
+  // Build quick profile lookup for gatekeeper artists_bands evaluation
+  const directoryProfileById = useMemo(() => {
+    const map = new Map<string, any>();
+    [...(allProfiles || []), ...(discoverProfiles || [])].forEach((p: any) => {
+      if (p?.id) map.set(String(p.id).toLowerCase(), p);
+    });
+    return map;
+  }, [allProfiles, discoverProfiles]);
+
+  const getConversationRequestStatus = useCallback(
+    (chat: InboxConversation | null | undefined): { isRequest: boolean; reason: MessageRequestReason } => {
+      if (!chat?.contactId) return { isRequest: false, reason: null };
+      const directId = extractDirectUserId(chat).toLowerCase();
+      const senderProfile = directId ? directoryProfileById.get(directId) || null : null;
+      return classifyConversationRequest(chat, {
+        gatekeeperSetting: whoCanReachMe,
+        restrictedContacts,
+        acceptedRequests,
+        followedUserIds,
+        senderProfile,
+      });
+    },
+    [whoCanReachMe, restrictedContacts, acceptedRequests, followedUserIds, directoryProfileById]
+  );
+
+  const getConversationRequestStatusRef = useRef(getConversationRequestStatus);
+  getConversationRequestStatusRef.current = getConversationRequestStatus;
+
+  const selectedRequestStatus = useMemo(
+    () => getConversationRequestStatus(selectedContact),
+    [getConversationRequestStatus, selectedContact]
+  );
+  const isSelectedPendingRequest = selectedRequestStatus.isRequest;
+
+  // Message-level Thread Pins (public.thread_pins)
+  const [activeThreadPins, setActiveThreadPins] = useState<ThreadPinRecord[]>([]);
+  const [isPinBannerCollapsed, setIsPinBannerCollapsed] = useState(false);
+  const [activePinIndex, setActivePinIndex] = useState(0);
+
+  const activeThreadPinKey = useMemo(
+    () => buildCanonicalThreadPinKey(selectedContact, currentUserId),
+    [selectedContact, currentUserId]
+  );
+
+  const pinnedMsgIdSet = useMemo(
+    () => new Set(activeThreadPins.map((p) => String(p.message_id))),
+    [activeThreadPins]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setActiveThreadPins([]);
+    setIsPinBannerCollapsed(false);
+    setActivePinIndex(0);
+    if (!activeThreadPinKey) return;
+    fetchThreadPins(supabase, activeThreadPinKey).then(({ pins }) => {
+      if (!cancelled) {
+        setActiveThreadPins(pins);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadPinKey]);
+
+  const handleTogglePinMessage = useCallback(
+    async (msg: HydratedThreadMessage) => {
+      if (!activeThreadPinKey || !currentUserId) return;
+      const msgKey = msg.group?.msgId || msg.id;
+      if (!msgKey) return;
+
+      const currentlyPinned = pinnedMsgIdSet.has(msgKey);
+      if (currentlyPinned) {
+        const previous = activeThreadPins;
+        setActiveThreadPins((prev) => removeThreadPinFromList(prev, msgKey));
+        setActivePinIndex(0);
+        const { error } = await unpinThreadMessage(supabase, activeThreadPinKey, msgKey);
+        if (error) {
+          setActiveThreadPins(previous);
+          setToastMessage('Could not unpin message right now.');
+        } else {
+          setToastMessage('Message unpinned.');
+        }
+        return;
+      }
+
+      const snippet = buildPinnedMessageSnippet(msg);
+      const optimisticPin: ThreadPinRecord = {
+        thread_key: activeThreadPinKey,
+        message_id: msgKey,
+        pinned_by: currentUserId,
+        snippet,
+        created_at: new Date().toISOString(),
+      };
+      const previous = activeThreadPins;
+      setActiveThreadPins((prev) => upsertThreadPinList(prev, optimisticPin));
+      setIsPinBannerCollapsed(false);
+      setActivePinIndex(0);
+
+      const { pin, error } = await pinThreadMessage(supabase, {
+        threadKey: activeThreadPinKey,
+        messageId: msgKey,
+        pinnedBy: currentUserId,
+        snippet,
+      });
+
+      if (error) {
+        setActiveThreadPins(previous);
+        setToastMessage('Could not pin message (check thread_pins migration).');
+      } else {
+        if (pin) {
+          setActiveThreadPins((prev) => upsertThreadPinList(prev, pin));
+        }
+        setToastMessage('Message pinned to thread.');
+      }
+    },
+    [activeThreadPinKey, currentUserId, pinnedMsgIdSet, activeThreadPins]
+  );
+
+  const handleUnpinMessageById = useCallback(
+    async (messageId: string) => {
+      if (!activeThreadPinKey || !messageId) return;
+      const previous = activeThreadPins;
+      setActiveThreadPins((prev) => removeThreadPinFromList(prev, messageId));
+      setActivePinIndex(0);
+      const { error } = await unpinThreadMessage(supabase, activeThreadPinKey, messageId);
+      if (error) {
+        setActiveThreadPins(previous);
+        setToastMessage('Could not unpin message right now.');
+      } else {
+        setToastMessage('Message unpinned.');
+      }
+    },
+    [activeThreadPinKey, activeThreadPins]
+  );
+
+  const handleOpenNexusSmartPreview = useCallback(
+    (preview: NexusSmartLinkPreview) => {
+      if (preview.kind === 'show' && preview.entityId) {
+        const showsState = useShowsStore.getState();
+        const matchedShow = [...showsState.publicShows, ...showsState.workspaceShows].find(
+          (s) => String(s.id) === String(preview.entityId)
+        );
+        if (matchedShow) {
+          window.dispatchEvent(
+            new CustomEvent('nexus_open_show_details', {
+              detail: {
+                showId: matchedShow.id,
+                title: matchedShow.headliner,
+                headliner: matchedShow.headliner,
+                venue: matchedShow.venue,
+                date: matchedShow.date,
+              },
+            })
+          );
+          return;
+        }
+      }
+      if ((preview.kind === 'band' || preview.kind === 'label') && preview.entityId) {
+        if (isValidUuid(preview.entityId)) {
+          window.dispatchEvent(
+            new CustomEvent('nexus_open_profile', {
+              detail: { profile_id: preview.entityId },
+            })
+          );
+          return;
+        }
+      }
+      openExternalSafeUrl(preview.href);
+    },
+    []
+  );
+
+  const cachedShowsForLinkPreviews = useMemo(() => {
+    const showsState = useShowsStore.getState();
+    return [...(showsState.publicShows || []), ...(showsState.workspaceShows || [])].map((s: any) => ({
+      id: s?.id,
+      title: s?.headliner || s?.title || s?.name,
+      venue: s?.venue,
+      city: s?.city,
+      date: s?.date,
+    }));
+  }, [selectedContact?.contactId]);
+
+  const cachedProfilesForLinkPreviews = useMemo(() => {
+    return Array.from(directoryProfileById.values()).map((p: any) => ({
+      id: p?.id,
+      name: p?.display_name || p?.full_name || p?.name,
+      handle: p?.console_handle || p?.handle,
+      slug: p?.custom_slug || p?.slug,
+      roleBadge: p?.active_workspace || p?.account_type || p?.roleBadge,
+    }));
+  }, [directoryProfileById]);
+
+  const renderHighlightedPlainText = useCallback((value: string, query: string, keyPrefix: string) => {
+    const q = query.trim();
+    if (!q) return <React.Fragment key={keyPrefix}>{value}</React.Fragment>;
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const parts = value.split(new RegExp(`(${escaped})`, 'gi'));
+    return (
+      <React.Fragment key={keyPrefix}>
+        {parts.map((part, pIdx) =>
+          part.toLowerCase() === q.toLowerCase() ? (
+            <mark key={`${keyPrefix}-${pIdx}`} className="bg-white/25 text-white rounded px-0.5">
+              {part}
+            </mark>
+          ) : (
+            <React.Fragment key={`${keyPrefix}-${pIdx}`}>{part}</React.Fragment>
+          )
+        )}
+      </React.Fragment>
+    );
+  }, []);
+
+  const renderAutoLinkifiedText = useCallback(
+    (value: string, query: string) => {
+      const segments = tokenizeMessageTextWithLinks(value);
+      return segments.map((seg, idx) => {
+        if (seg.type === 'link') {
+          return (
+            <a
+              key={`lnk-${idx}`}
+              href={seg.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openExternalSafeUrl(seg.href);
+              }}
+              className="underline decoration-white/40 underline-offset-2 text-sky-300 hover:text-sky-200 break-all transition-colors"
+            >
+              {renderHighlightedPlainText(seg.label, query, `lbl-${idx}`)}
+            </a>
+          );
+        }
+        return renderHighlightedPlainText(seg.value, query, `txt-${idx}`);
+      });
+    },
+    [renderHighlightedPlainText]
+  );
 
   const [myNote, setMyNote] = useState<string | null>(() => {
     if (initialUserProfile?.update_ticker) return initialUserProfile.update_ticker;
@@ -1094,23 +1440,25 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     );
   })();
 
+  // Decouple in-thread typing & live read-receipt presence from globalActiveStatus
+  // (globalActiveStatus only governs online dot / "Active now" visibility, not typing or read receipts).
   const threadPresenceKey = useMemo(
     () =>
-      globalActiveStatus
-        ? computeThreadPresenceKey(
-            currentUserId,
-            selectedContact?.contactId,
-            selectedContact?.isGroup
-          )
-        : null,
-    [globalActiveStatus, currentUserId, selectedContact?.contactId, selectedContact?.isGroup]
+      computeThreadPresenceKey(
+        currentUserId,
+        selectedContact?.contactId,
+        selectedContact?.isGroup
+      ),
+    [currentUserId, selectedContact?.contactId, selectedContact?.isGroup]
   );
 
   const { typingUsers, memberReadMap, notifyTyping, notifyReadMessage } = useThreadPresence({
     threadKey: threadPresenceKey,
-    myUserId: globalActiveStatus ? currentUserId : null,
+    myUserId: currentUserId,
     myName: myThreadDisplayName,
     myAvatar: myThreadAvatar,
+    emitReadReceipts: globalReadReceipts && !isSelectedPendingRequest,
+    emitTyping: !isSelectedPendingRequest,
   });
 
   const notifyReadMessageRef = useRef(notifyReadMessage);
@@ -1127,10 +1475,15 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   }, [threadMessages]);
 
   useEffect(() => {
-    if (globalReadReceipts && latestNonTempMsgId && selectedContact?.contactId) {
+    if (
+      globalReadReceipts &&
+      !isSelectedPendingRequest &&
+      latestNonTempMsgId &&
+      selectedContact?.contactId
+    ) {
       notifyReadMessageRef.current(latestNonTempMsgId);
     }
-  }, [globalReadReceipts, latestNonTempMsgId, selectedContact?.contactId]);
+  }, [globalReadReceipts, isSelectedPendingRequest, latestNonTempMsgId, selectedContact?.contactId]);
 
   const offerStatusMap = useMemo(
     () => computeOfferStatuses(threadMessages, workspaceScope.scopeKey),
@@ -1177,6 +1530,26 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }, 1800);
     }
   }, []);
+
+  const handleJumpToPinnedMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      const directEl = msgRefsMap.current[messageId];
+      if (directEl) {
+        scrollToMessage(messageId);
+        return;
+      }
+      const matched = threadMessages.find(
+        (m) => m.id === messageId || m.group?.msgId === messageId
+      );
+      if (matched && msgRefsMap.current[matched.id]) {
+        scrollToMessage(matched.id);
+        return;
+      }
+      setToastMessage('Pinned message is earlier in history — tap "Load older messages".');
+    },
+    [threadMessages, scrollToMessage]
+  );
 
   useEffect(() => {
     if (matchedThreadMsgIds.length === 0) {
@@ -2217,37 +2590,21 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             setMessageReactions((prev) => ({ ...prev, ...persistedReactions }));
           }
 
-          // Mark unread incoming group rows as read ONLY when read receipts are enabled
-          if (globalReadReceiptsRef.current) {
+          // Mark unread incoming group rows as read via mark_thread_as_read RPC ONLY when read receipts are enabled
+          if (globalReadReceiptsRef.current && targetConv.groupId) {
             const myLower = new Set(allIdentifiers.map((id) => id.toLowerCase()));
-            const unreadRowIds = timeline
-              .filter(
-                (m) =>
-                  !myLower.has(m.sender_id.toLowerCase()) &&
-                  m.raw?.id &&
-                  (m.raw.is_read === false || m.raw.is_read === null)
-              )
-              .map((m) => m.raw.id);
-
-            rawRows.forEach((r: any) => {
-              const parsed = parseChatMessagePayload(r);
-              if (
-                parsed.group?.groupId === targetConv.groupId &&
-                !myLower.has(String(r.sender_id || '').toLowerCase()) &&
-                (r.is_read === false || r.is_read === null) &&
-                r.id &&
-                !unreadRowIds.includes(r.id)
-              ) {
-                unreadRowIds.push(r.id);
-              }
-            });
-
-            if (unreadRowIds.length > 0) {
-              await supabase
-                .from('nexus_chats')
-                .update({ is_read: true })
-                .in('id', unreadRowIds);
-              invalidateSupabaseQueryCache('nexus_chats:user:');
+            const hasUnreadGroupRows = timeline.some(
+              (m) =>
+                !myLower.has(m.sender_id.toLowerCase()) &&
+                m.raw?.id &&
+                (m.raw.is_read === false || m.raw.is_read === null)
+            );
+            if (hasUnreadGroupRows) {
+              await markChatAsRead(targetConv.groupId, uid || currentUserId || undefined, {
+                scopeKey: activeScope.scopeKey,
+                userEmail: userProfileRef.current?.email,
+                readReceiptsEnabled: globalReadReceiptsRef.current,
+              });
             }
           }
         } else {
@@ -2337,19 +2694,23 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 scopeKey: activeScope.scopeKey,
                 userEmail: userProfileRef.current?.email,
                 messageIds: unreadWsIds,
+                readReceiptsEnabled: globalReadReceiptsRef.current,
               });
               invalidateSupabaseQueryCache('nexus_chats:user:');
             }
           }
         }
 
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.contactId === targetConv.contactId
-              ? { ...c, isRead: true, unread: 0, unreadCount: 0 }
-              : c
-          )
-        );
+        const isPendingRequest = getConversationRequestStatusRef.current(targetConv).isRequest;
+        if (!isPendingRequest) {
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.contactId === targetConv.contactId
+                ? { ...c, isRead: true, unread: 0, unreadCount: 0 }
+                : c
+            )
+          );
+        }
       } catch (e) {
         console.error('[InboxTerminal] Exception querying thread messages:', e);
       } finally {
@@ -2579,7 +2940,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               incomingMessage.receiver_id === activePartnerUserId ||
               incomingMessage.recipient_id === activePartnerUserId)
           ) {
+            const isPendingRequest = getConversationRequestStatusRef.current(currentOpen).isRequest;
             if (
+              !isPendingRequest &&
               !currentOpen.isInternalWorkspace &&
               incomingMessage.sender_id === activePartnerUserId &&
               globalReadReceiptsRef.current
@@ -2587,6 +2950,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               markChatAsRead(incomingMessage.sender_id, currentUserIdRef.current || undefined, {
                 scopeKey: workspaceScopeRef.current.scopeKey,
                 userEmail: userProfileRef.current?.email,
+                readReceiptsEnabled: globalReadReceiptsRef.current,
               });
             }
             fetchThreadMessages(currentOpen);
@@ -2662,6 +3026,11 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     async (chat: InboxConversation) => {
       if (!chat?.contactId) return;
 
+      // Defer read receipts & read-state mutation while thread is a pending Message Request or Restricted
+      if (getConversationRequestStatusRef.current(chat).isRequest) {
+        return;
+      }
+
       setThreadMessages((prev) =>
         prev.map((m) =>
           chat.isGroup || m.sender_id === chat.contactId ? { ...m, is_read: true } : m
@@ -2686,6 +3055,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         await markChatAsRead(chat.contactId, currentUserId || undefined, {
           scopeKey: workspaceScopeRef.current.scopeKey,
           userEmail: userProfileRef.current?.email,
+          readReceiptsEnabled: globalReadReceiptsRef.current,
         });
       }
     },
@@ -3024,6 +3394,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
       let serverDispatched = false;
       let dispatchErrorMsg = '';
+      let serverRejected4xx = false;
       try {
         const accessToken = await getSupabaseAccessToken();
         if (accessToken) {
@@ -3049,6 +3420,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           } else {
             const errJson = await apiRes.json().catch(() => null);
             dispatchErrorMsg = errJson?.error || `Server error (${apiRes.status})`;
+            if (apiRes.status >= 400 && apiRes.status < 500) {
+              serverRejected4xx = true;
+            }
           }
         }
       } catch (err: any) {
@@ -3056,7 +3430,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }
 
       let delivered = serverDispatched;
-      if (!serverDispatched) {
+      if (!serverDispatched && !serverRejected4xx) {
         let liveAuthUid: string | null = null;
         try {
           const {
@@ -3505,6 +3879,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
 
       let serverDispatched = false;
       let dispatchErrorMsg = '';
+      let serverRejected4xx = false;
       if (actualRecipientId && (!isSameUserTarget || hasDualScope)) {
         try {
           const accessToken = await getSupabaseAccessToken();
@@ -3564,6 +3939,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             } else {
               const errJson = await apiRes.json().catch(() => null);
               dispatchErrorMsg = errJson?.error || `Server error (${apiRes.status})`;
+              if (apiRes.status >= 400 && apiRes.status < 500) {
+                serverRejected4xx = true;
+              }
             }
           }
         } catch (err: any) {
@@ -3572,7 +3950,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       }
 
       let delivered = serverDispatched;
-      if (!serverDispatched) {
+      if (!serverDispatched && !serverRejected4xx) {
         let liveAuthUid: string | null = null;
         try {
           const {
@@ -3737,10 +4115,14 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
   };
 
   const handleToggleMessageReaction = (msgId: string, emoji: string) => {
-    const existing = messageReactions[msgId] || [];
-    const wasPresent = existing.includes(emoji);
-    const updated = wasPresent ? existing.filter((e) => e !== emoji) : [...existing, emoji];
-    setMessageReactions((prev) => ({ ...prev, [msgId]: updated }));
+    const actorId = currentUserId || 'me';
+    const { nextReactions, action } = applyOptimisticReactionToggle(
+      messageReactions,
+      msgId,
+      emoji,
+      actorId
+    );
+    setMessageReactions(nextReactions);
 
     // Persist reaction toggle as a silent reactionUpdate envelope so it survives reloads
     if (selectedContactRef.current && !String(msgId).startsWith('temp_')) {
@@ -3749,8 +4131,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         reactionUpdate: {
           targetMsgId: msgId,
           emoji,
-          action: wasPresent ? 'remove' : 'add',
-          userId: currentUserId || 'me',
+          action,
+          userId: actorId,
         },
       });
     }
@@ -4004,16 +4386,84 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     setMutedThreads((prev) => ({ ...prev, [contactId]: nextMuted }));
     if (currentUserId && isValidUuid(currentUserId) && contactId) {
       try {
-        await supabase
-          .from('conversation_participants')
-          .update({ is_muted: nextMuted })
-          .eq('user_id', currentUserId)
-          .eq('conversation_id', contactId);
+        await setConversationMuteState(supabase, currentUserId, contactId, nextMuted);
       } catch (_) {
         // scopedStorage persistence already handles mute state fallback
       }
     }
     setToastMessage(nextMuted ? `Muted ${contactName}` : `Unmuted ${contactName}`);
+  };
+
+  // Pending Message Request Actions (Accept / Ignore / Block)
+  const handleAcceptRequest = async (chat: InboxConversation) => {
+    if (!chat?.contactId) return;
+    const cid = chat.contactId;
+    const directId = extractDirectUserId(chat);
+    const displayName = threadNicknames[cid] || chat.profileName;
+
+    // 1. If the sender was restricted, lift restriction in Supabase & local state
+    if (restrictedContacts[cid] || (directId && restrictedContacts[directId])) {
+      await persistRestrictToggle(directId || cid, displayName, false);
+      if (directId && directId !== cid) {
+        setRestrictedContacts((prev) => ({ ...prev, [cid]: false, [directId]: false }));
+      }
+    }
+
+    // 2. Persist accepted key across scopes for this user
+    setAcceptedRequests((prev) => {
+      const next: Record<string, boolean> = { ...prev, [cid]: true };
+      if (directId) next[directId] = true;
+      writeAcceptedRequestThreads(currentUserId || userProfile?.id, next);
+      return next;
+    });
+
+    // 3. Now mark the thread as read (honoring globalReadReceipts)
+    setThreadMessages((prev) =>
+      prev.map((m) => (m.sender_id === cid || m.sender_id === directId ? { ...m, is_read: true } : m))
+    );
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.contactId === cid ? { ...c, isRead: true, unread: 0, unreadCount: 0 } : c
+      )
+    );
+    useChatStore.getState().markThreadReadLocal(cid, workspaceScopeRef.current.scopeKey);
+
+    if (globalReadReceiptsRef.current && !chat.isGroup && !chat.isInternalWorkspace) {
+      await markChatAsRead(directId || cid, currentUserId || undefined, {
+        scopeKey: workspaceScopeRef.current.scopeKey,
+        userEmail: userProfileRef.current?.email,
+        readReceiptsEnabled: globalReadReceiptsRef.current,
+      });
+    }
+
+    if (threadFilter === 'requests') {
+      setThreadFilter('all');
+    }
+    setToastMessage(`Accepted request from ${displayName}`);
+  };
+
+  const handleIgnoreRequest = async (chat: InboxConversation) => {
+    if (!chat?.contactId) return;
+    const cid = chat.contactId;
+    const displayName = threadNicknames[cid] || chat.profileName;
+    // Ignore moves thread out of Requests into Archived/Hidden WITHOUT sending read receipts
+    await persistArchiveToggle(cid, displayName, true);
+    setToastMessage(`Ignored request from ${displayName}`);
+  };
+
+  const handleBlockRequest = async (chat: InboxConversation) => {
+    if (!chat?.contactId) return;
+    const cid = chat.contactId;
+    const directId = extractDirectUserId(chat);
+    const displayName = threadNicknames[cid] || chat.profileName;
+    // Block sender in public.blocks and close thread WITHOUT sending read receipts
+    await persistBlockToggle(directId || cid, displayName, true);
+    if (directId && directId !== cid) {
+      setBlockedContacts((prev) => ({ ...prev, [cid]: true, [directId]: true }));
+    }
+    await persistArchiveToggle(cid, displayName, true);
+    setSelectedContact(null);
+    setToastMessage(`Blocked ${displayName}`);
   };
 
   const handleReportThread = async (reason: string, details: string) => {
@@ -4202,7 +4652,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         setAttachmentUrl(publicUrl);
         setAttachmentDoc(null);
       } else if (file.type.startsWith('audio/')) {
-        const publicUrl = await uploadChatAudioToStorage(file, uid, file.name);
+        const [publicUrl, measuredDurationSec] = await Promise.all([
+          uploadChatAudioToStorage(file, uid, file.name),
+          readAudioFileDurationSec(file),
+        ]);
         const cleanTitle = file.name.replace(/\.[^/.]+$/, '') || 'Audio Clip';
         await dispatchThreadMessage({
           text: '',
@@ -4211,7 +4664,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
             kind: 'demo',
             title: cleanTitle,
             artist: myThreadDisplayName,
-            durationSec: 120,
+            durationSec: measuredDurationSec,
             audioUrl: publicUrl,
             peaks: deriveAudioPeaks(cleanTitle + file.size, 32),
           },
@@ -4241,6 +4694,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       await handleMarkAllAsRead(currentUserId || undefined, setConversations as any, {
         scopeKey: workspaceScopeRef.current.scopeKey,
         userEmail: userProfile?.email,
+        readReceiptsEnabled: globalReadReceiptsRef.current,
       });
       setToastMessage('All conversations marked as read.');
     } catch (err) {
@@ -4260,7 +4714,33 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     [conversations, archivedThreads]
   );
 
-  // Filter & sort conversations (respecting Archived, Soft-Deleted, Unread, Groups, and Pinned order)
+  const { requestCount, requestUnreadCount } = useMemo(() => {
+    let total = 0;
+    let unreadTotal = 0;
+    conversations.forEach((chat) => {
+      const deletedAt = deletedThreads[chat.contactId];
+      if (deletedAt) {
+        const lastTs = new Date(chat.timestamp || 0).getTime();
+        if (!lastTs || lastTs <= deletedAt) return;
+      }
+      if (archivedThreads[chat.contactId]) return;
+      if (blockedContacts[chat.contactId]) return;
+      if (!getConversationRequestStatus(chat).isRequest) return;
+      total += 1;
+      const unread =
+        typeof chat.unreadCount === 'number'
+          ? chat.unreadCount
+          : typeof chat.unread === 'number'
+          ? chat.unread
+          : chat.isRead
+          ? 0
+          : 1;
+      if (unread > 0) unreadTotal += unread;
+    });
+    return { requestCount: total, requestUnreadCount: unreadTotal };
+  }, [conversations, deletedThreads, archivedThreads, blockedContacts, getConversationRequestStatus]);
+
+  // Filter & sort conversations (respecting Requests, Archived, Soft-Deleted, Unread, Groups, and Pinned order)
   const filteredConversations = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return conversations
@@ -4276,6 +4756,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           if (!isArchived) return false;
         } else {
           if (isArchived) return false;
+        }
+
+        const isPendingReq = getConversationRequestStatus(chat).isRequest;
+        if (threadFilter === 'requests') {
+          if (!isPendingReq || blockedContacts[chat.contactId]) return false;
+        } else if (threadFilter !== 'archived') {
+          if (isPendingReq) return false;
         }
 
         if (threadFilter === 'unread') {
@@ -4327,7 +4814,9 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
     pinnedThreads,
     archivedThreads,
     deletedThreads,
+    blockedContacts,
     isPromoterScope,
+    getConversationRequestStatus,
   ]);
 
   useEffect(() => {
@@ -4338,7 +4827,10 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         const lastTs = new Date(chat.timestamp || 0).getTime();
         if (!lastTs || lastTs <= deletedAt) return false;
       }
-      return !archivedThreads[chat.contactId];
+      if (archivedThreads[chat.contactId]) return false;
+      // Keep restricted/cold requests from inflating main inbox unread count
+      if (getConversationRequestStatus(chat).isRequest) return false;
+      return true;
     });
     const total = scopedActiveThreads.length;
     const unread = scopedActiveThreads.reduce((acc, chat) => {
@@ -4353,7 +4845,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
       return acc + count;
     }, 0);
     onConversationsChange({ total, unread });
-  }, [conversations, deletedThreads, archivedThreads, onConversationsChange]);
+  }, [
+    conversations,
+    deletedThreads,
+    archivedThreads,
+    onConversationsChange,
+    getConversationRequestStatus,
+  ]);
 
   // Helper to resolve sender metadata inside group threads
   const getSenderMetaForMessage = useCallback(
@@ -4530,12 +5028,19 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'unread', label: 'Unread' },
-                { id: 'groups', label: isPromoterScope ? 'Offers/Groups' : 'Groups' },
+                { id: 'all', label: 'All', badge: 0 },
+                { id: 'unread', label: 'Unread', badge: 0 },
+                {
+                  id: 'requests',
+                  label: 'Requests',
+                  badge: requestUnreadCount > 0 ? requestUnreadCount : requestCount,
+                  isUnreadBadge: requestUnreadCount > 0,
+                },
+                { id: 'groups', label: isPromoterScope ? 'Offers/Groups' : 'Groups', badge: 0 },
                 {
                   id: 'archived',
                   label: archivedCount > 0 ? `Archived (${archivedCount})` : 'Archived',
+                  badge: 0,
                 },
               ] as const
             ).map((tab) => {
@@ -4545,7 +5050,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setThreadFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border inline-flex items-center gap-1.5 ${
                     active
                       ? ''
                       : 'bg-[#12151e] text-zinc-400 hover:text-white border-white/[0.06]'
@@ -4560,7 +5065,18 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                       : undefined
                   }
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  {tab.badge > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold leading-none tabular-nums ${
+                        'isUnreadBadge' in tab && tab.isUnreadBadge
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
+                          : 'bg-white/[0.08] text-zinc-300 border border-white/[0.08]'
+                      }`}
+                    >
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -4779,6 +5295,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     ? isPromoterScope
                       ? 'No archived booking threads'
                       : 'No archived threads'
+                    : threadFilter === 'requests'
+                    ? 'No message requests'
                     : threadFilter === 'unread'
                     ? 'All caught up'
                     : threadFilter === 'groups'
@@ -4792,12 +5310,14 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
                   {threadFilter === 'archived'
                     ? 'Threads you archive will stay tucked here until you unarchive them.'
+                    : threadFilter === 'requests'
+                    ? 'Messages from restricted accounts or senders filtered by your Message Permissions appear here without sending read receipts.'
                     : isPromoterScope
                     ? 'Direct band inquiries, routing offers, and promoter booking threads will appear here.'
                     : 'Start a 1-on-1 message or pick multiple contacts to create a private group thread.'}
                 </p>
               </div>
-              {threadFilter !== 'archived' && (
+              {threadFilter !== 'archived' && threadFilter !== 'requests' && (
                 <button
                   type="button"
                   onClick={() => setIsNewMessageModalOpen(true)}
@@ -5104,6 +5624,109 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               }}
             />
 
+            {/* Collapsible Sticky Pinned Message Banner (load-in times, addresses, door splits) */}
+            {activeThreadPins.length > 0 && (() => {
+              const safeIdx = Math.min(activePinIndex, activeThreadPins.length - 1);
+              const currentPin = activeThreadPins[safeIdx] || activeThreadPins[0];
+              if (!currentPin) return null;
+              return (
+                <div className="shrink-0 z-10 bg-[#0d1018]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-5 py-2">
+                  {isPinBannerCollapsed ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsPinBannerCollapsed(false)}
+                        className="flex items-center gap-2 text-[11px] font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                      >
+                        <Pin className="w-3.5 h-3.5 shrink-0" style={{ color: workspaceAccent.hex }} />
+                        <span>
+                          {activeThreadPins.length === 1
+                            ? '1 pinned message'
+                            : `${activeThreadPins.length} pinned messages`}
+                        </span>
+                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleJumpToPinnedMessage(currentPin.message_id)}
+                        className="text-[11px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Jump
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleJumpToPinnedMessage(currentPin.message_id)}
+                        className="flex-1 min-w-0 flex items-center gap-2.5 text-left group cursor-pointer"
+                        title="Jump to pinned message"
+                      >
+                        <div
+                          className="w-7 h-7 rounded-lg bg-white/[0.05] border border-white/[0.09] flex items-center justify-center shrink-0"
+                          style={{ color: workspaceAccent.hex }}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="text-[10px] font-bold uppercase tracking-wider"
+                              style={{ color: workspaceAccent.hex }}
+                            >
+                              Pinned
+                            </span>
+                            {activeThreadPins.length > 1 && (
+                              <span className="text-[10px] text-zinc-400 tabular-nums">
+                                {safeIdx + 1}/{activeThreadPins.length}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-200 group-hover:text-white truncate transition-colors">
+                            {currentPin.snippet}
+                          </p>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {activeThreadPins.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActivePinIndex((idx) => (idx + 1) % activeThreadPins.length)
+                            }
+                            className="w-7 h-7 rounded-lg hover:bg-white/[0.07] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+                            title="Next pinned message"
+                            aria-label="Next pinned message"
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setIsPinBannerCollapsed(true)}
+                          className="w-7 h-7 rounded-lg hover:bg-white/[0.07] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+                          title="Collapse pinned banner"
+                          aria-label="Collapse pinned banner"
+                        >
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUnpinMessageById(currentPin.message_id)}
+                          className="w-7 h-7 rounded-lg hover:bg-rose-500/15 text-zinc-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+                          title="Unpin message"
+                          aria-label="Unpin message"
+                        >
+                          <PinOff className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Thread Messages Container */}
             <div
               className="flex-1 overflow-y-auto min-h-0 px-3 sm:px-5 pt-4 pb-6 space-y-1.5 no-scrollbar bg-[#090a0f] transition-colors duration-300"
@@ -5186,7 +5809,8 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                     minute: '2-digit',
                   });
                   const msgKey = msg.id || `msg-${idx}`;
-                  const reactions = messageReactions[msgKey] || [];
+                  const reactionsMapForMsg = messageReactions[msgKey] || {};
+                  const reactionEntries = Object.entries(reactionsMapForMsg);
                   const textContent = msg.textContent || '';
                   const isSetTime = textContent.includes('🎸 SET TIME CONFIRMATION');
 
@@ -5339,6 +5963,23 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                             </button>
                             <button
                               type="button"
+                              onClick={() => handleTogglePinMessage(msg)}
+                              className={`p-0.5 cursor-pointer ${
+                                pinnedMsgIdSet.has(msgKey)
+                                  ? 'text-amber-400 hover:text-amber-300'
+                                  : 'text-zinc-400 hover:text-white'
+                              }`}
+                              title={pinnedMsgIdSet.has(msgKey) ? 'Unpin message' : 'Pin message'}
+                              aria-label={pinnedMsgIdSet.has(msgKey) ? 'Unpin message' : 'Pin message'}
+                            >
+                              {pinnedMsgIdSet.has(msgKey) ? (
+                                <PinOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Pin className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setActionSheetMsg(msg)}
                               className="p-0.5 text-zinc-400 hover:text-white cursor-pointer"
                               title="More actions"
@@ -5459,6 +6100,13 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                               );
                             })()}
 
+                            {pinnedMsgIdSet.has(msgKey) && (
+                              <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-amber-300/90">
+                                <Pin className="w-2.5 h-2.5 shrink-0" />
+                                <span>Pinned</span>
+                              </div>
+                            )}
+
                             {!msg.audioCard && !msg.offerCard && isSetTime ? (
                               <div
                                 className={`mb-1.5 p-2.5 rounded-xl bg-black/40 border flex flex-col gap-1 ${activeThreadTheme.replyBorderClass}`}
@@ -5470,31 +6118,74 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                                   <span>Confirmed Set Schedule</span>
                                 </div>
                                 <p className="whitespace-pre-wrap break-words font-medium text-zinc-100 mt-0.5">
-                                  {textContent}
+                                  {renderAutoLinkifiedText(textContent, threadSearchQuery)}
                                 </p>
                               </div>
                             ) : textContent ? (
                               <p className="whitespace-pre-wrap break-words">
-                                {(() => {
-                                  const q = threadSearchQuery.trim();
-                                  if (!q) return textContent;
-                                  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                                  const parts = textContent.split(new RegExp(`(${escaped})`, 'gi'));
-                                  return parts.map((part, pIdx) =>
-                                    part.toLowerCase() === q.toLowerCase() ? (
-                                      <mark
-                                        key={pIdx}
-                                        className="bg-white/25 text-white rounded px-0.5"
-                                      >
-                                        {part}
-                                      </mark>
-                                    ) : (
-                                      <React.Fragment key={pIdx}>{part}</React.Fragment>
-                                    )
-                                  );
-                                })()}
+                                {renderAutoLinkifiedText(textContent, threadSearchQuery)}
                               </p>
                             ) : null}
+
+                            {textContent && (() => {
+                              const nexusPreviews = extractNexusSmartPreviewsFromText(textContent, {
+                                shows: cachedShowsForLinkPreviews,
+                                profiles: cachedProfilesForLinkPreviews,
+                              });
+                              if (nexusPreviews.length === 0) return null;
+                              return (
+                                <div className="mt-2 space-y-1.5">
+                                  {nexusPreviews.map((preview, npIdx) => {
+                                    const PreviewIcon =
+                                      preview.kind === 'show'
+                                        ? Ticket
+                                        : preview.kind === 'merch'
+                                        ? ShoppingBag
+                                        : preview.kind === 'label'
+                                        ? Disc3
+                                        : Music;
+                                    return (
+                                      <a
+                                        key={`${preview.href}-${npIdx}`}
+                                        href={preview.href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          handleOpenNexusSmartPreview(preview);
+                                        }}
+                                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#090b10]/90 hover:bg-[#111521] border border-white/[0.11] hover:border-white/[0.22] transition-colors text-left"
+                                      >
+                                        <div
+                                          className="w-8 h-8 rounded-lg bg-white/[0.05] border border-white/[0.08] flex items-center justify-center shrink-0"
+                                          style={{ color: workspaceAccent.hex }}
+                                        >
+                                          <PreviewIcon className="w-4 h-4" />
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                          <div className="flex items-center gap-1.5">
+                                            <span
+                                              className="text-[9px] font-bold uppercase tracking-wider"
+                                              style={{ color: workspaceAccent.hex }}
+                                            >
+                                              {preview.badge}
+                                            </span>
+                                          </div>
+                                          <p className="text-xs font-semibold text-white truncate">
+                                            {preview.title}
+                                          </p>
+                                          <p className="text-[10px] text-zinc-400 truncate">
+                                            {preview.subtitle}
+                                          </p>
+                                        </div>
+                                        <ExternalLink className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                                      </a>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
 
                             {msg.mediaUrl && (
                               <div
@@ -5533,19 +6224,38 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                               </div>
                             )}
 
-                            {reactions.length > 0 && (
+                            {reactionEntries.length > 0 && (
                               <div className="flex items-center gap-1 mt-1.5 flex-wrap">
-                                {reactions.map((emoji, eIdx) => (
-                                  <button
-                                    key={eIdx}
-                                    type="button"
-                                    onClick={() => handleToggleMessageReaction(msgKey, emoji)}
-                                    className="text-[11px] bg-black/40 hover:bg-black/60 border border-white/[0.1] rounded-full px-2 py-0.5 text-zinc-200 cursor-pointer"
-                                    title="Toggle reaction"
-                                  >
-                                    {emoji}
-                                  </button>
-                                ))}
+                                {reactionEntries.map(([emoji, info]) => {
+                                  const myActorKey = String(currentUserId || 'me').toLowerCase();
+                                  const didIReact = info.userIds.some(
+                                    (uid) => uid.toLowerCase() === myActorKey
+                                  );
+                                  return (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      onClick={() => handleToggleMessageReaction(msgKey, emoji)}
+                                      className={`text-[11px] rounded-full px-2 py-0.5 cursor-pointer inline-flex items-center gap-1 border transition-colors ${
+                                        didIReact
+                                          ? 'bg-white/[0.14] border-white/30 text-white'
+                                          : 'bg-black/40 hover:bg-black/60 border-white/[0.1] text-zinc-200'
+                                      }`}
+                                      title={
+                                        didIReact
+                                          ? 'Tap to remove your reaction'
+                                          : 'Tap to add your reaction'
+                                      }
+                                    >
+                                      <span>{emoji}</span>
+                                      {info.count > 1 && (
+                                        <span className="text-[10px] font-mono font-semibold tabular-nums text-zinc-200">
+                                          {info.count}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
                               </div>
                             )}
 
@@ -5882,14 +6592,54 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
               </div>
             )}
 
-            {/* Composer Input Bar (supports visualViewport keyboard offset + mobile radio/nav clearance) */}
+            {/* Pending Message Request Action Bar (Obsidian 2.0) */}
+            {isSelectedPendingRequest && selectedContact && !blockedContacts[selectedContact.contactId] ? (
+              <div className="px-3.5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-white/[0.08] bg-[#0b0d14] shrink-0 z-10 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white tracking-wide">
+                      {selectedRequestStatus.reason === 'restricted'
+                        ? 'Restricted Message Request'
+                        : 'Message Request'}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                      {selectedRequestStatus.reason === 'restricted'
+                        ? 'This account is restricted. Read receipts are paused until you accept.'
+                        : 'They will not know you viewed this until you accept.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleAcceptRequest(selectedContact)}
+                    className="min-h-[38px] px-3 py-2 rounded-xl text-xs font-bold text-black bg-emerald-400 hover:bg-emerald-300 transition-colors cursor-pointer"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleIgnoreRequest(selectedContact)}
+                    className="min-h-[38px] px-3 py-2 rounded-xl text-xs font-semibold text-zinc-200 bg-[#141720] hover:bg-white/[0.08] border border-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    Ignore
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleBlockRequest(selectedContact)}
+                    className="min-h-[38px] px-3 py-2 rounded-xl text-xs font-semibold text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors cursor-pointer"
+                  >
+                    Block
+                  </button>
+                </div>
+              </div>
+            ) : (
+            /* Composer Input Bar (supports visualViewport keyboard offset + safe-area bottom inset) */
             <div
               className={`px-3 py-2.5 border-t border-white/[0.07] bg-[#090a0f] flex items-center gap-2 shrink-0 z-10 ${
                 keyboardOffsetPx > 0
                   ? 'pb-2.5'
-                  : embedded
-                    ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))]'
-                    : 'pb-[max(5.5rem,env(safe-area-inset-bottom))] lg:pb-3'
+                  : 'pb-[max(0.75rem,env(safe-area-inset-bottom))]'
               }`}
               style={keyboardOffsetPx > 0 ? { marginBottom: `${keyboardOffsetPx}px` } : undefined}
             >
@@ -5955,7 +6705,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   setMessageText(nextVal);
-                  if (globalActiveStatus) notifyTyping(Boolean(nextVal.trim()));
+                  notifyTyping(Boolean(nextVal.trim()));
                 }}
                 onBlur={() => notifyTyping(false)}
                 onKeyDown={(e) => {
@@ -5992,6 +6742,7 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
                 )}
               </button>
             </div>
+            )}
           </div>
         )}
       </div>
@@ -6197,10 +6948,14 @@ export const InboxTerminal: React.FC<InboxTerminalProps> = ({
         isOwnMessage={Boolean(
           actionSheetMsg && myIdentitySet.has(String(actionSheetMsg.sender_id || '').toLowerCase())
         )}
+        isPinned={Boolean(
+          actionSheetMsg && pinnedMsgIdSet.has(actionSheetMsg.group?.msgId || actionSheetMsg.id)
+        )}
         workspaceAccent={workspaceAccent}
         onClose={() => setActionSheetMsg(null)}
         onToggleReaction={handleToggleMessageReaction}
         onReply={handleStartReply}
+        onTogglePin={handleTogglePinMessage}
         onCopyText={(text) => {
           try {
             navigator.clipboard?.writeText(text);

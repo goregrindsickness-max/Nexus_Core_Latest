@@ -1,4 +1,4 @@
-import { getSupabase } from './clientService';
+import { getSupabase, ensureValidSupabaseAuthSession } from './clientService';
 import { ensureUUID, generateUUID, executeWithSchemaResilience, registerSchemaSanitizers } from './schemaResilienceService';
 import { INITIAL_COMMUNITY_BANDS } from '../lib/communityBands';
 import { useCommunityBandsStore } from '../store/useCommunityBandsStore';
@@ -10,6 +10,29 @@ import {
 } from '../lib/supabaseQueryCache';
 import { isBandUnclaimedSeeded, isBandClaimPending } from '../utils/bandClaimUtils';
 import { cacheBandImage, syncBandCachedMediaWithRemote } from './profileImageCacheService';
+
+const isAllCapsGenre = (val: string): boolean => val === val.toUpperCase() && val !== val.toLowerCase();
+
+function dedupeGenresCaseInsensitive(list: string[]): string[] {
+  const indexByLower = new Map<string, number>();
+  const out: string[] = [];
+  for (const item of list || []) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    const existingIdx = indexByLower.get(key);
+    if (existingIdx !== undefined) {
+      if (isAllCapsGenre(out[existingIdx]) && !isAllCapsGenre(trimmed)) {
+        out[existingIdx] = trimmed;
+      }
+      continue;
+    }
+    indexByLower.set(key, out.length);
+    out.push(trimmed);
+  }
+  return out;
+}
 
 export const PRIMARY_GENRE_KEYWORDS = new Set([
   'extreme metal',
@@ -100,6 +123,7 @@ export const VALID_BAND_COLUMNS = new Set([
   'bio',
   'founded_year',
   'micro_genres',
+  'scene_category',
   'city',
   'state_province',
   'country',
@@ -174,24 +198,33 @@ export function sanitizeBandPayload(
     'genre'
   );
   if (!isPartial || hasGenreInput) {
-    const rawGenreSources = [
+    const rawArraySources = [
       clean.micro_genres,
       clean.sub_genres,
       clean.subgenres,
       clean.genre_tags,
       clean.genres,
-      clean.genre,
     ];
-    let combinedGenres: string[] = [];
-    for (const src of rawGenreSources) {
+    const rawCombinedGenres: string[] = [];
+    for (const src of rawArraySources) {
       if (src) {
-        const sanitized = sanitizeMicroGenres(src);
-        if (sanitized.length > 0) {
-          combinedGenres = Array.from(new Set([...combinedGenres, ...sanitized]));
-        }
+        rawCombinedGenres.push(...sanitizeMicroGenres(src));
       }
     }
-    clean.micro_genres = combinedGenres;
+    const cleanNonBullet = rawCombinedGenres.filter((g) => !g.includes('•'));
+    if (cleanNonBullet.length > 0) {
+      clean.micro_genres = dedupeGenresCaseInsensitive(cleanNonBullet);
+    } else if (rawCombinedGenres.length > 0) {
+      clean.micro_genres = dedupeGenresCaseInsensitive(rawCombinedGenres);
+    } else if (clean.genre) {
+      const genreStr = String(clean.genre);
+      const splitGenre = genreStr.includes('•')
+        ? genreStr.split('•').map((s) => s.trim()).filter(Boolean)
+        : sanitizeMicroGenres(genreStr);
+      clean.micro_genres = dedupeGenresCaseInsensitive(splitGenre);
+    } else {
+      clean.micro_genres = [];
+    }
   }
 
   delete clean.genre;
@@ -199,6 +232,16 @@ export function sanitizeBandPayload(
   delete clean.subgenres;
   delete clean.genre_tags;
   delete clean.genres;
+
+  // 1b. Optional primary scene_category (keep untouched unless provided)
+  if (hasAny('scene_category', 'sceneCategory')) {
+    const rawScene = clean.scene_category ?? clean.sceneCategory;
+    clean.scene_category =
+      typeof rawScene === 'string' && rawScene.trim()
+        ? rawScene.trim().toLowerCase()
+        : null;
+  }
+  delete clean.sceneCategory;
 
   // 2. Location columns (city, state_province, country)
   const hasLocationInput = hasAny('city', 'state_province', 'state', 'country', 'homebase', 'location');
@@ -670,17 +713,37 @@ registerSchemaSanitizers({
  * without ever coercing omitted columns (cover_url, logo_url, micro_genres, is_verified,
  * creator_id, featured_youtube_url, etc.) to null, [], or false.
  */
+const INVALID_BAND_PATCH_IDS = new Set([
+  '',
+  'undefined',
+  'null',
+  'band',
+  'artist',
+  'default',
+  'band:active',
+  'my_band_id',
+  'band-1',
+  '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda',
+]);
+const BAND_ID_PREFIX_RE = /^(?:real-b-|db-band-|real-p-band-|db-p-band-|p-band-|band-|band:)/i;
+const BAND_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function patchBandFields(
   bandId: string,
   partial: Record<string, any>,
-  options?: { triggerNotification?: (msg: string) => void }
-): Promise<{ success: boolean; data?: any; error?: any }> {
-  const cleanId = String(bandId || '').trim();
-  if (!cleanId || !partial || typeof partial !== 'object') {
-    return { success: false, error: new Error('Invalid band patch arguments') };
+  options?: { triggerNotification?: (msg: string) => void; customSlug?: string | null }
+): Promise<{ success: boolean; data?: any; error?: any; code?: 'INVALID_ID' | 'NOT_FOUND' | 'RLS_DENIED' }> {
+  const rawCleanId = String(bandId || '').trim();
+  if (!rawCleanId || !partial || typeof partial !== 'object') {
+    return { success: false, error: new Error('Invalid band patch arguments'), code: 'INVALID_ID' };
+  }
+  if (INVALID_BAND_PATCH_IDS.has(rawCleanId.toLowerCase())) {
+    return { success: false, error: 'Invalid band ID for patch', code: 'INVALID_ID' };
   }
 
-  const targetBandId = ensureUUID(cleanId);
+  const strippedId = rawCleanId.replace(BAND_ID_PREFIX_RE, '').trim();
+  const normalizedInputId = BAND_UUID_RE.test(strippedId) ? strippedId : rawCleanId;
+  const targetBandId = ensureUUID(normalizedInputId);
   const patchPayload = sanitizeBandPayload(partial, { partial: true });
   delete patchPayload.id;
   if (Object.keys(patchPayload).length === 0) {
@@ -720,7 +783,16 @@ export async function patchBandFields(
         }
       }
     }
+    if (Object.prototype.hasOwnProperty.call(patchPayload, 'bio')) {
+      const nextBio = typeof patchPayload.bio === 'string' ? patchPayload.bio.trim() : '';
+      if (nextBio) {
+        localStorage.setItem(`nexus_band_bio_${targetBandId}`, nextBio);
+      } else {
+        localStorage.removeItem(`nexus_band_bio_${targetBandId}`);
+      }
+    }
     invalidateSupabaseQueryCache('bands:');
+    invalidateSupabaseQueryCache('band:detail:');
     invalidateSupabaseQueryCache('communityBands:');
     invalidateSupabaseQueryCache('user_bands:');
   } catch (storageErr) {
@@ -736,27 +808,119 @@ export async function patchBandFields(
     return { success: true, data: mergedLocalPatch };
   }
 
-  try {
-    const updateRes = await executeWithSchemaResilience(
+  const runBandUpdate = async (rowId: string) => {
+    const primaryRes = await executeWithSchemaResilience(
       async (payload) =>
         await supabase
           .from('bands')
           .update(payload)
-          .eq('id', targetBandId)
+          .eq('id', rowId)
           .select('id, band_name, bio, updated_at'),
       patchPayload
     );
-    const updatedRows = Array.isArray(updateRes?.data)
-      ? updateRes.data
-      : updateRes?.data
-        ? [updateRes.data]
-        : [];
+    const primaryErrText = String(primaryRes?.error?.message || '').toLowerCase();
+    const isUpdatedAtMissing =
+      Boolean(primaryRes?.error) &&
+      primaryErrText.includes('updated_at') &&
+      (primaryRes.error.code === '42703' ||
+        primaryRes.error.code === 'PGRST204' ||
+        primaryErrText.includes('does not exist') ||
+        primaryErrText.includes('not found'));
+    if (isUpdatedAtMissing) {
+      return await executeWithSchemaResilience(
+        async (payload) =>
+          await supabase
+            .from('bands')
+            .update(payload)
+            .eq('id', rowId)
+            .select('id, band_name, bio'),
+        patchPayload
+      );
+    }
+    return primaryRes;
+  };
+
+  const toRows = (res: any): any[] =>
+    Array.isArray(res?.data) ? res.data : res?.data ? [res.data] : [];
+
+  try {
+    await ensureValidSupabaseAuthSession(supabase).catch(() => null);
+
+    let updateRes = await runBandUpdate(targetBandId);
+    let updatedRows = toRows(updateRes);
     if (!updateRes?.error && updatedRows.length > 0) {
       return { success: true, data: { ...mergedLocalPatch, ...updatedRows[0] } };
     }
-    const errMsg = updateRes?.error?.message || 'Band patch affected 0 rows';
-    options?.triggerNotification?.(`❌ Band update failed: ${errMsg}`);
-    return { success: false, data: mergedLocalPatch, error: errMsg };
+
+    if (updateRes?.error) {
+      const errMsg = updateRes.error.message || 'Band update failed';
+      options?.triggerNotification?.(`❌ Band update failed: ${errMsg}`);
+      return { success: false, data: mergedLocalPatch, error: errMsg };
+    }
+
+    // 0 rows affected without an error: distinguish stale session / RLS denial vs missing row / slug mismatch
+    let resolvedRowId: string | null = null;
+    try {
+      const { data: byId } = await supabase
+        .from('bands')
+        .select('id')
+        .eq('id', targetBandId)
+        .maybeSingle();
+      if (byId?.id) {
+        resolvedRowId = String(byId.id);
+      }
+    } catch (_) {}
+
+    if (!resolvedRowId) {
+      const candidateSlug = String(
+        options?.customSlug ||
+          partial.custom_slug ||
+          (!BAND_UUID_RE.test(normalizedInputId) ? strippedId : '')
+      )
+        .trim()
+        .toLowerCase();
+      if (candidateSlug && !INVALID_BAND_PATCH_IDS.has(candidateSlug)) {
+        try {
+          const { data: bySlug } = await supabase
+            .from('bands')
+            .select('id')
+            .eq('custom_slug', candidateSlug)
+            .maybeSingle();
+          if (bySlug?.id) {
+            resolvedRowId = String(bySlug.id);
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (resolvedRowId) {
+      if (resolvedRowId !== targetBandId) {
+        updateRes = await runBandUpdate(resolvedRowId);
+        updatedRows = toRows(updateRes);
+        if (!updateRes?.error && updatedRows.length > 0) {
+          return { success: true, data: { ...mergedLocalPatch, ...updatedRows[0] } };
+        }
+      }
+
+      if (!updateRes?.error && typeof supabase.auth?.refreshSession === 'function') {
+        await supabase.auth.refreshSession().catch(() => null);
+        updateRes = await runBandUpdate(resolvedRowId);
+        updatedRows = toRows(updateRes);
+        if (!updateRes?.error && updatedRows.length > 0) {
+          return { success: true, data: { ...mergedLocalPatch, ...updatedRows[0] } };
+        }
+      }
+
+      const errMsg =
+        updateRes?.error?.message ||
+        'Band update denied by permissions (row exists, 0 rows updated)';
+      options?.triggerNotification?.(`❌ Band update failed: ${errMsg}`);
+      return { success: false, data: mergedLocalPatch, error: errMsg, code: 'RLS_DENIED' };
+    }
+
+    const notFoundMsg = 'Band record not found in database';
+    options?.triggerNotification?.(`❌ Band update failed: ${notFoundMsg}`);
+    return { success: false, data: mergedLocalPatch, error: notFoundMsg, code: 'NOT_FOUND' };
   } catch (err: any) {
     const errMsg = err?.message || String(err);
     options?.triggerNotification?.(`❌ Band update error: ${errMsg}`);
@@ -906,8 +1070,17 @@ export async function upsertBandToDatabase(
         } catch (_) {}
       }
       (cleanBand as any).__matchedActiveBand = updatedActiveBand;
+      if (Object.prototype.hasOwnProperty.call(cleanBand, 'bio')) {
+        const nextBio = typeof cleanBand.bio === 'string' ? cleanBand.bio.trim() : '';
+        if (nextBio) {
+          localStorage.setItem(`nexus_band_bio_${bandId}`, nextBio);
+        } else {
+          localStorage.removeItem(`nexus_band_bio_${bandId}`);
+        }
+      }
     }
     invalidateSupabaseQueryCache('bands:');
+    invalidateSupabaseQueryCache('band:detail:');
     invalidateSupabaseQueryCache('communityBands:');
     invalidateSupabaseQueryCache('user_bands:');
   } catch (storageErr) {
@@ -1421,8 +1594,9 @@ export function reconcileVirulentExcisionRecord(
     patch.cover_url = VIRULENT_EXCISION_CANONICAL_COVER;
   }
 
-  const currentBio = String(band.bio || band.description || '').trim();
-  if (!currentBio || currentBio === VIRULENT_EXCISION_TRUNCATED_BIO) {
+  const hasExplicitBio = Object.prototype.hasOwnProperty.call(band, 'bio') && band.bio !== undefined && band.bio !== null;
+  const currentBio = String(band.bio ?? band.description ?? '').trim();
+  if ((!hasExplicitBio && !currentBio) || currentBio === VIRULENT_EXCISION_TRUNCATED_BIO) {
     patch.bio = VIRULENT_EXCISION_CANONICAL_BIO;
   }
 
