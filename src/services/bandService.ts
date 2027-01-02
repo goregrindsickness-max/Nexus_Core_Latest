@@ -334,10 +334,14 @@ export function sanitizeBandPayload(
   delete clean.followers_count;
   delete clean.discography;
 
-  // 5. Creator ID (strictly creator_id in database)
-  if (!isPartial || hasAny('creator_id', 'user_id', 'owner_id', 'profile_id')) {
-    const rawCreatorId = clean.creator_id || clean.user_id || clean.owner_id || clean.profile_id || null;
+  // 5. Creator ID (strictly creator_id in database; never emit null in partial updates to avoid tripping RLS WITH CHECK)
+  const rawCreatorId = clean.creator_id || clean.user_id || clean.owner_id || clean.profile_id || null;
+  if (!isPartial) {
     clean.creator_id = rawCreatorId ? ensureUUID(rawCreatorId) : null;
+  } else if (hasAny('creator_id', 'user_id', 'owner_id', 'profile_id') && rawCreatorId) {
+    clean.creator_id = ensureUUID(rawCreatorId);
+  } else {
+    delete clean.creator_id;
   }
   delete clean.user_id;
   delete clean.owner_id;
@@ -1121,21 +1125,48 @@ export async function upsertBandToDatabase(
   }
 
   try {
+    const isRlsPolicyError = (err: any): boolean => {
+      if (!err) return false;
+      const code = String(err.code || '');
+      const msg = String(err.message || err).toLowerCase();
+      return code === '42501' || msg.includes('row-level security');
+    };
+
+    // Check active auth session before issuing remote writes (prevents doomed anon RLS spam)
+    let authUserId: string | null = null;
+    if (typeof supabase.auth?.getSession === 'function') {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        authUserId = sessionData?.session?.user?.id || null;
+        if (!authUserId) {
+          const authErr = 'Sign in required to save band changes to Supabase.';
+          console.warn(`[bandService] Skipping remote band write for ${cleanBand.id}: ${authErr}`);
+          options?.triggerNotification?.(`⚠️ ${authErr}`);
+          return { success: false, data: eventDetail, error: authErr };
+        }
+      } catch (_) {
+        // Proceed if mock/runtime session inspection throws
+      }
+    }
+
     let existingRowId: string | null = null;
+    let existingRowCreatorId: string | null = null;
 
     // 1. Check by ID
     if (cleanBand.id) {
-      const { data: byId } = await supabase.from('bands').select('id').eq('id', cleanBand.id).maybeSingle();
+      const { data: byId } = await supabase.from('bands').select('id, creator_id').eq('id', cleanBand.id).maybeSingle();
       if (byId?.id) {
         existingRowId = byId.id;
+        existingRowCreatorId = byId.creator_id || null;
       }
     }
 
     // 2. Check by custom_slug if not found by ID (even if caller passed isNew: true)
     if (!existingRowId && cleanBand.custom_slug) {
-      const { data: bySlug } = await supabase.from('bands').select('id').eq('custom_slug', cleanBand.custom_slug).maybeSingle();
+      const { data: bySlug } = await supabase.from('bands').select('id, creator_id').eq('custom_slug', cleanBand.custom_slug).maybeSingle();
       if (bySlug?.id) {
         existingRowId = bySlug.id;
+        existingRowCreatorId = bySlug.creator_id || null;
         cleanBand.id = bySlug.id;
       }
     }
@@ -1147,6 +1178,14 @@ export async function upsertBandToDatabase(
       if (parsedLineupArray.length === 0 && !isExplicitlyClearedLineup) {
         delete partialUpdatePayload.lineup;
       }
+      // Never overwrite an existing non-null creator_id (avoids violating RLS WITH CHECK on updates)
+      if (existingRowCreatorId) {
+        delete partialUpdatePayload.creator_id;
+      } else if (!partialUpdatePayload.creator_id && authUserId) {
+        partialUpdatePayload.creator_id = ensureUUID(authUserId);
+      } else if (!partialUpdatePayload.creator_id) {
+        delete partialUpdatePayload.creator_id;
+      }
       const updatePayload = partialUpdatePayload;
       const updateRes = await executeWithSchemaResilience(
         async (payload) => await supabase.from('bands').update(payload).eq('id', existingRowId).select('id, band_name, lineup, updated_at'),
@@ -1157,6 +1196,13 @@ export async function upsertBandToDatabase(
       if (!updateRes?.error && updatedRows.length > 0) {
         console.log(`[bandService] Successfully updated band record: ${existingRowId}`);
         return { success: true, data: { ...cleanBand, ...updatedRows[0], lineup: parsedLineupArray } };
+      }
+
+      if (updateRes?.error && isRlsPolicyError(updateRes.error)) {
+        const errMsg = updateRes.error.message || 'new row violates row-level security policy for table "bands"';
+        console.warn(`[bandService] RLS rejected UPDATE for band ${existingRowId}:`, errMsg);
+        options?.triggerNotification?.(`❌ Permission denied updating band: ${errMsg}`);
+        return { success: false, data: eventDetail, error: errMsg };
       }
 
       if (!updateRes?.error && updatedRows.length === 0) {
@@ -1171,6 +1217,13 @@ export async function upsertBandToDatabase(
         return { success: true, data: { ...cleanBand, ...directRows[0], lineup: parsedLineupArray } };
       }
 
+      if (directUpdate?.error && isRlsPolicyError(directUpdate.error)) {
+        const errMsg = directUpdate.error.message || 'new row violates row-level security policy for table "bands"';
+        console.warn(`[bandService] RLS rejected direct UPDATE for band ${existingRowId}:`, errMsg);
+        options?.triggerNotification?.(`❌ Permission denied updating band: ${errMsg}`);
+        return { success: false, data: eventDetail, error: errMsg };
+      }
+
       const fallbackUpsert = await supabase.from('bands').upsert([updatePayload], { onConflict: 'id' }).select('id, band_name, lineup, updated_at');
       if (!fallbackUpsert.error) {
         return { success: true, data: { ...cleanBand, lineup: parsedLineupArray } };
@@ -1181,6 +1234,9 @@ export async function upsertBandToDatabase(
       options?.triggerNotification?.(`❌ Database band update failed: ${errMsg}`);
       return { success: false, data: eventDetail, error: errMsg };
     } else {
+      if (!cleanBand.creator_id && authUserId) {
+        cleanBand.creator_id = ensureUUID(authUserId);
+      }
       console.log(`[bandService] Performing INSERT / UPSERT for band ${cleanBand.id} (Name: "${cleanBand.band_name}")...`);
 
       const insertRes = await executeWithSchemaResilience(
@@ -1193,10 +1249,24 @@ export async function upsertBandToDatabase(
         return { success: true, data: { ...cleanBand, lineup: parsedLineupArray } };
       }
 
+      if (isRlsPolicyError(insertRes.error)) {
+        const errMsg = insertRes.error.message || 'new row violates row-level security policy for table "bands"';
+        console.warn(`[bandService] RLS rejected INSERT for band ${cleanBand.id}:`, errMsg);
+        options?.triggerNotification?.(`❌ Permission denied saving band: ${errMsg}`);
+        return { success: false, data: eventDetail, error: errMsg };
+      }
+
       const directUpsert = await supabase.from('bands').upsert([cleanBand], { onConflict: 'custom_slug' }).select('id, band_name, lineup, updated_at');
       if (!directUpsert.error) {
         console.log(`[bandService] Direct upsert succeeded for ${cleanBand.id}`);
         return { success: true, data: { ...cleanBand, lineup: parsedLineupArray } };
+      }
+
+      if (isRlsPolicyError(directUpsert.error)) {
+        const errMsg = directUpsert.error.message || 'new row violates row-level security policy for table "bands"';
+        console.warn(`[bandService] RLS rejected UPSERT for band ${cleanBand.id}:`, errMsg);
+        options?.triggerNotification?.(`❌ Permission denied saving band: ${errMsg}`);
+        return { success: false, data: eventDetail, error: errMsg };
       }
 
       const fallbackUpsert = await supabase.from('bands').upsert([cleanBand], { onConflict: 'id' }).select('id, band_name, lineup, updated_at');

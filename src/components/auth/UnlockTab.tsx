@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Lock,
   UserPlus,
@@ -14,7 +14,13 @@ import {
   ArrowRight,
   CheckCircle2,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { getSupabase } from '../../supabase';
+import {
+  buildPasswordRecoveryRedirectUrl,
+  readStoredResetCooldownSeconds,
+  recordResetEmailSentAt,
+} from '../../utils/authRecoveryUtils';
 
 interface UnlockTabProps {
   email: string;
@@ -54,6 +60,10 @@ export const UnlockTab: React.FC<UnlockTabProps> = ({
   const [resetStatus, setResetStatus] = useState<{ type: 'idle' | 'sending' | 'sent' | 'error'; message?: string }>({
     type: 'idle',
   });
+  const [resetCooldownSec, setResetCooldownSec] = useState<number>(() =>
+    readStoredResetCooldownSeconds()
+  );
+  const isSendingResetRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -63,6 +73,14 @@ export const UnlockTab: React.FC<UnlockTabProps> = ({
       }
     } catch {}
   }, []);
+
+  useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResetCooldownSec(readStoredResetCooldownSeconds());
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resetCooldownSec]);
 
   const handleFormSubmit = (e: React.FormEvent) => {
     try {
@@ -76,6 +94,14 @@ export const UnlockTab: React.FC<UnlockTabProps> = ({
   };
 
   const handleSendPasswordReset = async () => {
+    if (isSendingResetRef.current || resetStatus.type === 'sending') return;
+
+    const remaining = readStoredResetCooldownSeconds();
+    if (remaining > 0 || resetCooldownSec > 0) {
+      setResetCooldownSec(Math.max(remaining, resetCooldownSec));
+      return;
+    }
+
     const cleanEmail = email.trim();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setResetStatus({
@@ -85,24 +111,41 @@ export const UnlockTab: React.FC<UnlockTabProps> = ({
       return;
     }
 
+    isSendingResetRef.current = true;
     setResetStatus({ type: 'sending' });
     try {
       const sb = getSupabase();
       if (sb?.auth?.resetPasswordForEmail) {
-        const { error: resetErr } = await sb.auth.resetPasswordForEmail(cleanEmail, {
-          redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
-        });
+        const redirectTo =
+          typeof window !== 'undefined'
+            ? buildPasswordRecoveryRedirectUrl(window.location.origin, {
+                isNative: Capacitor.isNativePlatform(),
+              })
+            : undefined;
+        const { error: resetErr } = await sb.auth.resetPasswordForEmail(
+          cleanEmail,
+          redirectTo ? { redirectTo } : undefined
+        );
         if (resetErr) throw resetErr;
       }
+      recordResetEmailSentAt();
+      setResetCooldownSec(60);
       setResetStatus({
         type: 'sent',
-        message: `Password recovery link dispatched to ${cleanEmail}. Check your inbox or spam folder.`,
+        message: `Password recovery link dispatched to ${cleanEmail}. Check your inbox or spam folder and tap the link to reset your password.`,
       });
     } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('security purposes')) {
+        recordResetEmailSentAt();
+        setResetCooldownSec(60);
+      }
       setResetStatus({
         type: 'error',
-        message: err?.message || 'Unable to send reset link right now. Please try again.',
+        message: msg || 'Unable to send reset link right now. Please try again.',
       });
+    } finally {
+      isSendingResetRef.current = false;
     }
   };
 
@@ -315,11 +358,15 @@ export const UnlockTab: React.FC<UnlockTabProps> = ({
                 )}
                 <button
                   type="button"
-                  disabled={resetStatus.type === 'sending'}
+                  disabled={resetStatus.type === 'sending' || resetCooldownSec > 0}
                   onClick={handleSendPasswordReset}
-                  className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white border border-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white border border-zinc-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {resetStatus.type === 'sending' ? 'Sending Recovery Link...' : 'Send Password Reset Email'}
+                  {resetStatus.type === 'sending'
+                    ? 'Sending Recovery Link...'
+                    : resetCooldownSec > 0
+                    ? `Resend available in ${resetCooldownSec}s`
+                    : 'Send Password Reset Email'}
                 </button>
               </div>
             )}

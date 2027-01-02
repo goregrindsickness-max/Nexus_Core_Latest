@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import {
   X,
   Plus,
@@ -334,6 +334,10 @@ function mergeEnsuredCommunityBands(list: CommunityBandRecord[]): CommunityBandR
   return additions.length > 0 ? [...list, ...additions] : list;
 }
 
+// Persisted across modal close/reopen so backing out of a band's public profile
+// or editor returns the user to their previous place in the Community Bands list.
+let persistedBandsListScrollTop = 0;
+
 export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps> = ({
   isOpen,
   onClose,
@@ -641,10 +645,76 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
   const activePageRef = useRef(activePage);
   const selectedBandRef = useRef<CommunityBandRecord | null>(selectedBand);
   const lineupDirtyRef = useRef(false);
+  const listScrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const savedListScrollTopRef = useRef<number>(persistedBandsListScrollTop);
+  const pendingScrollRestoreRef = useRef<boolean>(false);
+  const prevListVisibleRef = useRef<boolean>(false);
+
+  const captureListScrollTop = () => {
+    const el = listScrollContainerRef.current;
+    if (el) {
+      savedListScrollTopRef.current = el.scrollTop;
+      persistedBandsListScrollTop = el.scrollTop;
+    }
+  };
+
+  const resetListScrollTop = () => {
+    savedListScrollTopRef.current = 0;
+    persistedBandsListScrollTop = 0;
+    pendingScrollRestoreRef.current = false;
+    if (listScrollContainerRef.current) {
+      listScrollContainerRef.current.scrollTop = 0;
+    }
+  };
 
   isOpenRef.current = isOpen;
   activePageRef.current = activePage;
   selectedBandRef.current = selectedBand;
+
+  const isListVisible = Boolean(isOpen && hubTab === 'bands' && activePage === 'list');
+  useLayoutEffect(() => {
+    const wasVisible = prevListVisibleRef.current;
+    prevListVisibleRef.current = isListVisible;
+
+    if (!isListVisible) return;
+
+    if (!wasVisible) {
+      savedListScrollTopRef.current = persistedBandsListScrollTop;
+      pendingScrollRestoreRef.current = persistedBandsListScrollTop > 0;
+    }
+
+    if (!pendingScrollRestoreRef.current) return;
+    const targetTop = savedListScrollTopRef.current;
+    const el = listScrollContainerRef.current;
+    if (!el) return;
+
+    if (targetTop <= 0) {
+      pendingScrollRestoreRef.current = false;
+      return;
+    }
+
+    const applyRestore = () => {
+      const node = listScrollContainerRef.current;
+      if (!node || !pendingScrollRestoreRef.current) return;
+      if (node.scrollHeight <= node.clientHeight && bandsList.length === 0) {
+        return;
+      }
+      node.scrollTop = targetTop;
+      if (node.scrollHeight - node.clientHeight >= targetTop || bandsList.length > 0) {
+        pendingScrollRestoreRef.current = false;
+      }
+    };
+
+    applyRestore();
+    const rafId = typeof window !== 'undefined' && window.requestAnimationFrame
+      ? window.requestAnimationFrame(applyRestore)
+      : 0;
+    return () => {
+      if (rafId && typeof window !== 'undefined' && window.cancelAnimationFrame) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [isListVisible, bandsList.length]);
 
   useEffect(() => {
     if (isOpen) {
@@ -1196,6 +1266,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     setEditingAlbumIdx(null);
     setEditingMemberIdx(null);
     resetReleaseInputs();
+    captureListScrollTop();
     setActivePage('editor');
 
     if (options?.focusField === 'bio') {
@@ -1393,6 +1464,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     setAutofillUrlInput('');
     setDraftSavedAt(null);
     resetReleaseInputs();
+    captureListScrollTop();
     setActivePage('editor');
   };
 
@@ -1428,6 +1500,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
     setShowImageUrlInputs(false);
     setDraftSavedAt(draft.savedAt || new Date().toISOString());
     resetReleaseInputs();
+    captureListScrollTop();
     setActivePage('editor');
   };
 
@@ -2086,8 +2159,9 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
       is_verified: isVerified,
     };
 
-    onClose();
+    captureListScrollTop();
     useModalStore.getState().openPublicProfile({ profile: detailPayload });
+    onClose();
     triggerNotification?.(`Opening ${bandName || 'band'} public profile`);
   };
 
@@ -2143,6 +2217,7 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                   if (activePage === 'claims') {
                     setActivePage('list');
                   } else {
+                    captureListScrollTop();
                     setActivePage('claims');
                     loadPendingClaims();
                   }
@@ -2254,7 +2329,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                 type="button"
                 role="tab"
                 aria-selected={hubTab === 'labels'}
-                onClick={() => setHubTab('labels')}
+                onClick={() => {
+                  captureListScrollTop();
+                  setHubTab('labels');
+                }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   hubTab === 'labels'
                     ? workspaceTheme.ctaSolid
@@ -2317,7 +2395,19 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
 
         {/* PAGE 1: EXISTING ARCHIVES LIST (Obsidian 2.0 Explorer) */}
         {hubTab === 'bands' && activePage === 'list' && (
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 sm:pb-6 space-y-4 bg-[#070709]">
+          <div
+            ref={listScrollContainerRef}
+            onScroll={(e) => {
+              const top = e.currentTarget.scrollTop;
+              if (pendingScrollRestoreRef.current && top === 0) return;
+              savedListScrollTopRef.current = top;
+              persistedBandsListScrollTop = top;
+              if (pendingScrollRestoreRef.current && top > 0) {
+                pendingScrollRestoreRef.current = false;
+              }
+            }}
+            className="flex-1 overflow-y-auto p-4 sm:p-6 pb-8 sm:pb-6 space-y-4 bg-[#070709]"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
                 <h4 className="text-sm sm:text-base font-semibold text-zinc-100 tracking-tight">
@@ -2435,13 +2525,19 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     type="text"
                     placeholder="Search band, subgenre, city, country, label..."
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      resetListScrollTop();
+                      setSearchQuery(e.target.value);
+                    }}
                     className={`w-full bg-[#111116] border border-zinc-800/90 rounded-lg pl-9 pr-8 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors ${workspaceTheme.focusBorder}`}
                   />
                   {searchQuery && (
                     <button
                       type="button"
-                      onClick={() => setSearchQuery('')}
+                      onClick={() => {
+                        resetListScrollTop();
+                        setSearchQuery('');
+                      }}
                       aria-label="Clear search"
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
                     >
@@ -2463,7 +2559,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     <button
                       key={s.id}
                       type="button"
-                      onClick={() => setDirectorySort(s.id)}
+                      onClick={() => {
+                        resetListScrollTop();
+                        setDirectorySort(s.id);
+                      }}
                       className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                         directorySort === s.id
                           ? workspaceTheme.ctaSolid
@@ -2500,7 +2599,10 @@ export const CommunityBandCuratorModal: React.FC<CommunityBandCuratorModalProps>
                     <button
                       key={f.id}
                       type="button"
-                      onClick={() => setDirectoryFilter(f.id)}
+                      onClick={() => {
+                        resetListScrollTop();
+                        setDirectoryFilter(f.id);
+                      }}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 whitespace-nowrap border transition-colors cursor-pointer ${
                         active
                           ? workspaceTheme.badge

@@ -82,6 +82,7 @@ export interface ModalStoreState {
 
   // 13. Public Profile Modal Request (replaces legacy openPublicProfile CustomEvent)
   publicProfileRequest: { payload: any; seq: number; requestedAt: number } | null;
+  publicProfileSeq: number;
   openPublicProfile: (detail: any) => void;
   consumePublicProfileRequest: () => void;
 
@@ -178,16 +179,22 @@ export const useModalStore = create<ModalStoreState>((set) => ({
 
   // 13. Public Profile Modal Request
   publicProfileRequest: null,
+  publicProfileSeq: 0,
   openPublicProfile: (detail) =>
-    set((state) => ({
-      publicProfileRequest: detail
-        ? {
-            payload: detail,
-            seq: (state.publicProfileRequest?.seq || 0) + 1,
-            requestedAt: Date.now(),
-          }
-        : null,
-    })),
+    set((state) => {
+      if (!detail) {
+        return { publicProfileRequest: null };
+      }
+      const nextSeq = state.publicProfileSeq + 1;
+      return {
+        publicProfileSeq: nextSeq,
+        publicProfileRequest: {
+          payload: detail,
+          seq: nextSeq,
+          requestedAt: Date.now(),
+        },
+      };
+    }),
   consumePublicProfileRequest: () => set({ publicProfileRequest: null }),
 
   // Global helper

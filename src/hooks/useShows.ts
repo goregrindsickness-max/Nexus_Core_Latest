@@ -16,8 +16,22 @@ export function saveShowExtraMetadata(id: string, extraData: Record<string, any>
   try {
     const raw = localStorage.getItem('nexus_core_shows_extended');
     const existing = raw ? JSON.parse(raw) : {};
-    existing[id] = { ...(existing[id] || {}), ...extraData };
+    const prev = existing[id] || {};
+    const nextPending =
+      typeof extraData._pendingCloudSync === 'boolean'
+        ? extraData._pendingCloudSync
+        : prev._syncedToCloudAt
+        ? Boolean(prev._pendingCloudSync)
+        : true;
+    existing[id] = {
+      ...prev,
+      ...extraData,
+      _pendingCloudSync: nextPending,
+    };
     localStorage.setItem('nexus_core_shows_extended', JSON.stringify(existing));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_SYNC_STATUS_CHANGED'));
+    }
   } catch (e) {
     console.warn('Could not save extended show metadata to localStorage', e);
   }

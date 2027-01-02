@@ -16,10 +16,87 @@ import {
   areSameCanonicalStop,
   isShowInCanonicalDeletedSet,
 } from '../utils/canonicalTourStopUtils';
+import {
+  getShowsCapWarning,
+  isLocalShowAlreadyInRemote,
+  isPendingLocalShow,
+} from '../utils/communityShowSourceUtils';
+import { fetchCachedShowsList } from '../lib/supabaseQueryCache';
 import { upsertVenueStubFromShow, upsertVenueStubsFromTourStops } from './venueStubService';
 
 const EXTENDED_SHOWS_KEY = 'nexus_core_shows_extended';
 const CREATED_SHOW_IDS_KEY = 'nexus_created_show_ids';
+export const COMMUNITY_SHOWS_SYNC_STATUS_EVENT = 'COMMUNITY_SHOWS_SYNC_STATUS_CHANGED';
+
+export interface SyncBatchProgress {
+  done: number;
+  total: number;
+  synced: number;
+  failed: number;
+  phase: 'preparing' | 'uploading' | 'syncing' | 'cleaning' | 'done';
+  message?: string;
+}
+
+function emitSyncStatusChanged(detail?: { pendingCount?: number; syncedCount?: number }) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    window.dispatchEvent(new CustomEvent(COMMUNITY_SHOWS_SYNC_STATUS_EVENT, { detail }));
+  } catch {
+    // ignore in non-DOM test envs
+  }
+}
+
+/**
+ * Classifies errors that affect the entire request/session/backend rather than a single row.
+ * When a chunk fails with one of these, falling back to serial 1-by-1 row upserts only
+ * amplifies traffic, triggers the egress circuit breaker, and stalls the UI for minutes.
+ */
+export function isNonRowBatchError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err?.code || err?.status || err?.statusCode || '').toUpperCase().trim();
+  const msg = String(err?.message || err?.details || err?.error_description || err || '').toLowerCase();
+
+  if (
+    code === 'AUTH_REQUIRED' ||
+    code === '401' ||
+    code === '403' ||
+    code === '429' ||
+    code === '500' ||
+    code === '502' ||
+    code === '503' ||
+    code === '504' ||
+    code === 'PGRST301' ||
+    code === 'PGRST302'
+  ) {
+    return true;
+  }
+
+  return (
+    msg.includes('circuit breaker') ||
+    msg.includes('egress') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('jwt') ||
+    msg.includes('unauthorized') ||
+    msg.includes('session required') ||
+    msg.includes('not authenticated') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('aborted') ||
+    msg.includes('econnreset') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('429') ||
+    msg.includes('bad gateway') ||
+    msg.includes('service unavailable') ||
+    msg.includes('gateway timeout')
+  );
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PLACEHOLDER_CREATOR_IDS = new Set([
@@ -86,6 +163,23 @@ function markExtendedSyncState(showId: string, showPayload: any, pending: boolea
   const map = safeReadExtendedMap();
   applyExtendedSyncStateToMap(map, showId, showPayload, pending, errorMsg);
   safeWriteExtendedMap(map);
+  emitSyncStatusChanged({ pendingCount: countPendingExtendedShows() });
+}
+
+/**
+ * Fast synchronous count of records currently flagged `_pendingCloudSync: true` in localStorage.
+ * Used for instant Obsidian 2.0 badge rendering before async IndexedDB scanning finishes.
+ */
+export function countPendingExtendedShows(): number {
+  const map = safeReadExtendedMap();
+  let count = 0;
+  for (const [key, item] of Object.entries(map)) {
+    if (!item || typeof item !== 'object') continue;
+    if (key === 'sh_batch_completed' || (item as any)._isBatch) continue;
+    if (RETIRED_CLEANUP_SHOW_ID_SET.has(String((item as any).id || key).toLowerCase().trim())) continue;
+    if (isPendingLocalShow(item)) count++;
+  }
+  return count;
 }
 
 /**
@@ -338,6 +432,7 @@ export async function syncCommunityShowsBatchToCloud(
     chunkSize?: number;
     deferInvalidation?: boolean;
     skipVenueStub?: boolean;
+    onProgress?: (info: SyncBatchProgress) => void;
   }
 ): Promise<SyncCommunityShowsBatchResult> {
   const validShows = Array.isArray(rawShows) ? rawShows.filter((s) => s && typeof s === 'object') : [];
@@ -400,6 +495,67 @@ export async function syncCommunityShowsBatchToCloud(
     validShows[0]?.creator_id || options?.userProfileId
   );
 
+  // Bail out before uploading base64 flyers when there is no active auth session.
+  if (!hasActiveSession) {
+    for (const rawShow of validShows) {
+      const showId = ensureUUID(rawShow?.id || generateUUID());
+      const resolvedCreatorId = ensureUUID(
+        rawShow?.creator_id || options?.userProfileId || '00000000-0000-4000-a000-000000000000'
+      );
+      const enrichedShow = {
+        ...rawShow,
+        id: showId,
+        creator_id: resolvedCreatorId,
+        status: rawShow?.status || 'Active',
+        visibility: rawShow?.visibility || 'announced',
+        is_published: rawShow?.is_published ?? true,
+        publication_status: rawShow?.publication_status || 'public_announced',
+        is_community_submitted: rawShow?.is_community_submitted ?? true,
+      };
+      const pruned = sanitizeShowForDb(enrichedShow);
+      applyExtendedSyncStateToMap(
+        extendedMap,
+        showId,
+        enrichedShow,
+        true,
+        'Waiting for active Supabase auth session'
+      );
+      if (!options?.skipOfflineQueue) {
+        enqueueOfflineAction({
+          id: generateUUID(),
+          table: 'shows',
+          action: 'upsert',
+          payload: pruned,
+          eqFilters: [],
+          timestamp: new Date().toISOString(),
+        });
+      }
+      results.push({
+        synced: false,
+        error: { code: 'AUTH_REQUIRED', message: 'Active Supabase session required to publish globally' },
+        showId,
+        queuedOffline: !options?.skipOfflineQueue,
+      });
+    }
+    safeWriteExtendedMap(extendedMap);
+    emitSyncStatusChanged({ pendingCount: countPendingExtendedShows(), syncedCount: 0 });
+    return {
+      total: validShows.length,
+      syncedCount: 0,
+      queuedOfflineCount: options?.skipOfflineQueue ? 0 : validShows.length,
+      results,
+    };
+  }
+
+  options?.onProgress?.({
+    done: 0,
+    total: validShows.length,
+    synced: 0,
+    failed: 0,
+    phase: 'preparing',
+    message: `Preparing ${validShows.length} show${validShows.length === 1 ? '' : 's'}…`,
+  });
+
   const uploadedFlyerCache = new Map<string, string | undefined>();
   const prepared: Array<{ showId: string; enrichedShow: any; pruned: Record<string, any> }> = [];
 
@@ -452,46 +608,48 @@ export async function syncCommunityShowsBatchToCloud(
     prepared.push({ showId, enrichedShow, pruned });
   }
 
-  if (!hasActiveSession) {
-    for (const item of prepared) {
-      applyExtendedSyncStateToMap(
-        extendedMap,
-        item.showId,
-        item.enrichedShow,
-        true,
-        'Waiting for active Supabase auth session'
-      );
-      if (!options?.skipOfflineQueue) {
-        enqueueOfflineAction({
-          id: generateUUID(),
-          table: 'shows',
-          action: 'upsert',
-          payload: item.pruned,
-          eqFilters: [],
-          timestamp: new Date().toISOString(),
-        });
-      }
-      results.push({
-        synced: false,
-        error: { code: 'AUTH_REQUIRED', message: 'Active Supabase session required to publish globally' },
-        showId: item.showId,
-        queuedOffline: !options?.skipOfflineQueue,
-      });
-    }
-    safeWriteExtendedMap(extendedMap);
-    return {
-      total: prepared.length,
-      syncedCount: 0,
-      queuedOfflineCount: options?.skipOfflineQueue ? 0 : prepared.length,
-      results,
-    };
-  }
-
   let syncedCount = 0;
+  let failedCount = 0;
   let queuedOfflineCount = 0;
+  let abortedError: any = null;
 
   for (let start = 0; start < prepared.length; start += chunkSize) {
     const chunk = prepared.slice(start, start + chunkSize);
+
+    // If a previous chunk hit a global error (auth/quota/network/circuit breaker),
+    // stop sending HTTP requests immediately and record the remaining rows cleanly.
+    if (abortedError || isEgressCircuitBreakerActive()) {
+      const reason = abortedError || { message: 'Background sync paused by circuit breaker.' };
+      for (const item of chunk) {
+        applyExtendedSyncStateToMap(
+          extendedMap,
+          item.showId,
+          item.enrichedShow,
+          true,
+          reason?.message || 'Supabase upsert paused'
+        );
+        if (!options?.skipOfflineQueue) {
+          enqueueOfflineAction({
+            id: generateUUID(),
+            table: 'shows',
+            action: 'upsert',
+            payload: item.pruned,
+            eqFilters: [],
+            timestamp: new Date().toISOString(),
+          });
+          queuedOfflineCount++;
+        }
+        failedCount++;
+        results.push({
+          synced: false,
+          error: reason,
+          showId: item.showId,
+          queuedOffline: !options?.skipOfflineQueue,
+        });
+      }
+      continue;
+    }
+
     const chunkRows = normalizeBatchChunkKeys(chunk.map((item) => item.pruned));
 
     let chunkErr: any = null;
@@ -516,13 +674,71 @@ export async function syncCommunityShowsBatchToCloud(
           queuedOffline: false,
         });
       }
+      options?.onProgress?.({
+        done: results.length,
+        total: prepared.length,
+        synced: syncedCount,
+        failed: failedCount,
+        phase: 'syncing',
+        message: `Synced ${syncedCount}/${prepared.length}…`,
+      });
       continue;
     }
 
-    // Fallback: isolate any single failing row (e.g. RLS on one pre-existing row) without failing the whole tour.
+    console.warn(
+      `[CommunityShowSync] Batch chunk upsert (${start + 1}-${start + chunk.length}/${prepared.length}) failed:`,
+      chunkErr
+    );
+
+    // Do NOT fan out into serial 1-by-1 HTTP requests on quota/auth/network/circuit-breaker errors.
+    if (isEgressCircuitBreakerActive() || isNonRowBatchError(chunkErr)) {
+      abortedError = chunkErr;
+      for (const item of chunk) {
+        applyExtendedSyncStateToMap(
+          extendedMap,
+          item.showId,
+          item.enrichedShow,
+          true,
+          chunkErr?.message || 'Supabase batch upsert failed'
+        );
+        if (!options?.skipOfflineQueue) {
+          enqueueOfflineAction({
+            id: generateUUID(),
+            table: 'shows',
+            action: 'upsert',
+            payload: item.pruned,
+            eqFilters: [],
+            timestamp: new Date().toISOString(),
+          });
+          queuedOfflineCount++;
+        }
+        failedCount++;
+        results.push({
+          synced: false,
+          error: chunkErr,
+          showId: item.showId,
+          queuedOffline: !options?.skipOfflineQueue,
+        });
+      }
+      options?.onProgress?.({
+        done: results.length,
+        total: prepared.length,
+        synced: syncedCount,
+        failed: failedCount,
+        phase: 'syncing',
+        message: `Paused after ${syncedCount}/${prepared.length} (${chunkErr?.message || 'network/auth error'})`,
+      });
+      continue;
+    }
+
+    // Fallback: isolate a genuine single-row error (e.g. RLS/constraint on one pre-existing row).
+    // Cap consecutive failures so a systematic error never hammers 300+ serial requests.
+    let consecutiveFailures = 0;
+    const MAX_CONSECUTIVE_ROW_FAILURES = 3;
+
     for (const item of chunk) {
       let rowErr: any = null;
-      if (!isEgressCircuitBreakerActive()) {
+      if (!abortedError && !isEgressCircuitBreakerActive() && consecutiveFailures < MAX_CONSECUTIVE_ROW_FAILURES) {
         try {
           const { error } = await executeWithSchemaResilience(
             async (payload) => await sb.from('shows').upsert([payload]),
@@ -533,10 +749,11 @@ export async function syncCommunityShowsBatchToCloud(
           rowErr = err;
         }
       } else {
-        rowErr = chunkErr;
+        rowErr = abortedError || chunkErr;
       }
 
       if (!rowErr) {
+        consecutiveFailures = 0;
         applyExtendedSyncStateToMap(extendedMap, item.showId, item.enrichedShow, false);
         syncedCount++;
         results.push({
@@ -546,6 +763,12 @@ export async function syncCommunityShowsBatchToCloud(
           queuedOffline: false,
         });
       } else {
+        consecutiveFailures++;
+        if (isNonRowBatchError(rowErr) || isEgressCircuitBreakerActive()) {
+          abortedError = rowErr;
+        } else if (consecutiveFailures >= MAX_CONSECUTIVE_ROW_FAILURES) {
+          abortedError = rowErr;
+        }
         applyExtendedSyncStateToMap(
           extendedMap,
           item.showId,
@@ -564,6 +787,7 @@ export async function syncCommunityShowsBatchToCloud(
           });
           queuedOfflineCount++;
         }
+        failedCount++;
         results.push({
           synced: false,
           error: rowErr,
@@ -572,9 +796,19 @@ export async function syncCommunityShowsBatchToCloud(
         });
       }
     }
+
+    options?.onProgress?.({
+      done: results.length,
+      total: prepared.length,
+      synced: syncedCount,
+      failed: failedCount,
+      phase: 'syncing',
+      message: `Synced ${syncedCount}/${prepared.length} (${failedCount} failed)…`,
+    });
   }
 
   safeWriteExtendedMap(extendedMap);
+  emitSyncStatusChanged({ pendingCount: countPendingExtendedShows(), syncedCount });
 
   if (syncedCount > 0 && !options?.deferInvalidation) {
     if (!isEgressCircuitBreakerActive()) {
@@ -583,18 +817,28 @@ export async function syncCommunityShowsBatchToCloud(
     useShowsStore.getState().invalidateShows('community');
   }
 
-  if (!options?.skipVenueStub && prepared.length > 0) {
-    void upsertVenueStubsFromTourStops(
-      prepared.map((item) => item.enrichedShow),
-      {
+  if (!options?.skipVenueStub && syncedCount > 0) {
+    const syncedEnriched = prepared
+      .filter((_, idx) => results[idx]?.synced)
+      .map((item) => item.enrichedShow);
+    if (syncedEnriched.length > 0) {
+      void upsertVenueStubsFromTourStops(syncedEnriched, {
         userId: authUserId || options?.userProfileId,
         source: 'community_show_seed',
         preferLocalCache: true,
-      }
-    ).catch((stubErr) => {
-      console.warn('[CommunityShowSync] Non-blocking batch Black Book venue stub warning:', stubErr);
-    });
+      }).catch((stubErr) => {
+        console.warn('[CommunityShowSync] Non-blocking batch Black Book venue stub warning:', stubErr);
+      });
+    }
   }
+
+  options?.onProgress?.({
+    done: prepared.length,
+    total: prepared.length,
+    synced: syncedCount,
+    failed: failedCount,
+    phase: 'done',
+  });
 
   return {
     total: prepared.length,
@@ -739,15 +983,500 @@ export async function cleanupRetiredShowsFromCloudOnce(
   }
 }
 
+export interface FlushLocalShowsResult {
+  attempted: number;
+  syncedCount: number;
+  skippedDuplicateCount: number;
+  failedCount: number;
+  remainingPendingCount: number;
+  capWarning: string | null;
+  error: string | null;
+  syncedShows: any[];
+}
+
+function readCanonicalDeletedIds(extraDeleted?: Set<string>): Set<string> {
+  const merged = new Set<string>();
+  if (extraDeleted) {
+    extraDeleted.forEach((id) => merged.add(String(id).toLowerCase().trim()));
+  }
+  if (typeof localStorage !== 'undefined') {
+    for (const key of ['nexus_deleted_community_shows', 'nexus_promoter_deleted_shows']) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((id) => merged.add(String(id).toLowerCase().trim()));
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+  return merged;
+}
+
+/**
+ * Scans `nexus_core_shows_extended` and IndexedDB `showsStore` for stranded local shows
+ * missing from authoritative `public.shows`, deduplicating canonically by
+ * `(date, city, venue, headliner)` and ID.
+ */
+export async function listPendingLocalShows(
+  remoteShows: any[] = [],
+  deletedShowIds?: Set<string>
+): Promise<{ pendingToSync: any[]; alreadyInRemote: any[] }> {
+  const deletedSet = readCanonicalDeletedIds(deletedShowIds);
+  const extendedMap = safeReadExtendedMap();
+  const createdIds = new Set(safeReadCreatedIds().map((id) => String(id).toLowerCase().trim()));
+  const candidatesById = new Map<string, any>();
+
+  for (const [key, item] of Object.entries(extendedMap)) {
+    if (!item || typeof item !== 'object') continue;
+    if (key === 'sh_batch_completed' || (item as any)._isBatch) continue;
+    const rawId = String((item as any).id || key || '').trim();
+    if (!rawId) continue;
+    const normId = rawId.toLowerCase();
+    if (RETIRED_CLEANUP_SHOW_ID_SET.has(normId)) continue;
+    const uid = ensureUUID(rawId);
+    const isStrandedCandidate = Boolean(
+      (item as any)._pendingCloudSync === true ||
+        ((item as any).is_community_submitted &&
+          (createdIds.has(normId) || createdIds.has(uid.toLowerCase()))) ||
+        ((item as any).is_community_submitted === true &&
+          (item as any)._syncedToCloudAt === undefined &&
+          Boolean((item as any).date || (item as any).show_date))
+    );
+    if (!isStrandedCandidate) continue;
+    candidatesById.set(uid, { ...item, id: uid });
+  }
+
+  // Scan IndexedDB `showsStore` for stranded community/pending show records (skip mirror arrays)
+  try {
+    await showsStore.iterate((val: any) => {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) return;
+      if ((val as any)._isBatch || val.id === 'sh_batch_completed') return;
+      const shouldInspect = Boolean(
+        val._pendingCloudSync === true || val.is_community_submitted === true
+      );
+      if (!shouldInspect || !val.id) return;
+      const uid = ensureUUID(String(val.id));
+      if (RETIRED_CLEANUP_SHOW_ID_SET.has(uid.toLowerCase())) return;
+      if (!candidatesById.has(uid)) {
+        candidatesById.set(uid, { ...val, id: uid });
+      }
+    });
+  } catch {
+    // ignore IndexedDB errors
+  }
+
+  const pendingToSync: any[] = [];
+  const alreadyInRemote: any[] = [];
+
+  for (const [uid, candidate] of candidatesById.entries()) {
+    if (
+      RETIRED_CLEANUP_SHOW_ID_SET.has(uid.toLowerCase()) ||
+      isShowInCanonicalDeletedSet({ ...candidate, id: uid }, deletedSet)
+    ) {
+      continue;
+    }
+    if (isShowEmbargoedOrDraft(candidate)) {
+      continue;
+    }
+    if (isLocalShowAlreadyInRemote({ ...candidate, id: uid }, remoteShows)) {
+      alreadyInRemote.push({ ...candidate, id: uid });
+      continue;
+    }
+    pendingToSync.push(candidate);
+  }
+
+  return { pendingToSync, alreadyInRemote };
+}
+
+async function clearPendingFlagsInIndexedDb(idsToClear: Set<string>): Promise<void> {
+  if (!idsToClear || idsToClear.size === 0) return;
+  try {
+    const updates: Array<{ key: string; val: any }> = [];
+    await showsStore.iterate((val: any, key: string) => {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) return;
+      const rawId = String(val.id || key || '').trim();
+      if (!rawId) return;
+      const uid = ensureUUID(rawId).toLowerCase();
+      if (idsToClear.has(rawId.toLowerCase()) || idsToClear.has(uid)) {
+        if (val._pendingCloudSync || val._lastSyncError) {
+          const next = { ...val, _pendingCloudSync: false, _syncedToCloudAt: new Date().toISOString() };
+          delete next._lastSyncError;
+          updates.push({ key: String(key), val: next });
+        }
+      }
+    });
+    for (const u of updates) {
+      await showsStore.setItem(u.key, u.val);
+    }
+  } catch {
+    // ignore IndexedDB errors
+  }
+}
+
+/**
+ * Local-only cleanup (zero network requests): clears stale `_pendingCloudSync: true` flags in
+ * `nexus_core_shows_extended` and IndexedDB `showsStore` for shows confirmed in `public.shows`
+ * (by UUID or canonical stop match) or in the deleted/retired sets.
+ */
+export async function pruneSyncedLocalShowFlags(
+  remoteShows: any[] = [],
+  deletedShowIds?: Set<string>
+): Promise<{ clearedCount: number; remainingPendingCount: number; pendingShows: any[] }> {
+  const deletedSet = readCanonicalDeletedIds(deletedShowIds);
+  const extMap = safeReadExtendedMap();
+  const idsToClearInIdb = new Set<string>();
+  let clearedCount = 0;
+  let extMutated = false;
+
+  for (const [key, item] of Object.entries(extMap)) {
+    if (!item || typeof item !== 'object') continue;
+    if (key === 'sh_batch_completed' || (item as any)._isBatch) continue;
+    const rawId = String((item as any).id || key || '').trim();
+    if (!rawId) continue;
+    const uid = ensureUUID(rawId);
+    const normUid = uid.toLowerCase();
+
+    const isRetiredOrDeleted =
+      RETIRED_CLEANUP_SHOW_ID_SET.has(rawId.toLowerCase()) ||
+      RETIRED_CLEANUP_SHOW_ID_SET.has(normUid) ||
+      isShowInCanonicalDeletedSet({ ...(item as any), id: uid }, deletedSet);
+
+    const matchedRemote =
+      remoteShows.length > 0 && isLocalShowAlreadyInRemote({ ...(item as any), id: uid }, remoteShows);
+
+    if ((item as any)._pendingCloudSync && (matchedRemote || isRetiredOrDeleted)) {
+      if (isRetiredOrDeleted) {
+        delete extMap[key];
+      } else {
+        applyExtendedSyncStateToMap(extMap, key, item, false);
+      }
+      idsToClearInIdb.add(rawId.toLowerCase());
+      idsToClearInIdb.add(normUid);
+      clearedCount++;
+      extMutated = true;
+    } else if (isRetiredOrDeleted && extMap[key]) {
+      delete extMap[key];
+      idsToClearInIdb.add(rawId.toLowerCase());
+      idsToClearInIdb.add(normUid);
+      extMutated = true;
+    }
+  }
+
+  if (extMutated) {
+    safeWriteExtendedMap(extMap);
+  }
+
+  if (idsToClearInIdb.size > 0) {
+    await clearPendingFlagsInIndexedDb(idsToClearInIdb);
+  }
+
+  const { pendingToSync } = await listPendingLocalShows(remoteShows, deletedShowIds);
+  const remainingPendingCount = pendingToSync.length;
+  if (clearedCount > 0) {
+    emitSyncStatusChanged({ pendingCount: remainingPendingCount, syncedCount: 0 });
+  }
+  return { clearedCount, remainingPendingCount, pendingShows: pendingToSync };
+}
+
+const ISO_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
+
+/**
+ * Checks whether a show record's `date` / `show_date` field is malformed (not starting with YYYY-MM-DD),
+ * which causes PostgreSQL `invalid input syntax for type date` errors during sync.
+ */
+export function getInvalidShowDateInfo(show: any): { invalid: boolean; rawValue: string } {
+  const raw = String(show?.date || show?.show_date || '').trim();
+  if (!raw) return { invalid: false, rawValue: '' };
+  if (ISO_DATE_PREFIX_RE.test(raw)) return { invalid: false, rawValue: raw };
+  return { invalid: true, rawValue: raw };
+}
+
+/**
+ * Removes a single local-only pending show draft from `nexus_core_shows_extended`,
+ * `nexus_created_show_ids`, and IndexedDB `showsStore` (zero network writes).
+ */
+export async function discardPendingLocalShow(showId: string): Promise<{ removed: boolean }> {
+  const rawTarget = String(showId || '').trim();
+  if (!rawTarget) return { removed: false };
+  const targetLower = rawTarget.toLowerCase();
+  const targetUid = ensureUUID(rawTarget).toLowerCase();
+  let removed = false;
+
+  const extMap = safeReadExtendedMap();
+  for (const [k, entry] of Object.entries(extMap)) {
+    const entryId = String((entry as any)?.id || k || '').trim();
+    if (!entryId) continue;
+    if (
+      k.toLowerCase() === targetLower ||
+      entryId.toLowerCase() === targetLower ||
+      ensureUUID(entryId).toLowerCase() === targetUid
+    ) {
+      delete extMap[k];
+      removed = true;
+    }
+  }
+  if (removed) {
+    safeWriteExtendedMap(extMap);
+  }
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const created = safeReadCreatedIds();
+      const filtered = created.filter(
+        (id) =>
+          String(id).toLowerCase().trim() !== targetLower &&
+          ensureUUID(String(id)).toLowerCase() !== targetUid
+      );
+      if (filtered.length !== created.length) {
+        localStorage.setItem(CREATED_SHOW_IDS_KEY, JSON.stringify(filtered));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  try {
+    const keysToRemove: string[] = [];
+    await showsStore.iterate((val: any, key: string) => {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) return;
+      const recId = String(val.id || key || '').trim();
+      if (!recId) return;
+      if (
+        String(key).toLowerCase() === targetLower ||
+        recId.toLowerCase() === targetLower ||
+        ensureUUID(recId).toLowerCase() === targetUid
+      ) {
+        keysToRemove.push(String(key));
+      }
+    });
+    for (const key of keysToRemove) {
+      await showsStore.removeItem(key);
+      removed = true;
+    }
+  } catch {
+    // ignore IndexedDB errors
+  }
+
+  return { removed };
+}
+
+let activeFlushPromise: Promise<FlushLocalShowsResult> | null = null;
+let lastAutoReconcileSignature: string | null = null;
+let lastAutoReconcileAt = 0;
+const AUTO_RECONCILE_COOLDOWN_MS = 60_000;
+
+export function resetAutoReconcileGuard() {
+  lastAutoReconcileSignature = null;
+  lastAutoReconcileAt = 0;
+  activeFlushPromise = null;
+}
+
+/**
+ * Safe one-time/manual "Sync Local Shows to Cloud" flush helper.
+ * Deduplicates local candidates against `public.shows` by ID and canonical
+ * `(date, city, venue, headliner)` before uploading so duplicates are never created.
+ * Uses an in-flight promise lock so concurrent calls never send duplicate batch writes.
+ */
+export async function flushLocalShowsToCloud(options?: {
+  remoteShows?: any[];
+  deletedShowIds?: Set<string>;
+  force?: boolean;
+  deferInvalidation?: boolean;
+  onProgress?: (info: SyncBatchProgress) => void;
+}): Promise<FlushLocalShowsResult> {
+  if (activeFlushPromise) {
+    return activeFlushPromise;
+  }
+
+  const run = async (): Promise<FlushLocalShowsResult> => {
+    const sb = getSupabase();
+    if (!sb) {
+      return {
+        attempted: 0,
+        syncedCount: 0,
+        skippedDuplicateCount: 0,
+        failedCount: 0,
+        remainingPendingCount: countPendingExtendedShows(),
+        capWarning: null,
+        error: 'Supabase client unavailable.',
+        syncedShows: [],
+      };
+    }
+
+    if (isEgressCircuitBreakerActive() && !options?.force) {
+      return {
+        attempted: 0,
+        syncedCount: 0,
+        skippedDuplicateCount: 0,
+        failedCount: 0,
+        remainingPendingCount: countPendingExtendedShows(),
+        capWarning: null,
+        error: 'Background sync paused by circuit breaker.',
+        syncedShows: [],
+      };
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        attempted: 0,
+        syncedCount: 0,
+        skippedDuplicateCount: 0,
+        failedCount: 0,
+        remainingPendingCount: countPendingExtendedShows(),
+        capWarning: null,
+        error: 'Device is offline. Local drafts remain safely queued.',
+        syncedShows: [],
+      };
+    }
+
+    options?.onProgress?.({
+      done: 0,
+      total: 0,
+      synced: 0,
+      failed: 0,
+      phase: 'preparing',
+      message: 'Checking cloud shows…',
+    });
+
+    let remoteShows = Array.isArray(options?.remoteShows) ? options!.remoteShows : [];
+    if (!options?.remoteShows) {
+      try {
+        const fetched = await fetchCachedShowsList(sb, { limit: 500, ascending: true });
+        if (Array.isArray(fetched)) remoteShows = fetched;
+      } catch {
+        remoteShows = [];
+      }
+    }
+
+    const capWarning = getShowsCapWarning(remoteShows.length);
+    if (capWarning) {
+      console.warn('[CommunityShowSync]', capWarning);
+    }
+
+    const { pendingToSync, alreadyInRemote } = await listPendingLocalShows(
+      remoteShows,
+      options?.deletedShowIds
+    );
+
+    // Clear stale `_pendingCloudSync` flags for records confirmed in Supabase (by ID OR canonical match)
+    let skippedDuplicateCount = 0;
+    const idsToClearInIdb = new Set<string>();
+    const extMap = safeReadExtendedMap();
+    let changed = false;
+
+    for (const dup of alreadyInRemote) {
+      const uid = ensureUUID(String(dup.id));
+      idsToClearInIdb.add(String(dup.id).toLowerCase());
+      idsToClearInIdb.add(uid.toLowerCase());
+      const existing = extMap[uid] || extMap[String(dup.id)];
+      if (existing && (existing._pendingCloudSync || dup._pendingCloudSync)) {
+        applyExtendedSyncStateToMap(extMap, uid, existing, false);
+        changed = true;
+      }
+      skippedDuplicateCount++;
+    }
+
+    // Also sweep any non-UUID / legacy key in extMap that canonically matches a remote row
+    if (remoteShows.length > 0) {
+      for (const [k, entry] of Object.entries(extMap)) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (k === 'sh_batch_completed' || (entry as any)._isBatch) continue;
+        if (!(entry as any)._pendingCloudSync) continue;
+        if (isLocalShowAlreadyInRemote({ ...(entry as any), id: (entry as any).id || k }, remoteShows)) {
+          applyExtendedSyncStateToMap(extMap, k, entry, false);
+          idsToClearInIdb.add(k.toLowerCase());
+          if ((entry as any).id) idsToClearInIdb.add(ensureUUID(String((entry as any).id)).toLowerCase());
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) safeWriteExtendedMap(extMap);
+    if (idsToClearInIdb.size > 0) await clearPendingFlagsInIndexedDb(idsToClearInIdb);
+
+    if (pendingToSync.length === 0) {
+      emitSyncStatusChanged({ pendingCount: 0, syncedCount: 0 });
+      return {
+        attempted: 0,
+        syncedCount: 0,
+        skippedDuplicateCount,
+        failedCount: 0,
+        remainingPendingCount: 0,
+        capWarning,
+        error: null,
+        syncedShows: [],
+      };
+    }
+
+    const { hasActiveSession } = await resolveAuthenticatedCreatorId(sb);
+    if (!hasActiveSession) {
+      const remainingPendingCount = pendingToSync.length;
+      emitSyncStatusChanged({ pendingCount: remainingPendingCount, syncedCount: 0 });
+      return {
+        attempted: pendingToSync.length,
+        syncedCount: 0,
+        skippedDuplicateCount,
+        failedCount: pendingToSync.length,
+        remainingPendingCount,
+        capWarning,
+        error: 'Sign in required to sync local shows to cloud.',
+        syncedShows: [],
+      };
+    }
+
+    const batchRes = await syncCommunityShowsBatchToCloud(pendingToSync, {
+      skipOfflineQueue: true,
+      skipVenueStub: false,
+      deferInvalidation: options?.deferInvalidation,
+      onProgress: options?.onProgress,
+    });
+    const syncedIds = new Set(batchRes.results.filter((r) => r.synced).map((r) => r.showId));
+    if (syncedIds.size > 0) {
+      await clearPendingFlagsInIndexedDb(new Set(Array.from(syncedIds).map((id) => id.toLowerCase())));
+    }
+    const syncedShows = pendingToSync.filter((item) => syncedIds.has(ensureUUID(item.id)));
+    const failedCount = Math.max(0, pendingToSync.length - syncedShows.length);
+    const firstError = batchRes.results.find((r) => !r.synced && r.error)?.error;
+    const remainingPendingCount = failedCount;
+
+    emitSyncStatusChanged({
+      pendingCount: remainingPendingCount,
+      syncedCount: batchRes.syncedCount,
+    });
+
+    return {
+      attempted: pendingToSync.length,
+      syncedCount: batchRes.syncedCount,
+      skippedDuplicateCount,
+      failedCount,
+      remainingPendingCount,
+      capWarning,
+      error: failedCount > 0 ? firstError?.message || 'Some local shows failed to sync.' : null,
+      syncedShows,
+    };
+  };
+
+  activeFlushPromise = run().finally(() => {
+    activeFlushPromise = null;
+  });
+  return activeFlushPromise;
+}
+
 /**
  * Reconciles stranded local community shows in `nexus_core_shows_extended` and IndexedDB `showsStore`
  * that were saved locally (e.g. on APK while offline or with an expired JWT) and are missing from
- * Supabase `showsData`. Automatically pushes them once a valid authenticated session is present.
+ * Supabase `showsData`. Runs safely in the background with loop-proof cooldown guards and
+ * `deferInvalidation: true` so it can never re-trigger endless fetch loops or block UI rendering.
  */
 export async function reconcilePendingCommunityShows(
   remoteShows: any[],
   deletedShowIds: Set<string> = new Set()
-): Promise<{ attempted: number; syncedCount: number; syncedShows: any[] }> {
+): Promise<{ attempted: number; syncedCount: number; syncedShows: any[]; remainingPendingCount?: number }> {
   const sb = getSupabase();
   if (!sb || isEgressCircuitBreakerActive()) return { attempted: 0, syncedCount: 0, syncedShows: [] };
 
@@ -758,85 +1487,53 @@ export async function reconcilePendingCommunityShows(
   // Trigger one-time owner-authenticated cleanup for canceled/retired shows if pending
   void cleanupRetiredShowsFromCloudOnce();
 
-  const remoteIds = new Set<string>();
-  const validRemoteShows: any[] = [];
-  for (const s of remoteShows || []) {
-    if (!s || typeof s !== 'object') continue;
-    if (s.id) remoteIds.add(String(s.id).toLowerCase().trim());
-    validRemoteShows.push(s);
+  // Check candidate signature to prevent repeated background retries on the exact same failing set
+  const { pendingToSync } = await listPendingLocalShows(remoteShows, deletedShowIds);
+  if (pendingToSync.length === 0) {
+    // Still prune stale `_pendingCloudSync` flags silently without network writes
+    const pruned = await pruneSyncedLocalShowFlags(remoteShows, deletedShowIds);
+    return {
+      attempted: 0,
+      syncedCount: 0,
+      syncedShows: [],
+      remainingPendingCount: pruned.remainingPendingCount,
+    };
   }
 
-  const extendedMap = safeReadExtendedMap();
-  const createdIds = new Set(safeReadCreatedIds().map((id) => String(id).toLowerCase().trim()));
-  const candidatesById = new Map<string, any>();
-
-  for (const [key, item] of Object.entries(extendedMap)) {
-    if (!item || typeof item !== 'object') continue;
-    if (key === 'sh_batch_completed' || (item as any)._isBatch) continue;
-    const rawId = String((item as any).id || key || '').trim();
-    const normId = rawId.toLowerCase();
-    if (RETIRED_CLEANUP_SHOW_ID_SET.has(normId)) continue;
-    const isLocallyAuthoredCommunity = Boolean(
-      (item as any)._pendingCloudSync ||
-      ((item as any).is_community_submitted && (createdIds.has(normId) || createdIds.has(ensureUUID(rawId))))
-    );
-    if (!isLocallyAuthoredCommunity) continue;
-    candidatesById.set(ensureUUID(rawId), { ...item, id: ensureUUID(rawId) });
+  const signature = pendingToSync
+    .map((s) => ensureUUID(String(s.id || '')))
+    .sort()
+    .join(',');
+  const now = Date.now();
+  if (
+    lastAutoReconcileSignature === signature &&
+    now - lastAutoReconcileAt < AUTO_RECONCILE_COOLDOWN_MS
+  ) {
+    return {
+      attempted: 0,
+      syncedCount: 0,
+      syncedShows: [],
+      remainingPendingCount: pendingToSync.length,
+    };
   }
 
-  // Also scan IndexedDB `showsStore` for batch-created community shows that never reached Supabase
-  try {
-    await showsStore.iterate((val: any) => {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) return;
-      if ((val as any)._isBatch || val.id === 'sh_batch_completed') return;
-      if (val.is_community_submitted === true && val.id) {
-        const uid = ensureUUID(String(val.id));
-        if (RETIRED_CLEANUP_SHOW_ID_SET.has(uid.toLowerCase())) return;
-        if (!candidatesById.has(uid)) {
-          candidatesById.set(uid, { ...val, id: uid });
-        }
-      }
-    });
-  } catch (_) {}
+  lastAutoReconcileSignature = signature;
+  lastAutoReconcileAt = now;
 
-  const toSync: any[] = [];
-  for (const [uid, candidate] of candidatesById.entries()) {
-    if (
-      RETIRED_CLEANUP_SHOW_ID_SET.has(uid.toLowerCase()) ||
-      isShowInCanonicalDeletedSet({ ...candidate, id: uid }, deletedShowIds)
-    ) {
-      continue;
-    }
-    const alreadyExistsRemotely =
-      remoteIds.has(uid.toLowerCase()) ||
-      validRemoteShows.some((remote) =>
-        areSameCanonicalStop(remote, candidate, { allowVenueHeadlinerFallback: true })
-      );
-    if (alreadyExistsRemotely) {
-      // Already confirmed in Supabase — clear stale pending flag if present
-      if (candidate._pendingCloudSync) {
-        markExtendedSyncState(uid, candidate, false);
-      }
-      continue;
-    }
-    if (isShowEmbargoedOrDraft(candidate)) {
-      continue;
-    }
-    toSync.push(candidate);
+  const res = await flushLocalShowsToCloud({
+    remoteShows,
+    deletedShowIds,
+    deferInvalidation: true,
+  });
+
+  if (res.syncedCount > 0 && res.failedCount === 0) {
+    lastAutoReconcileSignature = null;
   }
 
-  if (toSync.length === 0) {
-    return { attempted: 0, syncedCount: 0, syncedShows: [] };
-  }
-
-  const { hasActiveSession } = await resolveAuthenticatedCreatorId(sb);
-  if (!hasActiveSession) {
-    return { attempted: toSync.length, syncedCount: 0, syncedShows: [] };
-  }
-
-  const batchRes = await syncCommunityShowsBatchToCloud(toSync, { skipOfflineQueue: true });
-  const syncedIds = new Set(batchRes.results.filter((r) => r.synced).map((r) => r.showId));
-  const syncedShows = toSync.filter((item) => syncedIds.has(ensureUUID(item.id)));
-
-  return { attempted: toSync.length, syncedCount: batchRes.syncedCount, syncedShows };
+  return {
+    attempted: res.attempted,
+    syncedCount: res.syncedCount,
+    syncedShows: res.syncedShows,
+    remainingPendingCount: res.remainingPendingCount,
+  };
 }

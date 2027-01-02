@@ -903,6 +903,17 @@ export async function executeWithSchemaResilience<T extends Record<string, any> 
       return { error, data: null };
     }
 
+    // Value-level syntax errors (e.g. `invalid input syntax for type date: "Sept 14"`) mean the
+    // column exists and the row value is malformed — never strip the column from the schema cache.
+    const isValueSyntaxErrorForKnownType =
+      lowerErrorMsg.includes('invalid input syntax for type date') ||
+      lowerErrorMsg.includes('invalid input syntax for type timestamp') ||
+      lowerErrorMsg.includes('invalid input syntax for type time') ||
+      lowerErrorMsg.includes('date/time field value out of range');
+    if (isValueSyntaxErrorForKnownType) {
+      return { error, data: null };
+    }
+
     // Check if it's a PGRST204 "Column not found" error, PostgreSQL 42703, or type mismatch / bad request error
     const isColumnMissingOrTypeError =
       error.code === 'PGRST204' ||

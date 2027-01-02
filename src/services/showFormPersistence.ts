@@ -130,14 +130,31 @@ export async function saveShowFromForm({
     triggerNotification?.('New show scheduled!');
   }
 
-  try {
-    const existing = localStorage.getItem('nexus_core_shows_extended');
-    const localStorageShowsMap = existing ? JSON.parse(existing) : {};
-    localStorageShowsMap[showId] = { ...newShow };
-    localStorage.setItem('nexus_core_shows_extended', JSON.stringify(localStorageShowsMap));
-  } catch {
-    // ignore storage errors
-  }
+  const writeExtendedSyncState = (pending: boolean, errorMsg?: string) => {
+    try {
+      const existing = localStorage.getItem('nexus_core_shows_extended');
+      const localStorageShowsMap = existing ? JSON.parse(existing) : {};
+      localStorageShowsMap[showId] = {
+        ...(localStorageShowsMap[showId] || {}),
+        ...newShow,
+        _pendingCloudSync: pending,
+        ...(pending
+          ? { _lastSyncError: errorMsg || 'Pending cloud sync' }
+          : { _syncedToCloudAt: new Date().toISOString() }),
+      };
+      if (!pending) {
+        delete localStorageShowsMap[showId]._lastSyncError;
+      }
+      localStorage.setItem('nexus_core_shows_extended', JSON.stringify(localStorageShowsMap));
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_SYNC_STATUS_CHANGED'));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  writeExtendedSyncState(true, 'Awaiting cloud sync');
 
   const supabase = getSupabase();
   if (supabase) {
@@ -166,7 +183,9 @@ export async function saveShowFromForm({
         eqFilters: payload.id ? [{ column: 'id', value: showForDb.id }] : [],
         timestamp: new Date().toISOString(),
       });
+      writeExtendedSyncState(true, 'Sign in required to sync show to cloud');
       addLog?.('Database session invalid. Show cached locally & queued for cloud sync.');
+      triggerNotification?.(`"${newShow.name}" saved locally (pending sync) — sign in to publish to cloud.`);
       return newShow;
     }
 
@@ -186,12 +205,17 @@ export async function saveShowFromForm({
         eqFilters: payload.id ? [{ column: 'id', value: showForDb.id }] : [],
         timestamp: new Date().toISOString(),
       });
+      writeExtendedSyncState(true, dbErr.message || 'Database sync failed');
       addLog?.(`Database sync issue (queued for retry): ${dbErr.message}`);
+      triggerNotification?.(`"${newShow.name}" saved locally (pending sync): ${dbErr.message}`);
     } else {
+      writeExtendedSyncState(false);
       addLog?.('Show coordinates successfully synchronized to live cloud.');
     }
     invalidateSupabaseQueryCache('shows:');
     useShowsStore.getState().invalidateShows('community');
+  } else {
+    triggerNotification?.(`"${newShow.name}" saved locally (pending sync) — cloud client unavailable.`);
   }
 
   return newShow;

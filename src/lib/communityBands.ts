@@ -1074,17 +1074,7 @@ export function purgeDeletedAndZombieBands(): void {
     markBandDeletedInStorage('artist', 'artist');
     markBandDeletedInStorage('nexus-artist', 'nexus artist');
 
-    // Proactively delete any lingering blank 'Artist' placeholder row from Supabase when authenticated
-    try {
-      const client = getSupabase();
-      if (client) {
-        client
-          .from('bands')
-          .delete()
-          .or('id.eq.9a9ffdd0-ac8c-4003-8735-7b7d5c354dda,custom_slug.eq.artist,band_name.eq.Artist,band_name.eq.artist,band_name.eq.Nexus Artist')
-          .then(() => {});
-      }
-    } catch {}
+    // Strictly client-side filtering — never silently delete rows from Supabase on boot or discovery fetch.
     // Explicitly mark false placeholder releases as deleted
     markReleaseDeletedInStorage('rel-ed-fake-1', 'Butcher Triple Act', 'extermination dismemberment');
     markReleaseDeletedInStorage('rel-ed-fake-2', 'Serial Violence', 'extermination dismemberment');
@@ -1360,6 +1350,19 @@ export const PROTECTED_COMMUNITY_BANDS = new Set<string>([
   'epicardiectomy',
   'morbid angel', 'morbid-angel'
 ]);
+
+export function isProtectedCommunityBand(
+  ...identifiers: Array<string | null | undefined>
+): boolean {
+  for (const raw of identifiers) {
+    const clean = String(raw || '').trim().toLowerCase();
+    if (!clean) continue;
+    if (PROTECTED_COMMUNITY_BANDS.has(clean)) return true;
+    const slug = clean.replace(/[^a-z0-9_-]+/g, '-');
+    if (slug && PROTECTED_COMMUNITY_BANDS.has(slug)) return true;
+  }
+  return false;
+}
 
 function getDeletedBandIds(): Set<string> {
   try {
@@ -2277,7 +2280,7 @@ export class CommunityBandManager {
     return result;
   }
 
-  // Safe delete method that purges from local and Supabase storage
+  // Safe delete method that purges from local and Supabase storage (strictly blocks PROTECTED_COMMUNITY_BANDS)
   public async deleteCommunityBand(bandId: string, force?: boolean): Promise<{ success: boolean; error?: string }> {
     const all = this.getAll();
     const targetUUID = ensureUUID(bandId);
@@ -2285,10 +2288,30 @@ export class CommunityBandManager {
     if (idx < 0 && bandId) {
       idx = all.findIndex(b => (b.name || '').toLowerCase().trim() === bandId.toLowerCase().trim() || ((b as any).band_name || '').toLowerCase().trim() === bandId.toLowerCase().trim());
     }
+    const matchedBand = idx >= 0 ? all[idx] : null;
+    const candidateSlug = bandId ? bandId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') : '';
+    const matchedName = matchedBand ? (matchedBand.name || (matchedBand as any).band_name || '').trim() : '';
+    const matchedSlug = matchedBand ? ((matchedBand as any).custom_slug || (matchedBand as any).slug || '') : '';
+
+    if (
+      isProtectedCommunityBand(
+        bandId,
+        targetUUID,
+        candidateSlug,
+        matchedBand?.id,
+        matchedName,
+        matchedSlug
+      )
+    ) {
+      const displayLabel = matchedName || bandId;
+      const errMsg = `Protected community band "${displayLabel}" cannot be deleted.`;
+      console.warn(`[communityBands] Blocked deleteCommunityBand: ${errMsg}`);
+      return { success: false, error: errMsg };
+    }
+
     // Record in deleted tracking set immediately to prevent resurrection from cached payloads
     markBandDeletedInStorage(bandId, bandId);
     markBandDeletedInStorage(targetUUID, bandId);
-    const candidateSlug = bandId ? bandId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') : '';
     if (candidateSlug) markBandDeletedInStorage(candidateSlug);
 
     if (idx < 0) {
@@ -2667,6 +2690,7 @@ export class CommunityBandManager {
 
       const rawRecordLabel = (band.record_label || band.label || band.label_name || existing?.record_label || existing?.label || existing?.label_name || '').trim() || null;
 
+      const resolvedCreatorId = band.creator_id || band.claimed_by_user_id || existing?.creator_id || undefined;
       const rawBandPayload: Record<string, any> = {
         id: bandUUID,
         band_name: resolvedBandName,
@@ -2677,7 +2701,7 @@ export class CommunityBandManager {
         state_province: band.state_province || band.state || existing?.state_province || existing?.state || null,
         country: band.country !== undefined ? (band.country ? String(band.country).trim() : null) : (existing?.country || null),
         record_label: rawRecordLabel,
-        creator_id: band.creator_id || band.claimed_by_user_id || existing?.creator_id || null,
+        ...(resolvedCreatorId ? { creator_id: resolvedCreatorId } : {}),
         bio: band.bio !== undefined ? (band.bio ? String(band.bio).trim() : '') : (existing?.bio || null),
         logo_url: finalAvatarUrl && !finalAvatarUrl.startsWith('data:') ? finalAvatarUrl : null,
         cover_url: finalCoverUrl && !finalCoverUrl.startsWith('data:') ? finalCoverUrl : null,
@@ -3018,9 +3042,7 @@ export class CommunityBandManager {
           cleanBandName === 'unnamed band' ||
           cleanBandName === 'underground label'
         ) {
-          if (bId === '9a9ffdd0-ac8c-4003-8735-7b7d5c354dda' || cleanBandName === 'artist' || bSlug === 'artist') {
-            client.from('bands').delete().eq('id', b.id).then(() => {});
-          }
+          // Client-side filter only — never silently delete rows from Supabase during fetchFromSupabase.
           continue;
         }
 
@@ -3821,6 +3843,20 @@ export class CommunityBandManager {
 
   // Push all local community bands and discographies to Supabase tables with unique UUIDs
   public async syncAllToSupabase(progressCallback?: (curr: number, total: number, bandName: string) => void): Promise<{ success: boolean; syncedCount: number; errors: string[] }> {
+    const client = getSupabase();
+    if (client && typeof client.auth?.getSession === 'function') {
+      try {
+        const { data: sessionData } = await client.auth.getSession();
+        if (!sessionData?.session?.user?.id) {
+          return {
+            success: false,
+            syncedCount: 0,
+            errors: ['Sign in required to sync bands to Supabase.'],
+          };
+        }
+      } catch (_) {}
+    }
+
     const all = this.getAll();
     let syncedCount = 0;
     const errors: string[] = [];
@@ -3834,6 +3870,13 @@ export class CommunityBandManager {
           syncedCount++;
         } else if (res.error) {
           errors.push(`${b.name}: ${res.error}`);
+          if (/row-level security|sign in required/i.test(res.error)) {
+            const remaining = all.length - (i + 1);
+            if (remaining > 0) {
+              errors.push(`Stopped after RLS/auth rejection (${remaining} remaining bands skipped).`);
+            }
+            break;
+          }
         }
       } catch (err: any) {
         errors.push(`${b.name}: ${err?.message || err}`);

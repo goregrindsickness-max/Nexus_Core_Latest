@@ -13,19 +13,36 @@ import {
   parseShowExtraNotes,
 } from '../utils/showDisplayUtils';
 import {
-  deduplicateCanonicalShows,
+  areSameCanonicalStop,
   isShowInCanonicalDeletedSet,
   mergeCanonicalShowRecords,
 } from '../utils/canonicalTourStopUtils';
+import {
+  deduplicateCommunityShowsCanonical,
+  enrichRemoteShowsWithLocalMetadata,
+  getShowsCapWarning,
+  isPendingLocalShow,
+} from '../utils/communityShowSourceUtils';
+
+export interface LoadAllMergedShowsOptions {
+  /**
+   * When true, includes un-synced device-local rows (`_pendingCloudSync: true` / stranded local entries)
+   * alongside authoritative `public.shows`. Defaults to `false` so public Community Shows counts
+   * match identically across Web and Android APK.
+   */
+  includePendingLocal?: boolean;
+}
 
 /**
- * Loads and merges all shows from Supabase, IndexedDB showsStore, localStorage extended cache,
- * and optional prop-passed shows, preserving multi-day end_date, tour_group_slug, tour_id,
- * and full support lineups while deduplicating canonically by (date | city | venue).
+ * Loads and merges shows from authoritative Supabase `public.shows` (plus optional `passedShows`),
+ * enriching matching records with local metadata (flyer/end_date/tour_group_slug) from
+ * `nexus_core_shows_extended` without inflating public counts with un-synced device-local drafts.
+ * Deduplicates canonically by (date | city | venue | headliner).
  */
 export async function loadAllMergedShows(
   supabase?: any,
-  passedShows?: any[]
+  passedShows?: any[],
+  options?: LoadAllMergedShowsOptions
 ): Promise<any[]> {
   const deletedIds = new Set<string>();
   try {
@@ -52,7 +69,13 @@ export async function loadAllMergedShows(
           console.error('[showEventsLoader] Remote shows query returned error:', loadErr);
         }
       }
-      if (Array.isArray(rows)) remoteShows = rows;
+      if (Array.isArray(rows)) {
+        remoteShows = rows;
+        const capWarning = getShowsCapWarning(rows.length);
+        if (capWarning) {
+          console.warn('[showEventsLoader]', capWarning);
+        }
+      }
     } catch (err) {
       if (isCircuitBreakerOrQuotaError(err) || isTransientUpstreamError(err)) {
         console.warn('[showEventsLoader] Remote shows sync paused/unavailable:', err);
@@ -63,13 +86,15 @@ export async function loadAllMergedShows(
     }
   }
 
+  let extendedMap: Record<string, any> = {};
   const localShows: any[] = [];
   try {
     const extRaw = localStorage.getItem('nexus_core_shows_extended');
     if (extRaw) {
-      const extMap = JSON.parse(extRaw);
-      if (extMap && typeof extMap === 'object') {
-        Object.values(extMap).forEach((item) => {
+      const parsed = JSON.parse(extRaw);
+      if (parsed && typeof parsed === 'object') {
+        extendedMap = parsed;
+        Object.values(parsed).forEach((item) => {
           if (item && typeof item === 'object') localShows.push(item);
         });
       }
@@ -78,22 +103,44 @@ export async function loadAllMergedShows(
     // ignore
   }
 
-  try {
-    await showsStore.iterate((val: any) => {
-      if (val && typeof val === 'object') {
-        localShows.push(val);
-      }
-    });
-  } catch {
-    // ignore
+  if (options?.includePendingLocal || remoteShows.length === 0) {
+    try {
+      await showsStore.iterate((val: any) => {
+        if (val && typeof val === 'object') {
+          if (Array.isArray(val)) {
+            if (options?.includePendingLocal) localShows.push(...val);
+          } else {
+            localShows.push(val);
+          }
+        }
+      });
+    } catch {
+      // ignore
+    }
   }
 
   const activeTours = tourPackageManager.getAllTours();
-  const combined = [
-    ...(Array.isArray(passedShows) ? passedShows : []),
-    ...remoteShows,
-    ...localShows,
-  ];
+
+  // Enrich authoritative remote rows with local-only metadata (flyers, end_date, notes) for MATCHING stops only
+  const enrichedRemoteShows = enrichRemoteShowsWithLocalMetadata(remoteShows, extendedMap);
+  const safePassedShows = Array.isArray(passedShows)
+    ? passedShows.filter((s) => options?.includePendingLocal || !isPendingLocalShow(s))
+    : [];
+
+  // Only append un-synced device-local rows when explicitly requested (or when offline fallback has zero remote rows)
+  const shouldIncludeLocalFallback = Boolean(options?.includePendingLocal);
+  const extraLocalRows = shouldIncludeLocalFallback
+    ? localShows.filter(
+        (loc) =>
+          loc &&
+          typeof loc === 'object' &&
+          !enrichedRemoteShows.some((rem) =>
+            areSameCanonicalStop(rem, loc, { allowVenueHeadlinerFallback: true })
+          )
+      )
+    : [];
+
+  const combined = [...safePassedShows, ...enrichedRemoteShows, ...extraLocalRows];
 
   const hydratedCandidates: any[] = [];
   const byId = new Map<string, number>();
@@ -130,7 +177,7 @@ export async function loadAllMergedShows(
     }
   }
 
-  const finalShows = deduplicateCanonicalShows(hydratedCandidates, {
+  const finalShows = deduplicateCommunityShowsCanonical(hydratedCandidates, {
     allowVenueHeadlinerFallback: true,
   });
 

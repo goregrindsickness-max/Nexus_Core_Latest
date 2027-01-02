@@ -75,6 +75,11 @@ import { EgressWarningBanner } from './components/common/EgressWarningBanner';
 import { registerBackHandler, triggerTopBackHandler } from './utils/swipeBackRegistry';
 import { formatTimeAgo, extractUUID } from './utils/socialFeedUtils';
 import { formatCurrency, resolveLocalePreferences } from './utils/localePreferences';
+import { PasswordRecoveryModal } from './components/auth/PasswordRecoveryModal';
+import {
+  parsePasswordRecoveryFromLocation,
+  stripAuthRecoveryParamsFromUrl,
+} from './utils/authRecoveryUtils';
 import { BandExpense } from './types';
 import {
   computeConvertedTotal,
@@ -1071,6 +1076,52 @@ export default function App() {
       }
     }
   }, [userProfile?.email, userProfile?.pin]);
+
+  const [isPasswordRecoveryOpen, setIsPasswordRecoveryOpen] = useState(false);
+  const [passwordRecoveryError, setPasswordRecoveryError] = useState<string | null>(null);
+  const [passwordRecoveryTokenHash, setPasswordRecoveryTokenHash] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const info = parsePasswordRecoveryFromLocation(window.location);
+    if (info.isRecovery) {
+      setPasswordRecoveryError(info.errorMessage);
+      setPasswordRecoveryTokenHash(info.tokenHash);
+      setIsPasswordRecoveryOpen(true);
+      if (!info.hasCode && !info.hasRecoveryToken && !info.tokenHash) {
+        const cleanPath = stripAuthRecoveryParamsFromUrl(window.location.href);
+        try {
+          window.history.replaceState({}, document.title, cleanPath);
+        } catch {
+          // ignore history errors in restricted frames
+        }
+      }
+    }
+
+    const client = getSupabase();
+    if (!client?.auth?.onAuthStateChange) return;
+
+    const { data: authListener } = client.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryError(null);
+        setIsPasswordRecoveryOpen(true);
+        const currentInfo = parsePasswordRecoveryFromLocation(window.location);
+        if (currentInfo.isRecovery || currentInfo.hasCode || currentInfo.hasRecoveryToken) {
+          const cleanPath = stripAuthRecoveryParamsFromUrl(window.location.href);
+          try {
+            window.history.replaceState({}, document.title, cleanPath);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    });
+
+    return () => {
+      authListener?.subscription?.unsubscribe?.();
+    };
+  }, []);
 
   useEffect(() => {
     const handleRegisterWorkspace = (e: any) => {
@@ -4139,7 +4190,9 @@ export default function App() {
     try {
       const existing = localStorage.getItem('nexus_core_shows_extended');
       const extendedMap = existing ? JSON.parse(existing) : {};
+      const prev = extendedMap[showId] || {};
       extendedMap[showId] = {
+        ...prev,
         event_scope: show.event_scope,
         tour_id: show.tour_id,
         venue_address: show.venue_address,
@@ -4155,8 +4208,16 @@ export default function App() {
         expected_attendance: show.expected_attendance,
         guest_list: show.guest_list,
         additional_notes: show.additional_notes,
+        is_community_submitted: Boolean((show as any).is_community_submitted ?? prev.is_community_submitted),
+        _pendingCloudSync:
+          typeof (show as any)._pendingCloudSync === 'boolean'
+            ? (show as any)._pendingCloudSync
+            : prev._syncedToCloudAt
+            ? Boolean(prev._pendingCloudSync)
+            : true,
       };
       localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extendedMap));
+      window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_SYNC_STATUS_CHANGED'));
     } catch (err) {
       console.error('Failed to save show extra metadata', err);
     }
@@ -6913,6 +6974,35 @@ list.push({
         />
       )}
       </Suspense>
+
+      <PasswordRecoveryModal
+        isOpen={isPasswordRecoveryOpen}
+        tokenHash={passwordRecoveryTokenHash}
+        initialError={passwordRecoveryError}
+        onClose={() => {
+          setIsPasswordRecoveryOpen(false);
+          setPasswordRecoveryError(null);
+          setPasswordRecoveryTokenHash(null);
+          if (passwordRecoveryError) {
+            setLoginInitialTab('unlock');
+            setIsLoggedOut(true);
+            setShowSplash(false);
+          }
+        }}
+        onSuccess={() => {
+          // Trigger cloud sync listeners once the live auth session is confirmed
+          useShowsStore.getState().invalidateShows('community');
+          if (userProfile) {
+            setShowSplash(false);
+            setIsLoggedOut(false);
+          } else {
+            setLoginInitialTab('unlock');
+            setIsLoggedOut(true);
+            setShowSplash(false);
+          }
+        }}
+        triggerNotification={triggerNotification}
+      />
     </div>
   );
 }

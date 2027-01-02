@@ -1445,17 +1445,36 @@ export default function ShowsView({
     addLog(`Duplicated tour stop: [${show.name}] to new copy [${duplicated.name}]`);
     triggerNotification('Show successfully duplicated!');
 
-    // Duplicate local storage extended details
+    // Duplicate local storage extended details (flagged pending until Supabase insert succeeds)
+    const setLocalExtSync = (targetId: string, patch: Record<string, any>, pending: boolean, errMsg?: string) => {
+      try {
+        const existing = localStorage.getItem('nexus_core_shows_extended');
+        const extendedMap = existing ? JSON.parse(existing) : {};
+        const prev = extendedMap[targetId] || {};
+        extendedMap[targetId] = {
+          ...prev,
+          ...patch,
+          _pendingCloudSync: pending,
+          ...(pending
+            ? { _lastSyncError: errMsg || 'Pending cloud sync' }
+            : { _syncedToCloudAt: new Date().toISOString() }),
+        };
+        if (!pending) delete extendedMap[targetId]._lastSyncError;
+        localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extendedMap));
+        window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_SYNC_STATUS_CHANGED'));
+      } catch (_) {}
+    };
+
     try {
       const existing = localStorage.getItem('nexus_core_shows_extended');
-      if (existing) {
-        const extendedMap = JSON.parse(existing);
-        const extra = extendedMap[show.id];
-        if (extra) {
-          extendedMap[id] = { ...extra, band_id: show.band_id || activeBandId || 'b1', is_community_submitted: false };
-          localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extendedMap));
-        }
-      }
+      const extendedMap = existing ? JSON.parse(existing) : {};
+      const extra = extendedMap[show.id] || {};
+      setLocalExtSync(
+        id,
+        { ...extra, id, band_id: show.band_id || activeBandId || 'b1', is_community_submitted: false },
+        true,
+        'Awaiting cloud sync'
+      );
     } catch (_) {}
 
     // Database Sync
@@ -1463,7 +1482,9 @@ export default function ShowsView({
     if (supabase) {
       const session = await ensureValidSupabaseAuthSession(supabase);
       if (!session) {
-        addLog(`Database session invalid. Duplicated show cached locally.`);
+        setLocalExtSync(id, { id }, true, 'Sign in required to sync duplicated show');
+        addLog(`Database session invalid. Duplicated show cached locally (pending sync).`);
+        triggerNotification(`"${duplicated.name}" saved locally (pending sync) — sign in to publish to cloud.`);
         return;
       }
       const uploadedDup = await ensureShowFlyerUploaded(duplicated, duplicated.id);
@@ -1473,8 +1494,11 @@ export default function ShowsView({
         prunedDbShow
       );
       if (error) {
+        setLocalExtSync(id, { id }, true, error.message || 'Database insert failed');
         addLog(`Database insert error on duplicate: ${error.message}`);
+        triggerNotification(`"${duplicated.name}" saved locally (pending sync): ${error.message}`);
       } else {
+        setLocalExtSync(id, { id }, false);
         addLog(`Postgres sync finalized for duplicated show.`);
         invalidateSupabaseQueryCache('shows:');
       }
@@ -1488,35 +1512,58 @@ export default function ShowsView({
     if (selectedShowId === id) setSelectedShowId(null);
     setShowActionModal(null);
     addLog(`Removed show [${name}] from band workspace. Record remains live in Community Shows Hub.`);
-    triggerNotification(`"${name}" removed from Band Workspace (persisted in Community Shows Hub).`);
+
+    // Extended storage update (flagged pending until Supabase confirms)
+    const updateDetachLocal = (pending: boolean, errMsg?: string) => {
+      try {
+        const raw = localStorage.getItem('nexus_core_shows_extended');
+        if (raw) {
+          const extMap = JSON.parse(raw);
+          if (extMap[id]) {
+            extMap[id].band_id = 'community_hub';
+            extMap[id].is_community_submitted = true;
+            extMap[id]._pendingCloudSync = pending;
+            if (pending) {
+              extMap[id]._lastSyncError = errMsg || 'Pending cloud sync';
+            } else {
+              delete extMap[id]._lastSyncError;
+              extMap[id]._syncedToCloudAt = new Date().toISOString();
+            }
+            localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extMap));
+            window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_SYNC_STATUS_CHANGED'));
+          }
+        }
+      } catch (_) {}
+    };
+
+    updateDetachLocal(true, 'Awaiting cloud detach sync');
 
     // Database Sync: Update band_id to 'community_hub' and ensure is_community_submitted is true
     const supabase = getSupabase();
     if (supabase) {
       try {
-        await supabase.from('shows').update({
+        const { error } = await supabase.from('shows').update({
           band_id: 'community_hub',
           is_community_submitted: true
         }).eq('id', dbId);
-        invalidateSupabaseQueryCache('shows:');
-        addLog(`Database sync: Show detached from band roster and published to community.`);
-      } catch (err: any) {
-        addLog(`Database detach error: ${err?.message || err}`);
-      }
-    }
-
-    // Extended storage update
-    try {
-      const raw = localStorage.getItem('nexus_core_shows_extended');
-      if (raw) {
-        const extMap = JSON.parse(raw);
-        if (extMap[id]) {
-          extMap[id].band_id = 'community_hub';
-          extMap[id].is_community_submitted = true;
-          localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extMap));
+        if (error) {
+          updateDetachLocal(true, error.message);
+          addLog(`Database detach error: ${error.message}`);
+          triggerNotification(`"${name}" detached locally (pending sync): ${error.message}`);
+        } else {
+          updateDetachLocal(false);
+          invalidateSupabaseQueryCache('shows:');
+          addLog(`Database sync: Show detached from band roster and published to community.`);
+          triggerNotification(`"${name}" removed from Band Workspace (persisted in Community Shows Hub).`);
         }
+      } catch (err: any) {
+        updateDetachLocal(true, err?.message || String(err));
+        addLog(`Database detach error: ${err?.message || err}`);
+        triggerNotification(`"${name}" detached locally (pending sync): ${err?.message || 'Cloud error'}`);
       }
-    } catch (_) {}
+    } else {
+      triggerNotification(`"${name}" detached locally (pending sync) — cloud client unavailable.`);
+    }
   };
 
   // Delete Show Action (Deletes permanently from database)

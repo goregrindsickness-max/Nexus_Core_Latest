@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, MapPin, Building2, Star, Clock, Plus, Check } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, MapPin, Building2, Star, Clock, Plus, Check, RefreshCw, Trash2, AlertTriangle } from 'lucide-react';
 import { formatTimeTo12h, isPastShowDate, formatShowDate } from '../../utils/socialFeedUtils';
 import {
   isShowEmbargoedOrDraft,
@@ -83,6 +83,15 @@ export interface UpcomingShowsCarouselProps {
   triggerNotification?: (msg: string) => void;
   showsLoadError?: string | null;
   onRetryShows?: () => void;
+  isLoadingShows?: boolean;
+  pendingLocalCount?: number;
+  pendingLocalShows?: any[];
+  isSyncingPending?: boolean;
+  syncProgressText?: string | null;
+  syncStatusError?: string | null;
+  onSyncPendingShows?: () => void;
+  onEditPendingShow?: (show: any) => void;
+  onDiscardPendingShow?: (show: any) => void;
 }
 
 export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
@@ -96,6 +105,15 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
   userProfile,
   showsLoadError = null,
   onRetryShows,
+  isLoadingShows = false,
+  pendingLocalCount = 0,
+  pendingLocalShows = [],
+  isSyncingPending = false,
+  syncProgressText = null,
+  syncStatusError = null,
+  onSyncPendingShows,
+  onEditPendingShow,
+  onDiscardPendingShow,
 }) => {
   const activeWorkspace = (
     portalRole && !['industry_pro', ''].includes(portalRole.toLowerCase())
@@ -113,6 +131,7 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
   const isHoveredRef = React.useRef(false);
 
   const [selectedCity, setSelectedCity] = useState<string>('ALL');
+  const [showPendingDrafts, setShowPendingDrafts] = useState(false);
   const [gpsCoords, setGpsCoords] = useState<GeoCoords | null>(() => {
     try {
       const raw = localStorage.getItem('nexus_user_gps_coords');
@@ -405,6 +424,119 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
           )}
         </div>
 
+        {(pendingLocalCount > 0 || syncStatusError) && (
+          <div className="mx-4 mb-2 px-3 py-2 rounded-lg bg-[#111116] border border-amber-500/35 flex flex-col gap-1.5 text-[10.5px] font-mono text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 leading-snug tabular-nums">
+                {isSyncingPending && syncProgressText
+                  ? syncProgressText
+                  : pendingLocalCount > 0
+                  ? `${pendingLocalCount} local draft${pendingLocalCount === 1 ? '' : 's'} pending cloud sync (excluded from public count)`
+                  : 'Local sync status'}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {pendingLocalShows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowPendingDrafts((prev) => !prev);
+                    }}
+                    className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-semibold uppercase tracking-wider cursor-pointer transition-colors"
+                  >
+                    {showPendingDrafts ? 'Hide Drafts' : `View ${pendingLocalShows.length}`}
+                  </button>
+                )}
+                {onSyncPendingShows && pendingLocalCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={isSyncingPending}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSyncPendingShows();
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-60 border border-amber-500/40 text-amber-200 text-[10px] font-semibold uppercase tracking-wider cursor-pointer shrink-0 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    {isSyncingPending && <RefreshCw className="w-3 h-3 animate-spin" />}
+                    <span>{isSyncingPending ? (syncProgressText ? 'Syncing…' : 'Starting…') : 'Sync Local Shows'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {syncStatusError && !isSyncingPending && (
+              <span className="text-[10px] text-rose-300 leading-snug">
+                Last sync failed: {syncStatusError}
+              </span>
+            )}
+            {showPendingDrafts && pendingLocalShows.length > 0 && (
+              <div className="mt-1 pt-2 border-t border-amber-500/20 flex flex-col gap-1.5 max-h-64 overflow-y-auto">
+                {pendingLocalShows.map((draft, idx) => {
+                  const title = String(draft?.headliner || draft?.band_name || draft?.name || draft?.show_name || 'Untitled Show').trim();
+                  const venue = String(draft?.venue_name || draft?.venue || 'No venue').trim();
+                  const city = String(draft?.city || draft?.state_province || '').trim();
+                  const rawDate = String(draft?.date || draft?.show_date || '').trim();
+                  const isBadDate = Boolean(rawDate && !/^\d{4}-\d{2}-\d{2}/.test(rawDate));
+                  const errMsg = String(draft?._lastSyncError || '').trim();
+                  return (
+                    <div
+                      key={String(draft?.id || idx)}
+                      className="rounded-md bg-zinc-950/90 border border-zinc-800 px-2.5 py-2 flex flex-col gap-1"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold text-zinc-100 truncate">{title}</div>
+                          <div className="text-[10px] text-zinc-400 truncate">
+                            {venue}{city ? ` · ${city}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onEditPendingShow && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onEditPendingShow(draft);
+                              }}
+                              className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[9.5px] font-semibold uppercase cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                          )}
+                          {onDiscardPendingShow && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDiscardPendingShow(draft);
+                              }}
+                              aria-label={`Delete local draft ${title}`}
+                              className="p-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className={`text-[10px] flex items-center gap-1 ${isBadDate ? 'text-rose-300 font-semibold' : 'text-zinc-400'}`}>
+                        {isBadDate && <AlertTriangle className="w-3 h-3 shrink-0" />}
+                        <span>
+                          Date: {rawDate ? `"${rawDate}"` : 'missing'}
+                          {isBadDate ? ' (invalid — needs YYYY-MM-DD)' : ''}
+                        </span>
+                      </div>
+                      {errMsg && (
+                        <div className="text-[9.5px] text-rose-300/90 leading-snug break-words">
+                          Error: {errMsg}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {showsLoadError && (
           <div className="mx-4 mb-2 px-3 py-2 rounded-lg bg-rose-950/50 border border-rose-500/40 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-rose-200">
             <span className="min-w-0 truncate">Could not load upcoming shows: {showsLoadError}</span>
@@ -426,6 +558,14 @@ export const UpcomingShowsCarousel: React.FC<UpcomingShowsCarouselProps> = ({
         {isLiveTonightOpen && (
           <>
             {filteredGigs.length === 0 ? (() => {
+              if (isLoadingShows) {
+                return (
+                  <div className="mx-4 my-2 p-4 rounded-xl bg-zinc-950/80 border border-zinc-800 text-center flex items-center justify-center gap-2 text-[11px] font-mono text-zinc-300">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                    <span>Loading upcoming shows…</span>
+                  </div>
+                );
+              }
               const isAllFilter = !selectedCity || selectedCity.trim().toLowerCase() === 'all';
               return (
                 <div className="mx-4 my-2 p-3.5 rounded-xl bg-zinc-950/80 border border-dashed border-amber-500/40 text-center space-y-2">

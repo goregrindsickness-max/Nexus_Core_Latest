@@ -42,7 +42,20 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { getSupabase } from '../../../supabase';
-import { RETIRED_CLEANUP_SHOW_ID_SET } from '../../../services/communityShowSyncService';
+import {
+  RETIRED_CLEANUP_SHOW_ID_SET,
+  COMMUNITY_SHOWS_SYNC_STATUS_EVENT,
+  countPendingExtendedShows,
+  flushLocalShowsToCloud,
+  listPendingLocalShows,
+  pruneSyncedLocalShowFlags,
+} from '../../../services/communityShowSyncService';
+import {
+  deduplicateCommunityShowsCanonical,
+  enrichRemoteShowsWithLocalMetadata,
+  getShowsCapWarning,
+  isPendingLocalShow,
+} from '../../../utils/communityShowSourceUtils';
 import { fetchCachedShowsList, getLastShowsLoadError, invalidateSupabaseQueryCache } from '../../../lib/supabaseQueryCache';
 import {
   getEgressCircuitBreakerSnapshot,
@@ -545,6 +558,10 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
   const [ticketOnly, setTicketOnly] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [showsLoadError, setShowsLoadError] = useState<string | null>(null);
+  const [showsCapWarning, setShowsCapWarning] = useState<string | null>(null);
+  const [pendingLocalCount, setPendingLocalCount] = useState<number>(() => countPendingExtendedShows());
+  const [isSyncingPending, setIsSyncingPending] = useState(false);
+  const [syncProgressText, setSyncProgressText] = useState<string | null>(null);
   const [localImportedShows, setLocalImportedShows] = useState<any[]>([]);
 
   // Calculate active filter count (excluding search query)
@@ -755,7 +772,9 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
     try {
       const allExtractedShows: any[] = [];
 
-      // 1. Fetch directly from Supabase shows table via shared 60s cached query
+      let dbShowsForPendingCheck: any[] = [];
+
+      // 1. Fetch directly from authoritative Supabase `public.shows` table via shared cached query
       try {
         const client = getSupabase();
         if (!client) {
@@ -787,7 +806,15 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
             }
           }
           if (Array.isArray(dbShows) && dbShows.length > 0) {
+            dbShowsForPendingCheck = dbShows;
             allExtractedShows.push(...dbShows);
+            const capWarn = getShowsCapWarning(dbShows.length);
+            setShowsCapWarning(capWarn);
+            if (capWarn) {
+              console.warn('[EventsDirectoryModal]', capWarn);
+            }
+          } else {
+            setShowsCapWarning(null);
           }
         }
       } catch (err: any) {
@@ -804,51 +831,48 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
         }
       }
 
-      // 2. Fetch from IndexedDB showsStore if available
-      try {
-        if (showsStore) {
-          const idbList: any[] = [];
-          await showsStore.iterate((value: any) => {
-            if (Array.isArray(value)) {
-              idbList.push(...value);
-            } else if (value && typeof value === 'object') {
-              idbList.push(value);
-            }
-          });
-          if (idbList.length > 0) {
-            allExtractedShows.push(...idbList);
-          }
-        }
-      } catch (err) {
-        console.warn('IndexedDB shows store read error:', err);
-      }
-
-      // 3. If props.shows provided, include them as well
+      // 2. Include confirmed props.shows (excluding un-synced `_pendingCloudSync: true` local drafts)
       if (shows && Array.isArray(shows) && shows.length > 0) {
-        allExtractedShows.push(...shows);
+        allExtractedShows.push(...shows.filter((s) => !isPendingLocalShow(s)));
       }
 
-      // 3b. Also read extended show metadata from localStorage so locally attached flyers are preserved
+      // 3. Enrich matching authoritative rows with local extended metadata (e.g., locally attached flyers)
+      //    WITHOUT appending un-synced device-local rows into public Community Shows counts.
+      let extendedMap: Record<string, any> = {};
       try {
         const rawExt = localStorage.getItem('nexus_core_shows_extended');
         if (rawExt) {
           const parsedExt = JSON.parse(rawExt);
           if (parsedExt && typeof parsedExt === 'object') {
-            allExtractedShows.push(...Object.values(parsedExt));
+            extendedMap = parsedExt;
           }
         }
       } catch (_) {}
 
-      // 4. Deduplicate extracted shows canonically by id or (date | city | venue + co-headliner fallback),
-      //    preserving canonical tour_group_slug anchor and richer fields (flyer, address, price, support)
+      const enrichedExtracted = enrichRemoteShowsWithLocalMetadata(allExtractedShows, extendedMap);
+
+      // 4. Prune stale `_pendingCloudSync` flags for confirmed remote rows and track true unmatched drafts
+      try {
+        const pruned = await pruneSyncedLocalShowFlags(dbShowsForPendingCheck);
+        setPendingLocalCount(pruned.remainingPendingCount);
+      } catch {
+        try {
+          const { pendingToSync } = await listPendingLocalShows(dbShowsForPendingCheck);
+          setPendingLocalCount(pendingToSync.length);
+        } catch {
+          setPendingLocalCount(countPendingExtendedShows());
+        }
+      }
+
+      // 5. Deduplicate canonically by (date | city | venue | headliner) matching UniversalSocialFeed
       const normalizedCandidates: any[] = [];
-      allExtractedShows.forEach((s, idx) => {
-        if (!s || isEmbargoedShow(s)) return;
+      enrichedExtracted.forEach((s, idx) => {
+        if (!s || isEmbargoedShow(s) || isPendingLocalShow(s)) return;
         const rawId = String(s.id || '').toLowerCase().trim();
         if (rawId && RETIRED_CLEANUP_SHOW_ID_SET.has(rawId)) return;
         normalizedCandidates.push(normalizeShowToEventDirectoryItem(s, idx));
       });
-      const dedupedShows = deduplicateCanonicalShows(normalizedCandidates, {
+      const dedupedShows = deduplicateCommunityShowsCanonical(normalizedCandidates, {
         allowVenueHeadlinerFallback: true,
       });
 
@@ -902,10 +926,59 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       }
     });
 
+    const handleSyncStatus = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ pendingCount?: number }>)?.detail;
+      if (typeof detail?.pendingCount === 'number' && Number.isFinite(detail.pendingCount)) {
+        setPendingLocalCount(detail.pendingCount);
+      } else {
+        setPendingLocalCount(countPendingExtendedShows());
+      }
+    };
+    window.addEventListener(COMMUNITY_SHOWS_SYNC_STATUS_EVENT, handleSyncStatus);
+
     return () => {
+      window.removeEventListener(COMMUNITY_SHOWS_SYNC_STATUS_EVENT, handleSyncStatus);
       authSub?.data?.subscription?.unsubscribe?.();
     };
   }, [isOpen, handleImportShowsFromTable, showsRevision]);
+
+  const handleManualFlushPendingShows = useCallback(async () => {
+    if (isSyncingPending) return;
+    setIsSyncingPending(true);
+    setSyncProgressText('Preparing sync…');
+    try {
+      const res = await flushLocalShowsToCloud({
+        force: true,
+        onProgress: (info) => {
+          if (info.message) {
+            setSyncProgressText(info.message);
+          } else if (info.total > 0) {
+            setSyncProgressText(`Synced ${info.synced}/${info.total}…`);
+          }
+        },
+      });
+      setPendingLocalCount(res.remainingPendingCount);
+      if (res.capWarning) {
+        setShowsCapWarning(res.capWarning);
+      }
+      if (res.error) {
+        triggerNotification?.(`Local sync incomplete: ${res.error}`);
+      } else {
+        triggerNotification?.(
+          `Synced ${res.syncedCount} local show${res.syncedCount === 1 ? '' : 's'} to cloud (${res.skippedDuplicateCount} already in cloud).`
+        );
+      }
+      if (res.syncedCount > 0 || res.skippedDuplicateCount > 0) {
+        invalidateSupabaseQueryCache('shows:');
+        await handleImportShowsFromTable(true, true);
+      }
+    } catch (err: any) {
+      triggerNotification?.(`Local sync failed: ${err?.message || 'Unexpected error.'}`);
+    } finally {
+      setIsSyncingPending(false);
+      setSyncProgressText(null);
+    }
+  }, [isSyncingPending, handleImportShowsFromTable, triggerNotification]);
 
   // Normalize incoming events combining database/props events, shows table items, and curated events
   const normalizedEvents = useMemo(() => {
@@ -935,36 +1008,39 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
       collectCandidate(showItem);
     });
 
-    // Merge shows from props.shows
+    // Merge confirmed props.shows (excluding un-synced `_pendingCloudSync: true` drafts)
     if (shows && Array.isArray(shows)) {
       shows.forEach((s, idx) => {
-        if (isEmbargoedShow(s)) return;
+        if (isEmbargoedShow(s) || isPendingLocalShow(s)) return;
         const normalized = normalizeShowToEventDirectoryItem(s, idx, userProfile, promoterProfile);
         collectCandidate(normalized);
       });
     }
-
-    // Merge extended localStorage show metadata
-    try {
-      const rawExt = localStorage.getItem('nexus_core_shows_extended');
-      if (rawExt) {
-        const parsedExt = JSON.parse(rawExt);
-        if (parsedExt && typeof parsedExt === 'object') {
-          Object.values(parsedExt).forEach((extShow: any, idx: number) => {
-            if (extShow && !isEmbargoedShow(extShow)) {
-              collectCandidate(normalizeShowToEventDirectoryItem(extShow, idx, userProfile, promoterProfile));
-            }
-          });
-        }
-      }
-    } catch (_) {}
 
     // Add curated items not yet in list
     DEFAULT_CURATED_EVENTS.forEach(curated => {
       collectCandidate(curated);
     });
 
-    const combined = deduplicateCanonicalShows(candidatesToMerge, {
+    // Enrich matching authoritative rows with local extended metadata (e.g., locally attached flyers)
+    // WITHOUT inflating public counts with un-synced device-local rows.
+    let extendedMapForMerge: Record<string, any> = {};
+    try {
+      const rawExt = localStorage.getItem('nexus_core_shows_extended');
+      if (rawExt) {
+        const parsedExt = JSON.parse(rawExt);
+        if (parsedExt && typeof parsedExt === 'object') {
+          extendedMapForMerge = parsedExt;
+        }
+      }
+    } catch (_) {}
+
+    const enrichedCandidates = enrichRemoteShowsWithLocalMetadata(
+      candidatesToMerge.filter((c) => !isPendingLocalShow(c)),
+      extendedMapForMerge
+    );
+
+    const combined = deduplicateCommunityShowsCanonical(enrichedCandidates, {
       allowVenueHeadlinerFallback: true,
     });
 
@@ -1859,10 +1935,32 @@ export const EventsDirectoryModal: React.FC<EventsDirectoryModalProps> = ({
                       >
                         {headerMeta.stat}
                       </span>
+                      {pendingLocalCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={isSyncingPending}
+                          onClick={handleManualFlushPendingShows}
+                          className="text-[10px] font-mono font-semibold tabular-nums text-amber-300 bg-[#111116] hover:bg-amber-500/15 disabled:opacity-50 border border-amber-500/35 px-2 py-0.5 rounded-md inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Local un-synced drafts are excluded from public Community Shows counts. Click to deduplicate and sync to Supabase."
+                        >
+                          <RefreshCw className={`w-2.5 h-2.5 ${isSyncingPending ? 'animate-spin' : ''}`} />
+                          <span>
+                            {isSyncingPending
+                              ? (syncProgressText || 'Syncing…')
+                              : `${pendingLocalCount} local pending · Sync`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                     <p className="text-[11px] text-zinc-400 font-mono hidden sm:block truncate mt-0.5">
                       {headerMeta.subtitle}
                     </p>
+                    {showsCapWarning && (
+                      <p className="text-[10px] text-amber-300/90 font-mono mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{showsCapWarning}</span>
+                      </p>
+                    )}
                   </div>
                 </div>
 

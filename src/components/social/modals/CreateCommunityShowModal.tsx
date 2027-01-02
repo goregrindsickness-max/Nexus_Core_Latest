@@ -2144,7 +2144,10 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
       } catch (_) {}
 
       // Sync the full tour batch in chunked multi-row Supabase upserts (1–2 REST calls instead of N calls)
-      await syncCommunityShowsBatchToCloud(batchShowPayloads, { deferInvalidation: true, skipVenueStub: true });
+      const batchSyncResult = await syncCommunityShowsBatchToCloud(batchShowPayloads, {
+        deferInvalidation: true,
+        skipVenueStub: true,
+      });
 
       if (isMultiStopBatch && createdStubIds.size > 0) {
         flushBlackBookVenuesInvalidation(lastCreatedStubVenue, true);
@@ -2153,19 +2156,32 @@ export const CreateCommunityShowModal: React.FC<CreateCommunityShowModalProps> =
         invalidateSupabaseQueryCache('shows:');
       }
       window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_UPDATED'));
+      window.dispatchEvent(new CustomEvent('COMMUNITY_SHOWS_SYNC_STATUS_CHANGED'));
       const stubCount = createdStubIds.size;
       const stubSummary =
         stubCount > 0
           ? ` Added ${stubCount} new venue stub${stubCount === 1 ? '' : 's'} to Black Book — edit details anytime via Edit Place.`
           : '';
       const totalProcessed = updatedCount + createdCount;
-      const actionSummary =
-        updatedCount > 0 && createdCount > 0
-          ? `Updated ${updatedCount} existing ${updatedCount === 1 ? 'stop' : 'stops'} & added ${createdCount} new ${createdCount === 1 ? 'stop' : 'stops'} on ${activeTourName}!`
-          : updatedCount > 0
-          ? `Updated all ${updatedCount} connected tour ${updatedCount === 1 ? 'stop' : 'stops'} on ${activeTourName}!`
-          : `Successfully created ${createdCount} tour show ${createdCount === 1 ? 'event' : 'events'}!`;
-      triggerNotification?.(`🎉 ${actionSummary}${stubSummary}`);
+      const pendingCount = Math.max(0, batchSyncResult.total - batchSyncResult.syncedCount);
+      if (pendingCount > 0) {
+        const firstErr = batchSyncResult.results.find((r) => !r.synced && r.error)?.error;
+        const reason =
+          firstErr?.code === 'AUTH_REQUIRED'
+            ? 'Sign in to publish globally'
+            : firstErr?.message || 'Cloud sync queued';
+        triggerNotification?.(
+          `⚠️ Saved ${totalProcessed} tour ${totalProcessed === 1 ? 'stop' : 'stops'} — ${batchSyncResult.syncedCount} synced to cloud, ${pendingCount} pending locally (${reason}).${stubSummary}`
+        );
+      } else {
+        const actionSummary =
+          updatedCount > 0 && createdCount > 0
+            ? `Updated ${updatedCount} existing ${updatedCount === 1 ? 'stop' : 'stops'} & added ${createdCount} new ${createdCount === 1 ? 'stop' : 'stops'} on ${activeTourName}!`
+            : updatedCount > 0
+            ? `Updated all ${updatedCount} connected tour ${updatedCount === 1 ? 'stop' : 'stops'} on ${activeTourName}!`
+            : `Successfully created ${createdCount} tour show ${createdCount === 1 ? 'event' : 'events'}!`;
+        triggerNotification?.(`🎉 ${actionSummary}${stubSummary}`);
+      }
 
       if (tourStops.length > 0) {
         onSubmit({

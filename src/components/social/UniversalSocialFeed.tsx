@@ -115,7 +115,23 @@ import { isTransientUpstreamError } from '../../services/offlineSyncService';
 import { supabase } from '../../lib/supabaseClient';
 import { getSupabase, ensureValidSupabaseAuthSession, subscribeToTable, executeWithSchemaResilience, uploadBase64ToStorage, createShopMerchItem, sanitizeMicroGenres, formatBandLocation, sanitizeShowForDb, ensureUUID } from '../../supabase';
 import { normalizeLoadedProfile } from '../../services/profileService';
-import { syncCommunityShowToCloud, reconcilePendingCommunityShows, RETIRED_CLEANUP_SHOW_ID_SET } from '../../services/communityShowSyncService';
+import {
+  syncCommunityShowToCloud,
+  reconcilePendingCommunityShows,
+  RETIRED_CLEANUP_SHOW_ID_SET,
+  COMMUNITY_SHOWS_SYNC_STATUS_EVENT,
+  countPendingExtendedShows,
+  flushLocalShowsToCloud,
+  listPendingLocalShows,
+  pruneSyncedLocalShowFlags,
+  discardPendingLocalShow,
+} from '../../services/communityShowSyncService';
+import {
+  deduplicateCommunityShowsCanonical,
+  getShowsCapWarning,
+  isPendingLocalShow,
+} from '../../utils/communityShowSourceUtils';
+import { areSameCanonicalStop } from '../../utils/canonicalTourStopUtils';
 import {
   BAND_CARD_COLUMNS,
   BAND_DETAIL_COLUMNS,
@@ -283,7 +299,14 @@ export function UniversalSocialFeed({
     }
   });
   const [liveSetlists, setLiveSetlists] = useState<Record<string, string[]>>(bandSetlists);
+  const [privateOpsEvents, setPrivateOpsEvents] = useState<any[]>([]);
+  const [isLoadingShows, setIsLoadingShows] = useState(true);
   const [showsLoadError, setShowsLoadError] = useState<string | null>(null);
+  const [pendingLocalShowsCount, setPendingLocalShowsCount] = useState<number>(() => countPendingExtendedShows());
+  const [pendingLocalShows, setPendingLocalShows] = useState<any[]>([]);
+  const [isSyncingPendingShows, setIsSyncingPendingShows] = useState(false);
+  const [syncProgressText, setSyncProgressText] = useState<string | null>(null);
+  const [syncStatusError, setSyncStatusError] = useState<string | null>(null);
   const lastAuthUserIdRef = useRef<string | null>(userProfile?.id || null);
   const [venueMessages, setVenueMessages] = useState<any[]>([]);
   const [venueMessageInput, setVenueMessageInput] = useState('');
@@ -1132,50 +1155,20 @@ export function UniversalSocialFeed({
           hasAuthSession && !isEgressCircuitBreakerActive()
             ? await fetchCachedNexusEvents(supabaseClient, 60)
             : [];
-        const eventsError = null;
-        
-        let compiledGigs: any[] = [];
 
-        if (!eventsError && eventsData && eventsData.length > 0) {
-          compiledGigs = eventsData
-            .filter(e => {
-              if (isShowEmbargoedOrDraft(e, allActiveTours)) return false;
-              const eId = String(e.id || '').toLowerCase().trim();
-              const eH = String(e.headliner || e.band_name || e.name || '').toLowerCase().trim();
-              const eD = String(e.date || '').toLowerCase().trim();
-              const sig = `${eH}__${eD}`;
-              if (eId && deletedShowIds.has(eId)) return false;
-              if (eH && eD && deletedShowIds.has(sig)) return false;
-              return true;
-            })
-            .map(e => {
-            const extra = extendedMap[e.id] || (e.show_name ? Object.values(extendedMap).find((v: any) => v.name === e.show_name || v.show_name === e.show_name || (v.date === e.date && v.city === e.city)) : null);
-            const headlinerClean = (extra?.headliner || e.headliner || e.band_name || extra?.name || e.name || 'Live Band').trim();
-            const isFollowed = !!(localFollows[headlinerClean.toLowerCase()] || (e.band_id && localFollows[e.band_id]));
-            const venueClean = extra?.venue || extra?.venue_name || e.venue || e.venue_name || e.venue_address || 'Metal Venue';
-            const priceClean = extra?.price || e.price || (extra?.day_of_show_price ? `$${extra.day_of_show_price}` : undefined) || (extra?.presale_price ? `$${extra.presale_price}` : undefined) || (e.ticket_price ? `$${e.ticket_price}` : undefined);
-            const rawFlyer = extra?.flyer_url || extra?.flyerUrl || e.flyer_url || e.flyerUrl || e.image_url || e.cover_url || undefined;
-            const cleanFlyer = (typeof rawFlyer === 'string' && !rawFlyer.includes('photo-1514525253161-7a46d19cd819') && !rawFlyer.includes('photo-1470225620780-dba8ba36b745') && !rawFlyer.includes('photo-1516450360452-9312f5e86fc7')) ? rawFlyer : undefined;
-            return {
-              id: e.id,
-              venue: venueClean,
-              headliner: headlinerClean,
-              time: extra?.doors_time ? `Doors ${extra.doors_time}` : (e.time || (e.doors_time ? `Doors ${e.doors_time}` : 'Doors 8:00 PM')),
-              date: e.date || 'Tonight',
-              city: (e.city || extra?.city) ? `${e.city || extra?.city}${(e.state_province || extra?.state_province) ? `, ${e.state_province || extra?.state_province}` : ''}` : undefined,
-              distance: e.distance,
-              price: priceClean,
-              isFollowed,
-              flyer_url: cleanFlyer,
-              flyerUrl: cleanFlyer,
-              external_ticket_url: extra?.external_ticket_url || e.external_ticket_url,
-              ticket_url: extra?.ticket_url || e.ticket_url || extra?.external_ticket_url || e.external_ticket_url,
-              ticket_tiers: getShowTicketTiers({ ...e, ...(extra || {}) }),
-              ticketsAvailable: !!(extra?.external_ticket_url || e.external_ticket_url || extra?.ticket_url || e.ticket_url || priceClean),
-              ticketStatus: 'active'
-            };
-          });
+        // Keep auth-only `public.nexus_events` strictly separate from public Community Shows totals
+        // so Web and Android APK cold starts match identically against `public.shows`.
+        if (Array.isArray(eventsData) && eventsData.length > 0) {
+          setPrivateOpsEvents(
+            eventsData.filter((e) => !isShowEmbargoedOrDraft(e, allActiveTours))
+          );
+        } else {
+          setPrivateOpsEvents([]);
         }
+
+        let compiledGigs: any[] = [];
+        let showsDataForBg: any[] = [];
+        let showsFetchSucceeded = false;
 
         // Unconditionally import and merge all active dates from the shows database table, local storage, and props
         try {
@@ -1189,6 +1182,11 @@ export function UniversalSocialFeed({
           } else {
             showsData = await fetchCachedShowsList(supabaseClient, { limit: 500, ascending: true });
             const showsLoadErr = getLastShowsLoadError();
+            showsFetchSucceeded = !showsLoadErr;
+            const capWarning = getShowsCapWarning(showsData?.length || 0);
+            if (capWarning) {
+              console.warn('[UniversalSocialFeed]', capWarning);
+            }
             if (showsLoadErr) {
               if (isCircuitBreakerOrQuotaError(showsLoadErr) || isTransientUpstreamError(showsLoadErr)) {
                 console.warn('[UniversalSocialFeed] Shows sync paused/temporarily unavailable:', showsLoadErr);
@@ -1196,82 +1194,52 @@ export function UniversalSocialFeed({
                 setShowsLoadError(
                   isSupabaseQuotaRestrictedError(showsLoadErr) || snap.trippedReason === 'quota'
                     ? snap.bannerMessage
-                    : null
+                    : capWarning
                 );
               } else {
                 console.error('[UniversalSocialFeed] Shows table query error:', showsLoadErr);
                 setShowsLoadError(showsLoadErr);
               }
             } else {
-              setShowsLoadError(null);
+              setShowsLoadError(capWarning);
             }
           }
 
           if (showsData && Array.isArray(showsData) && showsData.length > 0) {
             allRawShows.push(...showsData);
-          } else {
-            // Fall back to locally cached shows (extendedMap + IndexedDB showsStore) when Supabase is unavailable or paused
-            try {
-              const extValues = Object.values(extendedMap).filter(
-                (item: any) => item && typeof item === 'object'
-              );
-              if (extValues.length > 0) {
-                allRawShows.push(...extValues);
-              }
-            } catch (_) {}
-
-            try {
-              await showsStore.iterate((val: any) => {
-                if (Array.isArray(val)) {
-                  allRawShows.push(...val);
-                } else if (val && typeof val === 'object') {
-                  allRawShows.push(val);
-                }
-              });
-            } catch (_) {}
           }
 
-          // Always merge in-memory / prop shows (e.g. freshly confirmed Promoter Workspace shows) alongside Supabase rows
+          // Always merge confirmed in-memory / prop shows (excluding `_pendingCloudSync: true` drafts)
           const currentPropShows = propShowsRef.current;
           if (currentPropShows && Array.isArray(currentPropShows) && currentPropShows.length > 0) {
-            allRawShows.push(...currentPropShows);
+            allRawShows.push(...currentPropShows.filter((s: any) => !isPendingLocalShow(s)));
           }
 
-          // Reconcile any locally-created community shows (e.g. stranded on APK) up to Supabase
-          if (!isEgressCircuitBreakerActive()) {
+          // Local-only cleanup (zero network): immediately clear stale `_pendingCloudSync` flags
+          // for shows already confirmed in Supabase so the badge reflects the true unmatched count.
+          showsDataForBg = Array.isArray(showsData) ? showsData : [];
+          try {
+            const pruned = await pruneSyncedLocalShowFlags(showsDataForBg, deletedShowIds);
+            setPendingLocalShowsCount(pruned.remainingPendingCount);
+            setPendingLocalShows(pruned.pendingShows);
+          } catch {
             try {
-              const reconcileRes = await reconcilePendingCommunityShows(showsData || [], deletedShowIds);
-              if (reconcileRes.syncedShows.length > 0) {
-                allRawShows.push(...reconcileRes.syncedShows);
-              }
-            } catch (_) {}
+              const { pendingToSync } = await listPendingLocalShows(
+                showsDataForBg,
+                deletedShowIds
+              );
+              setPendingLocalShowsCount(pendingToSync.length);
+              setPendingLocalShows(pendingToSync);
+            } catch {
+              setPendingLocalShowsCount(countPendingExtendedShows());
+            }
           }
 
           if (allRawShows.length > 0) {
-            // Deduplicate raw shows by id or headliner + date, merging flyer_url if present on duplicate
-            const dedupedRawShows: any[] = [];
-            const seenShowMap = new Map<string, number>();
-
-            allRawShows.forEach(s => {
-              if (!s) return;
-              const sId = String(s.id || '').toLowerCase().trim();
-              const sH = String(s.headliner || s.band_name || s.name || s.show_name || '').toLowerCase().trim();
-              const sD = String(s.date || s.show_date || '').toLowerCase().trim();
-              const sig = sId ? `id_${sId}` : `h_${sH}__${sD}`;
-              if (!seenShowMap.has(sig)) {
-                seenShowMap.set(sig, dedupedRawShows.length);
-                dedupedRawShows.push(s);
-              } else {
-                const existingIdx = seenShowMap.get(sig)!;
-                const existing = dedupedRawShows[existingIdx];
-                if (existing && !(existing.flyer_url || existing.flyerUrl) && (s.flyer_url || s.flyerUrl)) {
-                  dedupedRawShows[existingIdx] = {
-                    ...existing,
-                    flyer_url: s.flyer_url || s.flyerUrl,
-                    flyerUrl: s.flyerUrl || s.flyer_url
-                  };
-                }
-              }
+            // Canonical deduplication using canonicalTourStopUtils (date | city | venue | headliner)
+            // instead of collapsing distinct multi-venue shows with headliner__date.
+            const dedupedRawShows: any[] = deduplicateCommunityShowsCanonical(allRawShows, {
+              allowVenueHeadlinerFallback: true,
             });
 
             const showsGigs = dedupedRawShows
@@ -1397,156 +1365,50 @@ export function UniversalSocialFeed({
           setShowsLoadError(e?.message || 'Unable to load upcoming shows.');
         }
 
-        // Clean up any stale duplicate keys from extendedMap that now exist in compiledGigs
+        // Clean up any stale synced `sh_comm_` keys from extendedMap and enrich flyers on matching
+        // authoritative `compiledGigs` — do NOT append un-synced device-local rows into public totals.
         if (Object.keys(extendedMap).length > 0) {
-          const syncedSignatures = new Set(compiledGigs.map(g => `${String(g.headliner || '').toLowerCase().trim()}__${String(g.rawDate || g.date || '').toLowerCase().trim()}`));
           let hasCleanedExtended = false;
-          
-          Object.keys(extendedMap).forEach(k => {
+          Object.keys(extendedMap).forEach((k) => {
             const ext = extendedMap[k];
-            if (ext) {
-              const extSig = `${String(ext.headliner || ext.name || '').toLowerCase().trim()}__${String(ext.date || ext.show_date || '').toLowerCase().trim()}`;
-              // Before deleting a synced sh_comm_ entry, ensure its flyer_url is preserved on the matching compiledGig
-              if (syncedSignatures.has(extSig) && k.startsWith('sh_comm_')) {
-                const extFlyer = ext.flyer_url || ext.flyerUrl;
-                if (extFlyer) {
-                  compiledGigs.forEach(g => {
-                    const gSig = `${String(g.headliner || '').toLowerCase().trim()}__${String(g.rawDate || g.date || '').toLowerCase().trim()}`;
-                    if ((g.id === ext.id || gSig === extSig) && !(g.flyer_url || g.flyerUrl)) {
-                      g.flyer_url = extFlyer;
-                      g.flyerUrl = extFlyer;
-                    }
-                  });
-                }
+            if (!ext || typeof ext !== 'object') return;
+            const matchedGig = compiledGigs.find(
+              (g) =>
+                (g.id && ext.id && String(g.id).toLowerCase() === String(ext.id).toLowerCase()) ||
+                areSameCanonicalStop(g, ext, { allowVenueHeadlinerFallback: true })
+            );
+            if (matchedGig) {
+              const extFlyer = ext.flyer_url || ext.flyerUrl;
+              if (extFlyer && !(matchedGig.flyer_url || matchedGig.flyerUrl)) {
+                matchedGig.flyer_url = extFlyer;
+                matchedGig.flyerUrl = extFlyer;
+              }
+              if (k.startsWith('sh_comm_')) {
                 delete extendedMap[k];
                 hasCleanedExtended = true;
               }
             }
           });
-
           if (hasCleanedExtended) {
             try {
               localStorage.setItem('nexus_core_shows_extended', JSON.stringify(extendedMap));
             } catch (_) {}
           }
-
-          // Only add local entries that don't match any compiled gig by ID or headliner + date
-          const localGigs = Object.values(extendedMap)
-            .filter((localShow: any) => {
-              if (!localShow) return false;
-              if (isShowEmbargoedOrDraft(localShow, allActiveTours)) {
-                return false;
-              }
-              const localId = String(localShow.id || '').toLowerCase().trim();
-              const localH = String(localShow.headliner || localShow.name || '').toLowerCase().trim();
-              const localD = String(localShow.date || localShow.show_date || '').toLowerCase().trim();
-              const localSig = `${localH}__${localD}`;
-              
-              if (localId && deletedShowIds.has(localId)) return false;
-              if (localH && localD && deletedShowIds.has(localSig)) return false;
-              const matchingGig = compiledGigs.find(g => g.id === localShow.id || (localH && localD && `${String(g.headliner || '').toLowerCase().trim()}__${String(g.rawDate || g.date || '').toLowerCase().trim()}` === localSig));
-              if (matchingGig) {
-                const localFlyer = localShow.flyer_url || localShow.flyerUrl;
-                if (localFlyer && !(matchingGig.flyer_url || matchingGig.flyerUrl)) {
-                  matchingGig.flyer_url = localFlyer;
-                  matchingGig.flyerUrl = localFlyer;
-                }
-                return false;
-              }
-              return true;
-            })
-            .map((localShow: any) => {
-              const headlinerClean = (localShow.headliner || localShow.band_name || localShow.name || 'Live Show').trim();
-              const isFollowed = !!(localFollows[headlinerClean.toLowerCase()] || (localShow.band_id && localFollows[localShow.band_id]));
-              const doorsVal = localShow.doors_time;
-              const timeDisplay = doorsVal 
-                ? (String(doorsVal).toLowerCase().includes('door') ? doorsVal : `Doors ${doorsVal}`) 
-                : (localShow.set_time ? `Set ${localShow.set_time}` : 'Doors 7:30 PM');
-              const localEndDate = getEffectiveShowEndDate(localShow);
-              const localRawDate = localShow.rawDate || localShow.date || localShow.show_date;
-              const localFestivalName = getEffectiveFestivalName({
-                ...localShow,
-                end_date: localEndDate,
-              });
-
-              return {
-                ...localShow,
-                id: localShow.id,
-                venue: localShow.venue || localShow.venue_name || localShow.name || 'Underground Venue',
-                venue_name: localShow.venue_name || localShow.venue || 'Underground Venue',
-                venue_address: localShow.venue_address || undefined,
-                capacity: localShow.capacity || localShow.venue_capacity,
-                venue_capacity: localShow.capacity || localShow.venue_capacity,
-                headliner: headlinerClean,
-                ...(localFestivalName ? { festival_name: localFestivalName, tour_name: localShow.tour_name || localFestivalName } : {}),
-                time: timeDisplay,
-                date: localRawDate
-                  ? formatShowDateRange(String(localRawDate), localEndDate) || localShow.date || 'Upcoming'
-                  : 'Upcoming',
-                rawDate: localRawDate,
-                ...(localEndDate ? { end_date: localEndDate, endDate: localEndDate } : {}),
-                city: localShow.city,
-                state_province: localShow.state_province,
-                country: localShow.country,
-                price: localShow.price || (localShow.external_ticket_url ? 'External Tickets' : 'Free / DIY'),
-                ticket_tiers: getShowTicketTiers(localShow),
-                flyer_url: localShow.flyer_url || localShow.flyerUrl || undefined,
-                flyerUrl: localShow.flyerUrl || localShow.flyer_url || undefined,
-                isFollowed,
-                is_community_submitted: true,
-                external_ticket_url: localShow.external_ticket_url,
-                ticket_url: localShow.ticket_url || localShow.external_ticket_url,
-                ticketsAvailable: true,
-                ticketStatus: 'active'
-              };
-            });
-
-          compiledGigs = [...compiledGigs, ...localGigs];
         }
 
-        // Strict Deduplication Pass: Ensure each gig is strictly unique by ID and headliner + date signature
-        const seenIds = new Map<string, number>();
-        const seenSignatures = new Map<string, number>();
-        const deduplicatedGigs: any[] = [];
-
-        for (const gig of compiledGigs) {
-          if (!gig) continue;
-          const gigId = String(gig.id || '').trim();
-          const hClean = String(gig.headliner || gig.name || '').toLowerCase().trim();
-          const dClean = String(gig.rawDate || gig.date || gig.show_date || '').toLowerCase().trim();
-          const sig = `${hClean}__${dClean}`;
-
-          if (gigId && deletedShowIds.has(gigId.toLowerCase())) {
-            continue;
-          }
-          if (hClean && dClean && deletedShowIds.has(sig)) {
-            continue;
-          }
-
-          if (gigId && seenIds.has(gigId)) {
-            const idx = seenIds.get(gigId)!;
-            const existing = deduplicatedGigs[idx];
-            if (existing && !(existing.flyer_url || existing.flyerUrl) && (gig.flyer_url || gig.flyerUrl)) {
-              existing.flyer_url = gig.flyer_url || gig.flyerUrl;
-              existing.flyerUrl = gig.flyerUrl || gig.flyer_url;
-            }
-            continue;
-          }
-          if (hClean && dClean && seenSignatures.has(sig)) {
-            const idx = seenSignatures.get(sig)!;
-            const existing = deduplicatedGigs[idx];
-            if (existing && !(existing.flyer_url || existing.flyerUrl) && (gig.flyer_url || gig.flyerUrl)) {
-              existing.flyer_url = gig.flyer_url || gig.flyerUrl;
-              existing.flyerUrl = gig.flyerUrl || gig.flyer_url;
-            }
-            continue;
-          }
-
-          const newIdx = deduplicatedGigs.length;
-          if (gigId) seenIds.set(gigId, newIdx);
-          if (hClean && dClean) seenSignatures.set(sig, newIdx);
-          deduplicatedGigs.push(gig);
-        }
+        // Unified canonical deduplication matching EventsDirectoryModal & showEventsLoader
+        const deduplicatedGigs: any[] = deduplicateCommunityShowsCanonical(
+          compiledGigs.filter((gig) => {
+            if (!gig) return false;
+            const gigId = String(gig.id || '').trim().toLowerCase();
+            if (gigId && deletedShowIds.has(gigId)) return false;
+            const hClean = String(gig.headliner || gig.name || '').toLowerCase().trim();
+            const dClean = String(gig.rawDate || gig.date || gig.show_date || '').toLowerCase().trim();
+            if (hClean && dClean && deletedShowIds.has(`${hClean}__${dClean}`)) return false;
+            return true;
+          }),
+          { allowVenueHeadlinerFallback: true }
+        );
 
         // Propagate tour flyers across stops sharing the same tour_name / festival_name / headliner
         const tourFlyerLookup = new Map<string, string>();
@@ -1605,8 +1467,53 @@ export function UniversalSocialFeed({
             setLiveSetlists(nextSetlists);
           }
         }
+
+        setIsLoadingShows(false);
+
+        // Kick off stranded local show reconciliation strictly in the background AFTER
+        // authoritative `public.shows` rows have rendered, so slow/failing uploads can never
+        // leave Upcoming Shows stuck empty. Only run when remote `public.shows` loaded cleanly.
+        if (showsFetchSucceeded && !isEgressCircuitBreakerActive() && compiledGigs !== undefined) {
+          const remoteForReconcile = showsDataForBg;
+          void (async () => {
+            try {
+              const reconcileRes = await reconcilePendingCommunityShows(
+                remoteForReconcile,
+                deletedShowIds
+              );
+              if (typeof reconcileRes.remainingPendingCount === 'number') {
+                setPendingLocalShowsCount(reconcileRes.remainingPendingCount);
+              }
+              if (reconcileRes.syncedCount > 0) {
+                invalidateSupabaseQueryCache('shows:');
+                // Merge newly synced rows directly into liveEvents without triggering a reconcile loop
+                setLiveEvents((prev) => {
+                  const current = Array.isArray(prev) ? prev : [];
+                  const existingIds = new Set(current.map((g: any) => String(g?.id || '').toLowerCase().trim()));
+                  const additions = reconcileRes.syncedShows
+                    .filter((s: any) => s && !existingIds.has(String(s.id || '').toLowerCase().trim()))
+                    .map((s: any) => ({
+                      ...s,
+                      headliner: s.headliner || s.band_name || s.name || s.show_name || 'Headliner',
+                      venue: s.venue || s.venue_name || 'Underground Venue',
+                      rawDate: s.date || s.show_date,
+                      date: formatShowDateRange(String(s.date || s.show_date || ''), getEffectiveShowEndDate(s)) || 'Upcoming',
+                      isFromShowsTable: true,
+                      source: 'shows_table',
+                    }));
+                  return additions.length > 0
+                    ? deduplicateCommunityShowsCanonical([...current, ...additions], { allowVenueHeadlinerFallback: true })
+                    : current;
+                });
+              }
+            } catch (bgErr) {
+              console.warn('[UniversalSocialFeed] Background show reconciliation warning:', bgErr);
+            }
+          })();
+        }
       } catch (err) {
         console.error("[UniversalSocialFeed] Failed to fetch events and setlists:", err);
+        setIsLoadingShows(false);
       }
   }, [showIdsKey, userProfile?.id]);
 
@@ -1628,7 +1535,17 @@ export function UniversalSocialFeed({
         }
       }
     });
+    const handleSyncStatus = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ pendingCount?: number }>)?.detail;
+      if (typeof detail?.pendingCount === 'number' && Number.isFinite(detail.pendingCount)) {
+        setPendingLocalShowsCount(detail.pendingCount);
+      } else {
+        setPendingLocalShowsCount(countPendingExtendedShows());
+      }
+    };
+    window.addEventListener(COMMUNITY_SHOWS_SYNC_STATUS_EVENT, handleSyncStatus);
     return () => {
+      window.removeEventListener(COMMUNITY_SHOWS_SYNC_STATUS_EVENT, handleSyncStatus);
       sub?.data?.subscription?.unsubscribe?.();
     };
   }, [fetchEventsAndSetlists, showsRevision]);
@@ -5614,12 +5531,9 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
     if (publicProfileRequest.seq === lastHandledPublicProfileSeqRef.current) return;
     lastHandledPublicProfileSeqRef.current = publicProfileRequest.seq;
 
-    // Prevent double triggers if multiple feed instances exist
-    if ((window as any).__isOpeningProfileModal) return;
-    (window as any).__isOpeningProfileModal = true;
-    setTimeout(() => {
-      (window as any).__isOpeningProfileModal = false;
-    }, 300);
+    // Prevent double triggers for the exact same request if multiple feed instances exist
+    if ((window as any).__lastOpenedPublicProfileSeq === publicProfileRequest.seq) return;
+    (window as any).__lastOpenedPublicProfileSeq = publicProfileRequest.seq;
 
     const profileData = publicProfileRequest.payload?.profile || publicProfileRequest.payload;
     if (profileData) {
@@ -6954,7 +6868,73 @@ if (Array.isArray(targetProfObj?.label_band_roster)) {
               }
             }}
             triggerNotification={triggerNotification}
+            isLoadingShows={isLoadingShows}
             showsLoadError={showsLoadError}
+            pendingLocalCount={pendingLocalShowsCount}
+            pendingLocalShows={pendingLocalShows}
+            isSyncingPending={isSyncingPendingShows}
+            syncProgressText={syncProgressText}
+            syncStatusError={syncStatusError}
+            onEditPendingShow={(draft) => {
+              setEditingCommunityShow(draft);
+              setIsCommunityShowModalOpen(true);
+            }}
+            onDiscardPendingShow={async (draft) => {
+              const id = String(draft?.id || '').trim();
+              if (!id) return;
+              await discardPendingLocalShow(id);
+              setPendingLocalShows((prev) => {
+                const next = prev.filter((item) => String(item?.id || '').toLowerCase() !== id.toLowerCase());
+                setPendingLocalShowsCount(next.length);
+                if (next.length === 0) setSyncStatusError(null);
+                return next;
+              });
+              triggerNotification?.(`Removed local draft "${draft?.headliner || draft?.name || 'Show'}".`);
+            }}
+            onSyncPendingShows={async () => {
+              if (isSyncingPendingShows) return;
+              setIsSyncingPendingShows(true);
+              setSyncStatusError(null);
+              setSyncProgressText('Preparing sync…');
+              try {
+                const res = await flushLocalShowsToCloud({
+                  force: true,
+                  onProgress: (info) => {
+                    if (info.message) {
+                      setSyncProgressText(info.message);
+                    } else if (info.total > 0) {
+                      setSyncProgressText(`Synced ${info.synced}/${info.total}…`);
+                    }
+                  },
+                });
+                setPendingLocalShowsCount(res.remainingPendingCount);
+                if (res.error) {
+                  setSyncStatusError(res.error);
+                  triggerNotification?.(`Local sync incomplete: ${res.error}`);
+                } else {
+                  setSyncStatusError(null);
+                  triggerNotification?.(
+                    `Synced ${res.syncedCount} local show${res.syncedCount === 1 ? '' : 's'} to cloud (${res.skippedDuplicateCount} already in cloud).`
+                  );
+                }
+                if (res.syncedCount > 0 || res.skippedDuplicateCount > 0) {
+                  invalidateSupabaseQueryCache('shows:');
+                  await fetchEventsAndSetlists();
+                } else {
+                  const latest = await listPendingLocalShows(liveEvents).catch(() => null);
+                  if (latest) {
+                    setPendingLocalShows(latest.pendingToSync);
+                  }
+                }
+              } catch (err: any) {
+                const msg = err?.message || 'Unexpected error syncing local shows.';
+                setSyncStatusError(msg);
+                triggerNotification?.(`Local sync failed: ${msg}`);
+              } finally {
+                setIsSyncingPendingShows(false);
+                setSyncProgressText(null);
+              }
+            }}
             onRetryShows={() => {
               setShowsLoadError(null);
               invalidateSupabaseQueryCache('shows:');

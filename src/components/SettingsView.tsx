@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Lock,
   Shield,
@@ -25,8 +25,14 @@ import { executeSanitizedProfileUpsert } from '../services/profileService';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import StripeConnectPayoutSection from './StripeConnectPayoutSection';
 import { pushManager } from '../lib/pushNotifications';
+import { isProtectedCommunityBand } from '../lib/communityBands';
 import { useLocalePreferences } from '../utils/localePreferences';
 import { useSessionStore } from '../store/useSessionStore';
+import {
+  buildPasswordRecoveryRedirectUrl,
+  readStoredResetCooldownSeconds,
+  recordResetEmailSentAt,
+} from '../utils/authRecoveryUtils';
 import { useShowsStore } from '../store/useShowsStore';
 import { useNotificationStore } from '../store/useNotificationStore';
 import {
@@ -471,6 +477,18 @@ export default function SettingsView({
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [isSendingResetEmail, setIsSendingResetEmail] = useState(false);
+  const [resetCooldownSec, setResetCooldownSec] = useState<number>(() =>
+    readStoredResetCooldownSeconds()
+  );
+  const isSendingResetRef = useRef(false);
+
+  useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResetCooldownSec(readStoredResetCooldownSeconds());
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resetCooldownSec]);
 
   useEffect(() => {
     try {
@@ -515,6 +533,13 @@ export default function SettingsView({
   };
 
   const handleSendPasswordResetEmail = async () => {
+    if (isSendingResetRef.current || isSendingResetEmail) return;
+    const remaining = readStoredResetCooldownSeconds();
+    if (remaining > 0 || resetCooldownSec > 0) {
+      setResetCooldownSec(Math.max(remaining, resetCooldownSec));
+      return;
+    }
+
     const email = (userProfile?.email || '').trim();
     if (!email) {
       triggerNotification('No account email found to send a password reset link.');
@@ -525,19 +550,33 @@ export default function SettingsView({
       triggerNotification('Authentication service unavailable right now.');
       return;
     }
+    isSendingResetRef.current = true;
     setIsSendingResetEmail(true);
     try {
-      const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+      const redirectTo =
+        typeof window !== 'undefined'
+          ? buildPasswordRecoveryRedirectUrl(window.location.origin, {
+              isNative: Capacitor.isNativePlatform(),
+            })
+          : undefined;
       const { error } = await supabase.auth.resetPasswordForEmail(
         email,
         redirectTo ? { redirectTo } : undefined
       );
       if (error) throw error;
+      recordResetEmailSentAt();
+      setResetCooldownSec(60);
       triggerNotification(`Password reset link sent to ${email}.`);
       addLog(`Password reset email requested for ${email}.`);
     } catch (err: any) {
-      triggerNotification(`Could not send reset email: ${err?.message || 'Try again later.'}`);
+      const msg = String(err?.message || '');
+      if (msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('security purposes')) {
+        recordResetEmailSentAt();
+        setResetCooldownSec(60);
+      }
+      triggerNotification(`Could not send reset email: ${msg || 'Try again later.'}`);
     } finally {
+      isSendingResetRef.current = false;
       setIsSendingResetEmail(false);
     }
   };
@@ -666,6 +705,21 @@ export default function SettingsView({
       const supabase = getSupabase();
 
       if (portalType === 'band' && activeBand?.id) {
+        const activeBandName = activeBand.name || (activeBand as any).band_name || activeBand.id;
+        if (
+          isProtectedCommunityBand(
+            activeBand.id,
+            activeBandName,
+            (activeBand as any).custom_slug,
+            (activeBand as any).slug
+          )
+        ) {
+          const protectedMsg = `Protected community band "${activeBandName}" cannot be deleted from Supabase via workspace settings.`;
+          addLog(protectedMsg);
+          triggerNotification(`🛡️ ${protectedMsg}`);
+          setDangerActionLoading(false);
+          return;
+        }
         if (supabase) {
           await supabase.from('bands').delete().eq('id', activeBand.id);
         }
@@ -1194,10 +1248,14 @@ export default function SettingsView({
           <button
             type="button"
             onClick={handleSendPasswordResetEmail}
-            disabled={isSendingResetEmail || !userProfile?.email}
-            className="px-4 py-2 bg-[#111116] hover:bg-zinc-800 disabled:opacity-45 border border-zinc-800 text-zinc-200 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
+            disabled={isSendingResetEmail || resetCooldownSec > 0 || !userProfile?.email}
+            className="px-4 py-2 bg-[#111116] hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed border border-zinc-800 text-zinc-200 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
           >
-            {isSendingResetEmail ? 'Sending Reset Link...' : 'Send Reset Email'}
+            {isSendingResetEmail
+              ? 'Sending Reset Link...'
+              : resetCooldownSec > 0
+              ? `Resend in ${resetCooldownSec}s`
+              : 'Send Reset Email'}
           </button>
         </div>
       </form>
